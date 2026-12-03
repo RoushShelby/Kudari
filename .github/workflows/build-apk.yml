@@ -29,6 +29,13 @@ jobs:
             -keysize 2048 \
             -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
+          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android
+
+      - name: Create google-services.json
+        run: |
+          cat << 'EOF' > app/google-services.json
+          ${{ secrets.GOOGLE_SERVICES_JSON }}
+          EOF
 
       - name: Make gradlew executable
         run: chmod +x gradlew
