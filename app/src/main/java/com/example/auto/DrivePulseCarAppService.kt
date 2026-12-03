@@ -1,0 +1,430 @@
+package com.example.auto
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.util.Log
+import androidx.car.app.AppManager
+import androidx.car.app.CarAppService
+import androidx.car.app.CarContext
+import androidx.car.app.CarToast
+import androidx.car.app.Screen
+import androidx.car.app.Session
+import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
+import androidx.car.app.model.CarColor
+import androidx.car.app.model.CarIcon
+import androidx.car.app.model.Template
+import androidx.car.app.navigation.NavigationManager
+import androidx.car.app.navigation.NavigationManagerCallback
+import androidx.car.app.navigation.model.NavigationTemplate
+import androidx.car.app.validation.HostValidator
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.IconCompat
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import com.example.R
+import com.example.data.DrivePulseDatabase
+import com.example.data.GpsTelemetryManager
+import com.example.data.LocalBackupPreferencesStore
+import com.example.data.RawGpsFix
+import com.example.data.TrafficAndRoutingService
+import com.example.data.TripRepository
+import com.example.model.MapStyle
+import com.example.model.RecordingState
+import com.example.model.RouteLineColor
+import com.example.model.RouteLineStyle
+import com.example.model.RoutePointSample
+import com.example.model.SpeedSample
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class DrivePulseCarAppService : CarAppService() {
+
+    override fun createHostValidator(): HostValidator {
+        return if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
+        } else {
+            HostValidator.Builder(applicationContext)
+                .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample)
+                .build()
+        }
+    }
+
+    override fun onCreateSession(): Session = DrivePulseCarSession()
+}
+
+class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
+
+    private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var surfaceRenderer: DrivePulseCarSurfaceRenderer
+    private lateinit var mainScreen: DrivePulseCarScreen
+
+    // Standalone telemetry collectors used when Android Auto launches without the phone UI open
+    private var standaloneGpsJob: Job? = null
+    private var standaloneTimerJob: Job? = null
+    private var standaloneLimitJob: Job? = null
+    private var standalonePoiJob: Job? = null
+    private var bridgeObserverJob: Job? = null
+
+    private var prevStandaloneFix: RawGpsFix? = null
+    private var standaloneSpeedSum = 0.0
+    private var standaloneSpeedCount = 0L
+    private var standaloneMaxSpeed = 0.0
+    private var standaloneViolations = 0L
+    private var standaloneMaxExcess = 0.0
+    private var standaloneSpeedingSecs = 0L
+    private var standaloneWasViolating = false
+    private val standaloneSamples = mutableListOf<SpeedSample>()
+
+    override fun onCreateScreen(intent: Intent): Screen {
+        lifecycle.addObserver(this)
+        surfaceRenderer = DrivePulseCarSurfaceRenderer(carContext)
+        carContext.getCarService(AppManager::class.java).setSurfaceCallback(surfaceRenderer)
+
+        mainScreen = DrivePulseCarScreen(
+            carContext = carContext,
+            onToggleStartStop = { handleStartStopToggle() },
+            onRecenter = { surfaceRenderer.recenterOnGps() }
+        )
+
+        startBridgeSync()
+        startStandaloneTelemetryIfNeeded()
+
+        return mainScreen
+    }
+
+    override fun onCarConfigurationChanged(newConfiguration: Configuration) {
+        if (::surfaceRenderer.isInitialized) {
+            surfaceRenderer.onDarkModeChanged()
+        }
+    }
+
+    override fun onDestroy(owner: LifecycleOwner) {
+        bridgeObserverJob?.cancel()
+        standaloneGpsJob?.cancel()
+        standaloneTimerJob?.cancel()
+        standaloneLimitJob?.cancel()
+        standalonePoiJob?.cancel()
+        if (::surfaceRenderer.isInitialized) {
+            surfaceRenderer.destroy()
+        }
+        sessionScope.cancel()
+    }
+
+    private fun startBridgeSync() {
+        bridgeObserverJob?.cancel()
+        var lastRecordingState: RecordingState? = null
+        bridgeObserverJob = sessionScope.launch {
+            DriveAutoBridge.snapshot.collect { snap ->
+                surfaceRenderer.updateSnapshot(snap)
+                if (snap.recordingState != lastRecordingState) {
+                    lastRecordingState = snap.recordingState
+                    mainScreen.invalidate()
+                }
+            }
+        }
+    }
+
+    private fun startStandaloneTelemetryIfNeeded() {
+        val hasFine = ContextCompat.checkSelfPermission(
+            carContext,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            carContext,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) return
+
+        val gpsManager = GpsTelemetryManager(carContext)
+        val trafficService = TrafficAndRoutingService(carContext)
+
+        standaloneGpsJob?.cancel()
+        standaloneGpsJob = sessionScope.launch {
+            gpsManager.observeLocationFixes().collect { fix ->
+                // If the phone ViewModel is actively feeding the bridge, defer to it
+                if (DriveAutoBridge.hasPhoneSession()) return@collect
+
+                val prev = prevStandaloneFix
+                var speedMph = fix.point.speedMph
+                var deltaMeters = 0.0
+                if (prev != null) {
+                    val dtSec = ((fix.point.timestampMs - prev.point.timestampMs) / 1000.0).coerceAtLeast(0.25)
+                    val dist = GpsTelemetryManager.haversineMeters(
+                        prev.point.lat, prev.point.lng,
+                        fix.point.lat, fix.point.lng
+                    )
+                    if (dist >= 1.5 && dist < 500.0) {
+                        deltaMeters = dist
+                        if (!fix.hasHardwareSpeed) {
+                            speedMph = ((dist / dtSec) * 2.23693629).coerceIn(0.0, 220.0)
+                        }
+                    }
+                }
+                val enriched = fix.point.copy(speedMph = speedMph)
+                prevStandaloneFix = fix.copy(point = enriched)
+
+                if (standaloneLimitJob?.isActive != true) {
+                    standaloneLimitJob = launch {
+                        val res = trafficService.lookupRoadSpeedLimit(enriched.lat, enriched.lng, 45)
+                        if (!DriveAutoBridge.hasPhoneSession()) {
+                            DriveAutoBridge.updateStandalone { it.copy(activeSpeedLimitMph = res.speedLimitMph) }
+                        }
+                    }
+                }
+                if (standalonePoiJob?.isActive != true) {
+                    standalonePoiJob = launch {
+                        val res = trafficService.fetchNearbyMapPois(enriched.lat, enriched.lng)
+                        res.getOrNull()?.let { pois ->
+                            if (!DriveAutoBridge.hasPhoneSession()) {
+                                DriveAutoBridge.updateStandalone { it.copy(nearbyPois = pois) }
+                            }
+                        }
+                    }
+                }
+
+                DriveAutoBridge.updateStandalone { snap ->
+                    val limit = snap.activeSpeedLimitMph.toDouble()
+                    val excess = (speedMph - limit).coerceAtLeast(0.0)
+                    val violating = speedMph > limit + 0.5
+                    var newDist = snap.distanceMeters
+                    var newPath = snap.trackedPath
+                    if (snap.recordingState == RecordingState.RECORDING) {
+                        newDist += deltaMeters
+                        if (newPath.isEmpty() || deltaMeters >= 2.0) {
+                            newPath = (newPath + enriched).takeLast(1200)
+                        }
+                        standaloneSpeedSum += speedMph
+                        standaloneSpeedCount += 1L
+                        standaloneMaxSpeed = maxOf(standaloneMaxSpeed, speedMph)
+                        if (violating) {
+                            standaloneMaxExcess = maxOf(standaloneMaxExcess, excess)
+                            if (!standaloneWasViolating) standaloneViolations += 1L
+                        }
+                        standaloneWasViolating = violating
+                    } else {
+                        standaloneWasViolating = false
+                    }
+                    snap.copy(
+                        hasLocationPermission = true,
+                        currentLocation = enriched,
+                        currentSpeedMph = speedMph,
+                        speedViolationActive = violating,
+                        distanceMeters = newDist,
+                        trackedPath = newPath
+                    )
+                }
+            }
+        }
+
+        standaloneTimerJob?.cancel()
+        standaloneTimerJob = sessionScope.launch {
+            while (isActive) {
+                delay(1000L)
+                if (DriveAutoBridge.hasPhoneSession()) continue
+                val snap = DriveAutoBridge.snapshot.value
+                if (snap.recordingState == RecordingState.RECORDING) {
+                    val nextElapsed = snap.elapsedSeconds + 1L
+                    if (snap.speedViolationActive) standaloneSpeedingSecs += 1L
+                    standaloneSamples.add(
+                        SpeedSample(
+                            elapsedSeconds = nextElapsed,
+                            speedMph = snap.currentSpeedMph,
+                            speedLimitMph = snap.activeSpeedLimitMph.toDouble(),
+                            accelerationMs2 = 0.0
+                        )
+                    )
+                    if (standaloneSamples.size > 3600) standaloneSamples.removeAt(0)
+                    DriveAutoBridge.updateStandalone { it.copy(elapsedSeconds = nextElapsed) }
+                }
+            }
+        }
+    }
+
+    private fun handleStartStopToggle() {
+        // 1. If the phone ViewModel is attached, execute directly through it so both UIs stay synced
+        if (DriveAutoBridge.dispatchToggleDrive()) {
+            val nowRecording = DriveAutoBridge.snapshot.value.recordingState != RecordingState.IDLE
+            CarToast.makeText(
+                carContext,
+                if (nowRecording) "Drive recording started" else "Drive stopped & saved",
+                CarToast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        // 2. Otherwise handle Start / Stop standalone directly inside Android Auto
+        val snap = DriveAutoBridge.snapshot.value
+        if (snap.recordingState == RecordingState.IDLE) {
+            standaloneSpeedSum = 0.0
+            standaloneSpeedCount = 0L
+            standaloneMaxSpeed = snap.currentSpeedMph
+            standaloneViolations = 0L
+            standaloneMaxExcess = 0.0
+            standaloneSpeedingSecs = 0L
+            standaloneWasViolating = false
+            standaloneSamples.clear()
+            DriveAutoBridge.updateStandalone {
+                it.copy(
+                    recordingState = RecordingState.RECORDING,
+                    distanceMeters = 0.0,
+                    elapsedSeconds = 0L,
+                    trackedPath = it.currentLocation?.let { loc -> listOf(loc) } ?: emptyList()
+                )
+            }
+            CarToast.makeText(carContext, "Drive recording started", CarToast.LENGTH_SHORT).show()
+        } else {
+            val finishedSnap = DriveAutoBridge.snapshot.value
+            val capturedSamples = standaloneSamples.toList()
+            DriveAutoBridge.updateStandalone { it.copy(recordingState = RecordingState.IDLE) }
+            saveStandaloneTrip(finishedSnap, capturedSamples)
+            CarToast.makeText(carContext, "Drive stopped & saved", CarToast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun saveStandaloneTrip(
+        snap: AutoTelemetrySnapshot,
+        samples: List<SpeedSample>
+    ) {
+        sessionScope.launch {
+            try {
+                val appCtx = carContext.applicationContext
+                val localPrefsStore = LocalBackupPreferencesStore(appCtx)
+                val databaseId = appCtx.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                val localDao = DrivePulseDatabase.getInstance(appCtx).localTripDao()
+                val repo = TripRepository(db, localDao, localPrefsStore)
+
+                val userId = Firebase.auth.currentUser?.uid
+                val backupActive = !userId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
+                val timeLabel = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date())
+                val avgSpeed = if (standaloneSpeedCount > 0L) standaloneSpeedSum / standaloneSpeedCount else snap.currentSpeedMph
+
+                repo.saveTrip(
+                    userId = userId,
+                    cloudBackupEnabled = backupActive,
+                    title = "Auto Drive — $timeLabel",
+                    destinationLabel = snap.selectedDestination?.shortName.orEmpty(),
+                    distanceMeters = snap.distanceMeters,
+                    durationSeconds = snap.elapsedSeconds,
+                    maxSpeedMph = standaloneMaxSpeed,
+                    avgSpeedMph = avgSpeed,
+                    avgAccelerationMs2 = 0.0,
+                    maxAccelerationMs2 = 0.0,
+                    speedLimitViolations = standaloneViolations,
+                    maxExcessSpeedMph = standaloneMaxExcess,
+                    speedingDurationSeconds = standaloneSpeedingSecs,
+                    mapStyle = MapStyle.DAYLIGHT,
+                    lineStyle = RouteLineStyle.NEON_SOLID,
+                    lineColor = RouteLineColor.AMBER,
+                    trafficSummary = "Android Auto Live GPS Drive",
+                    speedSamples = samples.ifEmpty {
+                        listOf(
+                            SpeedSample(
+                                elapsedSeconds = snap.elapsedSeconds.coerceAtLeast(1L),
+                                speedMph = snap.currentSpeedMph,
+                                speedLimitMph = snap.activeSpeedLimitMph.toDouble(),
+                                accelerationMs2 = 0.0
+                            )
+                        )
+                    },
+                    routePoints = snap.trackedPath.map { RoutePointSample(it.lat, it.lng, it.speedMph) }
+                )
+            } catch (e: Exception) {
+                Log.w("DrivePulseCarSession", "Standalone trip save failed: ${e.message}")
+            }
+        }
+    }
+}
+
+/**
+ * Primary Android Auto NavigationTemplate Screen:
+ *  - Top-Left Corner: Prominent Start / Stop button in the NavigationTemplate ActionStrip
+ *  - Bottom-Left Corner: Always-visible Trip Time & Miles to Destination / Trip (drawn on Surface)
+ *  - Bottom-Right Corner: Always-visible Speed Limit sign + Live Speed (drawn on Surface)
+ */
+class DrivePulseCarScreen(
+    carContext: CarContext,
+    private val onToggleStartStop: () -> Unit,
+    private val onRecenter: () -> Unit
+) : Screen(carContext) {
+
+    init {
+        val navManager = carContext.getCarService(NavigationManager::class.java)
+        navManager.setNavigationManagerCallback(
+            object : NavigationManagerCallback {
+                override fun onStopNavigation() {
+                    if (DriveAutoBridge.snapshot.value.recordingState != RecordingState.IDLE) {
+                        onToggleStartStop()
+                    }
+                }
+
+                override fun onAutoDriveEnabled() {
+                    CarToast.makeText(carContext, "DrivePulse Auto ready", CarToast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
+    override fun onGetTemplate(): Template {
+        val isRecording = DriveAutoBridge.snapshot.value.recordingState != RecordingState.IDLE
+
+        // Top-Left Start / Stop button in NavigationTemplate's ActionStrip
+        val startStopAction = Action.Builder()
+            .setTitle(if (isRecording) "Stop" else "Start")
+            .setIcon(
+                CarIcon.Builder(
+                    IconCompat.createWithResource(
+                        carContext,
+                        if (isRecording) R.drawable.ic_auto_stop else R.drawable.ic_auto_start
+                    )
+                ).build()
+            )
+            .setBackgroundColor(if (isRecording) CarColor.RED else CarColor.GREEN)
+            .setOnClickListener { onToggleStartStop() }
+            .build()
+
+        val recenterAction = Action.Builder()
+            .setIcon(
+                CarIcon.Builder(
+                    IconCompat.createWithResource(carContext, R.drawable.ic_auto_recenter)
+                ).build()
+            )
+            .setOnClickListener { onRecenter() }
+            .build()
+
+        val actionStrip = ActionStrip.Builder()
+            .addAction(startStopAction)
+            .addAction(recenterAction)
+            .build()
+
+        val builder = NavigationTemplate.Builder()
+            .setActionStrip(actionStrip)
+
+        if (carContext.carAppApiLevel >= 2) {
+            val mapActionStrip = ActionStrip.Builder()
+                .addAction(Action.PAN)
+                .build()
+            builder
+                .setMapActionStrip(mapActionStrip)
+                .setPanModeListener { _ -> }
+        }
+
+        return builder.build()
+    }
+}

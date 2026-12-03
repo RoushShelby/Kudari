@@ -1,0 +1,1001 @@
+package com.example.data
+
+import android.content.Context
+import android.location.Address
+import android.location.Geocoder
+import android.os.Build
+import android.util.Log
+import com.example.model.CongestionLevel
+import com.example.model.DestinationSuggestion
+import com.example.model.GeoPointData
+import com.example.model.MapPoiItem
+import com.example.model.OsmRoadMarker
+import com.example.model.PoiCategory
+import com.example.model.RoadReport
+import com.example.model.RoadReportType
+import com.example.model.RouteOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+
+data class SpeedLimitResult(
+    val speedLimitMph: Int,
+    val roadName: String?,
+    val fromRoadTag: Boolean
+)
+
+/**
+ * 100% Keyless, Nearby-First Destination Search, Traffic Routing & Crowdsourced Road Data Backend:
+ * - Strict-local multi-source destination search (Native Android Geocoder + Live OSM Overpass POI/brand
+ *   lookup + Strictly-Bounded Photon + Strictly-Bounded Nominatim) sorted closest-first
+ * - OSRM multi-alternative driving route computation + live crowdsourced incident corridor scoring
+ * - Overpass road speed limit lookups & public crowdsourced road markers
+ */
+class TrafficAndRoutingService(
+    private val appContext: Context? = null
+) {
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    // Spatial cell caches to keep OpenStreetMap Overpass & reverse-geocoding queries fast and polite
+    private val speedLimitCache = ConcurrentHashMap<String, SpeedLimitResult>()
+    private val osmMarkersCache = ConcurrentHashMap<String, List<OsmRoadMarker>>()
+    private val nearbyPoisCache = ConcurrentHashMap<String, List<MapPoiItem>>()
+    private val localityCache = ConcurrentHashMap<String, String>()
+
+    /**
+     * Strict Nearby-First Destination Search:
+     * Stage 1 (when user GPS/map center is known): Queries 4 strictly local sources in parallel
+     * within ~25-40 km of the user:
+     *   1. Native Android platform Geocoder (bounded to local area + local city context)
+     *   2. Live OpenStreetMap Overpass `nwr` search matching `name` or `brand` within 25 km
+     *   3. Strictly bounded Photon OSM autocomplete (`bbox`)
+     *   4. Strictly bounded Nominatim (`viewbox` + `bounded=1`)
+     * Stage 2: Only if fewer than 4 local matches are found, expands to broader proximity-biased
+     * search and appends farther matches below the nearby ones.
+     * Results are deduplicated and sorted strictly by Haversine distance (closest first).
+     */
+    suspend fun searchDestinations(
+        query: String,
+        nearLat: Double? = null,
+        nearLng: Double? = null
+    ): Result<List<DestinationSuggestion>> =
+        withContext(Dispatchers.IO) {
+            try {
+                val trimmed = query.trim()
+                if (trimmed.length < 2) return@withContext Result.success(emptyList())
+
+                val localCollected = mutableListOf<DestinationSuggestion>()
+
+                if (nearLat != null && nearLng != null) {
+                    val localCity = resolveLocalLocality(nearLat, nearLng)
+
+                    // Stage 1: Parallel strictly-local search across all keyless nearby backends
+                    coroutineScope {
+                        val nativeGeoDeferred = async {
+                            withTimeoutOrNull(2800L) {
+                                queryAndroidGeocoder(
+                                    query = trimmed,
+                                    nearLat = nearLat,
+                                    nearLng = nearLng,
+                                    localCity = localCity,
+                                    bounded = true
+                                )
+                            }.orEmpty()
+                        }
+                        val photonLocalDeferred = async {
+                            withTimeoutOrNull(3000L) {
+                                queryPhoton(
+                                    query = trimmed,
+                                    nearLat = nearLat,
+                                    nearLng = nearLng,
+                                    bounded = true
+                                )
+                            }.orEmpty()
+                        }
+                        val nominatimLocalDeferred = async {
+                            withTimeoutOrNull(3500L) {
+                                queryNominatim(
+                                    query = trimmed,
+                                    nearLat = nearLat,
+                                    nearLng = nearLng,
+                                    bounded = true
+                                )
+                            }.orEmpty()
+                        }
+                        val overpassLocalDeferred = async {
+                            if (trimmed.length >= 3) {
+                                withTimeoutOrNull(3800L) {
+                                    queryOverpassNearbyPlaces(trimmed, nearLat, nearLng)
+                                }.orEmpty()
+                            } else {
+                                emptyList()
+                            }
+                        }
+
+                        localCollected.addAll(nativeGeoDeferred.await())
+                        localCollected.addAll(overpassLocalDeferred.await())
+                        localCollected.addAll(photonLocalDeferred.await())
+                        localCollected.addAll(nominatimLocalDeferred.await())
+                    }
+                }
+
+                val dedupedLocal = deduplicateAndSortByDistance(localCollected, nearLat, nearLng)
+
+                // Stage 2: Only expand beyond the local ~40km radius if fewer than 4 nearby matches exist
+                val finalList = if (nearLat == null || nearLng == null || dedupedLocal.size < 4) {
+                    val broadCollected = mutableListOf<DestinationSuggestion>()
+                    broadCollected.addAll(dedupedLocal)
+                    coroutineScope {
+                        val photonBroad = async {
+                            withTimeoutOrNull(3000L) {
+                                queryPhoton(trimmed, nearLat, nearLng, bounded = false)
+                            }.orEmpty()
+                        }
+                        val nominatimBroad = async {
+                            withTimeoutOrNull(3500L) {
+                                queryNominatim(trimmed, nearLat, nearLng, bounded = false)
+                            }.orEmpty()
+                        }
+                        broadCollected.addAll(photonBroad.await())
+                        broadCollected.addAll(nominatimBroad.await())
+                    }
+                    deduplicateAndSortByDistance(broadCollected, nearLat, nearLng)
+                } else {
+                    dedupedLocal
+                }
+
+                Result.success(finalList.take(8))
+            } catch (e: Exception) {
+                Log.w("TrafficRouting", "Destination search error: ${e.message}")
+                Result.failure(e)
+            }
+        }
+
+    private fun deduplicateAndSortByDistance(
+        raw: List<DestinationSuggestion>,
+        nearLat: Double?,
+        nearLng: Double?
+    ): List<DestinationSuggestion> {
+        val withDist = if (nearLat != null && nearLng != null) {
+            raw.map { item ->
+                val d = item.distanceMeters ?: GpsTelemetryManager.haversineMeters(
+                    nearLat, nearLng, item.lat, item.lng
+                )
+                item.copy(distanceMeters = d)
+            }.sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
+        } else {
+            raw
+        }
+
+        val unique = mutableListOf<DestinationSuggestion>()
+        for (item in withDist) {
+            val isDup = unique.any { existing ->
+                val metersApart = GpsTelemetryManager.haversineMeters(
+                    existing.lat, existing.lng, item.lat, item.lng
+                )
+                metersApart < 90.0 ||
+                    (metersApart < 250.0 && existing.shortName.equals(item.shortName, ignoreCase = true))
+            }
+            if (!isDup) {
+                unique.add(item)
+            }
+        }
+        return unique
+    }
+
+    /**
+     * Resolves & caches the driver's current city/state (e.g., "Leander, TX") so local business
+     * queries match brand-new shops in the user's immediate city first.
+     */
+    private suspend fun resolveLocalLocality(lat: Double, lng: Double): String? {
+        val key = String.format(Locale.US, "%.2f_%.2f", lat, lng)
+        localityCache[key]?.let { return it.ifBlank { null } }
+        val ctx = appContext ?: return null
+        if (!Geocoder.isPresent()) return null
+
+        val resolved = withTimeoutOrNull(1500L) {
+            runCatching {
+                val geocoder = Geocoder(ctx, Locale.getDefault())
+                val addresses = reverseGeocodeCompat(geocoder, lat, lng)
+                val first = addresses.firstOrNull()
+                listOfNotNull(
+                    first?.locality?.takeIf { it.isNotBlank() },
+                    first?.adminArea?.takeIf { it.isNotBlank() }
+                ).joinToString(", ")
+            }.getOrDefault("")
+        }.orEmpty()
+
+        if (resolved.isNotBlank()) {
+            localityCache[key] = resolved
+            return resolved
+        }
+        return null
+    }
+
+    /**
+     * Queries Android's built-in platform Geocoder (backed by Google Play Services on real devices)
+     * using a tight bounding box around the driver plus local-city contextual query so newly opened
+     * local businesses (even ones not yet added to OSM) show up immediately.
+     */
+    private suspend fun queryAndroidGeocoder(
+        query: String,
+        nearLat: Double,
+        nearLng: Double,
+        localCity: String?,
+        bounded: Boolean
+    ): List<DestinationSuggestion> {
+        val ctx = appContext ?: return emptyList()
+        if (!Geocoder.isPresent()) return emptyList()
+
+        return try {
+            val geocoder = Geocoder(ctx, Locale.getDefault())
+            val dLat = if (bounded) 0.25 else 1.5
+            val dLng = if (bounded) 0.30 else 2.0
+            val lowerLat = (nearLat - dLat).coerceIn(-85.0, 85.0)
+            val lowerLng = (nearLng - dLng).coerceIn(-180.0, 180.0)
+            val upperLat = (nearLat + dLat).coerceIn(-85.0, 85.0)
+            val upperLng = (nearLng + dLng).coerceIn(-180.0, 180.0)
+
+            val allAddresses = mutableListOf<Address>()
+            allAddresses.addAll(
+                forwardGeocodeCompat(geocoder, query, 8, lowerLat, lowerLng, upperLat, upperLng)
+            )
+
+            // Also try "$query, $localCity" when query doesn't specify a city/zip to boost local POIs
+            if (!localCity.isNullOrBlank() &&
+                !query.contains(",") &&
+                !query.contains(localCity.substringBefore(","), ignoreCase = true)
+            ) {
+                allAddresses.addAll(
+                    forwardGeocodeCompat(
+                        geocoder,
+                        "$query, $localCity",
+                        6,
+                        lowerLat,
+                        lowerLng,
+                        upperLat,
+                        upperLng
+                    )
+                )
+            }
+
+            allAddresses.mapNotNull { addr ->
+                if (!addr.hasLatitude() || !addr.hasLongitude()) return@mapNotNull null
+                val lat = addr.latitude
+                val lng = addr.longitude
+                val dist = GpsTelemetryManager.haversineMeters(nearLat, nearLng, lat, lng)
+                if (bounded && dist > 65_000.0) return@mapNotNull null
+
+                val fullLine = (0..addr.maxAddressLineIndex)
+                    .mapNotNull { idx -> addr.getAddressLine(idx)?.takeIf { it.isNotBlank() } }
+                    .joinToString(", ")
+                val feature = addr.featureName?.takeIf {
+                    it.isNotBlank() && it != addr.subThoroughfare
+                }
+                val streetLine = listOfNotNull(addr.subThoroughfare, addr.thoroughfare)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" ")
+                val shortName = when {
+                    !feature.isNullOrBlank() && !feature.equals(streetLine, ignoreCase = true) -> feature
+                    streetLine.isNotBlank() -> streetLine
+                    fullLine.isNotBlank() -> fullLine.substringBefore(",")
+                    else -> query
+                }
+                val displayName = fullLine.ifBlank {
+                    listOfNotNull(streetLine.takeIf { it.isNotBlank() }, addr.locality, addr.adminArea)
+                        .joinToString(", ")
+                        .ifBlank { shortName }
+                }
+                DestinationSuggestion(
+                    displayName = displayName,
+                    shortName = shortName,
+                    lat = lat,
+                    lng = lng,
+                    distanceMeters = dist
+                )
+            }
+        } catch (e: Exception) {
+            Log.d("TrafficRouting", "Android Geocoder skipped: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private suspend fun forwardGeocodeCompat(
+        geocoder: Geocoder,
+        query: String,
+        maxResults: Int,
+        lowerLat: Double,
+        lowerLng: Double,
+        upperLat: Double,
+        upperLng: Double
+    ): List<Address> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            suspendCancellableCoroutine { cont ->
+                try {
+                    geocoder.getFromLocationName(
+                        query,
+                        maxResults,
+                        lowerLat,
+                        lowerLng,
+                        upperLat,
+                        upperLng
+                    ) { results ->
+                        if (cont.isActive) cont.resume(results)
+                    }
+                } catch (_: Exception) {
+                    if (cont.isActive) cont.resume(emptyList())
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            try {
+                geocoder.getFromLocationName(
+                    query,
+                    maxResults,
+                    lowerLat,
+                    lowerLng,
+                    upperLat,
+                    upperLng
+                ).orEmpty()
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    private suspend fun reverseGeocodeCompat(
+        geocoder: Geocoder,
+        lat: Double,
+        lng: Double
+    ): List<Address> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            suspendCancellableCoroutine { cont ->
+                try {
+                    geocoder.getFromLocation(lat, lng, 1) { results ->
+                        if (cont.isActive) cont.resume(results)
+                    }
+                } catch (_: Exception) {
+                    if (cont.isActive) cont.resume(emptyList())
+                }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            try {
+                geocoder.getFromLocation(lat, lng, 1).orEmpty()
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    /**
+     * Queries LIVE OpenStreetMap via Overpass for any node/way/relation within 25 km whose
+     * `name` or `brand` matches the typed text (catches brand-new OSM stores immediately!).
+     */
+    private fun queryOverpassNearbyPlaces(
+        query: String,
+        nearLat: Double,
+        nearLng: Double
+    ): List<DestinationSuggestion> {
+        return try {
+            val safePattern = query
+                .replace(Regex("[^\\p{L}\\p{N}\\s'&-]+"), " ")
+                .trim()
+                .replace(Regex("\\s+"), ".*")
+            if (safePattern.length < 3) return emptyList()
+
+            val overpassQl = String.format(
+                Locale.US,
+                "[out:json][timeout:4];(" +
+                    "nwr(around:25000,%.5f,%.5f)[\"name\"~\"%s\",i];" +
+                    "nwr(around:25000,%.5f,%.5f)[\"brand\"~\"%s\",i];" +
+                    ");out center 15;",
+                nearLat, nearLng, safePattern,
+                nearLat, nearLng, safePattern
+            )
+            val encoded = URLEncoder.encode(overpassQl, "UTF-8")
+            val request = Request.Builder()
+                .url("https://overpass-api.de/api/interpreter?data=$encoded")
+                .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return emptyList()
+                val root = JSONObject(response.body?.string().orEmpty())
+                val elements = root.optJSONArray("elements") ?: return emptyList()
+                val results = mutableListOf<DestinationSuggestion>()
+                for (i in 0 until elements.length()) {
+                    val el = elements.optJSONObject(i) ?: continue
+                    val tags = el.optJSONObject("tags") ?: continue
+                    val center = el.optJSONObject("center")
+                    val lat = if (el.has("lat")) el.optDouble("lat") else center?.optDouble("lat") ?: continue
+                    val lng = if (el.has("lon")) el.optDouble("lon") else center?.optDouble("lon") ?: continue
+                    val name = tags.optString("name").ifBlank { tags.optString("brand") }.trim()
+                    if (name.isBlank()) continue
+
+                    val house = tags.optString("addr:housenumber").trim()
+                    val street = tags.optString("addr:street").trim()
+                    val city = tags.optString("addr:city").trim()
+                    val state = tags.optString("addr:state").trim()
+                    val streetLine = listOf(house, street).filter { it.isNotBlank() }.joinToString(" ")
+                    val displayName = listOf(streetLine, city, state)
+                        .filter { it.isNotBlank() }
+                        .joinToString(", ")
+                        .ifBlank { name }
+
+                    val category = tags.optString("amenity")
+                        .ifBlank { tags.optString("shop") }
+                        .ifBlank { tags.optString("tourism") }
+                        .ifBlank { tags.optString("leisure") }
+                        .trim()
+                        .replace("_", " ")
+                        .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+                        .takeIf { it.isNotBlank() }
+
+                    val dist = GpsTelemetryManager.haversineMeters(nearLat, nearLng, lat, lng)
+                    results.add(
+                        DestinationSuggestion(
+                            displayName = displayName,
+                            shortName = name,
+                            lat = lat,
+                            lng = lng,
+                            distanceMeters = dist,
+                            category = category
+                        )
+                    )
+                }
+                results
+            }
+        } catch (e: Exception) {
+            Log.d("TrafficRouting", "Overpass nearby search skipped: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private fun queryPhoton(
+        query: String,
+        nearLat: Double?,
+        nearLng: Double?,
+        bounded: Boolean
+    ): List<DestinationSuggestion> {
+        return try {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val url = buildString {
+                append("https://photon.komoot.io/api/?q=")
+                append(encoded)
+                append("&limit=10&lang=en")
+                if (nearLat != null && nearLng != null) {
+                    append(
+                        String.format(
+                            Locale.US,
+                            "&lat=%.5f&lon=%.5f&location_bias_scale=1.0",
+                            nearLat,
+                            nearLng
+                        )
+                    )
+                    if (bounded) {
+                        val minLon = (nearLng - 0.45).coerceIn(-180.0, 180.0)
+                        val maxLon = (nearLng + 0.45).coerceIn(-180.0, 180.0)
+                        val minLat = (nearLat - 0.35).coerceIn(-85.0, 85.0)
+                        val maxLat = (nearLat + 0.35).coerceIn(-85.0, 85.0)
+                        append(
+                            String.format(
+                                Locale.US,
+                                "&bbox=%.5f,%.5f,%.5f,%.5f",
+                                minLon, minLat, maxLon, maxLat
+                            )
+                        )
+                    }
+                }
+            }
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return emptyList()
+                val root = JSONObject(response.body?.string().orEmpty())
+                val features = root.optJSONArray("features") ?: return emptyList()
+                val results = mutableListOf<DestinationSuggestion>()
+                for (i in 0 until features.length()) {
+                    val feat = features.optJSONObject(i) ?: continue
+                    val coords = feat.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+                    if (coords.length() < 2) continue
+                    val lng = coords.optDouble(0)
+                    val lat = coords.optDouble(1)
+                    val props = feat.optJSONObject("properties") ?: continue
+
+                    val name = props.optString("name").trim()
+                    val houseNumber = props.optString("housenumber").trim()
+                    val street = props.optString("street").trim()
+                    val city = props.optString("city").trim().ifBlank {
+                        props.optString("town").trim().ifBlank { props.optString("locality").trim() }
+                    }
+                    val state = props.optString("state").trim()
+                    val country = props.optString("country").trim()
+                    val osmValue = props.optString("osm_value").trim()
+                        .replace("_", " ")
+                        .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+                        .takeIf { it.isNotBlank() && it.lowercase(Locale.US) !in setOf("yes", "residential", "unclassified") }
+
+                    val streetLine = listOf(houseNumber, street).filter { it.isNotBlank() }.joinToString(" ")
+                    val shortName = when {
+                        name.isNotBlank() -> name
+                        streetLine.isNotBlank() -> streetLine
+                        city.isNotBlank() -> city
+                        else -> continue
+                    }
+                    val addressParts = buildList {
+                        if (streetLine.isNotBlank() && !streetLine.equals(shortName, ignoreCase = true)) {
+                            add(streetLine)
+                        }
+                        if (city.isNotBlank() && !city.equals(shortName, ignoreCase = true)) add(city)
+                        if (state.isNotBlank()) add(state)
+                        if (country.isNotBlank() && state.isBlank()) add(country)
+                    }
+                    val displayName = addressParts.joinToString(", ").ifBlank { shortName }
+                    val dist = if (nearLat != null && nearLng != null) {
+                        GpsTelemetryManager.haversineMeters(nearLat, nearLng, lat, lng)
+                    } else {
+                        null
+                    }
+                    results.add(
+                        DestinationSuggestion(
+                            displayName = displayName,
+                            shortName = shortName,
+                            lat = lat,
+                            lng = lng,
+                            distanceMeters = dist,
+                            category = osmValue
+                        )
+                    )
+                }
+                results
+            }
+        } catch (e: Exception) {
+            Log.d("TrafficRouting", "Photon search skipped: ${e.message}")
+            emptyList()
+        }
+    }
+
+    private fun queryNominatim(
+        query: String,
+        nearLat: Double?,
+        nearLng: Double?,
+        bounded: Boolean
+    ): List<DestinationSuggestion> {
+        return try {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val url = buildString {
+                append("https://nominatim.openstreetmap.org/search?format=json&limit=8&q=")
+                append(encoded)
+                if (nearLat != null && nearLng != null) {
+                    val deltaLat = if (bounded) 0.35 else 2.0
+                    val deltaLng = if (bounded) 0.45 else 2.5
+                    val left = (nearLng - deltaLng).coerceIn(-180.0, 180.0)
+                    val right = (nearLng + deltaLng).coerceIn(-180.0, 180.0)
+                    val top = (nearLat + deltaLat).coerceIn(-85.0, 85.0)
+                    val bottom = (nearLat - deltaLat).coerceIn(-85.0, 85.0)
+                    append(
+                        String.format(
+                            Locale.US,
+                            "&viewbox=%.5f,%.5f,%.5f,%.5f&bounded=%d",
+                            left, top, right, bottom, if (bounded) 1 else 0
+                        )
+                    )
+                }
+            }
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return emptyList()
+                val body = response.body?.string().orEmpty()
+                val arr = JSONArray(body)
+                val results = mutableListOf<DestinationSuggestion>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val displayName = obj.optString("display_name")
+                    val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                    val lng = obj.optString("lon").toDoubleOrNull() ?: continue
+                    val shortName = displayName.split(",").take(2).joinToString(", ").trim()
+                    val dist = if (nearLat != null && nearLng != null) {
+                        GpsTelemetryManager.haversineMeters(nearLat, nearLng, lat, lng)
+                    } else {
+                        null
+                    }
+                    results.add(
+                        DestinationSuggestion(
+                            displayName = displayName,
+                            shortName = shortName.ifBlank { displayName },
+                            lat = lat,
+                            lng = lng,
+                            distanceMeters = dist
+                        )
+                    )
+                }
+                results
+            }
+        } catch (e: Exception) {
+            Log.d("TrafficRouting", "Nominatim search skipped: ${e.message}")
+            emptyList()
+        }
+    }
+
+    suspend fun fetchBestRoutes(
+        originLat: Double,
+        originLng: Double,
+        destLat: Double,
+        destLng: Double,
+        activeReports: List<RoadReport> = emptyList()
+    ): Result<List<RouteOption>> = withContext(Dispatchers.IO) {
+        try {
+            val coords = String.format(
+                Locale.US,
+                "%.6f,%.6f;%.6f,%.6f",
+                originLng, originLat, destLng, destLat
+            )
+            val url =
+                "https://router.project-osrm.org/route/v1/driving/$coords" +
+                    "?overview=full&geometries=geojson&alternatives=true&steps=false&annotations=speed"
+
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "DrivePulseAndroid/1.0")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(Exception("OSRM Routing HTTP ${response.code}"))
+                }
+                val root = JSONObject(response.body?.string().orEmpty())
+                val routesArr = root.optJSONArray("routes")
+                    ?: return@withContext Result.success(emptyList())
+                val options = mutableListOf<RouteOption>()
+                for (i in 0 until routesArr.length()) {
+                    val route = routesArr.getJSONObject(i)
+                    val distMeters = route.optDouble("distance", 0.0)
+                    val baseDurationSec = route.optDouble("duration", 0.0).toLong()
+                    val pts = parseGeoJsonPoints(route.optJSONObject("geometry"))
+
+                    val (incidentCount, incidentPenaltySec) = scoreCorridorReports(pts, activeReports)
+                    val adjustedDurationSec = baseDurationSec + incidentPenaltySec
+                    val avgSpeedMs = if (adjustedDurationSec > 0L) distMeters / adjustedDurationSec else 12.0
+                    val congestion = when {
+                        incidentPenaltySec >= 300L || avgSpeedMs < 7.5 -> CongestionLevel.HEAVY
+                        incidentPenaltySec >= 90L || avgSpeedMs < 13.5 -> CongestionLevel.MODERATE
+                        else -> CongestionLevel.CLEAR
+                    }
+                    val estDelaySec = incidentPenaltySec + when {
+                        incidentPenaltySec > 0L -> 0L
+                        congestion == CongestionLevel.HEAVY -> (baseDurationSec * 0.20).toLong()
+                        congestion == CongestionLevel.MODERATE -> (baseDurationSec * 0.08).toLong()
+                        else -> 0L
+                    }
+
+                    val label = if (i == 0) "OpenStreetMap Optimal Route" else "Alternative Stage ${i + 1}"
+                    val sourceNote = if (incidentCount > 0) {
+                        "OSM/OSRM + $incidentCount Crowd Alert${if (incidentCount == 1) "" else "s"}"
+                    } else {
+                        "OpenStreetMap / OSRM Live"
+                    }
+                    options.add(
+                        RouteOption(
+                            id = "osrm_$i",
+                            name = label,
+                            distanceMeters = distMeters,
+                            durationSeconds = adjustedDurationSec,
+                            trafficDelaySeconds = estDelaySec,
+                            congestionLevel = congestion,
+                            points = pts,
+                            recommended = i == 0,
+                            sourceLabel = sourceNote
+                        )
+                    )
+                }
+                val sorted = options.sortedBy { it.durationSeconds }
+                    .mapIndexed { idx, opt -> opt.copy(recommended = idx == 0) }
+                Result.success(sorted)
+            }
+        } catch (e: Exception) {
+            Log.w("TrafficRouting", "OSRM routing error: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    private fun parseGeoJsonPoints(geom: JSONObject?): List<GeoPointData> {
+        val coordsArr = geom?.optJSONArray("coordinates") ?: return emptyList()
+        val pts = mutableListOf<GeoPointData>()
+        for (c in 0 until coordsArr.length()) {
+            val pair = coordsArr.getJSONArray(c)
+            pts.add(
+                GeoPointData(
+                    lat = pair.getDouble(1),
+                    lng = pair.getDouble(0)
+                )
+            )
+        }
+        return pts
+    }
+
+    private fun scoreCorridorReports(
+        pts: List<GeoPointData>,
+        activeReports: List<RoadReport>
+    ): Pair<Int, Long> {
+        var incidentPenaltySec = 0L
+        var incidentCount = 0
+        val sampledPts = if (pts.size > 40) {
+            val step = (pts.size / 40).coerceAtLeast(1)
+            pts.filterIndexed { idx, _ -> idx % step == 0 }
+        } else {
+            pts
+        }
+        activeReports.forEach { report ->
+            val type = RoadReportType.fromKey(report.reportType)
+            val affectsFlow = type == RoadReportType.ACCIDENT ||
+                type == RoadReportType.TRAFFIC_JAM ||
+                type == RoadReportType.HAZARD
+            if (affectsFlow && sampledPts.any { pt ->
+                    GpsTelemetryManager.haversineMeters(pt.lat, pt.lng, report.lat, report.lng) <= 350.0
+                }
+            ) {
+                incidentCount += 1
+                incidentPenaltySec += when (type) {
+                    RoadReportType.ACCIDENT -> 360L
+                    RoadReportType.TRAFFIC_JAM -> 240L
+                    else -> 90L
+                }
+            }
+        }
+        return incidentCount to incidentPenaltySec
+    }
+
+    /**
+     * Pulls public crowdsourced OpenStreetMap Overpass markers around the driver:
+     * speed cameras, road construction/closures, road hazards, and police enforcement zones.
+     */
+    suspend fun fetchNearbyOsmMarkers(lat: Double, lng: Double): Result<List<OsmRoadMarker>> =
+        withContext(Dispatchers.IO) {
+            val cellKey = String.format(Locale.US, "%.2f_%.2f", lat, lng)
+            osmMarkersCache[cellKey]?.let { return@withContext Result.success(it) }
+
+            try {
+                val query = String.format(
+                    Locale.US,
+                    "[out:json][timeout:8];(" +
+                        "node(around:6000,%.5f,%.5f)[\"highway\"=\"speed_camera\"];" +
+                        "node(around:6000,%.5f,%.5f)[\"enforcement\"=\"maxspeed\"];" +
+                        "way(around:4500,%.5f,%.5f)[\"highway\"=\"construction\"];" +
+                        "node(around:4500,%.5f,%.5f)[\"hazard\"];" +
+                        "node(around:5000,%.5f,%.5f)[\"amenity\"=\"police\"];" +
+                        ");out center 35;",
+                    lat, lng, lat, lng, lat, lng, lat, lng, lat, lng
+                )
+                val encoded = URLEncoder.encode(query, "UTF-8")
+                val request = Request.Builder()
+                    .url("https://overpass-api.de/api/interpreter?data=$encoded")
+                    .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        return@withContext Result.failure(Exception("Overpass HTTP ${response.code}"))
+                    }
+                    val root = JSONObject(response.body?.string().orEmpty())
+                    val elements = root.optJSONArray("elements") ?: JSONArray()
+                    val markers = mutableListOf<OsmRoadMarker>()
+                    val seenIds = mutableSetOf<String>()
+
+                    for (i in 0 until elements.length()) {
+                        val el = elements.getJSONObject(i)
+                        val id = "osm_${el.optLong("id")}"
+                        if (!seenIds.add(id)) continue
+                        val tags = el.optJSONObject("tags") ?: continue
+                        val highway = tags.optString("highway")
+                        val enforcement = tags.optString("enforcement")
+                        val hazard = tags.optString("hazard")
+                        val amenity = tags.optString("amenity")
+                        val center = el.optJSONObject("center")
+                        val mLat = if (el.has("lat")) el.optDouble("lat") else center?.optDouble("lat") ?: continue
+                        val mLng = if (el.has("lon")) el.optDouble("lon") else center?.optDouble("lon") ?: continue
+                        val roadName = tags.optString("name").takeIf { it.isNotBlank() }
+
+                        val (type, label) = when {
+                            highway == "speed_camera" || enforcement == "maxspeed" -> {
+                                RoadReportType.SPEED_CAMERA to "Crowdsourced Speed Camera${roadName?.let { " • $it" } ?: ""}"
+                            }
+                            amenity == "police" -> {
+                                RoadReportType.POLICE to "Police / Enforcement${roadName?.let { " • $it" } ?: ""}"
+                            }
+                            hazard.isNotBlank() -> {
+                                val niceHazard = hazard.replace("_", " ").replaceFirstChar { it.uppercaseChar() }
+                                RoadReportType.HAZARD to "Road Hazard: $niceHazard${roadName?.let { " • $it" } ?: ""}"
+                            }
+                            else -> {
+                                RoadReportType.HAZARD to "Road Construction${roadName?.let { " • $it" } ?: ""}"
+                            }
+                        }
+
+                        markers.add(
+                            OsmRoadMarker(
+                                id = id,
+                                type = type,
+                                label = label,
+                                lat = mLat,
+                                lng = mLng
+                            )
+                        )
+                    }
+                    osmMarkersCache[cellKey] = markers
+                    Result.success(markers)
+                }
+            } catch (e: Exception) {
+                Log.d("TrafficRouting", "Public OSM crowdsourced markers skipped: ${e.message}")
+                Result.failure(e)
+            }
+        }
+
+    /**
+     * Fetches live OpenStreetMap Points of Interest around the driver (food places, auto parts
+     * stores, repair shops, fuel stations, supermarkets, pharmacies, hardware stores) to supplement
+     * vector-tile POIs with brand-new and detailed local businesses.
+     */
+    suspend fun fetchNearbyMapPois(lat: Double, lng: Double): Result<List<MapPoiItem>> =
+        withContext(Dispatchers.IO) {
+            val cellKey = String.format(Locale.US, "%.2f_%.2f", lat, lng)
+            nearbyPoisCache[cellKey]?.let { return@withContext Result.success(it) }
+
+            try {
+                val query = String.format(
+                    Locale.US,
+                    "[out:json][timeout:6];(" +
+                        "nwr(around:2800,%.5f,%.5f)[\"name\"][\"amenity\"~\"^(restaurant|fast_food|cafe|bakery|bar|pub|ice_cream|fuel|pharmacy|hospital|bank)$\"];" +
+                        "nwr(around:3200,%.5f,%.5f)[\"name\"][\"shop\"~\"^(car_parts|car_repair|tyres|car|motorcycle|supermarket|convenience|grocery|hardware|doityourself|department_store|mall|electronics)$\"];" +
+                        ");out center 75;",
+                    lat, lng, lat, lng
+                )
+                val encoded = URLEncoder.encode(query, "UTF-8")
+                val request = Request.Builder()
+                    .url("https://overpass-api.de/api/interpreter?data=$encoded")
+                    .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        return@withContext Result.failure(Exception("Overpass POI HTTP ${response.code}"))
+                    }
+                    val root = JSONObject(response.body?.string().orEmpty())
+                    val elements = root.optJSONArray("elements") ?: JSONArray()
+                    val pois = mutableListOf<MapPoiItem>()
+                    val seenNames = mutableSetOf<String>()
+
+                    for (i in 0 until elements.length()) {
+                        val el = elements.optJSONObject(i) ?: continue
+                        val tags = el.optJSONObject("tags") ?: continue
+                        val center = el.optJSONObject("center")
+                        val pLat = if (el.has("lat")) el.optDouble("lat") else center?.optDouble("lat") ?: continue
+                        val pLng = if (el.has("lon")) el.optDouble("lon") else center?.optDouble("lon") ?: continue
+                        val name = tags.optString("name").ifBlank { tags.optString("brand") }.trim()
+                        if (name.length < 2) continue
+
+                        val shopTag = tags.optString("shop").trim()
+                        val amenityTag = tags.optString("amenity").trim()
+                        val category = PoiCategory.fromOsmTags(
+                            cls = amenityTag.ifBlank { shopTag },
+                            subclass = shopTag.ifBlank { amenityTag }
+                        ) ?: continue
+
+                        val dedupKey = "${name.lowercase(Locale.US)}_${(pLat * 500).toInt()}_${(pLng * 500).toInt()}"
+                        if (!seenNames.add(dedupKey)) continue
+
+                        val rank = when (category) {
+                            PoiCategory.AUTO_PARTS -> if (shopTag in setOf("car_parts", "car_repair", "tyres")) 4 else 9
+                            PoiCategory.FOOD_DRINK -> 7
+                            PoiCategory.SHOPPING -> 13
+                            PoiCategory.HEALTH -> 16
+                            PoiCategory.LODGING -> 20
+                            PoiCategory.OUTDOORS -> 24
+                            PoiCategory.CIVIC -> 28
+                        }
+
+                        pois.add(
+                            MapPoiItem(
+                                id = "ovp_poi_${el.optLong("id")}",
+                                name = name,
+                                category = category,
+                                lat = pLat,
+                                lng = pLng,
+                                rank = rank
+                            )
+                        )
+                    }
+
+                    val sorted = pois.sortedWith(
+                        compareBy<MapPoiItem> { it.rank }
+                            .thenBy { GpsTelemetryManager.haversineMeters(lat, lng, it.lat, it.lng) }
+                    )
+                    nearbyPoisCache[cellKey] = sorted
+                    Result.success(sorted)
+                }
+            } catch (e: Exception) {
+                Log.d("TrafficRouting", "Nearby OSM POIs skipped: ${e.message}")
+                Result.failure(e)
+            }
+        }
+
+    suspend fun lookupRoadSpeedLimit(
+        lat: Double,
+        lng: Double,
+        fallbackMph: Int
+    ): SpeedLimitResult = withContext(Dispatchers.IO) {
+        val cellKey = String.format(Locale.US, "%.3f_%.3f", lat, lng)
+        speedLimitCache[cellKey]?.let { return@withContext it }
+
+        try {
+            val query = String.format(
+                Locale.US,
+                "[out:json][timeout:4];way(around:40,%.5f,%.5f)[\"highway\"][\"maxspeed\"];out tags 1;",
+                lat, lng
+            )
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val request = Request.Builder()
+                .url("https://overpass-api.de/api/interpreter?data=$encoded")
+                .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext SpeedLimitResult(fallbackMph, null, false)
+                }
+                val root = JSONObject(response.body?.string().orEmpty())
+                val elements = root.optJSONArray("elements")
+                if (elements != null && elements.length() > 0) {
+                    val tags = elements.getJSONObject(0).optJSONObject("tags")
+                    val rawMaxSpeed = tags?.optString("maxspeed").orEmpty()
+                    val roadName = tags?.optString("name")?.takeIf { it.isNotBlank() }
+                    val parsedMph = parseOsmMaxSpeedToMph(rawMaxSpeed)
+                    if (parsedMph != null) {
+                        val res = SpeedLimitResult(parsedMph, roadName, true)
+                        speedLimitCache[cellKey] = res
+                        return@withContext res
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.d("TrafficRouting", "Overpass speed limit skipped: ${e.message}")
+        }
+
+        val fallback = SpeedLimitResult(fallbackMph, null, false)
+        speedLimitCache[cellKey] = fallback
+        fallback
+    }
+
+    private fun parseOsmMaxSpeedToMph(raw: String): Int? {
+        if (raw.isBlank()) return null
+        val lower = raw.lowercase(Locale.US).trim()
+        val digits = Regex("\\d+").find(lower)?.value?.toIntOrNull() ?: return null
+        return if (lower.contains("mph")) {
+            digits.coerceIn(15, 85)
+        } else {
+            (digits * 0.621371).toInt().coerceIn(15, 85)
+        }
+    }
+}

@@ -1,0 +1,602 @@
+package com.example
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.filled.AutoGraph
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Traffic
+import androidx.compose.material.icons.outlined.AutoGraph
+import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Traffic
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.AuthScreen
+import com.example.auth.signOutUser
+import com.example.data.BackupStorageSettings
+import com.example.data.DrivePulseDatabase
+import com.example.data.GpsTelemetryManager
+import com.example.data.LocalBackupPreferencesStore
+import com.example.data.MapTileCache
+import com.example.data.TrafficAndRoutingService
+import com.example.data.TripRepository
+import com.example.model.DriveTrip
+import com.example.ui.screens.DriveMapScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TrafficRoutingScreen
+import com.example.ui.screens.TripStatsScreen
+import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.AppThemeSettings
+import com.example.ui.theme.DrivePulseTheme
+import com.example.ui.theme.ThemePreferencesStore
+import com.example.ui.viewmodel.DrivePulseViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val themeStore = ThemePreferencesStore(applicationContext)
+        val backupPrefsStore = LocalBackupPreferencesStore(applicationContext)
+
+        setContent {
+            val themeSettings by themeStore.settings.collectAsStateWithLifecycle()
+            val backupSettings by backupPrefsStore.backupSettings.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val isDarkTheme = when (themeSettings.themeMode) {
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+                AppThemeMode.SYSTEM -> systemDark
+            }
+
+            DisposableEffect(isDarkTheme) {
+                val barStyle = if (isDarkTheme) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+                onDispose {}
+            }
+
+            DrivePulseTheme(
+                darkTheme = isDarkTheme,
+                dynamicColor = themeSettings.useDynamicColor
+            ) {
+                AppContent(
+                    themeSettings = themeSettings,
+                    backupSettings = backupSettings,
+                    backupPrefsStore = backupPrefsStore,
+                    isDarkThemeActive = isDarkTheme,
+                    onSelectThemeMode = { themeStore.setThemeMode(it) },
+                    onToggleDynamicColor = { themeStore.setUseDynamicColor(it) }
+                )
+            }
+        }
+    }
+}
+
+private enum class DriveTab(
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+) {
+    DRIVE(R.string.nav_drive, Icons.Filled.Navigation, Icons.Outlined.Navigation, "nav_tab_drive"),
+    TRAFFIC(R.string.nav_traffic, Icons.Filled.Traffic, Icons.Outlined.Traffic, "nav_tab_traffic"),
+    STATS(R.string.nav_stats, Icons.Filled.AutoGraph, Icons.Outlined.AutoGraph, "nav_tab_stats"),
+    SETTINGS(R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_settings")
+}
+
+@Composable
+private fun AppContent(
+    themeSettings: AppThemeSettings,
+    backupSettings: BackupStorageSettings,
+    backupPrefsStore: LocalBackupPreferencesStore,
+    isDarkThemeActive: Boolean,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit
+) {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null && !backupSettings.continueWithoutSignIn) {
+        AuthScreen(
+            isDarkThemeActive = isDarkThemeActive,
+            onToggleDarkMode = { dark ->
+                onSelectThemeMode(if (dark) AppThemeMode.DARK else AppThemeMode.LIGHT)
+            },
+            onContinueLocally = {
+                backupPrefsStore.setContinueWithoutSignIn(true)
+            },
+            onAuthSuccess = {
+                backupPrefsStore.setContinueWithoutSignIn(false)
+                currentUser = Firebase.auth.currentUser
+            }
+        )
+    } else {
+        val sessionKey = user?.uid ?: LocalBackupPreferencesStore.LOCAL_USER_ID
+        key(sessionKey) {
+            DrivePulseShell(
+                currentUserId = user?.uid,
+                userDisplayName = user?.displayName ?: user?.email ?: "Local Driver",
+                userEmail = user?.email.orEmpty(),
+                themeSettings = themeSettings,
+                backupPrefsStore = backupPrefsStore,
+                isDarkThemeActive = isDarkThemeActive,
+                onSelectThemeMode = onSelectThemeMode,
+                onToggleDynamicColor = onToggleDynamicColor,
+                onAuthChanged = { currentUser = Firebase.auth.currentUser }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DrivePulseShell(
+    currentUserId: String?,
+    userDisplayName: String,
+    userEmail: String,
+    themeSettings: AppThemeSettings,
+    backupPrefsStore: LocalBackupPreferencesStore,
+    isDarkThemeActive: Boolean,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit,
+    onAuthChanged: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val tileCache = remember { MapTileCache() }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val vmKey = currentUserId ?: LocalBackupPreferencesStore.LOCAL_USER_ID
+    val viewModel: DrivePulseViewModel = viewModel(
+        key = vmKey,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                val localDao = DrivePulseDatabase.getInstance(app).localTripDao()
+                DrivePulseViewModel(
+                    tripRepository = TripRepository(
+                        db = db,
+                        localTripDao = localDao,
+                        localPrefsStore = backupPrefsStore
+                    ),
+                    localPrefsStore = backupPrefsStore,
+                    trafficService = TrafficAndRoutingService(app),
+                    gpsManager = GpsTelemetryManager(app),
+                    currentUserId = currentUserId
+                )
+            }
+        }
+    )
+
+    val session by viewModel.session.collectAsStateWithLifecycle()
+    val tripsState by viewModel.tripsState.collectAsStateWithLifecycle()
+
+    var activeTab by remember { mutableStateOf(DriveTab.DRIVE) }
+    var selectedTrip by remember { mutableStateOf<DriveTrip?>(null) }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = (grants[Manifest.permission.ACCESS_FINE_LOCATION] == true) ||
+            (grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true)
+        viewModel.onLocationPermissionResult(granted)
+    }
+
+    LaunchedEffect(Unit) {
+        val hasFine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasFine || hasCoarse) {
+            viewModel.onLocationPermissionResult(true)
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
+
+    // Trigger short haptic pulse on speed limit violation
+    LaunchedEffect(session.vibrationPulseId) {
+        if (session.vibrationPulseId > 0L) {
+            triggerSafetyVibration(context)
+        }
+    }
+
+    // Display transient status messages cleanly
+    LaunchedEffect(session.statusMessage) {
+        val msg = session.statusMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    val handleSignOut: () -> Unit = {
+        backupPrefsStore.setContinueWithoutSignIn(false)
+        signOutUser(credentialManager, scope)
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavRail = maxWidth >= 600.dp
+
+        if (useNavRail) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    DriveTab.entries.forEach { tab ->
+                        val selected = activeTab == tab
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = {
+                                activeTab = tab
+                                if (tab != DriveTab.STATS) selectedTrip = null
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                    contentDescription = stringResource(tab.labelRes)
+                                )
+                            },
+                            label = { Text(stringResource(tab.labelRes)) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ),
+                            modifier = Modifier.testTag(tab.testTag)
+                        )
+                    }
+                }
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    modifier = Modifier.weight(1f)
+                ) { innerPadding ->
+                    DriveTabBody(
+                        activeTab = activeTab,
+                        session = session,
+                        tripsState = tripsState,
+                        selectedTrip = selectedTrip,
+                        tileCache = tileCache,
+                        viewModel = viewModel,
+                        themeSettings = themeSettings,
+                        isDarkThemeActive = isDarkThemeActive,
+                        userDisplayName = userDisplayName,
+                        userEmail = userEmail,
+                        onSelectThemeMode = onSelectThemeMode,
+                        onToggleDynamicColor = onToggleDynamicColor,
+                        onToggleCloudBackup = { enabled -> backupPrefsStore.setCloudBackupEnabled(enabled) },
+                        onGoogleSignInSuccess = {
+                            backupPrefsStore.setContinueWithoutSignIn(false)
+                            onAuthChanged()
+                        },
+                        onSignOut = handleSignOut,
+                        onRequestLocation = {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        },
+                        onSwitchTab = { activeTab = it },
+                        onSelectTrip = { trip ->
+                            selectedTrip = trip
+                            activeTab = DriveTab.STATS
+                        },
+                        onClearSelectedTrip = { selectedTrip = null },
+                        modifier = Modifier.padding(innerPadding)
+                    )
+                }
+            }
+        } else {
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                bottomBar = {
+                    Column {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp
+                        ) {
+                            DriveTab.entries.forEach { tab ->
+                                val selected = activeTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        activeTab = tab
+                                        if (tab != DriveTab.STATS) selectedTrip = null
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes)
+                                        )
+                                    },
+                                    label = { Text(stringResource(tab.labelRes)) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    ),
+                                    modifier = Modifier.testTag(tab.testTag)
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                DriveTabBody(
+                    activeTab = activeTab,
+                    session = session,
+                    tripsState = tripsState,
+                    selectedTrip = selectedTrip,
+                    tileCache = tileCache,
+                    viewModel = viewModel,
+                    themeSettings = themeSettings,
+                    isDarkThemeActive = isDarkThemeActive,
+                    userDisplayName = userDisplayName,
+                    userEmail = userEmail,
+                    onSelectThemeMode = onSelectThemeMode,
+                    onToggleDynamicColor = onToggleDynamicColor,
+                    onToggleCloudBackup = { enabled -> backupPrefsStore.setCloudBackupEnabled(enabled) },
+                    onGoogleSignInSuccess = {
+                        backupPrefsStore.setContinueWithoutSignIn(false)
+                        onAuthChanged()
+                    },
+                    onSignOut = handleSignOut,
+                    onRequestLocation = {
+                        locationPermissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    },
+                    onSwitchTab = { activeTab = it },
+                    onSelectTrip = { trip ->
+                        selectedTrip = trip
+                        activeTab = DriveTab.STATS
+                    },
+                    onClearSelectedTrip = { selectedTrip = null },
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DriveTabBody(
+    activeTab: DriveTab,
+    session: com.example.ui.viewmodel.DriveSessionUiState,
+    tripsState: com.example.ui.viewmodel.UiState<List<DriveTrip>>,
+    selectedTrip: DriveTrip?,
+    tileCache: MapTileCache,
+    viewModel: DrivePulseViewModel,
+    themeSettings: AppThemeSettings,
+    isDarkThemeActive: Boolean,
+    userDisplayName: String,
+    userEmail: String,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit,
+    onToggleCloudBackup: (Boolean) -> Unit,
+    onGoogleSignInSuccess: () -> Unit,
+    onSignOut: () -> Unit,
+    onRequestLocation: () -> Unit,
+    onSwitchTab: (DriveTab) -> Unit,
+    onSelectTrip: (DriveTrip) -> Unit,
+    onClearSelectedTrip: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier.fillMaxSize()) {
+        when (activeTab) {
+            DriveTab.DRIVE -> DriveMapScreen(
+                session = session,
+                tileCache = tileCache,
+                viewModel = viewModel,
+                isDarkThemeActive = isDarkThemeActive,
+                onRequestLocationPermission = onRequestLocation,
+                onOpenTrafficTab = { onSwitchTab(DriveTab.TRAFFIC) },
+                onInspectSavedTrip = onSelectTrip
+            )
+
+            DriveTab.TRAFFIC -> TrafficRoutingScreen(
+                session = session,
+                viewModel = viewModel,
+                onShowRouteOnMap = { onSwitchTab(DriveTab.DRIVE) }
+            )
+
+            DriveTab.STATS -> TripStatsScreen(
+                tripsState = tripsState,
+                selectedTrip = selectedTrip,
+                useMetric = session.preferences.useMetricUnits,
+                storageModeLabel = if (session.isSignedIn && session.cloudBackupEnabled) {
+                    "Google Cloud Backup"
+                } else {
+                    "Local Device Storage"
+                },
+                onSelectTrip = onSelectTrip,
+                onClearSelectedTrip = onClearSelectedTrip,
+                onRenameTrip = { id, title -> viewModel.renameTrip(id, title) },
+                onDeleteTrip = { id -> viewModel.deleteTrip(id) }
+            )
+
+            DriveTab.SETTINGS -> SettingsScreen(
+                themeSettings = themeSettings,
+                isDarkThemeActive = isDarkThemeActive,
+                driverPreferences = session.preferences,
+                gpsStatusLabel = session.gpsStatusLabel,
+                hasGpsLock = session.currentLocation != null,
+                activeRoadName = session.activeRoadName,
+                isSignedIn = session.isSignedIn,
+                cloudBackupEnabled = session.cloudBackupEnabled,
+                unsyncedLocalCount = session.unsyncedLocalCount,
+                backingUpLocalDrives = session.backingUpLocalDrives,
+                userDisplayName = userDisplayName,
+                userEmail = userEmail,
+                onSelectThemeMode = onSelectThemeMode,
+                onToggleDynamicColor = onToggleDynamicColor,
+                onToggleCloudBackup = onToggleCloudBackup,
+                onBackupLocalDrivesNow = { viewModel.backupLocalDrivesNow() },
+                onGoogleSignInSuccess = onGoogleSignInSuccess,
+                onSelectMapStyle = { style ->
+                    viewModel.updatePreferences { it.copy(mapStyle = style.name) }
+                },
+                onUnitsChanged = { metric ->
+                    viewModel.updatePreferences { it.copy(useMetricUnits = metric) }
+                },
+                onVibrationChanged = { vib ->
+                    viewModel.updatePreferences { it.copy(vibrationAlertEnabled = vib) }
+                },
+                onSignOut = onSignOut
+            )
+        }
+    }
+}
+
+private fun triggerSafetyVibration(context: Context) {
+    try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+            vm?.defaultVibrator?.vibrate(
+                VibrationEffect.createOneShot(220L, VibrationEffect.DEFAULT_AMPLITUDE)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator?.vibrate(
+                    VibrationEffect.createOneShot(220L, VibrationEffect.DEFAULT_AMPLITUDE)
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(220L)
+            }
+        }
+    } catch (_: Exception) {
+    }
+}

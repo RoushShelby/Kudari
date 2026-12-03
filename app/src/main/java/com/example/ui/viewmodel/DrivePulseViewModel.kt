@@ -1,0 +1,1118 @@
+package com.example.ui.viewmodel
+
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.auto.AutoDriveCommandHandler
+import com.example.auto.DriveAutoBridge
+import com.example.data.GpsTelemetryManager
+import com.example.data.LocalBackupPreferencesStore
+import com.example.data.RawGpsFix
+import com.example.data.TrafficAndRoutingService
+import com.example.data.TripRepository
+import com.example.model.DestinationSuggestion
+import com.example.model.DriveTrip
+import com.example.model.DriverPreferences
+import com.example.model.GeoPointData
+import com.example.model.MapPoiItem
+import com.example.model.MapStyle
+import com.example.model.MinuteUpdateItem
+import com.example.model.OsmRoadMarker
+import com.example.model.RecordingState
+import com.example.model.RoadReport
+import com.example.model.RoadReportType
+import com.example.model.RouteLineColor
+import com.example.model.RouteLineStyle
+import com.example.model.RouteOption
+import com.example.model.RoutePointSample
+import com.example.model.SpeedSample
+import com.example.model.UnitFormatter
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+data class DriveSessionUiState(
+    val hasLocationPermission: Boolean = false,
+    val gpsStatusLabel: String = "Awaiting GPS Permission",
+    val gpsAccuracyMeters: Float = 0f,
+    val currentLocation: GeoPointData? = null,
+    val recordingState: RecordingState = RecordingState.IDLE,
+    val currentSpeedMph: Double = 0.0,
+    val avgSpeedMph: Double = 0.0,
+    val maxSpeedMph: Double = 0.0,
+    val currentAccelMs2: Double = 0.0,
+    val avgAccelMs2: Double = 0.0,
+    val maxAccelMs2: Double = 0.0,
+    val distanceMeters: Double = 0.0,
+    val elapsedSeconds: Long = 0L,
+    val activeSpeedLimitMph: Int = 45,
+    val activeRoadName: String? = null,
+    val speedLimitFromRoadTag: Boolean = false,
+    val manualSpeedLimitOverride: Int? = null,
+    val speedViolationActive: Boolean = false,
+    val excessSpeedMph: Double = 0.0,
+    val violationCount: Long = 0L,
+    val maxExcessSpeedMph: Double = 0.0,
+    val speedingDurationSeconds: Long = 0L,
+    val trackedPath: List<GeoPointData> = emptyList(),
+    val speedSamples: List<SpeedSample> = emptyList(),
+    val preferences: DriverPreferences = DriverPreferences(),
+    val destinationQuery: String = "",
+    val destinationSuggestions: List<DestinationSuggestion> = emptyList(),
+    val searchingDestinations: Boolean = false,
+    val selectedDestination: DestinationSuggestion? = null,
+    val routeOptions: List<RouteOption> = emptyList(),
+    val selectedRouteIndex: Int = 0,
+    val trafficLoading: Boolean = false,
+    val trafficError: String? = null,
+    val lastTrafficRefreshLabel: String = "Not fetched yet",
+    val secondsUntilNextUpdate: Int = 60,
+    val latestMinuteUpdate: MinuteUpdateItem? = null,
+    val minuteUpdateHistory: List<MinuteUpdateItem> = emptyList(),
+    val savingTrip: Boolean = false,
+    val statusMessage: String? = null,
+    val lastSavedTrip: DriveTrip? = null,
+    val vibrationPulseId: Long = 0L,
+    val roadReports: List<RoadReport> = emptyList(),
+    val osmMarkers: List<OsmRoadMarker> = emptyList(),
+    val nearbyPois: List<MapPoiItem> = emptyList(),
+    val currentUserId: String = "",
+    val isSignedIn: Boolean = false,
+    val cloudBackupEnabled: Boolean = false,
+    val unsyncedLocalCount: Int = 0,
+    val backingUpLocalDrives: Boolean = false
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DrivePulseViewModel(
+    private val tripRepository: TripRepository,
+    private val localPrefsStore: LocalBackupPreferencesStore,
+    private val trafficService: TrafficAndRoutingService,
+    private val gpsManager: GpsTelemetryManager,
+    private val currentUserId: String?
+) : ViewModel() {
+
+    private val _session = MutableStateFlow(
+        DriveSessionUiState(
+            currentUserId = currentUserId.orEmpty(),
+            isSignedIn = !currentUserId.isNullOrBlank(),
+            cloudBackupEnabled = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
+        )
+    )
+    val session: StateFlow<DriveSessionUiState> = _session.asStateFlow()
+
+    val tripsState: StateFlow<UiState<List<DriveTrip>>> = localPrefsStore.backupSettings
+        .map { !currentUserId.isNullOrBlank() && it.cloudBackupEnabled }
+        .flatMapLatest { backupActive ->
+            tripRepository.observeTrips(currentUserId, backupActive)
+                .map<List<DriveTrip>, UiState<List<DriveTrip>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val rootError = firestoreError ?: error
+                    Log.w(TAG, "Error observing trips", rootError)
+                    emit(UiState.Error(rootError.message ?: "Unable to load trip history"))
+                }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = UiState.Loading
+        )
+
+    private var gpsJob: Job? = null
+    private var sensorJob: Job? = null
+    private var timerJob: Job? = null
+    private var speedLimitLookupJob: Job? = null
+    private var osmMarkersLookupJob: Job? = null
+    private var nearbyPoisLookupJob: Job? = null
+    private var destinationSearchJob: Job? = null
+
+    private var previousFix: RawGpsFix? = null
+    private var hardwareAccelAvailable = false
+    private var speedSum = 0.0
+    private var speedCount = 0L
+    private var accelSum = 0.0
+    private var accelCount = 0L
+    private var wasViolatingLastTick = false
+    private var lastVibrationMs = 0L
+
+    // Rolling window accumulators for every-minute update summaries
+    private var minuteCounter = 0
+    private var minuteWindowStartDistance = 0.0
+    private var minuteWindowSpeedSum = 0.0
+    private var minuteWindowSpeedCount = 0
+    private var minuteWindowAccelSum = 0.0
+    private var minuteWindowAccelCount = 0
+    private var minuteWindowViolations = 0
+
+    private val autoCommandHandler = object : AutoDriveCommandHandler {
+        override fun onAutoStartDrive() {
+            startDrive()
+        }
+
+        override fun onAutoStopAndSaveDrive() {
+            stopAndSaveDrive()
+        }
+    }
+
+    init {
+        DriveAutoBridge.attachPhoneHandler(autoCommandHandler)
+        viewModelScope.launch {
+            _session.collect { state ->
+                DriveAutoBridge.publishFromPhoneSession(state)
+            }
+        }
+        observeBackupSettingsAndUnsyncedCount()
+        observeUserPreferences()
+        observeCommunityRoadReports()
+        startMasterClockLoop()
+    }
+
+    private fun observeBackupSettingsAndUnsyncedCount() {
+        viewModelScope.launch {
+            localPrefsStore.backupSettings.collect { settings ->
+                val backupActive = !currentUserId.isNullOrBlank() && settings.cloudBackupEnabled
+                _session.update { it.copy(cloudBackupEnabled = backupActive) }
+            }
+        }
+        viewModelScope.launch {
+            tripRepository.observeUnsyncedLocalCount().collect { count ->
+                _session.update { it.copy(unsyncedLocalCount = count) }
+            }
+        }
+    }
+
+    private fun observeCommunityRoadReports() {
+        if (currentUserId.isNullOrBlank()) return
+        viewModelScope.launch {
+            tripRepository.observeActiveRoadReports(currentUserId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.w(TAG, "Road reports stream warning: ${error.message}")
+                }
+                .collect { reports ->
+                    val sorted = reports.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    _session.update { it.copy(roadReports = sorted) }
+                }
+        }
+    }
+
+    private fun observeUserPreferences() {
+        viewModelScope.launch {
+            localPrefsStore.backupSettings
+                .map { !currentUserId.isNullOrBlank() && it.cloudBackupEnabled }
+                .flatMapLatest { backupActive ->
+                    tripRepository.observePreferences(currentUserId, backupActive)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    Log.w(TAG, "Preferences stream warning: ${error.message}")
+                }
+                .collect { prefs ->
+                    _session.update { state ->
+                        val activeLimit = state.manualSpeedLimitOverride
+                            ?: if (state.speedLimitFromRoadTag) state.activeSpeedLimitMph
+                            else prefs.defaultSpeedLimitMph.toInt()
+                        state.copy(
+                            preferences = prefs,
+                            activeSpeedLimitMph = activeLimit
+                        )
+                    }
+                }
+        }
+    }
+
+    fun onLocationPermissionResult(granted: Boolean) {
+        _session.update {
+            it.copy(
+                hasLocationPermission = granted,
+                gpsStatusLabel = if (granted) "Acquiring Live GPS..." else "GPS Permission Denied"
+            )
+        }
+        if (granted) {
+            startLiveSensors()
+        } else {
+            gpsJob?.cancel()
+            sensorJob?.cancel()
+        }
+    }
+
+    private fun startLiveSensors() {
+        if (gpsJob?.isActive != true) {
+            gpsJob = viewModelScope.launch {
+                gpsManager.observeLocationFixes().collect { fix ->
+                    handleNewGpsFix(fix)
+                }
+            }
+        }
+        if (sensorJob?.isActive != true) {
+            sensorJob = viewModelScope.launch {
+                gpsManager.observeLinearAcceleration().collect { accelMs2 ->
+                    hardwareAccelAvailable = true
+                    handleAccelerationReading(accelMs2)
+                }
+            }
+        }
+    }
+
+    private fun handleAccelerationReading(accelMs2: Double) {
+        val clamped = accelMs2.coerceIn(0.0, 25.0)
+        val state = _session.value
+        if (state.recordingState == RecordingState.RECORDING) {
+            accelSum += clamped
+            accelCount += 1L
+            minuteWindowAccelSum += clamped
+            minuteWindowAccelCount += 1
+            val avg = if (accelCount > 0L) accelSum / accelCount else 0.0
+            val max = maxOf(state.maxAccelMs2, clamped)
+            _session.update {
+                it.copy(
+                    currentAccelMs2 = clamped,
+                    avgAccelMs2 = avg,
+                    maxAccelMs2 = max
+                )
+            }
+        } else {
+            _session.update { it.copy(currentAccelMs2 = clamped) }
+        }
+    }
+
+    private fun handleNewGpsFix(fix: RawGpsFix) {
+        val prev = previousFix
+        var computedSpeedMph = fix.point.speedMph
+        var deltaMeters = 0.0
+        var derivedAccelMs2: Double? = null
+
+        if (prev != null) {
+            val dtSec = ((fix.point.timestampMs - prev.point.timestampMs) / 1000.0).coerceAtLeast(0.25)
+            val dist = GpsTelemetryManager.haversineMeters(
+                prev.point.lat, prev.point.lng,
+                fix.point.lat, fix.point.lng
+            )
+            // Ignore tiny stationary GPS jitter (< 1.5m when speed is near 0)
+            if (dist >= 1.5 && dist < 500.0) {
+                deltaMeters = dist
+                if (!fix.hasHardwareSpeed) {
+                    computedSpeedMph = ((dist / dtSec) * 2.23693629).coerceIn(0.0, 220.0)
+                }
+            }
+            if (!hardwareAccelAvailable) {
+                val prevMs = prev.point.speedMph / 2.23693629
+                val currMs = computedSpeedMph / 2.23693629
+                derivedAccelMs2 = abs(currMs - prevMs) / dtSec
+            }
+        }
+
+        val enrichedPoint = fix.point.copy(speedMph = computedSpeedMph)
+        previousFix = fix.copy(point = enrichedPoint)
+
+        if (derivedAccelMs2 != null) {
+            handleAccelerationReading(derivedAccelMs2)
+        }
+
+        // Lookup posted OSM speed limit asynchronously if no manual override is active
+        val currentState = _session.value
+        if (currentState.manualSpeedLimitOverride == null && speedLimitLookupJob?.isActive != true) {
+            speedLimitLookupJob = viewModelScope.launch {
+                val limitRes = trafficService.lookupRoadSpeedLimit(
+                    lat = enrichedPoint.lat,
+                    lng = enrichedPoint.lng,
+                    fallbackMph = _session.value.preferences.defaultSpeedLimitMph.toInt()
+                )
+                if (_session.value.manualSpeedLimitOverride == null) {
+                    _session.update {
+                        it.copy(
+                            activeSpeedLimitMph = limitRes.speedLimitMph,
+                            activeRoadName = limitRes.roadName,
+                            speedLimitFromRoadTag = limitRes.fromRoadTag
+                        )
+                    }
+                }
+            }
+        }
+
+        // Fetch live keyless OSM Overpass speed cameras & road construction markers nearby
+        if (osmMarkersLookupJob?.isActive != true) {
+            osmMarkersLookupJob = viewModelScope.launch {
+                val res = trafficService.fetchNearbyOsmMarkers(enrichedPoint.lat, enrichedPoint.lng)
+                res.getOrNull()?.let { markers ->
+                    _session.update { it.copy(osmMarkers = markers) }
+                }
+            }
+        }
+
+        // Fetch live OSM food places, auto parts stores, fuel stations & local shops nearby
+        if (nearbyPoisLookupJob?.isActive != true) {
+            nearbyPoisLookupJob = viewModelScope.launch {
+                val res = trafficService.fetchNearbyMapPois(enrichedPoint.lat, enrichedPoint.lng)
+                res.getOrNull()?.let { pois ->
+                    _session.update { it.copy(nearbyPois = pois) }
+                }
+            }
+        }
+
+        _session.update { state ->
+            val limit = state.activeSpeedLimitMph.toDouble()
+            val excess = (computedSpeedMph - limit).coerceAtLeast(0.0)
+            val isViolating = computedSpeedMph > limit + 0.5
+
+            var newDistance = state.distanceMeters
+            var newPath = state.trackedPath
+            var newMaxSpeed = state.maxSpeedMph
+            var newAvgSpeed = state.avgSpeedMph
+            var newViolationCount = state.violationCount
+            var newMaxExcess = state.maxExcessSpeedMph
+            var newVibId = state.vibrationPulseId
+
+            if (state.recordingState == RecordingState.RECORDING) {
+                newDistance += deltaMeters
+                if (newPath.isEmpty() || deltaMeters >= 2.0) {
+                    newPath = (newPath + enrichedPoint).takeLast(1200)
+                }
+                speedSum += computedSpeedMph
+                speedCount += 1L
+                minuteWindowSpeedSum += computedSpeedMph
+                minuteWindowSpeedCount += 1
+                newAvgSpeed = if (speedCount > 0L) speedSum / speedCount else computedSpeedMph
+                newMaxSpeed = maxOf(state.maxSpeedMph, computedSpeedMph)
+
+                if (isViolating) {
+                    newMaxExcess = maxOf(state.maxExcessSpeedMph, excess)
+                    if (!wasViolatingLastTick) {
+                        newViolationCount += 1L
+                        minuteWindowViolations += 1
+                    }
+                    val now = System.currentTimeMillis()
+                    if (state.preferences.vibrationAlertEnabled && now - lastVibrationMs >= 4000L) {
+                        lastVibrationMs = now
+                        newVibId += 1L
+                    }
+                }
+                wasViolatingLastTick = isViolating
+            } else {
+                wasViolatingLastTick = false
+            }
+
+            val accuracyLabel = if (fix.accuracyMeters > 0f) {
+                "GPS Lock • ±${fix.accuracyMeters.toInt()}m"
+            } else {
+                "GPS Lock Active"
+            }
+
+            state.copy(
+                gpsStatusLabel = accuracyLabel,
+                gpsAccuracyMeters = fix.accuracyMeters,
+                currentLocation = enrichedPoint,
+                currentSpeedMph = computedSpeedMph,
+                avgSpeedMph = newAvgSpeed,
+                maxSpeedMph = newMaxSpeed,
+                distanceMeters = newDistance,
+                speedViolationActive = isViolating,
+                excessSpeedMph = excess,
+                violationCount = newViolationCount,
+                maxExcessSpeedMph = newMaxExcess,
+                trackedPath = newPath,
+                vibrationPulseId = newVibId
+            )
+        }
+    }
+
+    /**
+     * Master 1-second timer driving:
+     * 1. Elapsed trip time & 1-Hz speed/acceleration samples for post-driving speeding graphs
+     * 2. Every-minute (60-second) live telemetry + real-time traffic & best-route updates
+     */
+    private fun startMasterClockLoop() {
+        timerJob?.cancel()
+        timerJob = viewModelScope.launch {
+            while (isActive) {
+                delay(1000L)
+                val state = _session.value
+                val recording = state.recordingState == RecordingState.RECORDING
+                val hasRoute = state.selectedDestination != null
+
+                if (recording) {
+                    val nextElapsed = state.elapsedSeconds + 1L
+                    val nextSpeedingSecs = if (state.speedViolationActive) {
+                        state.speedingDurationSeconds + 1L
+                    } else {
+                        state.speedingDurationSeconds
+                    }
+                    val sample = SpeedSample(
+                        elapsedSeconds = nextElapsed,
+                        speedMph = state.currentSpeedMph,
+                        speedLimitMph = state.activeSpeedLimitMph.toDouble(),
+                        accelerationMs2 = state.currentAccelMs2
+                    )
+                    _session.update {
+                        it.copy(
+                            elapsedSeconds = nextElapsed,
+                            speedingDurationSeconds = nextSpeedingSecs,
+                            speedSamples = (it.speedSamples + sample).takeLast(3600)
+                        )
+                    }
+                }
+
+                if (recording || hasRoute) {
+                    val nextCountdown = state.secondsUntilNextUpdate - 1
+                    if (nextCountdown <= 0) {
+                        _session.update { it.copy(secondsUntilNextUpdate = 60) }
+                        triggerMinuteUpdate()
+                    } else {
+                        _session.update { it.copy(secondsUntilNextUpdate = nextCountdown) }
+                    }
+                } else if (state.secondsUntilNextUpdate != 60) {
+                    _session.update { it.copy(secondsUntilNextUpdate = 60) }
+                }
+            }
+        }
+    }
+
+    fun triggerMinuteUpdate() {
+        viewModelScope.launch {
+            val stateBefore = _session.value
+            // Pull fresh real-time traffic & best route if destination is active
+            if (stateBefore.selectedDestination != null) {
+                refreshTrafficRoutesInternal(silent = true)
+            }
+
+            val updated = _session.value
+            minuteCounter += 1
+            val distDelta = (updated.distanceMeters - minuteWindowStartDistance).coerceAtLeast(0.0)
+            minuteWindowStartDistance = updated.distanceMeters
+
+            val winAvgSpeed = if (minuteWindowSpeedCount > 0) {
+                minuteWindowSpeedSum / minuteWindowSpeedCount
+            } else {
+                updated.currentSpeedMph
+            }
+            val winAvgAccel = if (minuteWindowAccelCount > 0) {
+                minuteWindowAccelSum / minuteWindowAccelCount
+            } else {
+                updated.currentAccelMs2
+            }
+            val winViolations = minuteWindowViolations
+
+            minuteWindowSpeedSum = 0.0
+            minuteWindowSpeedCount = 0
+            minuteWindowAccelSum = 0.0
+            minuteWindowAccelCount = 0
+            minuteWindowViolations = 0
+
+            val bestRoute = updated.routeOptions.firstOrNull { it.recommended }
+                ?: updated.routeOptions.firstOrNull()
+            val trafficStatus = if (bestRoute != null) {
+                val delayMin = (bestRoute.trafficDelaySeconds / 60L).coerceAtLeast(0L)
+                if (delayMin > 0L) {
+                    "${bestRoute.congestionLevel.label} (+${delayMin}m delay)"
+                } else {
+                    "${bestRoute.congestionLevel.label} • Optimal"
+                }
+            } else {
+                "Free-Drive Mode • Live GPS"
+            }
+
+            val bestRouteSummary = if (bestRoute != null) {
+                val alt = updated.routeOptions.getOrNull(1)
+                val savedNote = if (alt != null && alt.durationSeconds > bestRoute.durationSeconds + 60L) {
+                    " • Saves ${(alt.durationSeconds - bestRoute.durationSeconds) / 60L} min vs alt"
+                } else {
+                    ""
+                }
+                "${bestRoute.name}: ${UnitFormatter.formatEta(bestRoute.durationSeconds)} (${UnitFormatter.formatDistance(bestRoute.distanceMeters, updated.preferences.useMetricUnits)})$savedNote"
+            } else {
+                "Set a destination on Traffic tab for live route optimization"
+            }
+
+            val timeLabel = SimpleDateFormat("h:mm a", Locale.US).format(Date())
+            val item = MinuteUpdateItem(
+                id = System.currentTimeMillis(),
+                minuteMark = minuteCounter,
+                timeLabel = timeLabel,
+                distanceDeltaMeters = distDelta,
+                avgSpeedMph = winAvgSpeed,
+                avgAccelMs2 = winAvgAccel,
+                violationsCount = winViolations,
+                trafficStatus = trafficStatus,
+                bestRouteSummary = bestRouteSummary
+            )
+
+            _session.update {
+                it.copy(
+                    secondsUntilNextUpdate = 60,
+                    latestMinuteUpdate = item,
+                    minuteUpdateHistory = (listOf(item) + it.minuteUpdateHistory).take(60)
+                )
+            }
+        }
+    }
+
+    fun dismissLatestMinuteBanner() {
+        _session.update { it.copy(latestMinuteUpdate = null) }
+    }
+
+    fun startDrive() {
+        speedSum = 0.0
+        speedCount = 0L
+        accelSum = 0.0
+        accelCount = 0L
+        wasViolatingLastTick = false
+        minuteCounter = 0
+        minuteWindowStartDistance = 0.0
+        minuteWindowSpeedSum = 0.0
+        minuteWindowSpeedCount = 0
+        minuteWindowAccelSum = 0.0
+        minuteWindowAccelCount = 0
+        minuteWindowViolations = 0
+
+        val startPoint = _session.value.currentLocation
+        _session.update {
+            it.copy(
+                recordingState = RecordingState.RECORDING,
+                avgSpeedMph = 0.0,
+                maxSpeedMph = it.currentSpeedMph,
+                avgAccelMs2 = 0.0,
+                maxAccelMs2 = it.currentAccelMs2,
+                distanceMeters = 0.0,
+                elapsedSeconds = 0L,
+                violationCount = 0L,
+                maxExcessSpeedMph = 0.0,
+                speedingDurationSeconds = 0L,
+                trackedPath = if (startPoint != null) listOf(startPoint) else emptyList(),
+                speedSamples = emptyList(),
+                secondsUntilNextUpdate = 60,
+                lastSavedTrip = null,
+                statusMessage = "Live GPS route tracking started"
+            )
+        }
+    }
+
+    fun pauseDrive() {
+        if (_session.value.recordingState == RecordingState.RECORDING) {
+            _session.update { it.copy(recordingState = RecordingState.PAUSED) }
+        }
+    }
+
+    fun resumeDrive() {
+        if (_session.value.recordingState == RecordingState.PAUSED) {
+            _session.update { it.copy(recordingState = RecordingState.RECORDING) }
+        }
+    }
+
+    fun stopAndSaveDrive() {
+        val state = _session.value
+        if (state.recordingState == RecordingState.IDLE) return
+
+        viewModelScope.launch {
+            _session.update { it.copy(savingTrip = true, recordingState = RecordingState.IDLE) }
+
+            val timeStampLabel = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date())
+            val title = if (state.selectedDestination != null) {
+                "Drive to ${state.selectedDestination.shortName}".take(100)
+            } else {
+                "Drive — $timeStampLabel"
+            }
+            val bestRoute = state.routeOptions.getOrNull(state.selectedRouteIndex)
+                ?: state.routeOptions.firstOrNull()
+            val trafficSummary = if (bestRoute != null) {
+                val delayMin = bestRoute.trafficDelaySeconds / 60L
+                "${bestRoute.congestionLevel.label} • ${delayMin}m delay (${bestRoute.sourceLabel})"
+            } else {
+                "Live GPS Free Drive"
+            }
+
+            val routeSamples = state.trackedPath.map {
+                RoutePointSample(lat = it.lat, lng = it.lng, speedMph = it.speedMph)
+            }
+            val finalSamples = state.speedSamples.ifEmpty {
+                listOf(
+                    SpeedSample(
+                        elapsedSeconds = state.elapsedSeconds.coerceAtLeast(1L),
+                        speedMph = state.currentSpeedMph,
+                        speedLimitMph = state.activeSpeedLimitMph.toDouble(),
+                        accelerationMs2 = state.currentAccelMs2
+                    )
+                )
+            }
+
+            val backupActive = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
+            val result = tripRepository.saveTrip(
+                userId = currentUserId,
+                cloudBackupEnabled = backupActive,
+                title = title,
+                destinationLabel = state.selectedDestination?.shortName.orEmpty(),
+                distanceMeters = state.distanceMeters,
+                durationSeconds = state.elapsedSeconds,
+                maxSpeedMph = state.maxSpeedMph,
+                avgSpeedMph = state.avgSpeedMph,
+                avgAccelerationMs2 = state.avgAccelMs2,
+                maxAccelerationMs2 = state.maxAccelMs2,
+                speedLimitViolations = state.violationCount,
+                maxExcessSpeedMph = state.maxExcessSpeedMph,
+                speedingDurationSeconds = state.speedingDurationSeconds,
+                mapStyle = MapStyle.fromKey(state.preferences.mapStyle),
+                lineStyle = RouteLineStyle.fromKey(state.preferences.lineStyle),
+                lineColor = RouteLineColor.fromKey(state.preferences.lineColorKey),
+                trafficSummary = trafficSummary,
+                speedSamples = finalSamples,
+                routePoints = routeSamples
+            )
+
+            result.fold(
+                onSuccess = { saved ->
+                    val savedWhere = if (backupActive && !saved.id.startsWith(TripRepository.LOCAL_ID_PREFIX)) {
+                        "Trip saved & backed up to Google Cloud!"
+                    } else {
+                        "Trip saved locally on this device!"
+                    }
+                    _session.update {
+                        it.copy(
+                            savingTrip = false,
+                            lastSavedTrip = saved,
+                            statusMessage = savedWhere
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _session.update {
+                        it.copy(
+                            savingTrip = false,
+                            statusMessage = "Could not save trip: ${error.localizedMessage ?: "Try again"}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun backupLocalDrivesNow() {
+        val uid = currentUserId
+        if (uid.isNullOrBlank()) {
+            _session.update { it.copy(statusMessage = "Sign in with Google first to back up local drives.") }
+            return
+        }
+        if (_session.value.backingUpLocalDrives) return
+        viewModelScope.launch {
+            _session.update { it.copy(backingUpLocalDrives = true) }
+            val result = tripRepository.backupLocalTripsToCloud(uid)
+            result.fold(
+                onSuccess = { count ->
+                    val msg = if (count > 0) {
+                        "Backed up $count local drive${if (count == 1) "" else "s"} to Google Cloud"
+                    } else {
+                        "All drives are already backed up"
+                    }
+                    _session.update {
+                        it.copy(backingUpLocalDrives = false, statusMessage = msg)
+                    }
+                },
+                onFailure = { err ->
+                    _session.update {
+                        it.copy(
+                            backingUpLocalDrives = false,
+                            statusMessage = "Cloud backup failed: ${err.localizedMessage ?: "Check connection"}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun clearLastSavedTripNotice() {
+        _session.update { it.copy(lastSavedTrip = null) }
+    }
+
+    fun clearStatusMessage() {
+        _session.update { it.copy(statusMessage = null) }
+    }
+
+    // --- Customization Actions (Interchangeable Route Line & Map Styles) ---
+
+    fun updatePreferences(transform: (DriverPreferences) -> DriverPreferences) {
+        val updated = transform(_session.value.preferences).copy(
+            userId = currentUserId ?: LocalBackupPreferencesStore.LOCAL_USER_ID
+        )
+        _session.update { state ->
+            val newLimit = state.manualSpeedLimitOverride
+                ?: if (state.speedLimitFromRoadTag) state.activeSpeedLimitMph
+                else updated.defaultSpeedLimitMph.toInt()
+            state.copy(
+                preferences = updated,
+                activeSpeedLimitMph = newLimit
+            )
+        }
+        val backupActive = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
+        viewModelScope.launch {
+            tripRepository.savePreferences(currentUserId, backupActive, updated)
+        }
+    }
+
+    fun setManualSpeedLimit(limitMph: Int?) {
+        val fallback = _session.value.preferences.defaultSpeedLimitMph.toInt()
+        _session.update {
+            it.copy(
+                manualSpeedLimitOverride = limitMph,
+                activeSpeedLimitMph = limitMph ?: fallback,
+                speedLimitFromRoadTag = if (limitMph != null) false else it.speedLimitFromRoadTag
+            )
+        }
+    }
+
+    // --- Real-Time Traffic & Nearby-First Destination Search ---
+
+    fun onDestinationQueryChanged(
+        query: String,
+        fallbackLat: Double? = null,
+        fallbackLng: Double? = null
+    ) {
+        _session.update {
+            it.copy(
+                destinationQuery = query,
+                trafficError = null,
+                destinationSuggestions = if (query.trim().length < 2) emptyList() else it.destinationSuggestions
+            )
+        }
+        destinationSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _session.update { it.copy(searchingDestinations = false) }
+            return
+        }
+        destinationSearchJob = viewModelScope.launch {
+            delay(300L)
+            executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false)
+        }
+    }
+
+    fun searchDestinations(
+        fallbackLat: Double? = null,
+        fallbackLng: Double? = null
+    ) {
+        val query = _session.value.destinationQuery.trim()
+        if (query.length < 2) return
+        destinationSearchJob?.cancel()
+        destinationSearchJob = viewModelScope.launch {
+            executeDestinationSearch(query, fallbackLat, fallbackLng, showEmptyError = true)
+        }
+    }
+
+    fun dismissDestinationSuggestions() {
+        _session.update { it.copy(destinationSuggestions = emptyList(), searchingDestinations = false) }
+    }
+
+    private suspend fun executeDestinationSearch(
+        query: String,
+        fallbackLat: Double?,
+        fallbackLng: Double?,
+        showEmptyError: Boolean
+    ) {
+        _session.update { it.copy(searchingDestinations = true, trafficError = null) }
+        val loc = _session.value.currentLocation
+        val nearLat = loc?.lat ?: fallbackLat
+        val nearLng = loc?.lng ?: fallbackLng
+        val result = trafficService.searchDestinations(
+            query = query,
+            nearLat = nearLat,
+            nearLng = nearLng
+        )
+        result.fold(
+            onSuccess = { suggestions ->
+                _session.update {
+                    it.copy(
+                        searchingDestinations = false,
+                        destinationSuggestions = suggestions,
+                        trafficError = if (showEmptyError && suggestions.isEmpty()) {
+                            "No nearby places found for \"$query\""
+                        } else {
+                            null
+                        }
+                    )
+                }
+            },
+            onFailure = { err ->
+                _session.update {
+                    it.copy(
+                        searchingDestinations = false,
+                        trafficError = if (showEmptyError) {
+                            "Search failed: ${err.localizedMessage ?: "Check network"}"
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
+        )
+    }
+
+    fun selectDestination(destination: DestinationSuggestion) {
+        destinationSearchJob?.cancel()
+        _session.update {
+            it.copy(
+                selectedDestination = destination,
+                destinationQuery = destination.shortName,
+                destinationSuggestions = emptyList(),
+                searchingDestinations = false,
+                secondsUntilNextUpdate = 60,
+                trafficError = null
+            )
+        }
+        viewModelScope.launch {
+            refreshTrafficRoutesInternal(silent = false)
+        }
+    }
+
+    fun selectRouteOption(index: Int) {
+        _session.update { state ->
+            val safeIdx = index.coerceIn(0, (state.routeOptions.size - 1).coerceAtLeast(0))
+            state.copy(selectedRouteIndex = safeIdx)
+        }
+    }
+
+    fun clearDestinationRoute() {
+        _session.update {
+            it.copy(
+                selectedDestination = null,
+                routeOptions = emptyList(),
+                selectedRouteIndex = 0,
+                destinationQuery = "",
+                destinationSuggestions = emptyList(),
+                trafficError = null
+            )
+        }
+    }
+
+    fun refreshTrafficNow() {
+        viewModelScope.launch {
+            refreshTrafficRoutesInternal(silent = false)
+            _session.update { it.copy(secondsUntilNextUpdate = 60) }
+        }
+    }
+
+    private suspend fun refreshTrafficRoutesInternal(silent: Boolean) {
+        val dest = _session.value.selectedDestination ?: return
+        val origin = _session.value.currentLocation
+        if (origin == null) {
+            if (!silent) {
+                _session.update {
+                    it.copy(trafficError = "Waiting for live GPS lock before computing traffic route.")
+                }
+            }
+            return
+        }
+
+        if (!silent) {
+            _session.update { it.copy(trafficLoading = true, trafficError = null) }
+        }
+
+        val result = trafficService.fetchBestRoutes(
+            originLat = origin.lat,
+            originLng = origin.lng,
+            destLat = dest.lat,
+            destLng = dest.lng,
+            activeReports = _session.value.roadReports
+        )
+
+        result.fold(
+            onSuccess = { options ->
+                val refreshedAt = SimpleDateFormat("h:mm:ss a", Locale.US).format(Date())
+                _session.update {
+                    it.copy(
+                        trafficLoading = false,
+                        routeOptions = options,
+                        selectedRouteIndex = 0,
+                        trafficError = if (options.isEmpty()) "No drivable routes found." else null,
+                        lastTrafficRefreshLabel = refreshedAt
+                    )
+                }
+            },
+            onFailure = { error ->
+                _session.update {
+                    it.copy(
+                        trafficLoading = false,
+                        trafficError = "Traffic routing unavailable: ${error.localizedMessage ?: "Network error"}"
+                    )
+                }
+            }
+        )
+    }
+
+    // --- Live Community Road Reports (Police, Accidents, Hazards, Jams, Speed Cams) ---
+
+    fun submitRoadReport(type: RoadReportType, note: String) {
+        val loc = _session.value.currentLocation
+        val lat = TripRepository.fuzzCoordinate(loc?.lat ?: 37.7749, -90.0, 90.0)
+        val lng = TripRepository.fuzzCoordinate(loc?.lng ?: -122.4194, -180.0, 180.0)
+        val sanitizedNote = TripRepository.sanitizePlainText(note, 140)
+        val uid = currentUserId
+        if (uid.isNullOrBlank()) {
+            val localReport = RoadReport(
+                id = "local_rep_${UUID.randomUUID().toString().take(8)}",
+                reporterId = LocalBackupPreferencesStore.LOCAL_USER_ID,
+                reportType = type.name,
+                lat = lat,
+                lng = lng,
+                note = sanitizedNote.ifBlank { "${type.displayName} pinned locally" },
+                confirmations = 1L,
+                active = true,
+                createdAt = Timestamp.now(),
+                updatedAt = Timestamp.now()
+            )
+            _session.update {
+                it.copy(
+                    roadReports = listOf(localReport) + it.roadReports,
+                    statusMessage = "${type.displayName} pinned locally (sign in with Google to share live)"
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val res = tripRepository.createRoadReport(
+                userId = uid,
+                type = type,
+                lat = lat,
+                lng = lng,
+                note = sanitizedNote.ifBlank { "${type.displayName} reported by driver" }
+            )
+            res.fold(
+                onSuccess = {
+                    _session.update {
+                        it.copy(statusMessage = "${type.displayName} marker posted live to map")
+                    }
+                    if (_session.value.selectedDestination != null) {
+                        refreshTrafficRoutesInternal(silent = true)
+                    }
+                },
+                onFailure = { err ->
+                    _session.update {
+                        it.copy(statusMessage = "Could not post report: ${err.localizedMessage}")
+                    }
+                }
+            )
+        }
+    }
+
+    fun confirmRoadReport(reportId: String) {
+        if (currentUserId.isNullOrBlank() || reportId.startsWith("local_rep_")) {
+            _session.update { state ->
+                state.copy(
+                    roadReports = state.roadReports.map { r ->
+                        if (r.id == reportId) r.copy(confirmations = r.confirmations + 1L) else r
+                    },
+                    statusMessage = "Marker confirmed locally"
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val res = tripRepository.confirmRoadReport(reportId)
+            res.fold(
+                onSuccess = {
+                    _session.update { it.copy(statusMessage = "Confirmed — thanks for helping drivers!") }
+                },
+                onFailure = { err ->
+                    _session.update { it.copy(statusMessage = "Could not confirm: ${err.localizedMessage}") }
+                }
+            )
+        }
+    }
+
+    fun resolveRoadReport(reportId: String) {
+        val uid = currentUserId
+        if (uid.isNullOrBlank() || reportId.startsWith("local_rep_")) {
+            _session.update { state ->
+                state.copy(
+                    roadReports = state.roadReports.filterNot { it.id == reportId },
+                    statusMessage = "Local marker cleared"
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val res = tripRepository.resolveRoadReport(uid, reportId)
+            res.fold(
+                onSuccess = {
+                    _session.update { it.copy(statusMessage = "Report marked cleared") }
+                },
+                onFailure = { err ->
+                    _session.update { it.copy(statusMessage = "Could not clear report: ${err.localizedMessage}") }
+                }
+            )
+        }
+    }
+
+    // --- Saved Trip Management ---
+
+    fun renameTrip(tripId: String, newTitle: String) {
+        val backupActive = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
+        viewModelScope.launch {
+            val res = tripRepository.renameTrip(currentUserId, backupActive, tripId, newTitle)
+            if (res.isFailure) {
+                _session.update {
+                    it.copy(statusMessage = "Rename failed: ${res.exceptionOrNull()?.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun deleteTrip(tripId: String) {
+        val backupActive = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
+        viewModelScope.launch {
+            val res = tripRepository.deleteTrip(currentUserId, backupActive, tripId)
+            if (res.isFailure) {
+                _session.update {
+                    it.copy(statusMessage = "Delete failed: ${res.exceptionOrNull()?.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        DriveAutoBridge.detachPhoneHandler(autoCommandHandler)
+        gpsJob?.cancel()
+        sensorJob?.cancel()
+        timerJob?.cancel()
+        speedLimitLookupJob?.cancel()
+        osmMarkersLookupJob?.cancel()
+        nearbyPoisLookupJob?.cancel()
+        destinationSearchJob?.cancel()
+    }
+
+    private companion object {
+        const val TAG = "DrivePulseVM"
+    }
+}
