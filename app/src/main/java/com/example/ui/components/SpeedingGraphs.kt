@@ -480,7 +480,7 @@ fun SpeedProfileGraph(
 
 /**
  * Motorsport Traction Circle G-Force Graph modeled after telemetry cockpit circles:
- * - Dark glass telemetry card with centered "Traction Circle" header
+ * - Dark glass telemetry card (no title text over the ring)
  * - Concentric crisp white 0.5G & 1.0G (auto-scaled) circles + full vertical & horizontal crosshairs
  * - White-and-green trailing G-force trace over a configurable Time Span (s) (- 3 +)
  * - Bright glowing lime-green dot (#22FF44) with white border indicating current Lat/Lon G
@@ -704,19 +704,6 @@ fun TractionCircleGraph(
                             )
                         }
                     }
-
-                    // Top centered "Traction Circle" label overlaid cleanly at top of ring
-                    Text(
-                        text = "Traction Circle",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium
-                        ),
-                        color = Color.White.copy(alpha = 0.94f),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 12.dp)
-                    )
                 }
 
                 // Bottom-left "Time Span(s)" stepper matching the Assetto Corsa HUD control

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -49,6 +51,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.data.DecodedVectorTile
+import com.example.data.GpsTelemetryManager
+import com.example.data.LiveMotionSmoother
 import com.example.data.MapTileCache
 import com.example.data.VectorMapTileEngine
 import com.example.data.VectorRoadTier
@@ -207,10 +211,41 @@ fun InteractiveRouteMap(
     val onPoiTappedState = rememberUpdatedState(onPoiTapped)
     val renderedPoiTargets = remember { ArrayList<RenderedPoiTarget>(32) }
 
-    LaunchedEffect(currentLocation, followGps, recenterNonce) {
-        if (currentLocation != null && (followGps || !hasSnappedToGps)) {
-            cameraState.snapTo(currentLocation.lat, currentLocation.lng)
+    // Per-frame motion smoothing: GPS arrives ~1 Hz, but the puck, heading cone and follow camera
+    // glide at display refresh rate using dead-reckoning between fixes (see LiveMotionSmoother).
+    val motionSmoother = remember { LiveMotionSmoother() }
+    val smoothedLocation = remember { mutableStateOf<GeoPointData?>(null) }
+
+    LaunchedEffect(currentLocation) {
+        if (currentLocation == null) {
+            motionSmoother.reset()
+            smoothedLocation.value = null
+        } else {
+            motionSmoother.onFix(currentLocation, System.nanoTime() / 1_000_000L)
+            if (smoothedLocation.value == null) smoothedLocation.value = motionSmoother.currentPoint()
+        }
+    }
+
+    LaunchedEffect(followGps, recenterNonce) {
+        val target = smoothedLocation.value ?: currentLocation
+        if (target != null && (followGps || !hasSnappedToGps)) {
+            cameraState.snapTo(target.lat, target.lng)
             hasSnappedToGps = true
+        }
+    }
+
+    LaunchedEffect(motionSmoother) {
+        while (isActive) {
+            withFrameMillis { frameMs ->
+                if (motionSmoother.step(frameMs)) {
+                    val pt = motionSmoother.currentPoint()
+                    smoothedLocation.value = pt
+                    if (pt != null && (followGpsState.value || !hasSnappedToGps)) {
+                        cameraState.snapTo(pt.lat, pt.lng)
+                        hasSnappedToGps = true
+                    }
+                }
+            }
         }
     }
 
@@ -345,7 +380,7 @@ fun InteractiveRouteMap(
             lineStyle = lineStyle,
             lineColor = lineColor,
             lineWidthDp = lineWidthDp,
-            currentLocation = currentLocation,
+            currentLocationState = smoothedLocation,
             trackedPath = trackedPath,
             activeSpeedLimitMph = activeSpeedLimitMph,
             routeOptions = routeOptions,
@@ -652,7 +687,7 @@ private fun LiveMapOverlayCanvas(
     lineStyle: RouteLineStyle,
     lineColor: RouteLineColor,
     lineWidthDp: Float,
-    currentLocation: GeoPointData?,
+    currentLocationState: State<GeoPointData?>,
     trackedPath: List<GeoPointData>,
     activeSpeedLimitMph: Int,
     routeOptions: List<RouteOption>,
@@ -689,6 +724,8 @@ private fun LiveMapOverlayCanvas(
     val reusableConePath = remember { Path() }
 
     Canvas(modifier = modifier) {
+        // Read in the draw phase only: per-frame puck motion redraws this canvas without recomposing.
+        val currentLocation = currentLocationState.value
         val zoomLevel = cameraState.zoomLevel
         val centerLat = cameraState.centerLat
         val centerLng = cameraState.centerLng
@@ -754,6 +791,15 @@ private fun LiveMapOverlayCanvas(
         if (trackedPath.size >= 2) {
             val screenPts = trackedPath.map { pt ->
                 toScreenOffset(pt.lat, pt.lng) to pt.speedMph
+            }.let { pts ->
+                // Keep the trail attached to the gliding puck between GPS fixes.
+                val puck = currentLocation
+                val last = trackedPath.last()
+                if (puck != null && GpsTelemetryManager.haversineMeters(last.lat, last.lng, puck.lat, puck.lng) in 0.5..80.0) {
+                    pts + (toScreenOffset(puck.lat, puck.lng) to puck.speedMph)
+                } else {
+                    pts
+                }
             }
             drawInterchangeableRouteLine(
                 points = screenPts,
