@@ -33,7 +33,12 @@ data class BackupStorageSettings(
     val continueWithoutSignIn: Boolean = false,
     val showCurrentSpeedWhileDriving: Boolean = true,
     val avatarMode: ProfileAvatarMode = ProfileAvatarMode.AUTO,
-    val customAvatarPath: String? = null
+    val customAvatarPath: String? = null,
+    /** Google Drive folder the driver picked for backups; null until they choose one. */
+    val driveFolderId: String? = null,
+    /** Human readable path of the picked folder, e.g. "My Drive / Kudari". */
+    val driveFolderName: String? = null,
+    val lastDriveBackupAtMs: Long = 0L
 )
 
 class LocalBackupPreferencesStore(context: Context) {
@@ -64,7 +69,10 @@ class LocalBackupPreferencesStore(context: Context) {
             continueWithoutSignIn = prefs.getBoolean(KEY_CONTINUE_LOCAL, false),
             showCurrentSpeedWhileDriving = prefs.getBoolean(KEY_SHOW_SPEED_WHILE_DRIVING, true),
             avatarMode = effectiveMode,
-            customAvatarPath = rawPath
+            customAvatarPath = rawPath,
+            driveFolderId = prefs.getString(KEY_DRIVE_FOLDER_ID, null)?.takeIf { it.isNotBlank() },
+            driveFolderName = prefs.getString(KEY_DRIVE_FOLDER_NAME, null)?.takeIf { it.isNotBlank() },
+            lastDriveBackupAtMs = prefs.getLong(KEY_LAST_DRIVE_BACKUP, 0L)
         )
     }
 
@@ -82,6 +90,24 @@ class LocalBackupPreferencesStore(context: Context) {
     fun setCloudBackupEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_CLOUD_BACKUP_ENABLED, enabled).apply()
         _backupSettings.update { it.copy(cloudBackupEnabled = enabled) }
+    }
+
+    fun setDriveFolder(folderId: String?, folderName: String?) {
+        prefs.edit()
+            .putString(KEY_DRIVE_FOLDER_ID, folderId)
+            .putString(KEY_DRIVE_FOLDER_NAME, folderName)
+            .apply()
+        _backupSettings.update { it.copy(driveFolderId = folderId, driveFolderName = folderName) }
+    }
+
+    fun setLastDriveBackupAt(timeMs: Long) {
+        prefs.edit().putLong(KEY_LAST_DRIVE_BACKUP, timeMs).apply()
+        _backupSettings.update { it.copy(lastDriveBackupAtMs = timeMs) }
+    }
+
+    /** Re-reads values another process component (e.g. Android Auto) may have written. */
+    fun reloadFromDisk() {
+        _backupSettings.value = loadBackupSettings()
     }
 
     fun setContinueWithoutSignIn(enabled: Boolean) {
@@ -199,5 +225,8 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_METRIC_UNITS = "use_metric_units"
         private const val KEY_DEFAULT_LIMIT = "default_speed_limit_mph"
         private const val KEY_VIBRATION = "vibration_alert_enabled"
+        private const val KEY_DRIVE_FOLDER_ID = "drive_backup_folder_id"
+        private const val KEY_DRIVE_FOLDER_NAME = "drive_backup_folder_name"
+        private const val KEY_LAST_DRIVE_BACKUP = "drive_last_backup_at_ms"
     }
 }

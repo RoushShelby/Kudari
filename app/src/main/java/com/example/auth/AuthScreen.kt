@@ -63,7 +63,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.R
 
 @Composable
@@ -75,10 +74,20 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val startGoogleSignIn = rememberGoogleSignIn(
+        onAuthSuccess = {
+            isLoading = false
+            onAuthSuccess()
+        },
+        onAuthError = { msg ->
+            isLoading = false
+            errorMessage = msg
+        },
+        onAuthCancelled = { isLoading = false }
+    )
 
     BoxWithConstraints(
         modifier = Modifier
@@ -247,7 +256,7 @@ fun AuthScreen(
                     icon = Icons.Rounded.AutoGraph,
                     accent = MaterialTheme.colorScheme.primary,
                     title = "Local Storage or Optional Google Backup",
-                    body = "Keep drives privately on this device or toggle cloud backup anytime."
+                    body = "Keep drives on this device, or back them up to a Google Drive folder you pick."
                 )
             }
 
@@ -274,22 +283,7 @@ fun AuthScreen(
                     onClick = {
                         errorMessage = null
                         isLoading = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                isLoading = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isLoading = false
-                                errorMessage = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                isLoading = false
-                            }
-                        )
+                        startGoogleSignIn()
                     },
                     enabled = !isLoading,
                     shape = RoundedCornerShape(16.dp),

@@ -70,6 +70,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,7 +84,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -92,6 +92,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import android.net.Uri
 import com.example.auth.AuthScreen
 import com.example.auth.signOutUser
+import com.example.data.GoogleAccountStore
+import com.example.ui.components.DriveFolderPickerDialog
 import com.example.data.BackupStorageSettings
 import com.example.data.DrivePulseDatabase
 import com.example.data.GpsTelemetryManager
@@ -110,10 +112,6 @@ import com.example.ui.theme.AppThemeSettings
 import com.example.ui.theme.DrivePulseTheme
 import com.example.ui.theme.ThemePreferencesStore
 import com.example.ui.viewmodel.DrivePulseViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -185,17 +183,9 @@ private fun AppContent(
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit
 ) {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
-
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
-    }
-
-    val user = currentUser
+    val appContext = LocalContext.current.applicationContext
+    val accountStore = remember(appContext) { GoogleAccountStore.init(appContext) }
+    val user by accountStore.account.collectAsStateWithLifecycle()
     if (user == null && !backupSettings.continueWithoutSignIn) {
         AuthScreen(
             isDarkThemeActive = isDarkThemeActive,
@@ -210,18 +200,17 @@ private fun AppContent(
                 if (backupPrefsStore.backupSettings.value.avatarMode == ProfileAvatarMode.RALLY_WHEEL) {
                     backupPrefsStore.setAvatarMode(ProfileAvatarMode.AUTO)
                 }
-                currentUser = Firebase.auth.currentUser
             }
         )
     } else {
-        val sessionKey = user?.uid ?: LocalBackupPreferencesStore.LOCAL_USER_ID
-        val resolvedGooglePhotoUrl = user?.photoUrl?.toString()?.takeIf { it.isNotBlank() }
-            ?: user?.providerData?.firstNotNullOfOrNull { it.photoUrl?.toString()?.takeIf(String::isNotBlank) }
+        val signedIn = user
+        val sessionKey = signedIn?.id ?: LocalBackupPreferencesStore.LOCAL_USER_ID
+        val resolvedGooglePhotoUrl = signedIn?.photoUrl?.takeIf { it.isNotBlank() }
         key(sessionKey) {
             DrivePulseShell(
-                currentUserId = user?.uid,
-                userDisplayName = user?.displayName ?: user?.email ?: "Local Driver",
-                userEmail = user?.email.orEmpty(),
+                currentUserId = signedIn?.id,
+                userDisplayName = signedIn?.displayName?.ifBlank { null } ?: signedIn?.email ?: "Local Driver",
+                userEmail = signedIn?.email.orEmpty(),
                 userPhotoUrl = resolvedGooglePhotoUrl,
                 themeSettings = themeSettings,
                 backupSettings = backupSettings,
@@ -229,7 +218,7 @@ private fun AppContent(
                 isDarkThemeActive = isDarkThemeActive,
                 onSelectThemeMode = onSelectThemeMode,
                 onToggleDynamicColor = onToggleDynamicColor,
-                onAuthChanged = { currentUser = Firebase.auth.currentUser }
+                onAuthChanged = { }
             )
         }
     }
@@ -252,7 +241,6 @@ private fun DrivePulseShell(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
     val tileCache = remember { MapTileCache() }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -264,12 +252,10 @@ private fun DrivePulseShell(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
                 val localDao = DrivePulseDatabase.getInstance(app).localTripDao()
                 DrivePulseViewModel(
                     tripRepository = TripRepository(
-                        db = db,
+                        context = app,
                         localTripDao = localDao,
                         localPrefsStore = backupPrefsStore
                     ),
@@ -335,8 +321,33 @@ private fun DrivePulseShell(
 
     val handleSignOut: () -> Unit = {
         backupPrefsStore.setContinueWithoutSignIn(false)
-        signOutUser(credentialManager, scope)
+        backupPrefsStore.setDriveFolder(null, null)
+        backupPrefsStore.setLastDriveBackupAt(0L)
+        signOutUser(context, scope)
     }
+
+    // After Google sign-in, ask where in Google Drive to back up (until a folder is chosen).
+    var folderPromptDismissed by rememberSaveable { mutableStateOf(false) }
+    var showFolderPicker by remember { mutableStateOf(false) }
+    val needsFolder = currentUserId != null && backupSettings.driveFolderId.isNullOrBlank()
+    if ((needsFolder && !folderPromptDismissed) || (showFolderPicker && currentUserId != null)) {
+        DriveFolderPickerDialog(
+            onFolderPicked = { folderId, folderPath ->
+                backupPrefsStore.setDriveFolder(folderId, folderPath)
+                if (!backupPrefsStore.backupSettings.value.cloudBackupEnabled) {
+                    backupPrefsStore.setCloudBackupEnabled(true)
+                }
+                showFolderPicker = false
+                folderPromptDismissed = true
+                viewModel.onDriveFolderSelected(folderPath)
+            },
+            onDismiss = {
+                showFolderPicker = false
+                folderPromptDismissed = true
+            }
+        )
+    }
+    val openFolderPicker: () -> Unit = { showFolderPicker = true }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 560.dp || (maxWidth > maxHeight && maxHeight < 500.dp)
@@ -403,7 +414,15 @@ private fun DrivePulseShell(
                         customAvatarPath = backupSettings.customAvatarPath,
                         onSelectThemeMode = onSelectThemeMode,
                         onToggleDynamicColor = onToggleDynamicColor,
-                        onToggleCloudBackup = { enabled -> backupPrefsStore.setCloudBackupEnabled(enabled) },
+                        onToggleCloudBackup = { enabled ->
+                            backupPrefsStore.setCloudBackupEnabled(enabled)
+                            if (enabled && backupPrefsStore.backupSettings.value.driveFolderId.isNullOrBlank()) {
+                                openFolderPicker()
+                            }
+                        },
+                        driveFolderName = backupSettings.driveFolderName,
+                        lastDriveBackupAtMs = backupSettings.lastDriveBackupAtMs,
+                        onChangeDriveFolder = openFolderPicker,
                         onToggleShowCurrentSpeedWhileDriving = { enabled ->
                             backupPrefsStore.setShowCurrentSpeedWhileDriving(enabled)
                         },
@@ -493,7 +512,15 @@ private fun DrivePulseShell(
                     customAvatarPath = backupSettings.customAvatarPath,
                     onSelectThemeMode = onSelectThemeMode,
                     onToggleDynamicColor = onToggleDynamicColor,
-                    onToggleCloudBackup = { enabled -> backupPrefsStore.setCloudBackupEnabled(enabled) },
+                    onToggleCloudBackup = { enabled ->
+                            backupPrefsStore.setCloudBackupEnabled(enabled)
+                            if (enabled && backupPrefsStore.backupSettings.value.driveFolderId.isNullOrBlank()) {
+                                openFolderPicker()
+                            }
+                        },
+                        driveFolderName = backupSettings.driveFolderName,
+                        lastDriveBackupAtMs = backupSettings.lastDriveBackupAtMs,
+                        onChangeDriveFolder = openFolderPicker,
                     onToggleShowCurrentSpeedWhileDriving = { enabled ->
                         backupPrefsStore.setShowCurrentSpeedWhileDriving(enabled)
                     },
@@ -547,6 +574,9 @@ private fun DriveTabBody(
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onToggleCloudBackup: (Boolean) -> Unit,
+    driveFolderName: String?,
+    lastDriveBackupAtMs: Long,
+    onChangeDriveFolder: () -> Unit,
     onToggleShowCurrentSpeedWhileDriving: (Boolean) -> Unit,
     onPickCustomAvatar: (Uri) -> Unit,
     onUseGoogleAvatar: () -> Unit,
@@ -583,8 +613,8 @@ private fun DriveTabBody(
                 tileCache = tileCache,
                 isDarkThemeActive = isDarkThemeActive,
                 useMetric = session.preferences.useMetricUnits,
-                storageModeLabel = if (session.isSignedIn && session.cloudBackupEnabled) {
-                    "Google Cloud Backup"
+                storageModeLabel = if (session.isSignedIn && session.cloudBackupEnabled && driveFolderName != null) {
+                    "Google Drive Backup"
                 } else {
                     "Local Device Storage"
                 },
@@ -614,6 +644,9 @@ private fun DriveTabBody(
                 onSelectThemeMode = onSelectThemeMode,
                 onToggleDynamicColor = onToggleDynamicColor,
                 onToggleCloudBackup = onToggleCloudBackup,
+                driveFolderName = driveFolderName,
+                lastDriveBackupAtMs = lastDriveBackupAtMs,
+                onChangeDriveFolder = onChangeDriveFolder,
                 onToggleShowCurrentSpeedWhileDriving = onToggleShowCurrentSpeedWhileDriving,
                 onPickCustomAvatar = onPickCustomAvatar,
                 onUseGoogleAvatar = onUseGoogleAvatar,
