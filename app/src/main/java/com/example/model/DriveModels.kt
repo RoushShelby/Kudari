@@ -10,10 +10,6 @@ import com.example.ui.theme.SignalCrimson
 import com.example.ui.theme.SignalMagenta
 import com.example.ui.theme.SolarAmber
 import com.example.ui.theme.TrailCyan
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.DocumentId
-import com.google.firebase.firestore.IgnoreExtraProperties
-import com.google.firebase.firestore.ServerTimestamp
 import java.util.Locale
 
 private val DarkTarmacOsmColorFilter: ColorFilter = ColorFilter.colorMatrix(
@@ -406,9 +402,8 @@ data class MinuteUpdateItem(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class DriveTrip(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val userId: String = "",
     val title: String = "",
     val destinationLabel: String = "",
@@ -427,8 +422,8 @@ data class DriveTrip(
     val trafficSummary: String = "",
     val speedSamples: List<Map<String, Any>> = emptyList(),
     val routePoints: List<Map<String, Any>> = emptyList(),
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
 ) {
     fun parsedSpeedSamples(): List<SpeedSample> =
         speedSamples.map { SpeedSample.fromMap(it) }
@@ -455,9 +450,8 @@ enum class RoadReportType(
 }
 
 @Keep
-@IgnoreExtraProperties
 data class RoadReport(
-    @DocumentId val id: String = "",
+    val id: String = "",
     val reporterId: String = "",
     val reportType: String = RoadReportType.HAZARD.name,
     val lat: Double = 0.0,
@@ -465,8 +459,8 @@ data class RoadReport(
     val note: String = "",
     val confirmations: Long = 1L,
     val active: Boolean = true,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
 )
 
 data class OsmRoadMarker(
@@ -584,7 +578,6 @@ data class MapPoiItem(
 )
 
 @Keep
-@IgnoreExtraProperties
 data class DriverPreferences(
     val userId: String = "",
     val mapStyle: String = MapStyle.DAYLIGHT.name,
@@ -594,8 +587,8 @@ data class DriverPreferences(
     val useMetricUnits: Boolean = false,
     val defaultSpeedLimitMph: Long = 45L,
     val vibrationAlertEnabled: Boolean = true,
-    @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
 )
 
 object UnitFormatter {
