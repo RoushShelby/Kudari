@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.data.DriveBackupClient
 import com.example.data.GoogleAccountStore
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -42,7 +44,26 @@ fun rememberGoogleSignIn(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { activityResult ->
         if (activityResult.resultCode != Activity.RESULT_OK) {
-            onCancel()
+            // Google returns RESULT_CANCELED both when the user backs out and when the
+            // OAuth setup rejects the app, so look for an error status before going quiet.
+            val failure = runCatching {
+                Identity.getAuthorizationClient(context)
+                    .getAuthorizationResultFromIntent(activityResult.data)
+            }.exceptionOrNull()
+            Log.w("Auth", "Drive consent ended with result ${activityResult.resultCode}", failure)
+            val status = (failure as? ApiException)?.statusCode
+            if (status == null || status == CommonStatusCodes.CANCELED) {
+                if (activityResult.data == null) {
+                    onCancel()
+                } else {
+                    onErr(
+                        "Google sign-in didn't finish. If you didn't cancel it, check that this " +
+                            "Google account is a test user for Kudari."
+                    )
+                }
+            } else {
+                onErr(friendlyAuthError(failure as Exception))
+            }
             return@rememberLauncherForActivityResult
         }
         try {
@@ -107,7 +128,14 @@ private fun completeSignIn(
 
 private fun friendlyAuthError(e: Exception): String {
     val msg = e.localizedMessage.orEmpty()
+    val status = (e as? ApiException)?.statusCode
     return when {
+        status == CommonStatusCodes.DEVELOPER_ERROR ->
+            "Google rejected this app's sign-in setup (code 10). Check the Android OAuth client's " +
+                "package name and SHA-1 in Google Cloud Console."
+        status == CommonStatusCodes.NETWORK_ERROR -> "No connection to Google. Check your internet and try again."
+        status != null && status != CommonStatusCodes.CANCELED ->
+            "Google sign-in failed (code $status): ${CommonStatusCodes.getStatusCodeString(status)}"
         msg.contains("10:") || msg.contains("DEVELOPER_ERROR", ignoreCase = true) ->
             "Google sign-in isn't set up for this build yet (OAuth client / SHA-1 mismatch)."
         msg.contains("Drive API has not been used", ignoreCase = true) ||
