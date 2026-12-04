@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,6 +71,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -98,6 +100,8 @@ import com.example.data.GpsTelemetryManager
 import com.example.data.MapTileCache
 import com.example.model.DestinationSuggestion
 import com.example.model.DriveTrip
+import com.example.model.GeoPointData
+import com.example.navigation.formatStageTime
 import com.example.model.MapPoiItem
 import com.example.model.MapStyle
 import com.example.model.PoiCategory
@@ -109,6 +113,7 @@ import com.example.model.UnitFormatter
 import com.example.ui.components.InteractiveRouteMap
 import com.example.ui.components.MapCameraState
 import com.example.ui.components.MapStyleCustomizationSheet
+import com.example.ui.components.PaceNoteBanner
 import com.example.ui.theme.HyperMint
 import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.SignalCrimson
@@ -145,6 +150,7 @@ fun DriveMapScreen(
     var showReportSheet by remember { mutableStateOf(false) }
     var reportNote by remember { mutableStateOf("") }
     var tappedPoi by remember { mutableStateOf<MapPoiItem?>(null) }
+    var longPressPoint by remember { mutableStateOf<GeoPointData?>(null) }
 
     val mapStyle = MapStyle.fromKey(session.preferences.mapStyle)
     val lineStyle = RouteLineStyle.fromKey(session.preferences.lineStyle)
@@ -183,8 +189,77 @@ fun DriveMapScreen(
                     keyboardController?.hide()
                 }
             },
+            customStart = session.customStart,
+            customFinish = session.customFinish,
+            onLongPress = { lat, lng ->
+                longPressPoint = GeoPointData(lat, lng)
+                tappedPoi = null
+                focusManager.clearFocus()
+                keyboardController?.hide()
+            },
             modifier = Modifier.fillMaxSize()
         )
+
+        // Long-press menu: make this spot the stage start or finish
+        longPressPoint?.let { pt ->
+            StagePointPickerCard(
+                point = pt,
+                hasStart = session.customStart != null,
+                hasFinish = session.customFinish != null,
+                onSetStart = {
+                    viewModel.setCustomStart(pt.lat, pt.lng)
+                    longPressPoint = null
+                },
+                onSetFinish = {
+                    viewModel.setCustomFinish(pt.lat, pt.lng)
+                    longPressPoint = null
+                },
+                onClearStage = {
+                    viewModel.clearCustomStage()
+                    longPressPoint = null
+                },
+                onDismiss = { longPressPoint = null },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(6f)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 72.dp)
+                    .widthIn(max = 420.dp)
+            )
+        }
+
+        // Rally pace note for the next corner (turn, distance to it, road name)
+        val paceNote = session.paceNote
+        if (paceNote != null && session.selectedDestination != null) {
+            PaceNoteBanner(
+                guidance = paceNote,
+                useMetric = useMetric,
+                rerouting = session.rerouting,
+                modifier = Modifier
+                    .align(if (isDriving || isLandscape) Alignment.TopCenter else Alignment.BottomCenter)
+                    .zIndex(4f)
+                    .then(if (isDriving || isLandscape) Modifier.statusBarsPadding() else Modifier.navigationBarsPadding())
+                    .padding(
+                        top = if (isDriving) (if (isLandscape) 8.dp else 62.dp) else 8.dp,
+                        bottom = if (isDriving || isLandscape) 0.dp else 84.dp,
+                        start = if (isLandscape) 72.dp else 12.dp,
+                        end = if (isLandscape) 72.dp else 12.dp
+                    )
+            )
+        }
+
+        // Stage timer while a custom stage is running, and the last stage time after the finish
+        if (session.customStart != null && (session.stageStartedAtMs != null || session.lastStageTimeMs != null)) {
+            StageTimerPill(
+                startedAtMs = session.stageStartedAtMs,
+                lastStageTimeMs = session.lastStageTimeMs,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .zIndex(4f)
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp)
+            )
+        }
 
         if (isDriving) {
             // =========================================================================
@@ -240,7 +315,12 @@ fun DriveMapScreen(
                     .zIndex(2f)
                     .statusBarsPadding()
                     .padding(
-                        top = if (isLandscape) 10.dp else 66.dp,
+                        top = when {
+                            session.paceNote != null && session.selectedDestination != null ->
+                                if (isLandscape) 104.dp else 160.dp
+                            isLandscape -> 10.dp
+                            else -> 66.dp
+                        },
                         start = 16.dp,
                         end = 16.dp
                     )
@@ -265,6 +345,7 @@ fun DriveMapScreen(
                 showCurrentSpeed = session.showCurrentSpeedWhileDriving,
                 currentSpeedMph = session.currentSpeedMph,
                 speedLimitMph = session.activeSpeedLimitMph,
+                upcomingLimitMph = session.upcomingSpeedLimitMph,
                 isViolating = session.speedViolationActive,
                 useMetric = useMetric,
                 onTapSpeedLimit = { showCustomizeSheet = true },
@@ -1003,6 +1084,7 @@ private fun SpeedAndLimitCornerCluster(
     showCurrentSpeed: Boolean,
     currentSpeedMph: Double,
     speedLimitMph: Int,
+    upcomingLimitMph: Int? = null,
     isViolating: Boolean,
     useMetric: Boolean,
     onTapSpeedLimit: () -> Unit,
@@ -1044,11 +1126,150 @@ private fun SpeedAndLimitCornerCluster(
             }
         }
 
-        SpeedLimitRoadSign(
-            speedLimitMph = speedLimitMph,
-            isViolating = isViolating,
-            useMetric = useMetric,
-            onClick = onTapSpeedLimit
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            // Heads-up for the next posted limit, a few seconds before the sign
+            AnimatedVisibility(
+                visible = upcomingLimitMph != null,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                val next = upcomingLimitMph ?: speedLimitMph
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (next < speedLimitMph) SolarAmber else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, InkPrimary.copy(alpha = 0.6f)),
+                    shadowElevation = 3.dp,
+                    modifier = Modifier.testTag("upcoming_speed_limit")
+                ) {
+                    Text(
+                        text = "NEXT ${UnitFormatter.formatSpeedInt(next.toDouble(), useMetric)}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = FontWeight.ExtraBold,
+                        color = InkPrimary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            SpeedLimitRoadSign(
+                speedLimitMph = speedLimitMph,
+                isViolating = isViolating,
+                useMetric = useMetric,
+                onClick = onTapSpeedLimit
+            )
+        }
+    }
+}
+
+@Composable
+private fun StagePointPickerCard(
+    point: GeoPointData,
+    hasStart: Boolean,
+    hasFinish: Boolean,
+    onSetStart: () -> Unit,
+    onSetFinish: () -> Unit,
+    onClearStage: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 8.dp,
+        modifier = modifier.testTag("stage_point_picker")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Set stage point",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = String.format(java.util.Locale.US, "%.5f, %.5f", point.lat, point.lng),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onSetStart,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF16A34A),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("set_stage_start_button")
+                ) {
+                    Text(if (hasStart) "Move start" else "Start here", fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onSetFinish,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF18181B),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("set_stage_finish_button")
+                ) {
+                    Text(if (hasFinish) "Move finish" else "Finish here", fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (hasStart || hasFinish) {
+                TextButton(onClick = onClearStage, modifier = Modifier.align(Alignment.End)) {
+                    Text("Clear stage")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StageTimerPill(
+    startedAtMs: Long?,
+    lastStageTimeMs: Long?,
+    modifier: Modifier = Modifier
+) {
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(startedAtMs) {
+        while (startedAtMs != null) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(100L)
+        }
+    }
+    val running = startedAtMs != null
+    val text = if (startedAtMs != null) {
+        "STAGE  ${formatStageTime(nowMs - startedAtMs)}"
+    } else {
+        "LAST STAGE  ${formatStageTime(lastStageTimeMs ?: 0L)}"
+    }
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xF20B0F17),
+        border = BorderStroke(1.dp, if (running) HyperMint else Color(0xFF52525B)),
+        shadowElevation = 4.dp,
+        modifier = modifier.testTag("stage_timer_pill")
+    ) {
+        Text(
+            text = text,
+            style = TelemetryNumberStyle.copy(fontSize = 18.sp, lineHeight = 20.sp),
+            color = if (running) HyperMint else Color.White,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
         )
     }
 }

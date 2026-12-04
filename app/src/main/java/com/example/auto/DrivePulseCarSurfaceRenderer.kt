@@ -390,6 +390,9 @@ class DrivePulseCarSurfaceRenderer(
             canvas.drawCircle(gx, gy, 7f * density, fillPaint)
         }
 
+        // 7b. Rally pace note for the next corner (top centre, clear of the action strip)
+        snap.paceNote?.let { drawPaceNoteCard(canvas, safeRect, density, snap, it) }
+
         // 8. ALWAYS-VISIBLE BOTTOM-LEFT HUD: Trip Time & Miles to Destination / Trip
         drawBottomLeftTripCard(canvas, safeRect, density, isDark, snap)
 
@@ -412,6 +415,120 @@ class DrivePulseCarSurfaceRenderer(
             textPaint.color = if (isDark) 0xFFCBD5E1.toInt() else 0xFF3F3F46.toInt()
             canvas.drawText(attrText, cx, bottom - 4.5f * density, textPaint)
         }
+    }
+
+    private val paceArrowPath = Path()
+
+    private fun drawPaceNoteCard(
+        canvas: Canvas,
+        safeRect: Rect,
+        density: Float,
+        snap: AutoTelemetrySnapshot,
+        guidance: com.example.navigation.PaceNoteGuidance
+    ) {
+        val note = guidance.note
+        val accent = note.grade.colorArgb.toInt()
+        val signSize = 64f * density
+        val pad = 10f * density
+        val distText = if (snap.rerouting || guidance.offRoute) {
+            "Rerouting…"
+        } else {
+            com.example.navigation.PaceNoteGrader.formatDistance(guidance.distanceToTurnMeters, snap.useMetricUnits)
+        }
+        val callText = buildString {
+            append(note.callout.uppercase(Locale.US))
+            guidance.intoNote?.let { append("  INTO  ").append(it.callout.uppercase(Locale.US)) }
+        }
+        val roadText = (guidance.roadName ?: "Unnamed road").let { if (it.length > 28) it.take(27) + "…" else it }
+
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.textSkewX = -0.18f
+        textPaint.textSize = 26f * density
+        val distW = textPaint.measureText(distText)
+        textPaint.textSize = 13f * density
+        val callW = textPaint.measureText(callText)
+        textPaint.textSkewX = 0f
+        textPaint.textSize = 13f * density
+        val roadW = textPaint.measureText(roadText)
+        val textW = maxOf(distW, callW, roadW)
+
+        val cardW = pad + signSize + pad + textW + pad * 1.6f
+        val cardH = signSize + pad * 1.4f
+        val cx = (safeRect.left + safeRect.right) * 0.5f
+        val top = safeRect.top + 10f * density
+        cardRectF.set(cx - cardW * 0.5f, top, cx + cardW * 0.5f, top + cardH)
+        bgPaint.color = 0xF20B0F17.toInt()
+        canvas.drawRoundRect(cardRectF, 14f * density, 14f * density, bgPaint)
+        strokePaint.color = (accent and 0x00FFFFFF) or (0x8C shl 24)
+        strokePaint.strokeWidth = 1.5f * density
+        canvas.drawRoundRect(cardRectF, 14f * density, 14f * density, strokePaint)
+
+        // Sign: tilted rounded square with the corner arrow
+        val sx = cardRectF.left + pad
+        val sy = cardRectF.top + pad * 0.7f
+        val inset = signSize * 0.1f
+        val box = signSize - inset * 2
+        canvas.save()
+        canvas.rotate(-5f, sx + signSize * 0.5f, sy + signSize * 0.5f)
+        signRectF.set(sx + inset, sy + inset, sx + inset + box, sy + inset + box)
+        fillPaint.color = 0xEB2A1618.toInt()
+        canvas.drawRoundRect(signRectF, box * 0.2f, box * 0.2f, fillPaint)
+        strokePaint.color = accent
+        strokePaint.strokeWidth = signSize * 0.065f
+        canvas.drawRoundRect(signRectF, box * 0.2f, box * 0.2f, strokePaint)
+        val shape = com.example.navigation.PaceSignGeometry.shapeFor(note)
+        fun px(x: Float) = sx + inset + x * box
+        fun py(y: Float) = sy + inset + y * box
+        shape.roundaboutCircle?.let { (rx, ry, rr) ->
+            canvas.drawCircle(px(rx), py(ry), rr * box, strokePaint)
+        }
+        paceArrowPath.rewind()
+        var penUp = true
+        for ((x, y) in shape.arrow) {
+            if (x.isNaN()) { penUp = true; continue }
+            if (penUp) paceArrowPath.moveTo(px(x), py(y)) else paceArrowPath.lineTo(px(x), py(y))
+            penUp = false
+        }
+        val tip = shape.headTip
+        val hl = shape.headLeft
+        val hr = shape.headRight
+        if (tip != null && hl != null && hr != null) {
+            paceArrowPath.moveTo(px(hl.first), py(hl.second))
+            paceArrowPath.lineTo(px(tip.first), py(tip.second))
+            paceArrowPath.lineTo(px(hr.first), py(hr.second))
+        }
+        canvas.drawPath(paceArrowPath, strokePaint)
+        canvas.restore()
+
+        // Grade call in the sign's corner (6, Sq, Hp, Start, Fin)
+        val label = when (note.grade) {
+            com.example.navigation.PaceNoteGrade.START -> "START"
+            com.example.navigation.PaceNoteGrade.FINISH -> "FIN"
+            com.example.navigation.PaceNoteGrade.STRAIGHT -> ""
+            com.example.navigation.PaceNoteGrade.ROUNDABOUT -> note.roundaboutExit?.let { "R$it" } ?: "Rb"
+            else -> note.grade.label
+        }
+        if (label.isNotEmpty()) {
+            textPaint.textSkewX = -0.2f
+            textPaint.textSize = if (label.length > 2) 13f * density else 24f * density
+            textPaint.setShadowLayer(3f * density, 1.5f * density, 1.5f * density, Color.BLACK)
+            textPaint.color = Color.WHITE
+            canvas.drawText(label, sx, sy + signSize - 2f * density, textPaint)
+            textPaint.clearShadowLayer()
+        }
+
+        // Distance, call and road name
+        val tx = sx + signSize + pad
+        textPaint.textSkewX = -0.18f
+        textPaint.textSize = 26f * density
+        textPaint.color = if (snap.rerouting || guidance.offRoute) 0xFFFFC21A.toInt() else Color.WHITE
+        canvas.drawText(distText, tx, cardRectF.top + pad + 22f * density, textPaint)
+        textPaint.textSize = 13f * density
+        textPaint.color = accent
+        canvas.drawText(callText, tx, cardRectF.top + pad + 40f * density, textPaint)
+        textPaint.textSkewX = 0f
+        textPaint.color = 0xFFD4D4D8.toInt()
+        canvas.drawText(roadText, tx, cardRectF.top + pad + 57f * density, textPaint)
     }
 
     private fun drawBottomLeftTripCard(
