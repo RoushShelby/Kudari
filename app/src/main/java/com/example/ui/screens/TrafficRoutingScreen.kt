@@ -696,7 +696,7 @@ private fun EmptyMinuteUpdatesCard() {
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Start a live drive or select a destination. DrivePulse refreshes routes and road alerts every 60 seconds, or tap Sync.",
+                text = "Start a live drive or select a destination. Kudari refreshes routes and road alerts every 60 seconds, or tap Sync.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

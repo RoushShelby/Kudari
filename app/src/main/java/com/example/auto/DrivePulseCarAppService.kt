@@ -404,7 +404,7 @@ class DrivePulseCarScreen(
 
                     override fun onAutoDriveEnabled() {
                         runCatching {
-                            CarToast.makeText(carContext, "DrivePulse Auto ready", CarToast.LENGTH_SHORT).show()
+                            CarToast.makeText(carContext, "Kudari Auto ready", CarToast.LENGTH_SHORT).show()
                         }
                     }
                 }
