@@ -5,6 +5,8 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.LocalBackupPreferencesStore
 import com.example.data.LocalTripEntity
 import com.example.data.TripRepository
+import com.example.data.parseRoutePointsJson
+import com.example.data.parseSpeedSamplesJson
 import com.example.data.TripRepository.Companion.toLocalTripEntity
 import com.example.model.DriverPreferences
 import com.example.model.Timestamp
@@ -56,7 +58,14 @@ class DriveBackupSnapshotTest {
         assertEquals("Kudari", parsed.getString("app"))
         val restored = parsed.getJSONArray("trips").getJSONObject(0).toLocalTripEntity()
 
-        assertEquals(original.copy(syncedToCloud = true), restored)
+        // org.json may re-format numbers (30.0 -> 30), so compare the decoded samples.
+        assertEquals(
+            original.copy(syncedToCloud = true, speedSamplesJson = "", routePointsJson = ""),
+            restored.copy(speedSamplesJson = "", routePointsJson = "")
+        )
+        assertEquals(parseSpeedSamplesJson(original.speedSamplesJson), parseSpeedSamplesJson(restored.speedSamplesJson))
+        assertEquals(parseRoutePointsJson(original.routePointsJson), parseRoutePointsJson(restored.routePointsJson))
+        assertEquals(1, parseSpeedSamplesJson(restored.speedSamplesJson).size)
     }
 
     @Test
