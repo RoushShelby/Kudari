@@ -787,8 +787,14 @@ class DrivePulseViewModel(
     private fun startMasterClockLoop() {
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
+            // Drift-free 1 Hz tick: schedule against absolute deadlines so the trip clock advances
+            // exactly once per real second instead of slipping by the loop's own processing time.
+            var nextTickMs = android.os.SystemClock.elapsedRealtime() + 1000L
             while (isActive) {
-                delay(1000L)
+                delay((nextTickMs - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                nextTickMs += 1000L
+                val lateBy = android.os.SystemClock.elapsedRealtime() - nextTickMs
+                if (lateBy > 5_000L) nextTickMs = android.os.SystemClock.elapsedRealtime() + 1000L
                 val state = _session.value
                 val recording = state.recordingState == RecordingState.RECORDING
                 val hasRoute = state.selectedDestination != null

@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -784,7 +787,7 @@ fun DriveMapScreen(
                                 // Left: Crisp Tabular Speedometer
                                 Row(verticalAlignment = Alignment.Bottom) {
                                     Text(
-                                        text = UnitFormatter.formatSpeedInt(session.currentSpeedMph, useMetric),
+                                        text = UnitFormatter.formatSpeedInt(rememberSmoothedTelemetry(session.currentSpeedMph), useMetric),
                                         style = TelemetryNumberStyle.copy(fontSize = 36.sp, lineHeight = 36.sp),
                                         color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.testTag("live_speed_readout")
@@ -810,7 +813,7 @@ fun DriveMapScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = UnitFormatter.formatGValue(session.currentGForce),
+                                            text = UnitFormatter.formatGValue(rememberSmoothedTelemetry(session.currentGForce, durationMs = 220)),
                                             style = TelemetryNumberStyle.copy(fontSize = 15.sp),
                                             color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.testTag("avg_accel_readout")
@@ -1111,7 +1114,7 @@ private fun SpeedAndLimitCornerCluster(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = UnitFormatter.formatSpeedInt(currentSpeedMph, useMetric),
+                        text = UnitFormatter.formatSpeedInt(rememberSmoothedTelemetry(currentSpeedMph), useMetric),
                         style = TelemetryNumberStyle.copy(fontSize = 30.sp, lineHeight = 30.sp),
                         color = if (isViolating) SignalCrimson else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.testTag("live_speed_readout")
@@ -1844,4 +1847,18 @@ private fun ShadcnMapIconButton(
             )
         }
     }
+}
+
+/**
+ * Eases a live telemetry readout from its previous value to the new one over roughly one GPS interval,
+ * so speed counts 41 -> 42 -> 43 continuously instead of jumping once per fix.
+ */
+@Composable
+private fun rememberSmoothedTelemetry(target: Double, durationMs: Int = 900): Double {
+    val animated by animateFloatAsState(
+        targetValue = target.toFloat(),
+        animationSpec = tween(durationMillis = durationMs, easing = LinearEasing),
+        label = "smoothedTelemetry"
+    )
+    return animated.toDouble()
 }

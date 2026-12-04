@@ -253,8 +253,13 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
 
         standaloneTimerJob?.cancel()
         standaloneTimerJob = sessionScope.launch {
+            var nextTickMs = android.os.SystemClock.elapsedRealtime() + 1000L
             while (isActive) {
-                delay(1000L)
+                delay((nextTickMs - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                nextTickMs += 1000L
+                if (android.os.SystemClock.elapsedRealtime() - nextTickMs > 5_000L) {
+                    nextTickMs = android.os.SystemClock.elapsedRealtime() + 1000L
+                }
                 if (DriveAutoBridge.hasPhoneSession()) continue
                 val snap = DriveAutoBridge.snapshot.value
                 if (snap.recordingState == RecordingState.RECORDING) {
