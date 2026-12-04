@@ -11,7 +11,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,11 +58,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -68,6 +68,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -80,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -87,6 +89,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -147,9 +150,12 @@ fun DriveMapScreen(
     val lineStyle = RouteLineStyle.fromKey(session.preferences.lineStyle)
     val lineColor = RouteLineColor.fromKey(session.preferences.lineColorKey)
     val useMetric = session.preferences.useMetricUnits
+    val isDriving = session.recordingState != RecordingState.IDLE
 
-    Box(modifier = modifier.fillMaxSize()) {
-        // 1. Full-bleed Interactive Slippy Tile Map with Interchangeable Route Line & POIs
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 500.dp)
+
+        // 1. Full-bleed Interactive Map Canvas
         InteractiveRouteMap(
             cameraState = cameraState,
             mapStyle = mapStyle,
@@ -171,948 +177,631 @@ fun DriveMapScreen(
             tileCache = tileCache,
             onUserPan = { followGps = false },
             onPoiTapped = { poi ->
-                tappedPoi = poi
-                focusManager.clearFocus()
-                keyboardController?.hide()
+                if (!isDriving) {
+                    tappedPoi = poi
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
             },
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. Top Floating Nearby-First Destination Search Bar + Speed Warning Banner
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .zIndex(2f)
-                .fillMaxWidth()
-                .widthIn(max = 640.dp)
-                .statusBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Floating Destination Search Bar (prioritizes nearby matching places as you type)
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (session.destinationSuggestions.isNotEmpty() || session.selectedDestination != null) {
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        if (isDriving) {
+            // =========================================================================
+            // ACTIVE DRIVE MODE (Portrait & Landscape):
+            // - Big search bar at top is GONE!
+            // - Clean shadcn Pause/Stop controls top-left
+            // - Speed Limit sign anchored bottom-right + optional Current Speed beside it
+            // =========================================================================
+
+            // Top-Left: Minimalist Pause / Stop Drive Control Capsule
+            ActiveDriveControlCapsule(
+                recordingState = session.recordingState,
+                onPauseResume = {
+                    if (session.recordingState == RecordingState.RECORDING) {
+                        viewModel.pauseDrive()
                     } else {
-                        MaterialTheme.colorScheme.outlineVariant
+                        viewModel.resumeDrive()
                     }
-                ),
-                shadowElevation = 5.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                        .padding(start = 14.dp, end = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = if (session.selectedDestination != null) {
-                            Icons.Rounded.Directions
-                        } else {
-                            Icons.Rounded.Search
-                        },
-                        contentDescription = stringResource(R.string.cd_search_destination),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (session.destinationQuery.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.map_search_placeholder),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        BasicTextField(
-                            value = session.destinationQuery,
-                            onValueChange = { typed ->
-                                viewModel.onDestinationQueryChanged(
-                                    query = typed,
-                                    fallbackLat = cameraState.centerLat,
-                                    fallbackLng = cameraState.centerLng
-                                )
-                            },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(
-                                onSearch = {
-                                    viewModel.searchDestinations(
-                                        fallbackLat = cameraState.centerLat,
-                                        fallbackLng = cameraState.centerLng
-                                    )
-                                    keyboardController?.hide()
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("map_destination_search_input")
-                        )
-                    }
-                    if (session.searchingDestinations) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .padding(end = 6.dp)
-                                .size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    if (session.destinationQuery.isNotEmpty() || session.selectedDestination != null) {
-                        IconButton(
-                            onClick = {
-                                viewModel.clearDestinationRoute()
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            },
-                            modifier = Modifier.testTag("map_clear_destination_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.cd_clear_destination),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Live Nearby-First Destination Suggestions Dropdown
-            if (session.destinationSuggestions.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 280.dp)
-                        .testTag("map_destination_suggestions_card")
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(vertical = 6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.NearMe,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = if (session.currentLocation != null) {
-                                        "CLOSEST MATCHES NEAR YOU"
-                                    } else {
-                                        "NEARBY MAP AREA MATCHES"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Text(
-                                text = "Close",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .clickable {
-                                        viewModel.dismissDestinationSuggestions()
-                                        focusManager.clearFocus()
-                                        keyboardController?.hide()
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                            )
-                        }
-
-                        session.destinationSuggestions.forEachIndexed { idx, suggestion ->
-                            if (idx > 0) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                                    modifier = Modifier.padding(horizontal = 14.dp)
-                                )
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.selectDestination(suggestion)
-                                        focusManager.clearFocus()
-                                        keyboardController?.hide()
-                                        if (session.currentLocation == null) {
-                                            followGps = false
-                                            cameraState.snapTo(suggestion.lat, suggestion.lng)
-                                        }
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                                    .testTag("map_destination_suggestion_$idx"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.LocationOn,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = suggestion.shortName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val subLine = listOfNotNull(
-                                        suggestion.category,
-                                        suggestion.displayName.takeIf { it != suggestion.shortName }
-                                    ).joinToString(" • ")
-                                    if (subLine.isNotBlank()) {
-                                        Text(
-                                            text = subLine,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                suggestion.distanceMeters?.let { distMeters ->
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant
-                                    ) {
-                                        Text(
-                                            text = UnitFormatter.formatDistance(distMeters, useMetric),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Compact Active Destination Route Summary Pill (when a destination is selected)
-            val activeDest = session.selectedDestination
-            val activeRoute = session.routeOptions.getOrNull(session.selectedRouteIndex)
-                ?: session.routeOptions.firstOrNull()
-            if (activeDest != null && session.destinationSuggestions.isEmpty()) {
-                Surface(
-                    onClick = onOpenTrafficTab,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("active_destination_route_pill")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "To ${activeDest.shortName}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = when {
-                                    session.trafficLoading -> "Calculating best route..."
-                                    activeRoute != null -> "${UnitFormatter.formatEta(activeRoute.durationSeconds)} • ${
-                                        UnitFormatter.formatDistance(activeRoute.distanceMeters, useMetric)
-                                    } • ${activeRoute.congestionLevel.label}"
-                                    session.trafficError != null -> session.trafficError
-                                    else -> "Route pinned on map"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (activeRoute != null) HyperMint else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = "Routes",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(start = 10.dp)
-                        )
-                    }
-                }
-            }
-
-            // Floating Tapped Rally Waypoint Card with One-Tap Stage Routing
-            val selectedPoi = tappedPoi
-            if (selectedPoi != null && session.destinationSuggestions.isEmpty()) {
-                val poiPinColor = if (isDarkThemeActive) {
-                    selectedPoi.category.pinColorDark
-                } else {
-                    selectedPoi.category.pinColorLight
-                }
-                val poiIcon = when (selectedPoi.category) {
-                    PoiCategory.FOOD_DRINK -> Icons.Rounded.Restaurant
-                    PoiCategory.AUTO_PARTS -> Icons.Rounded.Build
-                    PoiCategory.SHOPPING -> Icons.Rounded.ShoppingBag
-                    PoiCategory.HEALTH -> Icons.Rounded.LocalHospital
-                    PoiCategory.LODGING -> Icons.Rounded.Hotel
-                    PoiCategory.OUTDOORS -> Icons.Rounded.Park
-                    PoiCategory.CIVIC -> Icons.Rounded.Flag
-                }
-                val distMeters = session.currentLocation?.let { loc ->
-                    GpsTelemetryManager.haversineMeters(loc.lat, loc.lng, selectedPoi.lat, selectedPoi.lng)
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-                    border = BorderStroke(1.2.dp, poiPinColor.copy(alpha = 0.65f)),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("tapped_poi_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Rotated Rally Checkpoint Diamond Badge
-                        Box(
-                            modifier = Modifier.size(38.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .rotate(45f)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(poiPinColor)
-                                    .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
-                            )
-                            Icon(
-                                imageVector = poiIcon,
-                                contentDescription = selectedPoi.category.displayName,
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = poiPinColor.copy(alpha = 0.16f),
-                                    border = BorderStroke(0.75.dp, poiPinColor.copy(alpha = 0.55f))
-                                ) {
-                                    Text(
-                                        text = selectedPoi.category.rallyCode,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = poiPinColor,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
-                                Text(
-                                    text = selectedPoi.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            val detailText = buildString {
-                                append(selectedPoi.category.displayName)
-                                if (distMeters != null) {
-                                    append(" • ")
-                                    append(UnitFormatter.formatDistance(distMeters, useMetric))
-                                }
-                            }
-                            Text(
-                                text = detailText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                viewModel.selectDestination(
-                                    DestinationSuggestion(
-                                        displayName = selectedPoi.name,
-                                        shortName = selectedPoi.name,
-                                        lat = selectedPoi.lat,
-                                        lng = selectedPoi.lng,
-                                        distanceMeters = distMeters,
-                                        category = selectedPoi.category.displayName
-                                    )
-                                )
-                                tappedPoi = null
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .testTag("tapped_poi_route_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Flag,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Route",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        IconButton(
-                            onClick = { tappedPoi = null },
-                            modifier = Modifier.testTag("tapped_poi_close_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close rally waypoint card",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // High-Visibility Speed Limit Violation Safety Warning Banner
-            AnimatedVisibility(
-                visible = session.speedViolationActive,
-                enter = slideInVertically() + fadeIn(),
-                exit = slideOutVertically() + fadeOut()
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = SignalCrimson,
-                    border = BorderStroke(2.dp, Color.White.copy(alpha = 0.75f)),
-                    shadowElevation = 10.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("speed_violation_warning_banner")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Warning,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(26.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = stringResource(R.string.speed_warning_banner),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Text(
-                                    text = "Slow down • Limit ${
-                                        UnitFormatter.formatSpeedInt(session.activeSpeedLimitMph.toDouble(), useMetric)
-                                    } ${UnitFormatter.speedUnit(useMetric)}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White.copy(alpha = 0.92f)
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.Black.copy(alpha = 0.28f)
-                        ) {
-                            Text(
-                                text = "+${
-                                    UnitFormatter.formatSpeedInt(session.excessSpeedMph, useMetric)
-                                } ${UnitFormatter.speedUnit(useMetric)}",
-                                style = TelemetryNumberStyle.copy(fontSize = 18.sp),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Location Permission Prompt Banner (when not granted)
-            if (!session.hasLocationPermission) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-                    border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.65f)),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.gps_permission_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = SolarAmber
-                        )
-                        Text(
-                            text = stringResource(R.string.gps_permission_body),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(
-                            onClick = onRequestLocationPermission,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            modifier = Modifier.testTag("grant_gps_permission_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.gps_permission_grant),
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Post-save quick jump banner to inspect stats & speeding graphs
-            val savedTrip = session.lastSavedTrip
-            if (savedTrip != null) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-                    border = BorderStroke(1.dp, HyperMint),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Trip Saved!",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = HyperMint
-                            )
-                            Text(
-                                text = "${UnitFormatter.formatDistance(savedTrip.distanceMeters, useMetric)} • Max ${
-                                    UnitFormatter.formatSpeedDecimal(savedTrip.maxSpeedMph, useMetric)
-                                }",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                viewModel.clearLastSavedTripNotice()
-                                onInspectSavedTrip(savedTrip)
-                            },
-                            modifier = Modifier.testTag("view_saved_trip_stats_button")
-                        ) {
-                            Text("View Graphs", color = HyperMint, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Floating Right-Side Map Controls
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            MapControlFab(
-                icon = Icons.Rounded.AddAlert,
-                contentDescription = "Report police, accident, or hazard",
-                highlighted = false,
-                testTag = "report_incident_fab",
-                onClick = { showReportSheet = true }
+                },
+                onStopAndSave = { viewModel.stopAndSaveDrive() },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .zIndex(3f)
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             )
-            MapControlFab(
-                icon = Icons.Rounded.Layers,
-                contentDescription = stringResource(R.string.cd_customize_layers),
-                highlighted = true,
-                testTag = "customize_map_line_button",
-                onClick = { showCustomizeSheet = true }
-            )
-            MapControlFab(
+
+            // Top-Right: Single Unobtrusive Recenter GPS Control
+            ShadcnMapIconButton(
                 icon = Icons.Rounded.MyLocation,
                 contentDescription = stringResource(R.string.cd_recenter_gps),
                 highlighted = followGps,
+                size = 44.dp,
                 testTag = "recenter_gps_button",
                 onClick = {
                     followGps = true
                     recenterNonce += 1
-                }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .zIndex(3f)
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             )
-            MapControlFab(
-                icon = Icons.Rounded.Add,
-                contentDescription = stringResource(R.string.cd_zoom_in),
-                highlighted = false,
-                testTag = "zoom_in_button",
-                onClick = { cameraState.zoomBy(1.0) }
-            )
-            MapControlFab(
-                icon = Icons.Rounded.Remove,
-                contentDescription = stringResource(R.string.cd_zoom_out),
-                highlighted = false,
-                testTag = "zoom_out_button",
-                onClick = { cameraState.zoomBy(-1.0) }
-            )
-        }
 
-        // 4. Bottom-Anchored OSM Attribution + Cockpit Telemetry & Drive Controls HUD
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .widthIn(max = 620.dp)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            // Mandatory OpenStreetMap ODbL map data attribution visibly displayed on the map canvas
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                modifier = Modifier.testTag("osm_attribution_badge")
+            // Sleek Compact Speeding Alert Pill (Top-Center in landscape, below controls in portrait)
+            AnimatedVisibility(
+                visible = session.speedViolationActive,
+                enter = slideInVertically() + fadeIn(),
+                exit = slideOutVertically() + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(2f)
+                    .statusBarsPadding()
+                    .padding(
+                        top = if (isLandscape) 10.dp else 66.dp,
+                        start = 16.dp,
+                        end = 16.dp
+                    )
             ) {
-                Text(
-                    text = if (mapStyle == MapStyle.SATELLITE) {
-                        "Imagery © Esri • Data © OpenStreetMap contributors"
-                    } else {
-                        "© OpenStreetMap contributors"
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                SpeedViolationPill(
+                    excessSpeedMph = session.excessSpeedMph,
+                    limitMph = session.activeSpeedLimitMph,
+                    useMetric = useMetric
                 )
             }
 
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.outlineVariant
-                ),
-                shadowElevation = 8.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Hero Speedometer + Road Speed Limit Sign + Live Accel/Avg Strip
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    // Digital Speedometer
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = UnitFormatter.formatSpeedInt(session.currentSpeedMph, useMetric),
-                            style = TelemetryNumberStyle.copy(fontSize = 46.sp, lineHeight = 46.sp),
-                            color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("live_speed_readout")
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column(modifier = Modifier.padding(bottom = 6.dp)) {
-                            Text(
-                                text = UnitFormatter.speedUnit(useMetric).uppercase(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "AVG ${UnitFormatter.formatSpeedInt(session.avgSpeedMph, useMetric)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+            // Bottom-Left: Minimal OSM Attribution
+            OsmAttributionPill(
+                isSatellite = mapStyle == MapStyle.SATELLITE,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            )
 
-                    // Active Speed Limit Road Sign (tappable to customize/override)
+            // Bottom-Right Corner: Current Speed (toggleable in Settings) + Speed Limit Sign
+            SpeedAndLimitCornerCluster(
+                showCurrentSpeed = session.showCurrentSpeedWhileDriving,
+                currentSpeedMph = session.currentSpeedMph,
+                speedLimitMph = session.activeSpeedLimitMph,
+                isViolating = session.speedViolationActive,
+                useMetric = useMetric,
+                onTapSpeedLimit = { showCustomizeSheet = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .zIndex(3f)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            )
+        } else {
+            // =========================================================================
+            // IDLE / PRE-DRIVE MODE (Distinct Portrait vs. Landscape shadcn/ui Layouts)
+            // =========================================================================
+            val searchWidthModifier = if (isLandscape) {
+                Modifier
+                    .align(Alignment.TopStart)
+                    .widthIn(max = 340.dp)
+            } else {
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .widthIn(max = 580.dp)
+            }
+
+            // 2. Top Floating Search & Contextual Notices (Hidden during Active Drive)
+            Column(
+                modifier = searchWidthModifier
+                    .zIndex(3f)
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ShadcnSearchBar(
+                    query = session.destinationQuery,
+                    hasSelectedDestination = session.selectedDestination != null,
+                    hasSuggestions = session.destinationSuggestions.isNotEmpty(),
+                    isSearching = session.searchingDestinations,
+                    onQueryChange = { typed ->
+                        viewModel.onDestinationQueryChanged(
+                            query = typed,
+                            fallbackLat = cameraState.centerLat,
+                            fallbackLng = cameraState.centerLng
+                        )
+                    },
+                    onSearchAction = {
+                        viewModel.searchDestinations(
+                            fallbackLat = cameraState.centerLat,
+                            fallbackLng = cameraState.centerLng
+                        )
+                        keyboardController?.hide()
+                    },
+                    onClear = {
+                        viewModel.clearDestinationRoute()
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                    }
+                )
+
+                // Nearby-First Suggestions Dropdown
+                if (session.destinationSuggestions.isNotEmpty()) {
+                    ShadcnSuggestionsCard(
+                        suggestions = session.destinationSuggestions,
+                        hasLiveLocation = session.currentLocation != null,
+                        useMetric = useMetric,
+                        maxHeight = if (isLandscape) 180.dp else 260.dp,
+                        onSelect = { suggestion ->
+                            viewModel.selectDestination(suggestion)
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            if (session.currentLocation == null) {
+                                followGps = false
+                                cameraState.snapTo(suggestion.lat, suggestion.lng)
+                            }
+                        },
+                        onClose = {
+                            viewModel.dismissDestinationSuggestions()
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }
+                    )
+                }
+
+                // Active Destination Summary Pill
+                val activeDest = session.selectedDestination
+                val activeRoute = session.routeOptions.getOrNull(session.selectedRouteIndex)
+                    ?: session.routeOptions.firstOrNull()
+                if (activeDest != null && session.destinationSuggestions.isEmpty()) {
+                    ActiveDestinationPill(
+                        destination = activeDest,
+                        activeRoute = activeRoute,
+                        trafficLoading = session.trafficLoading,
+                        trafficError = session.trafficError,
+                        useMetric = useMetric,
+                        onClick = onOpenTrafficTab
+                    )
+                }
+
+                // Tapped Rally Waypoint Card
+                val selectedPoi = tappedPoi
+                if (selectedPoi != null && session.destinationSuggestions.isEmpty()) {
+                    TappedWaypointCard(
+                        poi = selectedPoi,
+                        currentLocation = session.currentLocation,
+                        isDarkTheme = isDarkThemeActive,
+                        useMetric = useMetric,
+                        onRoute = { distMeters ->
+                            viewModel.selectDestination(
+                                DestinationSuggestion(
+                                    displayName = selectedPoi.name,
+                                    shortName = selectedPoi.name,
+                                    lat = selectedPoi.lat,
+                                    lng = selectedPoi.lng,
+                                    distanceMeters = distMeters,
+                                    category = selectedPoi.category.displayName
+                                )
+                            )
+                            tappedPoi = null
+                        },
+                        onClose = { tappedPoi = null }
+                    )
+                }
+
+                // GPS Permission Prompt (when not granted)
+                if (!session.hasLocationPermission) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color.White,
-                        border = BorderStroke(
-                            width = 2.5.dp,
-                            color = if (session.speedViolationActive) SignalCrimson else InkPrimary
-                        ),
-                        modifier = Modifier
-                            .clickable { showCustomizeSheet = true }
-                            .testTag("speed_limit_sign")
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                        border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.7f)),
+                        shadowElevation = 3.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "LIMIT",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                                color = InkPrimary,
-                                fontWeight = FontWeight.ExtraBold
+                                text = stringResource(R.string.gps_permission_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = SolarAmber,
+                                fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = UnitFormatter.formatSpeedInt(session.activeSpeedLimitMph.toDouble(), useMetric),
-                                style = TelemetryNumberStyle.copy(fontSize = 20.sp),
-                                color = if (session.speedViolationActive) SignalCrimson else InkPrimary
+                                text = stringResource(R.string.gps_permission_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                    }
-
-                    // Acceleration Telemetry Block
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "AVG ACCEL",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = SolarAmber
-                        )
-                        Text(
-                            text = UnitFormatter.formatAccel(session.avgAccelMs2),
-                            style = TelemetryNumberStyle.copy(fontSize = 18.sp),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("avg_accel_readout")
-                        )
-                        Text(
-                            text = "Live ${UnitFormatter.formatAccel(session.currentAccelMs2)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                // Compact Live Trip Metrics Strip
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    HudStatCell(
-                        label = "DISTANCE",
-                        value = UnitFormatter.formatDistance(session.distanceMeters, useMetric)
-                    )
-                    HudStatCell(
-                        label = "ELAPSED",
-                        value = UnitFormatter.formatDuration(session.elapsedSeconds)
-                    )
-                    HudStatCell(
-                        label = "MAX SPEED",
-                        value = "${UnitFormatter.formatSpeedInt(session.maxSpeedMph, useMetric)} ${UnitFormatter.speedUnit(useMetric)}"
-                    )
-                    HudStatCell(
-                        label = "ALERTS",
-                        value = "${session.violationCount}",
-                        valueColor = if (session.violationCount > 0) SignalCrimson else HyperMint
-                    )
-                }
-
-                // Primary Drive Recording Controls
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    when (session.recordingState) {
-                        RecordingState.IDLE -> {
                             Button(
-                                onClick = {
-                                    if (!session.hasLocationPermission) {
-                                        onRequestLocationPermission()
-                                    } else {
-                                        viewModel.startDrive()
-                                    }
-                                },
-                                enabled = !session.savingTrip,
-                                shape = RoundedCornerShape(12.dp),
+                                onClick = onRequestLocationPermission,
+                                shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
+                                modifier = Modifier.testTag("grant_gps_permission_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.gps_permission_grant),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Post-Save Quick Jump Banner
+                val savedTrip = session.lastSavedTrip
+                if (savedTrip != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                        border = BorderStroke(1.dp, HyperMint),
+                        shadowElevation = 3.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Drive Saved",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = HyperMint,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${UnitFormatter.formatDistance(savedTrip.distanceMeters, useMetric)} • Max ${
+                                        UnitFormatter.formatSpeedDecimal(savedTrip.maxSpeedMph, useMetric)
+                                    }",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    viewModel.clearLastSavedTripNotice()
+                                    onInspectSavedTrip(savedTrip)
+                                },
+                                modifier = Modifier.testTag("view_saved_trip_stats_button")
+                            ) {
+                                Text("Replay & Stats", color = HyperMint, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Map Tool Controls — Horizontal Top-Right in Landscape, Vertical Right-Edge in Portrait
+            if (isLandscape) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .zIndex(2f)
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ShadcnMapIconButton(
+                        icon = Icons.Rounded.AddAlert,
+                        contentDescription = "Report road hazard",
+                        highlighted = false,
+                        size = 42.dp,
+                        testTag = "report_incident_fab",
+                        onClick = { showReportSheet = true }
+                    )
+                    ShadcnMapIconButton(
+                        icon = Icons.Rounded.Layers,
+                        contentDescription = stringResource(R.string.cd_customize_layers),
+                        highlighted = true,
+                        size = 42.dp,
+                        testTag = "customize_map_line_button",
+                        onClick = { showCustomizeSheet = true }
+                    )
+                    ShadcnMapIconButton(
+                        icon = Icons.Rounded.MyLocation,
+                        contentDescription = stringResource(R.string.cd_recenter_gps),
+                        highlighted = followGps,
+                        size = 42.dp,
+                        testTag = "recenter_gps_button",
+                        onClick = {
+                            followGps = true
+                            recenterNonce += 1
+                        }
+                    )
+                    ShadcnMapIconButton(
+                        icon = Icons.Rounded.Add,
+                        contentDescription = stringResource(R.string.cd_zoom_in),
+                        highlighted = false,
+                        size = 42.dp,
+                        testTag = "zoom_in_button",
+                        onClick = { cameraState.zoomBy(1.0) }
+                    )
+                    ShadcnMapIconButton(
+                        icon = Icons.Rounded.Remove,
+                        contentDescription = stringResource(R.string.cd_zoom_out),
+                        highlighted = false,
+                        size = 42.dp,
+                        testTag = "zoom_out_button",
+                        onClick = { cameraState.zoomBy(-1.0) }
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .zIndex(2f)
+                        .padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ShadcnMapIconButton(
+                        icon = Icons.Rounded.AddAlert,
+                        contentDescription = "Report police, accident, or hazard",
+                        highlighted = false,
+                        size = 44.dp,
+                        testTag = "report_incident_fab",
+                        onClick = { showReportSheet = true }
+                    )
+                    ShadcnMapIconButton(
+                        icon = Icons.Rounded.Layers,
+                        contentDescription = stringResource(R.string.cd_customize_layers),
+                        highlighted = true,
+                        size = 44.dp,
+                        testTag = "customize_map_line_button",
+                        onClick = { showCustomizeSheet = true }
+                    )
+                    ShadcnMapIconButton(
+                        icon = Icons.Rounded.MyLocation,
+                        contentDescription = stringResource(R.string.cd_recenter_gps),
+                        highlighted = followGps,
+                        size = 44.dp,
+                        testTag = "recenter_gps_button",
+                        onClick = {
+                            followGps = true
+                            recenterNonce += 1
+                        }
+                    )
+                    ShadcnMapIconButton(
+                        icon = Icons.Rounded.Add,
+                        contentDescription = stringResource(R.string.cd_zoom_in),
+                        highlighted = false,
+                        size = 44.dp,
+                        testTag = "zoom_in_button",
+                        onClick = { cameraState.zoomBy(1.0) }
+                    )
+                    ShadcnMapIconButton(
+                        icon = Icons.Rounded.Remove,
+                        contentDescription = stringResource(R.string.cd_zoom_out),
+                        highlighted = false,
+                        size = 44.dp,
+                        testTag = "zoom_out_button",
+                        onClick = { cameraState.zoomBy(-1.0) }
+                    )
+                }
+            }
+
+            // 4. Bottom Pre-Drive Controls — Split Corners in Landscape, Sleek shadcn Dock in Portrait
+            if (isLandscape) {
+                // Bottom-Left: Compact Start Drive + Style Dock
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .zIndex(2f)
+                        .widthIn(max = 310.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 4.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StartDrivePrimaryButton(
+                                savingTrip = session.savingTrip,
+                                onClick = {
+                                    if (!session.hasLocationPermission) onRequestLocationPermission()
+                                    else viewModel.startDrive()
+                                },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("start_drive_button")
-                            ) {
-                                if (session.savingTrip) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Saving Trip...", fontWeight = FontWeight.Bold)
-                                } else {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.action_start_drive),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
+                                    .height(44.dp)
+                            )
                             OutlinedButton(
                                 onClick = { showCustomizeSheet = true },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
                                 modifier = Modifier
-                                    .height(48.dp)
+                                    .height(44.dp)
                                     .testTag("open_style_studio_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Layers,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Style", color = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-
-                        RecordingState.RECORDING, RecordingState.PAUSED -> {
-                            OutlinedButton(
-                                onClick = {
-                                    if (session.recordingState == RecordingState.RECORDING) {
-                                        viewModel.pauseDrive()
-                                    } else {
-                                        viewModel.resumeDrive()
-                                    }
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, SolarAmber),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
-                                    .testTag("pause_resume_drive_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (session.recordingState == RecordingState.RECORDING) {
-                                        Icons.Rounded.Pause
-                                    } else {
-                                        Icons.Rounded.PlayArrow
-                                    },
-                                    contentDescription = null,
-                                    tint = SolarAmber
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (session.recordingState == RecordingState.RECORDING) {
-                                        stringResource(R.string.action_pause_drive)
-                                    } else {
-                                        stringResource(R.string.action_resume_drive)
-                                    },
-                                    color = SolarAmber,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Button(
-                                onClick = { viewModel.stopAndSaveDrive() },
-                                shape = RoundedCornerShape(16.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = SignalCrimson,
-                                    contentColor = Color.White
-                                ),
-                                modifier = Modifier
-                                    .weight(1.2f)
-                                    .height(50.dp)
-                                    .testTag("stop_save_drive_button")
-                            ) {
-                                Icon(Icons.Rounded.Stop, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.action_stop_save),
-                                    fontWeight = FontWeight.Bold
+                                    text = "Style",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
                     }
                 }
-            }
+
+                // Bottom-Right Corner: Current Speed + Speed Limit Sign (NEVER in the middle!)
+                SpeedAndLimitCornerCluster(
+                    showCurrentSpeed = session.showCurrentSpeedWhileDriving,
+                    currentSpeedMph = session.currentSpeedMph,
+                    speedLimitMph = session.activeSpeedLimitMph,
+                    isViolating = session.speedViolationActive,
+                    useMetric = useMetric,
+                    onTapSpeedLimit = { showCustomizeSheet = true },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .zIndex(2f)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                )
+            } else {
+                // Portrait Bottom Dock: Speed Limit anchored at FAR RIGHT, never in the middle!
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .zIndex(2f)
+                        .fillMaxWidth()
+                        .widthIn(max = 580.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Attribution on left + Speed Limit Sign cleanly floated on bottom-right above dock
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
+                        SpeedLimitRoadSign(
+                            speedLimitMph = session.activeSpeedLimitMph,
+                            isViolating = session.speedViolationActive,
+                            useMetric = useMetric,
+                            onClick = { showCustomizeSheet = true }
+                        )
+                    }
+
+                    // Crisp shadcn/ui Pre-Drive Cockpit Dock
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                // Left: Crisp Tabular Speedometer
+                                Row(verticalAlignment = Alignment.Bottom) {
+                                    Text(
+                                        text = UnitFormatter.formatSpeedInt(session.currentSpeedMph, useMetric),
+                                        style = TelemetryNumberStyle.copy(fontSize = 36.sp, lineHeight = 36.sp),
+                                        color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.testTag("live_speed_readout")
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = UnitFormatter.speedUnit(useMetric).uppercase(),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(bottom = 5.dp)
+                                    )
+                                }
+
+                                // Right: Compact G-Force & Road Context Badge
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "LIVE G-FORCE",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = UnitFormatter.formatGValue(session.currentGForce),
+                                            style = TelemetryNumberStyle.copy(fontSize = 15.sp),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.testTag("avg_accel_readout")
+                                        )
+                                    }
+                                    if (!session.activeRoadName.isNullOrBlank()) {
+                                        VerticalDivider(
+                                            modifier = Modifier.height(26.dp),
+                                            color = MaterialTheme.colorScheme.outlineVariant
+                                        )
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            modifier = Modifier.widthIn(max = 120.dp)
+                                        ) {
+                                            Text(
+                                                text = "ROAD",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = session.activeRoadName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Primary Action Row: Start Drive + Style
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StartDrivePrimaryButton(
+                                    savingTrip = session.savingTrip,
+                                    onClick = {
+                                        if (!session.hasLocationPermission) onRequestLocationPermission()
+                                        else viewModel.startDrive()
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(46.dp)
+                                )
+                                OutlinedButton(
+                                    onClick = { showCustomizeSheet = true },
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .height(46.dp)
+                                        .testTag("open_style_studio_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Layers,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Style",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1155,19 +844,20 @@ fun DriveMapScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "LIVE COMMUNITY ROAD REPORT",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = "Drop a Marker at Your GPS Location",
-                        style = MaterialTheme.typography.headlineSmall
+                        style = MaterialTheme.typography.titleLarge
                     )
                 }
 
@@ -1176,7 +866,7 @@ fun DriveMapScreen(
                     onValueChange = { reportNote = it.take(140) },
                     label = { Text("Optional note (e.g. Right lane blocked)") },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1188,9 +878,9 @@ fun DriveMapScreen(
                                 reportNote = ""
                                 showReportSheet = false
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            color = type.color.copy(alpha = 0.16f),
-                            border = BorderStroke(1.dp, type.color.copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("quick_report_${type.name.lowercase()}")
@@ -1198,18 +888,18 @@ fun DriveMapScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
                                     text = "Report ${type.displayName}",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Medium
                                 )
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     color = type.color
                                 ) {
                                     Text(
@@ -1217,7 +907,7 @@ fun DriveMapScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White,
                                         fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
                             }
@@ -1230,60 +920,707 @@ fun DriveMapScreen(
 }
 
 @Composable
-private fun MapControlFab(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String,
-    highlighted: Boolean,
-    testTag: String,
-    onClick: () -> Unit
+private fun ActiveDriveControlCapsule(
+    recordingState: RecordingState,
+    onPauseResume: () -> Unit,
+    onStopAndSave: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    FilledTonalIconButton(
-        onClick = onClick,
-        colors = IconButtonDefaults.filledTonalIconButtonColors(
-            containerColor = if (highlighted) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-            },
-            contentColor = if (highlighted) {
-                MaterialTheme.colorScheme.onPrimary
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            }
-        ),
-        modifier = Modifier
-            .size(48.dp)
-            .border(
-                width = 1.dp,
-                color = if (highlighted) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
-                },
-                shape = CircleShape
-            )
-            .testTag(testTag)
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 4.dp,
+        modifier = modifier.testTag("active_drive_control_capsule")
     ) {
-        Icon(imageVector = icon, contentDescription = contentDescription)
+        Row(
+            modifier = Modifier.padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(
+                onClick = onPauseResume,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .height(42.dp)
+                    .testTag("pause_resume_drive_button")
+            ) {
+                Icon(
+                    imageVector = if (recordingState == RecordingState.RECORDING) {
+                        Icons.Rounded.Pause
+                    } else {
+                        Icons.Rounded.PlayArrow
+                    },
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = if (recordingState == RecordingState.RECORDING) {
+                        stringResource(R.string.action_pause_drive)
+                    } else {
+                        stringResource(R.string.action_resume_drive)
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Button(
+                onClick = onStopAndSave,
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = SignalCrimson,
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .height(42.dp)
+                    .testTag("stop_save_drive_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Stop,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = "Stop",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun HudStatCell(
-    label: String,
-    value: String,
-    valueColor: Color = MaterialTheme.colorScheme.onSurface
+private fun SpeedAndLimitCornerCluster(
+    showCurrentSpeed: Boolean,
+    currentSpeedMph: Double,
+    speedLimitMph: Int,
+    isViolating: Boolean,
+    useMetric: Boolean,
+    onTapSpeedLimit: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        if (showCurrentSpeed) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                border = BorderStroke(
+                    width = if (isViolating) 1.5.dp else 1.dp,
+                    color = if (isViolating) SignalCrimson else MaterialTheme.colorScheme.outlineVariant
+                ),
+                shadowElevation = 4.dp,
+                modifier = Modifier.testTag("active_drive_speed_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = UnitFormatter.formatSpeedInt(currentSpeedMph, useMetric),
+                        style = TelemetryNumberStyle.copy(fontSize = 30.sp, lineHeight = 30.sp),
+                        color = if (isViolating) SignalCrimson else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("live_speed_readout")
+                    )
+                    Text(
+                        text = UnitFormatter.speedUnit(useMetric).uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                        color = if (isViolating) SignalCrimson else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        SpeedLimitRoadSign(
+            speedLimitMph = speedLimitMph,
+            isViolating = isViolating,
+            useMetric = useMetric,
+            onClick = onTapSpeedLimit
         )
+    }
+}
+
+@Composable
+private fun SpeedLimitRoadSign(
+    speedLimitMph: Int,
+    isViolating: Boolean,
+    useMetric: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color.White,
+        border = BorderStroke(
+            width = 2.5.dp,
+            color = if (isViolating) SignalCrimson else InkPrimary
+        ),
+        shadowElevation = 4.dp,
+        modifier = modifier
+            .clickable(onClick = onClick)
+            .testTag("speed_limit_sign")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "LIMIT",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
+                color = InkPrimary,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                text = UnitFormatter.formatSpeedInt(speedLimitMph.toDouble(), useMetric),
+                style = TelemetryNumberStyle.copy(fontSize = 24.sp, lineHeight = 25.sp),
+                color = if (isViolating) SignalCrimson else InkPrimary
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedViolationPill(
+    excessSpeedMph: Double,
+    limitMph: Int,
+    useMetric: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = SignalCrimson,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
+        shadowElevation = 6.dp,
+        modifier = Modifier.testTag("speed_violation_warning_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Warning,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Limit ${UnitFormatter.formatSpeedInt(limitMph.toDouble(), useMetric)} • +${
+                    UnitFormatter.formatSpeedInt(excessSpeedMph, useMetric)
+                } ${UnitFormatter.speedUnit(useMetric)}",
+                style = MaterialTheme.typography.labelLarge,
+                color = Color.White,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun StartDrivePrimaryButton(
+    savingTrip: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Button(
+        onClick = onClick,
+        enabled = !savingTrip,
+        shape = RoundedCornerShape(8.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary
+        ),
+        modifier = modifier.testTag("start_drive_button")
+    ) {
+        if (savingTrip) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                color = MaterialTheme.colorScheme.onPrimary,
+                strokeWidth = 2.dp
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Saving...", fontWeight = FontWeight.SemiBold)
+        } else {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.action_start_drive),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun OsmAttributionPill(
+    isSatellite: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.testTag("osm_attribution_badge")
+    ) {
         Text(
-            text = value,
-            style = TelemetryNumberStyle.copy(fontSize = 13.sp),
-            color = valueColor
+            text = if (isSatellite) {
+                "Imagery © Esri • © OpenStreetMap"
+            } else {
+                "© OpenStreetMap contributors"
+            },
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
         )
+    }
+}
+
+@Composable
+private fun ShadcnSearchBar(
+    query: String,
+    hasSelectedDestination: Boolean,
+    hasSuggestions: Boolean,
+    isSearching: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSearchAction: () -> Unit,
+    onClear: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (hasSuggestions || hasSelectedDestination) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        shadowElevation = 3.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 46.dp)
+                .padding(start = 12.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = if (hasSelectedDestination) Icons.Rounded.Directions else Icons.Rounded.Search,
+                contentDescription = stringResource(R.string.cd_search_destination),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.map_search_placeholder),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("map_destination_search_input")
+                )
+            }
+            if (isSearching) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .padding(end = 6.dp)
+                        .size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (query.isNotEmpty() || hasSelectedDestination) {
+                IconButton(
+                    onClick = onClear,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("map_clear_destination_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.cd_clear_destination),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShadcnSuggestionsCard(
+    suggestions: List<DestinationSuggestion>,
+    hasLiveLocation: Boolean,
+    useMetric: Boolean,
+    maxHeight: Dp,
+    onSelect: (DestinationSuggestion) -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 6.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxHeight)
+            .testTag("map_destination_suggestions_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 4.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NearMe,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = if (hasLiveLocation) "CLOSEST NEAR YOU" else "NEARBY MATCHES",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Text(
+                    text = "Close",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clickable(onClick = onClose)
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
+            }
+
+            suggestions.forEachIndexed { idx, suggestion ->
+                if (idx > 0) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(suggestion) }
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .testTag("map_destination_suggestion_$idx"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LocationOn,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = suggestion.shortName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val subLine = listOfNotNull(
+                            suggestion.category,
+                            suggestion.displayName.takeIf { it != suggestion.shortName }
+                        ).joinToString(" • ")
+                        if (subLine.isNotBlank()) {
+                            Text(
+                                text = subLine,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    suggestion.distanceMeters?.let { distMeters ->
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text(
+                                text = UnitFormatter.formatDistance(distMeters, useMetric),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveDestinationPill(
+    destination: DestinationSuggestion,
+    activeRoute: com.example.model.RouteOption?,
+    trafficLoading: Boolean,
+    trafficError: String?,
+    useMetric: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 3.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("active_destination_route_pill")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "To ${destination.shortName}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = when {
+                        trafficLoading -> "Calculating best route..."
+                        activeRoute != null -> "${UnitFormatter.formatEta(activeRoute.durationSeconds)} • ${
+                            UnitFormatter.formatDistance(activeRoute.distanceMeters, useMetric)
+                        } • ${activeRoute.congestionLevel.label}"
+                        trafficError != null -> trafficError
+                        else -> "Route pinned on map"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (activeRoute != null) HyperMint else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = "Routes",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 8.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TappedWaypointCard(
+    poi: MapPoiItem,
+    currentLocation: com.example.model.GeoPointData?,
+    isDarkTheme: Boolean,
+    useMetric: Boolean,
+    onRoute: (Double?) -> Unit,
+    onClose: () -> Unit
+) {
+    val poiPinColor = if (isDarkTheme) poi.category.pinColorDark else poi.category.pinColorLight
+    val poiIcon = when (poi.category) {
+        PoiCategory.FOOD_DRINK -> Icons.Rounded.Restaurant
+        PoiCategory.AUTO_PARTS -> Icons.Rounded.Build
+        PoiCategory.SHOPPING -> Icons.Rounded.ShoppingBag
+        PoiCategory.HEALTH -> Icons.Rounded.LocalHospital
+        PoiCategory.LODGING -> Icons.Rounded.Hotel
+        PoiCategory.OUTDOORS -> Icons.Rounded.Park
+        PoiCategory.CIVIC -> Icons.Rounded.Flag
+    }
+    val distMeters = currentLocation?.let { loc ->
+        GpsTelemetryManager.haversineMeters(loc.lat, loc.lng, poi.lat, poi.lng)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("tapped_poi_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(34.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .rotate(45f)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(poiPinColor)
+                )
+                Icon(
+                    imageVector = poiIcon,
+                    contentDescription = poi.category.displayName,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = poi.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = buildString {
+                        append(poi.category.rallyCode)
+                        append(" • ")
+                        append(poi.category.displayName)
+                        if (distMeters != null) {
+                            append(" • ")
+                            append(UnitFormatter.formatDistance(distMeters, useMetric))
+                        }
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Button(
+                onClick = { onRoute(distMeters) },
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .height(36.dp)
+                    .testTag("tapped_poi_route_button")
+            ) {
+                Text("Route", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            }
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier
+                    .size(36.dp)
+                    .testTag("tapped_poi_close_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close rally waypoint card",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShadcnMapIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    highlighted: Boolean,
+    size: Dp,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (highlighted) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        shadowElevation = 3.dp,
+        modifier = modifier
+            .size(size)
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (highlighted) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }

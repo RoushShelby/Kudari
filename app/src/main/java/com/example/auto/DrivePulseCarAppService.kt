@@ -70,7 +70,7 @@ class DrivePulseCarAppService : CarAppService() {
 
 class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
 
-    private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var surfaceRenderer: DrivePulseCarSurfaceRenderer
     private lateinit var mainScreen: DrivePulseCarScreen
 
@@ -94,7 +94,11 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
     override fun onCreateScreen(intent: Intent): Screen {
         lifecycle.addObserver(this)
         surfaceRenderer = DrivePulseCarSurfaceRenderer(carContext)
-        carContext.getCarService(AppManager::class.java).setSurfaceCallback(surfaceRenderer)
+        try {
+            carContext.getCarService(AppManager::class.java).setSurfaceCallback(surfaceRenderer)
+        } catch (e: Throwable) {
+            Log.w("DrivePulseCarSession", "setSurfaceCallback warning: ${e.message}")
+        }
 
         mainScreen = DrivePulseCarScreen(
             carContext = carContext,
@@ -102,10 +106,16 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
             onRecenter = { surfaceRenderer.recenterOnGps() }
         )
 
-        startBridgeSync()
-        startStandaloneTelemetryIfNeeded()
-
         return mainScreen
+    }
+
+    override fun onStart(owner: LifecycleOwner) {
+        if (bridgeObserverJob?.isActive != true) {
+            startBridgeSync()
+        }
+        if (standaloneGpsJob?.isActive != true) {
+            startStandaloneTelemetryIfNeeded()
+        }
     }
 
     override fun onCarConfigurationChanged(newConfiguration: Configuration) {
@@ -128,13 +138,19 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
 
     private fun startBridgeSync() {
         bridgeObserverJob?.cancel()
-        var lastRecordingState: RecordingState? = null
+        var lastRecordingState: RecordingState = DriveAutoBridge.snapshot.value.recordingState
         bridgeObserverJob = sessionScope.launch {
             DriveAutoBridge.snapshot.collect { snap ->
-                surfaceRenderer.updateSnapshot(snap)
+                if (::surfaceRenderer.isInitialized) {
+                    surfaceRenderer.updateSnapshot(snap)
+                }
                 if (snap.recordingState != lastRecordingState) {
                     lastRecordingState = snap.recordingState
-                    mainScreen.invalidate()
+                    if (::mainScreen.isInitialized &&
+                        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                    ) {
+                        runCatching { mainScreen.invalidate() }
+                    }
                 }
             }
         }
@@ -181,8 +197,13 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
 
                 if (standaloneLimitJob?.isActive != true) {
                     standaloneLimitJob = launch {
-                        val res = trafficService.lookupRoadSpeedLimit(enriched.lat, enriched.lng, 45)
-                        if (!DriveAutoBridge.hasPhoneSession()) {
+                        val res = trafficService.lookupRoadSpeedLimit(
+                            lat = enriched.lat,
+                            lng = enriched.lng,
+                            fallbackMph = DriveAutoBridge.snapshot.value.activeSpeedLimitMph,
+                            bearingDeg = enriched.bearing
+                        )
+                        if (!DriveAutoBridge.hasPhoneSession() && res.fromRoadTag) {
                             DriveAutoBridge.updateStandalone { it.copy(activeSpeedLimitMph = res.speedLimitMph) }
                         }
                     }
@@ -201,7 +222,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                 DriveAutoBridge.updateStandalone { snap ->
                     val limit = snap.activeSpeedLimitMph.toDouble()
                     val excess = (speedMph - limit).coerceAtLeast(0.0)
-                    val violating = speedMph > limit + 0.5
+                    val violating = speedMph > limit + 1.5
                     var newDist = snap.distanceMeters
                     var newPath = snap.trackedPath
                     if (snap.recordingState == RecordingState.RECORDING) {
@@ -260,11 +281,13 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
         // 1. If the phone ViewModel is attached, execute directly through it so both UIs stay synced
         if (DriveAutoBridge.dispatchToggleDrive()) {
             val nowRecording = DriveAutoBridge.snapshot.value.recordingState != RecordingState.IDLE
-            CarToast.makeText(
-                carContext,
-                if (nowRecording) "Drive recording started" else "Drive stopped & saved",
-                CarToast.LENGTH_SHORT
-            ).show()
+            runCatching {
+                CarToast.makeText(
+                    carContext,
+                    if (nowRecording) "Drive recording started" else "Drive stopped & saved",
+                    CarToast.LENGTH_SHORT
+                ).show()
+            }
             return
         }
 
@@ -287,13 +310,17 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                     trackedPath = it.currentLocation?.let { loc -> listOf(loc) } ?: emptyList()
                 )
             }
-            CarToast.makeText(carContext, "Drive recording started", CarToast.LENGTH_SHORT).show()
+            runCatching {
+                CarToast.makeText(carContext, "Drive recording started", CarToast.LENGTH_SHORT).show()
+            }
         } else {
             val finishedSnap = DriveAutoBridge.snapshot.value
             val capturedSamples = standaloneSamples.toList()
             DriveAutoBridge.updateStandalone { it.copy(recordingState = RecordingState.IDLE) }
             saveStandaloneTrip(finishedSnap, capturedSamples)
-            CarToast.makeText(carContext, "Drive stopped & saved", CarToast.LENGTH_SHORT).show()
+            runCatching {
+                CarToast.makeText(carContext, "Drive stopped & saved", CarToast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -365,37 +392,46 @@ class DrivePulseCarScreen(
 ) : Screen(carContext) {
 
     init {
-        val navManager = carContext.getCarService(NavigationManager::class.java)
-        navManager.setNavigationManagerCallback(
-            object : NavigationManagerCallback {
-                override fun onStopNavigation() {
-                    if (DriveAutoBridge.snapshot.value.recordingState != RecordingState.IDLE) {
-                        onToggleStartStop()
+        runCatching {
+            val navManager = carContext.getCarService(NavigationManager::class.java)
+            navManager.setNavigationManagerCallback(
+                object : NavigationManagerCallback {
+                    override fun onStopNavigation() {
+                        if (DriveAutoBridge.snapshot.value.recordingState != RecordingState.IDLE) {
+                            onToggleStartStop()
+                        }
+                    }
+
+                    override fun onAutoDriveEnabled() {
+                        runCatching {
+                            CarToast.makeText(carContext, "DrivePulse Auto ready", CarToast.LENGTH_SHORT).show()
+                        }
                     }
                 }
-
-                override fun onAutoDriveEnabled() {
-                    CarToast.makeText(carContext, "DrivePulse Auto ready", CarToast.LENGTH_SHORT).show()
-                }
-            }
-        )
+            )
+        }.onFailure { e ->
+            Log.w("DrivePulseCarScreen", "NavigationManager callback setup skipped: ${e.message}")
+        }
     }
 
     override fun onGetTemplate(): Template {
         val isRecording = DriveAutoBridge.snapshot.value.recordingState != RecordingState.IDLE
 
-        // Top-Left Start / Stop button in NavigationTemplate's ActionStrip
+        // Top-Left Start / Stop button in NavigationTemplate's ActionStrip.
+        // Note: NavigationTemplate ActionStrip disallows custom Action backgroundColor (throws IAE),
+        // so we tint the CarIcon vibrant GREEN (Start) / RED (Stop) for strict host compatibility!
+        val startStopIcon = CarIcon.Builder(
+            IconCompat.createWithResource(
+                carContext,
+                if (isRecording) R.drawable.ic_auto_stop else R.drawable.ic_auto_start
+            )
+        )
+            .setTint(if (isRecording) CarColor.RED else CarColor.GREEN)
+            .build()
+
         val startStopAction = Action.Builder()
             .setTitle(if (isRecording) "Stop" else "Start")
-            .setIcon(
-                CarIcon.Builder(
-                    IconCompat.createWithResource(
-                        carContext,
-                        if (isRecording) R.drawable.ic_auto_stop else R.drawable.ic_auto_start
-                    )
-                ).build()
-            )
-            .setBackgroundColor(if (isRecording) CarColor.RED else CarColor.GREEN)
+            .setIcon(startStopIcon)
             .setOnClickListener { onToggleStartStop() }
             .build()
 
@@ -417,12 +453,14 @@ class DrivePulseCarScreen(
             .setActionStrip(actionStrip)
 
         if (carContext.carAppApiLevel >= 2) {
-            val mapActionStrip = ActionStrip.Builder()
-                .addAction(Action.PAN)
-                .build()
-            builder
-                .setMapActionStrip(mapActionStrip)
-                .setPanModeListener { _ -> }
+            runCatching {
+                val mapActionStrip = ActionStrip.Builder()
+                    .addAction(Action.PAN)
+                    .build()
+                builder
+                    .setMapActionStrip(mapActionStrip)
+                    .setPanModeListener { _ -> }
+            }
         }
 
         return builder.build()

@@ -70,12 +70,12 @@ private val DrivePulseDarkColorScheme = darkColorScheme(
     outlineVariant = Color(0xFF27272A)
 )
 
-// Clean shadcn/ui refined geometric corner radii
+// Crisp shadcn/ui geometric radii (6dp badges, 8dp controls, 12dp cards, 14dp sheets)
 val DrivePulseShapes = Shapes(
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(12.dp),
-    large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(20.dp)
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(8.dp),
+    large = RoundedCornerShape(12.dp),
+    extraLarge = RoundedCornerShape(16.dp)
 )
 
 @Composable

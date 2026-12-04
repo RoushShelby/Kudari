@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.net.Uri
 import com.example.model.DriverPreferences
 import com.example.model.MapStyle
 import com.example.model.RouteLineColor
@@ -9,14 +10,35 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.io.File
+
+enum class ProfileAvatarMode {
+    /** Uses the signed-in Google account photo when available, or the default grey rally wheel locally. */
+    AUTO,
+
+    /** Uses a custom image selected by the user via the Android Photo Picker. */
+    CUSTOM,
+
+    /** Explicitly displays the default grey rally steering wheel icon. */
+    RALLY_WHEEL;
+
+    companion object {
+        fun fromKey(key: String?): ProfileAvatarMode =
+            entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: AUTO
+    }
+}
 
 data class BackupStorageSettings(
     val cloudBackupEnabled: Boolean = true,
-    val continueWithoutSignIn: Boolean = false
+    val continueWithoutSignIn: Boolean = false,
+    val showCurrentSpeedWhileDriving: Boolean = true,
+    val avatarMode: ProfileAvatarMode = ProfileAvatarMode.AUTO,
+    val customAvatarPath: String? = null
 )
 
 class LocalBackupPreferencesStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(
         PREFS_NAME,
         Context.MODE_PRIVATE
     )
@@ -27,10 +49,24 @@ class LocalBackupPreferencesStore(context: Context) {
     private val _localDriverPreferences = MutableStateFlow(loadDriverPreferences())
     val localDriverPreferences: StateFlow<DriverPreferences> = _localDriverPreferences.asStateFlow()
 
-    private fun loadBackupSettings(): BackupStorageSettings = BackupStorageSettings(
-        cloudBackupEnabled = prefs.getBoolean(KEY_CLOUD_BACKUP_ENABLED, true),
-        continueWithoutSignIn = prefs.getBoolean(KEY_CONTINUE_LOCAL, false)
-    )
+    private fun loadBackupSettings(): BackupStorageSettings {
+        val rawPath = prefs.getString(KEY_CUSTOM_AVATAR_PATH, null)?.takeIf { path ->
+            path.isNotBlank() && File(path).exists()
+        }
+        val rawMode = ProfileAvatarMode.fromKey(prefs.getString(KEY_AVATAR_MODE, ProfileAvatarMode.AUTO.name))
+        val effectiveMode = if (rawMode == ProfileAvatarMode.CUSTOM && rawPath == null) {
+            ProfileAvatarMode.AUTO
+        } else {
+            rawMode
+        }
+        return BackupStorageSettings(
+            cloudBackupEnabled = prefs.getBoolean(KEY_CLOUD_BACKUP_ENABLED, true),
+            continueWithoutSignIn = prefs.getBoolean(KEY_CONTINUE_LOCAL, false),
+            showCurrentSpeedWhileDriving = prefs.getBoolean(KEY_SHOW_SPEED_WHILE_DRIVING, true),
+            avatarMode = effectiveMode,
+            customAvatarPath = rawPath
+        )
+    }
 
     private fun loadDriverPreferences(): DriverPreferences = DriverPreferences(
         userId = LOCAL_USER_ID,
@@ -51,6 +87,81 @@ class LocalBackupPreferencesStore(context: Context) {
     fun setContinueWithoutSignIn(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_CONTINUE_LOCAL, enabled).apply()
         _backupSettings.update { it.copy(continueWithoutSignIn = enabled) }
+    }
+
+    fun setShowCurrentSpeedWhileDriving(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_SPEED_WHILE_DRIVING, enabled).apply()
+        _backupSettings.update { it.copy(showCurrentSpeedWhileDriving = enabled) }
+    }
+
+    /**
+     * Copies a photo selected from the zero-permission Android Photo Picker into app-private
+     * internal storage so it persists across restarts without storage permissions.
+     */
+    fun saveCustomAvatarFromUri(uri: Uri): Boolean {
+        return try {
+            val previousPath = _backupSettings.value.customAvatarPath
+            val destFile = File(appContext.filesDir, "profile_avatar_${System.currentTimeMillis()}.img")
+            val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+                true
+            } ?: false
+
+            if (!copied || !destFile.exists() || destFile.length() == 0L) {
+                destFile.delete()
+                return false
+            }
+
+            if (!previousPath.isNullOrBlank() && previousPath != destFile.absolutePath) {
+                runCatching { File(previousPath).delete() }
+            }
+
+            prefs.edit()
+                .putString(KEY_CUSTOM_AVATAR_PATH, destFile.absolutePath)
+                .putString(KEY_AVATAR_MODE, ProfileAvatarMode.CUSTOM.name)
+                .apply()
+
+            _backupSettings.update {
+                it.copy(
+                    avatarMode = ProfileAvatarMode.CUSTOM,
+                    customAvatarPath = destFile.absolutePath
+                )
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun setAvatarMode(mode: ProfileAvatarMode) {
+        val currentPath = _backupSettings.value.customAvatarPath
+        val resolvedMode = if (mode == ProfileAvatarMode.CUSTOM && currentPath.isNullOrBlank()) {
+            ProfileAvatarMode.AUTO
+        } else {
+            mode
+        }
+        prefs.edit().putString(KEY_AVATAR_MODE, resolvedMode.name).apply()
+        _backupSettings.update { it.copy(avatarMode = resolvedMode) }
+    }
+
+    fun clearCustomAvatarAndReset(targetMode: ProfileAvatarMode = ProfileAvatarMode.AUTO) {
+        val previousPath = _backupSettings.value.customAvatarPath
+        if (!previousPath.isNullOrBlank()) {
+            runCatching { File(previousPath).delete() }
+        }
+        val safeMode = if (targetMode == ProfileAvatarMode.CUSTOM) ProfileAvatarMode.AUTO else targetMode
+        prefs.edit()
+            .remove(KEY_CUSTOM_AVATAR_PATH)
+            .putString(KEY_AVATAR_MODE, safeMode.name)
+            .apply()
+        _backupSettings.update {
+            it.copy(
+                avatarMode = safeMode,
+                customAvatarPath = null
+            )
+        }
     }
 
     fun saveDriverPreferences(updated: DriverPreferences) {
@@ -78,6 +189,9 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val PREFS_NAME = "drivepulse_storage_prefs"
         private const val KEY_CLOUD_BACKUP_ENABLED = "cloud_backup_enabled"
         private const val KEY_CONTINUE_LOCAL = "continue_without_sign_in"
+        private const val KEY_SHOW_SPEED_WHILE_DRIVING = "show_current_speed_while_driving"
+        private const val KEY_AVATAR_MODE = "profile_avatar_mode"
+        private const val KEY_CUSTOM_AVATAR_PATH = "custom_avatar_path"
         private const val KEY_MAP_STYLE = "map_style"
         private const val KEY_LINE_STYLE = "line_style"
         private const val KEY_LINE_COLOR = "line_color"

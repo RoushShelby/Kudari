@@ -31,6 +31,13 @@ data class RawGpsFix(
     val hasHardwareSpeed: Boolean
 )
 
+data class GForceSample(
+    val lateralG: Double,
+    val longitudinalG: Double,
+    val totalG: Double,
+    val magnitudeMs2: Double
+)
+
 class GpsTelemetryManager(context: Context) {
     private val appContext = context.applicationContext
     private val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
@@ -128,8 +135,64 @@ class GpsTelemetryManager(context: Context) {
     }
 
     /**
+     * Streams smoothed 2D + total G-forces from device linear accelerometer (gravity-compensated).
+     * Emits nothing if hardware linear acceleration sensor is absent; ViewModel fuses/falls back to GPS kinematics.
+     */
+    fun observeGForce(): Flow<GForceSample> = callbackFlow {
+        val linearSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+        if (sensorManager == null || linearSensor == null) {
+            awaitClose {}
+            return@callbackFlow
+        }
+
+        var smoothX = 0.0
+        var smoothLon = 0.0
+        var smoothMag = 0.0
+        var lastEmitMs = 0L
+
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val ax = event.values[0].toDouble() // Phone lateral (+right / -left)
+                val ay = event.values[1].toDouble() // Phone vertical/forward when flat
+                val az = event.values[2].toDouble() // Phone forward/back when upright in dash mount
+                val lonAxis = if (kotlin.math.abs(az) >= kotlin.math.abs(ay)) -az else ay
+                val mag = sqrt(ax * ax + ay * ay + az * az)
+
+                // Low-pass filter to reduce road chatter while staying responsive
+                smoothX = smoothX * 0.72 + ax * 0.28
+                smoothLon = smoothLon * 0.72 + lonAxis * 0.28
+                smoothMag = smoothMag * 0.75 + mag * 0.25
+
+                val now = System.currentTimeMillis()
+                if (now - lastEmitMs >= 200L) {
+                    lastEmitMs = now
+                    val cleanMag = if (smoothMag < 0.14) 0.0 else smoothMag
+                    val latG = (if (kotlin.math.abs(smoothX) < 0.12) 0.0 else smoothX / 9.80665).coerceIn(-2.5, 2.5)
+                    val lonG = (if (kotlin.math.abs(smoothLon) < 0.12) 0.0 else smoothLon / 9.80665).coerceIn(-2.5, 2.5)
+                    val totalG = (cleanMag / 9.80665).coerceIn(0.0, 3.0)
+                    trySend(
+                        GForceSample(
+                            lateralG = latG,
+                            longitudinalG = lonG,
+                            totalG = totalG,
+                            magnitudeMs2 = cleanMag
+                        )
+                    )
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+
+        sensorManager.registerListener(listener, linearSensor, SensorManager.SENSOR_DELAY_UI)
+
+        awaitClose {
+            sensorManager.unregisterListener(listener)
+        }
+    }
+
+    /**
      * Streams smoothed linear acceleration magnitude in m/s^2 from device accelerometer.
-     * Emits nothing if hardware linear acceleration sensor is absent; ViewModel falls back to GPS dv/dt.
      */
     fun observeLinearAcceleration(): Flow<Double> = callbackFlow {
         val linearSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
@@ -147,7 +210,6 @@ class GpsTelemetryManager(context: Context) {
                 val ay = event.values[1].toDouble()
                 val az = event.values[2].toDouble()
                 val mag = sqrt(ax * ax + ay * ay + az * az)
-                // Low-pass filter to reduce chassis vibration noise
                 smoothed = smoothed * 0.8 + mag * 0.2
                 val now = System.currentTimeMillis()
                 if (now - lastEmitMs >= 250L) {

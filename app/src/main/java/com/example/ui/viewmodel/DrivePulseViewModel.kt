@@ -68,6 +68,11 @@ data class DriveSessionUiState(
     val currentAccelMs2: Double = 0.0,
     val avgAccelMs2: Double = 0.0,
     val maxAccelMs2: Double = 0.0,
+    val currentLateralG: Double = 0.0,
+    val currentLongitudinalG: Double = 0.0,
+    val currentGForce: Double = 0.0,
+    val avgGForce: Double = 0.0,
+    val maxGForce: Double = 0.0,
     val distanceMeters: Double = 0.0,
     val elapsedSeconds: Long = 0L,
     val activeSpeedLimitMph: Int = 45,
@@ -104,6 +109,7 @@ data class DriveSessionUiState(
     val currentUserId: String = "",
     val isSignedIn: Boolean = false,
     val cloudBackupEnabled: Boolean = false,
+    val showCurrentSpeedWhileDriving: Boolean = true,
     val unsyncedLocalCount: Int = 0,
     val backingUpLocalDrives: Boolean = false
 )
@@ -121,7 +127,8 @@ class DrivePulseViewModel(
         DriveSessionUiState(
             currentUserId = currentUserId.orEmpty(),
             isSignedIn = !currentUserId.isNullOrBlank(),
-            cloudBackupEnabled = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
+            cloudBackupEnabled = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled,
+            showCurrentSpeedWhileDriving = localPrefsStore.backupSettings.value.showCurrentSpeedWhileDriving
         )
     )
     val session: StateFlow<DriveSessionUiState> = _session.asStateFlow()
@@ -157,10 +164,13 @@ class DrivePulseViewModel(
 
     private var previousFix: RawGpsFix? = null
     private var hardwareAccelAvailable = false
+    private var lastGpsLatG = 0.0
+    private var lastGpsLonG = 0.0
     private var speedSum = 0.0
     private var speedCount = 0L
     private var accelSum = 0.0
     private var accelCount = 0L
+    private var consecutiveViolationTicks = 0
     private var wasViolatingLastTick = false
     private var lastVibrationMs = 0L
 
@@ -200,7 +210,12 @@ class DrivePulseViewModel(
         viewModelScope.launch {
             localPrefsStore.backupSettings.collect { settings ->
                 val backupActive = !currentUserId.isNullOrBlank() && settings.cloudBackupEnabled
-                _session.update { it.copy(cloudBackupEnabled = backupActive) }
+                _session.update {
+                    it.copy(
+                        cloudBackupEnabled = backupActive,
+                        showCurrentSpeedWhileDriving = settings.showCurrentSpeedWhileDriving
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -281,41 +296,82 @@ class DrivePulseViewModel(
         }
         if (sensorJob?.isActive != true) {
             sensorJob = viewModelScope.launch {
-                gpsManager.observeLinearAcceleration().collect { accelMs2 ->
+                gpsManager.observeGForce().collect { sample ->
                     hardwareAccelAvailable = true
-                    handleAccelerationReading(accelMs2)
+                    // Blend GPS kinematic G-vector lightly with hardware sensor so Traction Circle stays accurate regardless of phone mount tilt
+                    val blendedLatG = if (abs(lastGpsLatG) > 0.06) {
+                        (sample.lateralG * 0.65 + lastGpsLatG * 0.35).coerceIn(-2.5, 2.5)
+                    } else {
+                        sample.lateralG
+                    }
+                    val blendedLonG = if (abs(lastGpsLonG) > 0.06) {
+                        (sample.longitudinalG * 0.65 + lastGpsLonG * 0.35).coerceIn(-2.5, 2.5)
+                    } else {
+                        sample.longitudinalG
+                    }
+                    handleGForceReading(
+                        accelMs2 = sample.magnitudeMs2,
+                        lateralG = blendedLatG,
+                        longitudinalG = blendedLonG
+                    )
                 }
             }
         }
     }
 
-    private fun handleAccelerationReading(accelMs2: Double) {
-        val clamped = accelMs2.coerceIn(0.0, 25.0)
+    private fun handleGForceReading(
+        accelMs2: Double,
+        lateralG: Double,
+        longitudinalG: Double
+    ) {
+        val clampedMs2 = accelMs2.coerceIn(0.0, 25.0)
+        val clampedLatG = lateralG.coerceIn(-2.5, 2.5)
+        val clampedLonG = longitudinalG.coerceIn(-2.5, 2.5)
+        val totalG = kotlin.math.hypot(clampedLatG, clampedLonG)
+            .coerceAtLeast(UnitFormatter.ms2ToG(clampedMs2))
+            .coerceIn(0.0, 2.5)
+        val effectiveMs2 = maxOf(clampedMs2, totalG * UnitFormatter.GRAVITY_MS2).coerceIn(0.0, 25.0)
+
         val state = _session.value
         if (state.recordingState == RecordingState.RECORDING) {
-            accelSum += clamped
+            accelSum += effectiveMs2
             accelCount += 1L
-            minuteWindowAccelSum += clamped
+            minuteWindowAccelSum += effectiveMs2
             minuteWindowAccelCount += 1
-            val avg = if (accelCount > 0L) accelSum / accelCount else 0.0
-            val max = maxOf(state.maxAccelMs2, clamped)
+            val avgMs2 = if (accelCount > 0L) accelSum / accelCount else 0.0
+            val maxMs2 = maxOf(state.maxAccelMs2, effectiveMs2)
             _session.update {
                 it.copy(
-                    currentAccelMs2 = clamped,
-                    avgAccelMs2 = avg,
-                    maxAccelMs2 = max
+                    currentAccelMs2 = effectiveMs2,
+                    avgAccelMs2 = avgMs2,
+                    maxAccelMs2 = maxMs2,
+                    currentLateralG = clampedLatG,
+                    currentLongitudinalG = clampedLonG,
+                    currentGForce = totalG,
+                    avgGForce = UnitFormatter.ms2ToG(avgMs2),
+                    maxGForce = UnitFormatter.ms2ToG(maxMs2)
                 )
             }
         } else {
-            _session.update { it.copy(currentAccelMs2 = clamped) }
+            _session.update {
+                it.copy(
+                    currentAccelMs2 = effectiveMs2,
+                    currentLateralG = clampedLatG,
+                    currentLongitudinalG = clampedLonG,
+                    currentGForce = totalG
+                )
+            }
         }
     }
 
     private fun handleNewGpsFix(fix: RawGpsFix) {
         val prev = previousFix
         var computedSpeedMph = fix.point.speedMph
+        var computedBearing = fix.point.bearing
         var deltaMeters = 0.0
         var derivedAccelMs2: Double? = null
+        var derivedLatG = 0.0
+        var derivedLonG = 0.0
 
         if (prev != null) {
             val dtSec = ((fix.point.timestampMs - prev.point.timestampMs) / 1000.0).coerceAtLeast(0.25)
@@ -329,36 +385,93 @@ class DrivePulseViewModel(
                 if (!fix.hasHardwareSpeed) {
                     computedSpeedMph = ((dist / dtSec) * 2.23693629).coerceIn(0.0, 220.0)
                 }
+                if (computedBearing <= 0f) {
+                    computedBearing = computeBearingDegrees(
+                        prev.point.lat, prev.point.lng,
+                        fix.point.lat, fix.point.lng
+                    )
+                }
             }
+
+            // Always compute GPS kinematic Lon G (dv/dt) and Lat G (v * yawRate)
+            val prevMs = prev.point.speedMph / 2.23693629
+            val currMs = computedSpeedMph / 2.23693629
+            val lonMs2 = ((currMs - prevMs) / dtSec).coerceIn(-18.0, 18.0)
+            derivedLonG = (lonMs2 / UnitFormatter.GRAVITY_MS2).coerceIn(-2.0, 2.0)
+
+            val avgSpeedMs = (prevMs + currMs) * 0.5
+            if (avgSpeedMs > 1.5 && prev.point.bearing > 0f && computedBearing > 0f) {
+                var dBearing = (computedBearing - prev.point.bearing).toDouble()
+                while (dBearing > 180.0) dBearing -= 360.0
+                while (dBearing < -180.0) dBearing += 360.0
+                val yawRateRadPerSec = Math.toRadians(dBearing) / dtSec
+                val latMs2 = (avgSpeedMs * yawRateRadPerSec).coerceIn(-18.0, 18.0)
+                derivedLatG = (latMs2 / UnitFormatter.GRAVITY_MS2).coerceIn(-2.0, 2.0)
+            }
+
+            lastGpsLatG = derivedLatG
+            lastGpsLonG = derivedLonG
+
             if (!hardwareAccelAvailable) {
-                val prevMs = prev.point.speedMph / 2.23693629
-                val currMs = computedSpeedMph / 2.23693629
-                derivedAccelMs2 = abs(currMs - prevMs) / dtSec
+                derivedAccelMs2 = kotlin.math.hypot(
+                    derivedLatG * UnitFormatter.GRAVITY_MS2,
+                    derivedLonG * UnitFormatter.GRAVITY_MS2
+                )
             }
         }
 
-        val enrichedPoint = fix.point.copy(speedMph = computedSpeedMph)
+        val enrichedPoint = fix.point.copy(
+            speedMph = computedSpeedMph,
+            bearing = computedBearing
+        )
         previousFix = fix.copy(point = enrichedPoint)
 
         if (derivedAccelMs2 != null) {
-            handleAccelerationReading(derivedAccelMs2)
+            handleGForceReading(
+                accelMs2 = derivedAccelMs2,
+                lateralG = derivedLatG,
+                longitudinalG = derivedLonG
+            )
         }
 
-        // Lookup posted OSM speed limit asynchronously if no manual override is active
+        // Lookup posted OSM speed limit asynchronously using heading-aware 1.5 km road corridor cache
         val currentState = _session.value
         if (currentState.manualSpeedLimitOverride == null && speedLimitLookupJob?.isActive != true) {
             speedLimitLookupJob = viewModelScope.launch {
+                val bearingForMatch = if (computedSpeedMph >= 2.0 && computedBearing > 0f) {
+                    computedBearing
+                } else {
+                    null
+                }
                 val limitRes = trafficService.lookupRoadSpeedLimit(
                     lat = enrichedPoint.lat,
                     lng = enrichedPoint.lng,
-                    fallbackMph = _session.value.preferences.defaultSpeedLimitMph.toInt()
+                    fallbackMph = _session.value.preferences.defaultSpeedLimitMph.toInt(),
+                    bearingDeg = bearingForMatch
                 )
                 if (_session.value.manualSpeedLimitOverride == null) {
-                    _session.update {
-                        it.copy(
-                            activeSpeedLimitMph = limitRes.speedLimitMph,
-                            activeRoadName = limitRes.roadName,
-                            speedLimitFromRoadTag = limitRes.fromRoadTag
+                    _session.update { st ->
+                        // Keep previous explicit road tag if we briefly cross an untagged culvert/bridge on the same road
+                        val sameRoadUntagged = !limitRes.fromRoadTag &&
+                            st.speedLimitFromRoadTag &&
+                            (limitRes.roadName == null || limitRes.roadName.equals(st.activeRoadName, ignoreCase = true))
+
+                        val nextLimit = if (sameRoadUntagged) st.activeSpeedLimitMph else limitRes.speedLimitMph
+                        val nextRoadName = limitRes.roadName ?: st.activeRoadName
+                        val nextFromTag = if (sameRoadUntagged) true else limitRes.fromRoadTag
+
+                        // Re-evaluate speeding instantly so stepping from 45 -> 50 -> 55 -> 60 mph clears alerts immediately
+                        val nextExcess = (st.currentSpeedMph - nextLimit.toDouble()).coerceAtLeast(0.0)
+                        val stillExceeding = st.currentSpeedMph > nextLimit.toDouble() + 1.5
+                        if (!stillExceeding) {
+                            consecutiveViolationTicks = 0
+                        }
+                        st.copy(
+                            activeSpeedLimitMph = nextLimit,
+                            activeRoadName = nextRoadName,
+                            speedLimitFromRoadTag = nextFromTag,
+                            excessSpeedMph = nextExcess,
+                            speedViolationActive = if (!stillExceeding) false else st.speedViolationActive
                         )
                     }
                 }
@@ -388,7 +501,14 @@ class DrivePulseViewModel(
         _session.update { state ->
             val limit = state.activeSpeedLimitMph.toDouble()
             val excess = (computedSpeedMph - limit).coerceAtLeast(0.0)
-            val isViolating = computedSpeedMph > limit + 0.5
+            // Require 1.5 mph grace tolerance & 2 consecutive GPS ticks to prevent false alarms at zone transitions
+            val rawExceeding = computedSpeedMph > limit + 1.5
+            if (rawExceeding) {
+                consecutiveViolationTicks += 1
+            } else {
+                consecutiveViolationTicks = 0
+            }
+            val isViolating = consecutiveViolationTicks >= 2
 
             var newDistance = state.distanceMeters
             var newPath = state.trackedPath
@@ -451,9 +571,19 @@ class DrivePulseViewModel(
         }
     }
 
+    private fun computeBearingDegrees(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Float {
+        val phi1 = Math.toRadians(lat1)
+        val phi2 = Math.toRadians(lat2)
+        val dLambda = Math.toRadians(lng2 - lng1)
+        val y = kotlin.math.sin(dLambda) * kotlin.math.cos(phi2)
+        val x = kotlin.math.cos(phi1) * kotlin.math.sin(phi2) -
+            kotlin.math.sin(phi1) * kotlin.math.cos(phi2) * kotlin.math.cos(dLambda)
+        return (((Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0)).toFloat()
+    }
+
     /**
      * Master 1-second timer driving:
-     * 1. Elapsed trip time & 1-Hz speed/acceleration samples for post-driving speeding graphs
+     * 1. Elapsed trip time & 1-Hz speed/G-force samples for post-driving speeding & traction circle graphs
      * 2. Every-minute (60-second) live telemetry + real-time traffic & best-route updates
      */
     private fun startMasterClockLoop() {
@@ -476,7 +606,9 @@ class DrivePulseViewModel(
                         elapsedSeconds = nextElapsed,
                         speedMph = state.currentSpeedMph,
                         speedLimitMph = state.activeSpeedLimitMph.toDouble(),
-                        accelerationMs2 = state.currentAccelMs2
+                        accelerationMs2 = state.currentAccelMs2,
+                        lateralG = state.currentLateralG,
+                        longitudinalG = state.currentLongitudinalG
                     )
                     _session.update {
                         it.copy(
@@ -590,6 +722,7 @@ class DrivePulseViewModel(
         speedCount = 0L
         accelSum = 0.0
         accelCount = 0L
+        consecutiveViolationTicks = 0
         wasViolatingLastTick = false
         minuteCounter = 0
         minuteWindowStartDistance = 0.0
@@ -607,6 +740,8 @@ class DrivePulseViewModel(
                 maxSpeedMph = it.currentSpeedMph,
                 avgAccelMs2 = 0.0,
                 maxAccelMs2 = it.currentAccelMs2,
+                avgGForce = 0.0,
+                maxGForce = it.currentGForce,
                 distanceMeters = 0.0,
                 elapsedSeconds = 0L,
                 violationCount = 0L,
@@ -664,7 +799,9 @@ class DrivePulseViewModel(
                         elapsedSeconds = state.elapsedSeconds.coerceAtLeast(1L),
                         speedMph = state.currentSpeedMph,
                         speedLimitMph = state.activeSpeedLimitMph.toDouble(),
-                        accelerationMs2 = state.currentAccelMs2
+                        accelerationMs2 = state.currentAccelMs2,
+                        lateralG = state.currentLateralG,
+                        longitudinalG = state.currentLongitudinalG
                     )
                 )
             }

@@ -5,13 +5,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,23 +30,34 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,27 +71,37 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.MapTileCache
 import com.example.model.DriveTrip
+import com.example.model.MapStyle
 import com.example.model.RouteLineColor
 import com.example.model.RouteLineStyle
+import com.example.model.RoutePointSample
+import com.example.model.SpeedSample
 import com.example.model.UnitFormatter
-import com.example.ui.components.AccelerationProfileGraph
+import com.example.ui.components.RecordedTripMapCanvas
 import com.example.ui.components.RoutePreviewCanvas
 import com.example.ui.components.SpeedComplianceDistribution
 import com.example.ui.components.SpeedProfileGraph
+import com.example.ui.components.TractionCircleGraph
+import com.example.ui.components.resolveGForceTimeline
 import com.example.ui.theme.HyperMint
 import com.example.ui.theme.SignalCrimson
 import com.example.ui.theme.SolarAmber
 import com.example.ui.theme.TelemetryNumberStyle
 import com.example.ui.viewmodel.UiState
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun TripStatsScreen(
     tripsState: UiState<List<DriveTrip>>,
     selectedTrip: DriveTrip?,
+    tileCache: MapTileCache,
+    isDarkThemeActive: Boolean,
     useMetric: Boolean,
     storageModeLabel: String = "Local Device Storage",
     onSelectTrip: (DriveTrip) -> Unit,
@@ -89,6 +113,8 @@ fun TripStatsScreen(
     if (selectedTrip != null) {
         TripDetailScreen(
             trip = selectedTrip,
+            tileCache = tileCache,
+            isDarkThemeActive = isDarkThemeActive,
             useMetric = useMetric,
             onBack = onClearSelectedTrip,
             onRename = { newTitle -> onRenameTrip(selectedTrip.id, newTitle) },
@@ -101,12 +127,13 @@ fun TripStatsScreen(
         return
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding(),
-        contentAlignment = Alignment.TopCenter
+            .statusBarsPadding()
     ) {
+        val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 500.dp)
+
         when (tripsState) {
             is UiState.Loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -122,14 +149,15 @@ fun TripStatsScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.errorContainer
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        border = BorderStroke(1.dp, SignalCrimson.copy(alpha = 0.45f))
                     ) {
                         Text(
                             text = tripsState.message,
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(18.dp)
+                            modifier = Modifier.padding(16.dp)
                         )
                     }
                 }
@@ -137,128 +165,207 @@ fun TripStatsScreen(
 
             is UiState.Success -> {
                 val trips = tripsState.data.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                LazyColumn(
+                val totalDist = trips.sumOf { it.distanceMeters }
+                val totalTime = trips.sumOf { it.durationSeconds }
+                val topSpeed = trips.maxOfOrNull { it.maxSpeedMph } ?: 0.0
+                val totalViolations = trips.sumOf { it.speedLimitViolations }
+
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .widthIn(max = 680.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .navigationBarsPadding(),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "POST-DRIVING TELEMETRY",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Trip Stats & Speeding Graphs",
-                                style = MaterialTheme.typography.headlineMedium
-                            )
-                        }
-                    }
-
-                    // Aggregate summary across recorded trips
-                    item {
-                        val totalDist = trips.sumOf { it.distanceMeters }
-                        val totalTime = trips.sumOf { it.durationSeconds }
-                        val topSpeed = trips.maxOfOrNull { it.maxSpeedMph } ?: 0.0
-                        val totalViolations = trips.sumOf { it.speedLimitViolations }
-
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (!isLandscape) Modifier.widthIn(max = 640.dp) else Modifier),
+                        contentPadding = PaddingValues(
+                            horizontal = 16.dp,
+                            vertical = if (isLandscape) 10.dp else 14.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item {
+                            if (isLandscape) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.Bottom
                                 ) {
-                                    Text(
-                                        text = "LIFETIME SUMMARY (${trips.size} DRIVES)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "POST-DRIVING TELEMETRY",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "Trip Stats & Replay",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.surface,
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                     ) {
                                         Text(
-                                            text = storageModeLabel,
+                                            text = "${trips.size} drives • $storageModeLabel",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                         )
                                     }
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    SummaryMetric("Total Distance", UnitFormatter.formatDistance(totalDist, useMetric), MaterialTheme.colorScheme.primary)
-                                    SummaryMetric("Time Driven", UnitFormatter.formatDuration(totalTime), MaterialTheme.colorScheme.onSurface)
-                                    SummaryMetric(
-                                        "Top Speed",
-                                        "${UnitFormatter.formatSpeedInt(topSpeed, useMetric)} ${UnitFormatter.speedUnit(useMetric)}",
-                                        SolarAmber
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "POST-DRIVING TELEMETRY",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
                                     )
-                                    SummaryMetric(
-                                        "Violations",
-                                        "$totalViolations",
-                                        if (totalViolations > 0) SignalCrimson else HyperMint
+                                    Text(
+                                        text = "Trip Stats & Speeding Graphs",
+                                        style = MaterialTheme.typography.headlineMedium
                                     )
                                 }
                             }
                         }
-                    }
 
-                    if (trips.isEmpty()) {
+                        // Lifetime Summary KPI Strip
                         item {
                             Surface(
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                             ) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(28.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                        .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoGraph,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(42.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.empty_trips_title),
-                                        style = MaterialTheme.typography.titleLarge
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.empty_trips_subtitle),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    if (!isLandscape) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "LIFETIME SUMMARY (${trips.size} DRIVES)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                            ) {
+                                                Text(
+                                                    text = storageModeLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        SummaryMetric(
+                                            "Total Distance",
+                                            UnitFormatter.formatDistance(totalDist, useMetric),
+                                            MaterialTheme.colorScheme.primary
+                                        )
+                                        SummaryMetric(
+                                            "Time Driven",
+                                            UnitFormatter.formatDuration(totalTime),
+                                            MaterialTheme.colorScheme.onSurface
+                                        )
+                                        SummaryMetric(
+                                            "Top Speed",
+                                            "${UnitFormatter.formatSpeedInt(topSpeed, useMetric)} ${UnitFormatter.speedUnit(useMetric)}",
+                                            SolarAmber
+                                        )
+                                        SummaryMetric(
+                                            "Violations",
+                                            "$totalViolations",
+                                            if (totalViolations > 0) SignalCrimson else HyperMint
+                                        )
+                                    }
                                 }
                             }
                         }
-                    } else {
-                        items(trips, key = { it.id }) { trip ->
-                            TripListItemCard(
-                                trip = trip,
-                                useMetric = useMetric,
-                                onClick = { onSelectTrip(trip) }
-                            )
+
+                        if (trips.isEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoGraph,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(38.dp)
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.empty_trips_title),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.empty_trips_subtitle),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (isLandscape) {
+                            val pairs = trips.chunked(2)
+                            items(pairs, key = { pair -> pair.joinToString("_") { it.id } }) { rowTrips ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    TripListItemCard(
+                                        trip = rowTrips[0],
+                                        useMetric = useMetric,
+                                        onClick = { onSelectTrip(rowTrips[0]) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (rowTrips.size > 1) {
+                                        TripListItemCard(
+                                            trip = rowTrips[1],
+                                            useMetric = useMetric,
+                                            onClick = { onSelectTrip(rowTrips[1]) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        } else {
+                            items(trips, key = { it.id }) { trip ->
+                                TripListItemCard(
+                                    trip = trip,
+                                    useMetric = useMetric,
+                                    onClick = { onSelectTrip(trip) }
+                                )
+                            }
                         }
                     }
                 }
@@ -271,7 +378,8 @@ fun TripStatsScreen(
 private fun TripListItemCard(
     trip: DriveTrip,
     useMetric: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val displayDate = remember(trip.createdAt, trip.updatedAt) {
         val ts = trip.createdAt ?: trip.updatedAt ?: Timestamp.now()
@@ -282,30 +390,30 @@ private fun TripListItemCard(
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .testTag("trip_card_${trip.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             RoutePreviewCanvas(
                 points = trip.parsedRoutePoints(),
                 lineStyle = lineStyle,
                 lineColor = lineColor,
-                modifier = Modifier.size(84.dp)
+                modifier = Modifier.size(76.dp)
             )
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -314,21 +422,22 @@ private fun TripListItemCard(
                 ) {
                     Text(
                         text = trip.title.ifBlank { "Recorded Drive" },
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                     if (trip.speedLimitViolations > 0) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = SignalCrimson.copy(alpha = 0.18f)
+                            shape = RoundedCornerShape(6.dp),
+                            color = SignalCrimson.copy(alpha = 0.16f)
                         ) {
                             Text(
                                 text = "${trip.speedLimitViolations} alert${if (trip.speedLimitViolations == 1L) "" else "s"}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SignalCrimson,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
@@ -344,11 +453,19 @@ private fun TripListItemCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    CompactStat(Icons.Rounded.Route, UnitFormatter.formatDistance(trip.distanceMeters, useMetric), MaterialTheme.colorScheme.primary)
-                    CompactStat(Icons.Rounded.Timer, UnitFormatter.formatDuration(trip.durationSeconds), MaterialTheme.colorScheme.onSurface)
+                    CompactStat(
+                        Icons.Rounded.Route,
+                        UnitFormatter.formatDistance(trip.distanceMeters, useMetric),
+                        MaterialTheme.colorScheme.primary
+                    )
+                    CompactStat(
+                        Icons.Rounded.Timer,
+                        UnitFormatter.formatDuration(trip.durationSeconds),
+                        MaterialTheme.colorScheme.onSurface
+                    )
                     CompactStat(
                         Icons.Rounded.Speed,
-                        "Max ${UnitFormatter.formatSpeedInt(trip.maxSpeedMph, useMetric)} ${UnitFormatter.speedUnit(useMetric)}",
+                        "${UnitFormatter.formatSpeedInt(trip.maxSpeedMph, useMetric)} ${UnitFormatter.speedUnit(useMetric)}",
                         SolarAmber
                     )
                 }
@@ -360,6 +477,8 @@ private fun TripListItemCard(
 @Composable
 private fun TripDetailScreen(
     trip: DriveTrip,
+    tileCache: MapTileCache,
+    isDarkThemeActive: Boolean,
     useMetric: Boolean,
     onBack: () -> Unit,
     onRename: (String) -> Unit,
@@ -372,238 +491,272 @@ private fun TripDetailScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var renameText by remember(trip.title) { mutableStateOf(trip.title) }
     var previewLineStyle by remember(trip.lineStyle) {
-        mutableStateOf(RouteLineStyle.fromKey(trip.lineStyle))
+        mutableStateOf(
+            RouteLineStyle.fromKey(trip.lineStyle).let { saved ->
+                if (saved == RouteLineStyle.NEON_SOLID) RouteLineStyle.SPEED_HEATMAP else saved
+            }
+        )
     }
 
     val samples = remember(trip.speedSamples) { trip.parsedSpeedSamples() }
     val routePoints = remember(trip.routePoints) { trip.parsedRoutePoints() }
+    val gForceTimeline = remember(samples, routePoints) { resolveGForceTimeline(samples, routePoints) }
     val lineColor = RouteLineColor.fromKey(trip.lineColorKey)
+    val initialMapStyle = remember(trip.mapStyle) { MapStyle.fromKey(trip.mapStyle) }
+    val avgLimitMph = remember(samples) {
+        if (samples.isNotEmpty()) samples.map { it.speedLimitMph }.average() else 45.0
+    }
 
-    Box(
+    val defaultInspectIdx = remember(samples) {
+        if (samples.isEmpty()) 0 else samples.indices.maxByOrNull { samples[it].speedMph } ?: 0
+    }
+    var selectedSampleIndex by remember(trip.id, samples.size) { mutableIntStateOf(defaultInspectIdx) }
+    var replayProgress by remember(trip.id, samples.size) {
+        mutableFloatStateOf(
+            if (samples.size >= 2) defaultInspectIdx.toFloat() / samples.lastIndex.toFloat() else 0f
+        )
+    }
+    var isReplaying by remember(trip.id) { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableIntStateOf(2) }
+
+    LaunchedEffect(isReplaying, playbackSpeed, samples.size, routePoints.size) {
+        if (!isReplaying) return@LaunchedEffect
+        val totalDurationSec = (samples.lastOrNull()?.elapsedSeconds ?: trip.durationSeconds)
+            .coerceAtLeast(8L)
+            .toFloat()
+        if (replayProgress >= 0.995f) {
+            replayProgress = 0f
+            selectedSampleIndex = 0
+        }
+        val frameMs = 33L
+        while (isReplaying) {
+            delay(frameMs)
+            val stepFrac = ((frameMs / 1000f) * playbackSpeed.toFloat()) / totalDurationSec
+            val next = (replayProgress + stepFrac).coerceAtMost(1f)
+            replayProgress = next
+            if (samples.size >= 2) {
+                selectedSampleIndex = (next * samples.lastIndex).roundToInt().coerceIn(0, samples.lastIndex)
+            }
+            if (next >= 1f) {
+                isReplaying = false
+            }
+        }
+    }
+
+    fun jumpToSampleIndex(idx: Int) {
+        isReplaying = false
+        if (samples.isNotEmpty()) {
+            val safe = idx.coerceIn(0, samples.lastIndex)
+            selectedSampleIndex = safe
+            replayProgress = if (samples.size >= 2) safe.toFloat() / samples.lastIndex.toFloat() else 0f
+        }
+    }
+
+    fun jumpToProgress(fraction: Float) {
+        isReplaying = false
+        val clamped = fraction.coerceIn(0f, 1f)
+        replayProgress = clamped
+        if (samples.size >= 2) {
+            selectedSampleIndex = (clamped * samples.lastIndex).roundToInt().coerceIn(0, samples.lastIndex)
+        }
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding(),
-        contentAlignment = Alignment.TopCenter
+            .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 680.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Top bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 500.dp)
+
+        if (isLandscape) {
+            // Landscape Dual-Pane Live Telemetry Cockpit:
+            // Left: Full-height Recorded Map + Synchronized Replay Deck
+            // Right: Scrollable KPI Grid + Speeding Graph + Traction Circle + Compliance
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                TripDetailHeaderBar(
+                    tripTitle = trip.title.ifBlank { "Recorded Drive" },
+                    onBack = onBack,
+                    onRenameClick = { showRenameDialog = true },
+                    onDeleteClick = { showDeleteDialog = true }
+                )
+
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("trip_detail_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back to trip list"
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "POST-DRIVING STATS",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = trip.title.ifBlank { "Recorded Drive" },
-                            style = MaterialTheme.typography.titleLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Row {
-                    IconButton(
-                        onClick = { showRenameDialog = true },
-                        modifier = Modifier.testTag("rename_trip_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = stringResource(R.string.cd_rename_trip),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(
-                        onClick = { showDeleteDialog = true },
-                        modifier = Modifier.testTag("delete_trip_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = stringResource(R.string.cd_delete_trip),
-                            tint = SignalCrimson
-                        )
-                    }
-                }
-            }
-
-            // Core Post-Driving Stats Cards (Total Distance, Time Elapsed, Max Speed, Avg Accel)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                DetailMetricCard(
-                    label = "TOTAL DISTANCE",
-                    value = UnitFormatter.formatDistance(trip.distanceMeters, useMetric),
-                    accent = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f)
-                )
-                DetailMetricCard(
-                    label = "TIME ELAPSED",
-                    value = UnitFormatter.formatDuration(trip.durationSeconds),
-                    accent = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                DetailMetricCard(
-                    label = "MAX SPEED",
-                    value = UnitFormatter.formatSpeedDecimal(trip.maxSpeedMph, useMetric),
-                    accent = SolarAmber,
-                    modifier = Modifier.weight(1f)
-                )
-                DetailMetricCard(
-                    label = "AVG SPEED",
-                    value = UnitFormatter.formatSpeedDecimal(trip.avgSpeedMph, useMetric),
-                    accent = HyperMint,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                DetailMetricCard(
-                    label = "AVG ACCEL",
-                    value = UnitFormatter.formatAccel(trip.avgAccelerationMs2),
-                    accent = SolarAmber,
-                    modifier = Modifier.weight(1f)
-                )
-                DetailMetricCard(
-                    label = "SPEED VIOLATIONS",
-                    value = "${trip.speedLimitViolations} (${UnitFormatter.formatDuration(trip.speedingDurationSeconds)})",
-                    accent = if (trip.speedLimitViolations > 0) SignalCrimson else HyperMint,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (trip.trafficSummary.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Row(
+                    RecordedRouteReplayCard(
+                        trip = trip,
+                        routePoints = routePoints,
+                        samples = samples,
+                        selectedSampleIndex = selectedSampleIndex,
+                        replayProgress = replayProgress,
+                        isReplaying = isReplaying,
+                        playbackSpeed = playbackSpeed,
+                        previewLineStyle = previewLineStyle,
+                        lineColor = lineColor,
+                        initialMapStyle = initialMapStyle,
+                        avgLimitMph = avgLimitMph,
+                        tileCache = tileCache,
+                        isDarkThemeActive = isDarkThemeActive,
+                        useMetric = useMetric,
+                        fillAvailableMapHeight = true,
+                        onToggleReplay = {
+                            if (!isReplaying && replayProgress >= 0.99f) {
+                                replayProgress = 0f
+                                selectedSampleIndex = 0
+                            }
+                            isReplaying = !isReplaying
+                        },
+                        onRestartReplay = {
+                            replayProgress = 0f
+                            selectedSampleIndex = 0
+                            isReplaying = true
+                        },
+                        onSelectSpeed = { playbackSpeed = it },
+                        onScrubProgress = { jumpToProgress(it) },
+                        onSelectLineStyle = { previewLineStyle = it },
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .weight(0.50f)
+                            .fillMaxHeight()
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .weight(0.50f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Warning,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                        TripMetricGrid(trip = trip, useMetric = useMetric, compact = true)
+
+                        if (trip.trafficSummary.isNotBlank()) {
+                            TrafficSummaryStrip(summary = trip.trafficSummary)
+                        }
+
+                        SpeedProfileGraph(
+                            samples = samples,
+                            gForceTimeline = gForceTimeline,
+                            selectedIndex = selectedSampleIndex,
+                            onSelectIndex = { jumpToSampleIndex(it) },
+                            useMetric = useMetric
                         )
-                        Text(
-                            text = "Traffic & Route: ${trip.trafficSummary}",
-                            style = MaterialTheme.typography.bodyMedium
+
+                        TractionCircleGraph(
+                            gForceTimeline = gForceTimeline,
+                            avgAccelMs2 = trip.avgAccelerationMs2,
+                            maxAccelMs2 = trip.maxAccelerationMs2,
+                            selectedIndex = selectedSampleIndex
                         )
+
+                        SpeedComplianceDistribution(samples = samples)
+
+                        Spacer(modifier = Modifier.height(6.dp))
                     }
                 }
             }
-
-            // 1. Speeding Profile Graph
-            SpeedProfileGraph(
-                samples = samples,
-                useMetric = useMetric
-            )
-
-            // 2. Speed Compliance Breakdown Graph
-            SpeedComplianceDistribution(samples = samples)
-
-            // 3. Acceleration Profile Graph
-            AccelerationProfileGraph(
-                samples = samples,
-                avgAccelMs2 = trip.avgAccelerationMs2
-            )
-
-            // 4. Recorded Route Preview with Interchangeable Line Style Selector
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        } else {
+            // Portrait: Single-Column Focused Telemetry Stack
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.TopCenter
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = 640.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "RECORDED ROUTE TRACE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
+                    TripDetailHeaderBar(
+                        tripTitle = trip.title.ifBlank { "Recorded Drive" },
+                        onBack = onBack,
+                        onRenameClick = { showRenameDialog = true },
+                        onDeleteClick = { showDeleteDialog = true }
                     )
-                    RoutePreviewCanvas(
-                        points = routePoints,
-                        lineStyle = previewLineStyle,
-                        lineColor = lineColor,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(170.dp)
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        RouteLineStyle.entries.forEach { style ->
-                            FilterChip(
-                                selected = previewLineStyle == style,
-                                onClick = { previewLineStyle = style },
-                                label = { Text(style.displayName) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
-                                    selectedLabelColor = MaterialTheme.colorScheme.primary
-                                )
-                            )
-                        }
+
+                    TripMetricGrid(trip = trip, useMetric = useMetric, compact = false)
+
+                    if (trip.trafficSummary.isNotBlank()) {
+                        TrafficSummaryStrip(summary = trip.trafficSummary)
                     }
+
+                    RecordedRouteReplayCard(
+                        trip = trip,
+                        routePoints = routePoints,
+                        samples = samples,
+                        selectedSampleIndex = selectedSampleIndex,
+                        replayProgress = replayProgress,
+                        isReplaying = isReplaying,
+                        playbackSpeed = playbackSpeed,
+                        previewLineStyle = previewLineStyle,
+                        lineColor = lineColor,
+                        initialMapStyle = initialMapStyle,
+                        avgLimitMph = avgLimitMph,
+                        tileCache = tileCache,
+                        isDarkThemeActive = isDarkThemeActive,
+                        useMetric = useMetric,
+                        fillAvailableMapHeight = false,
+                        onToggleReplay = {
+                            if (!isReplaying && replayProgress >= 0.99f) {
+                                replayProgress = 0f
+                                selectedSampleIndex = 0
+                            }
+                            isReplaying = !isReplaying
+                        },
+                        onRestartReplay = {
+                            replayProgress = 0f
+                            selectedSampleIndex = 0
+                            isReplaying = true
+                        },
+                        onSelectSpeed = { playbackSpeed = it },
+                        onScrubProgress = { jumpToProgress(it) },
+                        onSelectLineStyle = { previewLineStyle = it }
+                    )
+
+                    SpeedProfileGraph(
+                        samples = samples,
+                        gForceTimeline = gForceTimeline,
+                        selectedIndex = selectedSampleIndex,
+                        onSelectIndex = { jumpToSampleIndex(it) },
+                        useMetric = useMetric
+                    )
+
+                    TractionCircleGraph(
+                        gForceTimeline = gForceTimeline,
+                        avgAccelMs2 = trip.avgAccelerationMs2,
+                        maxAccelMs2 = trip.maxAccelerationMs2,
+                        selectedIndex = selectedSampleIndex
+                    )
+
+                    SpeedComplianceDistribution(samples = samples)
+
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 
     if (showRenameDialog) {
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
+            shape = RoundedCornerShape(12.dp),
             title = { Text("Rename Trip") },
             text = {
                 OutlinedTextField(
                     value = renameText,
                     onValueChange = { renameText = it.take(100) },
                     label = { Text("Trip title") },
-                    singleLine = true
+                    singleLine = true,
+                    shape = RoundedCornerShape(8.dp)
                 )
             },
             confirmButton = {
@@ -629,6 +782,7 @@ private fun TripDetailScreen(
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
+            shape = RoundedCornerShape(12.dp),
             title = { Text("Delete Trip Record?") },
             text = { Text("This permanently deletes the recorded route, stats, and speeding graphs from your account.") },
             confirmButton = {
@@ -647,6 +801,404 @@ private fun TripDetailScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun TripDetailHeaderBar(
+    tripTitle: String,
+    onBack: () -> Unit,
+    onRenameClick: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("trip_detail_back_button")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back to trip list"
+                )
+            }
+            Column {
+                Text(
+                    text = "POST-DRIVING TELEMETRY",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = tripTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Row {
+            IconButton(
+                onClick = onRenameClick,
+                modifier = Modifier.testTag("rename_trip_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = stringResource(R.string.cd_rename_trip),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            IconButton(
+                onClick = onDeleteClick,
+                modifier = Modifier.testTag("delete_trip_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = stringResource(R.string.cd_delete_trip),
+                    tint = SignalCrimson,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TripMetricGrid(
+    trip: DriveTrip,
+    useMetric: Boolean,
+    compact: Boolean
+) {
+    val gap = if (compact) 8.dp else 10.dp
+    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            DetailMetricCard(
+                label = "TOTAL DISTANCE",
+                value = UnitFormatter.formatDistance(trip.distanceMeters, useMetric),
+                accent = MaterialTheme.colorScheme.primary,
+                compact = compact,
+                modifier = Modifier.weight(1f)
+            )
+            DetailMetricCard(
+                label = "TIME ELAPSED",
+                value = UnitFormatter.formatDuration(trip.durationSeconds),
+                accent = MaterialTheme.colorScheme.onSurface,
+                compact = compact,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            DetailMetricCard(
+                label = "MAX SPEED",
+                value = UnitFormatter.formatSpeedDecimal(trip.maxSpeedMph, useMetric),
+                accent = SolarAmber,
+                compact = compact,
+                modifier = Modifier.weight(1f)
+            )
+            DetailMetricCard(
+                label = "AVG SPEED",
+                value = UnitFormatter.formatSpeedDecimal(trip.avgSpeedMph, useMetric),
+                accent = HyperMint,
+                compact = compact,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            DetailMetricCard(
+                label = "AVG G-FORCE",
+                value = "${UnitFormatter.formatGForce(trip.avgAccelerationMs2)} (Pk ${UnitFormatter.formatGForce(trip.maxAccelerationMs2)})",
+                accent = Color(0xFF22C55E),
+                compact = compact,
+                modifier = Modifier.weight(1f)
+            )
+            DetailMetricCard(
+                label = "SPEED VIOLATIONS",
+                value = "${trip.speedLimitViolations} (${UnitFormatter.formatDuration(trip.speedingDurationSeconds)})",
+                accent = if (trip.speedLimitViolations > 0) SignalCrimson else HyperMint,
+                compact = compact,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrafficSummaryStrip(summary: String) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Warning,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "Traffic & Route: $summary",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecordedRouteReplayCard(
+    trip: DriveTrip,
+    routePoints: List<RoutePointSample>,
+    samples: List<SpeedSample>,
+    selectedSampleIndex: Int,
+    replayProgress: Float,
+    isReplaying: Boolean,
+    playbackSpeed: Int,
+    previewLineStyle: RouteLineStyle,
+    lineColor: RouteLineColor,
+    initialMapStyle: MapStyle,
+    avgLimitMph: Double,
+    tileCache: MapTileCache,
+    isDarkThemeActive: Boolean,
+    useMetric: Boolean,
+    fillAvailableMapHeight: Boolean,
+    onToggleReplay: () -> Unit,
+    onRestartReplay: () -> Unit,
+    onSelectSpeed: (Int) -> Unit,
+    onScrubProgress: (Float) -> Unit,
+    onSelectLineStyle: (RouteLineStyle) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.testTag("recorded_route_map_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .then(if (fillAvailableMapHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "RECORDED ROUTE & REPLAY",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = if (isReplaying) "Replaying (${playbackSpeed}×)" else "Interactive Map Trace",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                val activeSample = samples.getOrNull(selectedSampleIndex)
+                if (activeSample != null) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            text = "${UnitFormatter.formatDuration(activeSample.elapsedSeconds)} • ${
+                                UnitFormatter.formatSpeedInt(activeSample.speedMph, useMetric)
+                            } ${UnitFormatter.speedUnit(useMetric)}",
+                            style = TelemetryNumberStyle.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            RecordedTripMapCanvas(
+                routePoints = routePoints,
+                tileCache = tileCache,
+                initialMapStyle = initialMapStyle,
+                isDarkTheme = isDarkThemeActive,
+                lineStyle = previewLineStyle,
+                lineColor = lineColor,
+                speedLimitMph = avgLimitMph,
+                progressFraction = replayProgress,
+                isReplaying = isReplaying,
+                mapHeight = if (fillAvailableMapHeight) null else 260.dp,
+                modifier = if (fillAvailableMapHeight) Modifier.weight(1f) else Modifier
+            )
+
+            // Synchronized Replay Controls
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = onToggleReplay,
+                    enabled = routePoints.size >= 2 || samples.size >= 2,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isReplaying) SolarAmber else MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .height(38.dp)
+                        .testTag("replay_play_pause_button")
+                ) {
+                    Icon(
+                        imageVector = if (isReplaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isReplaying) "Pause drive replay" else "Replay drive",
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (isReplaying) "Pause" else "Replay",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onRestartReplay,
+                    enabled = routePoints.size >= 2 || samples.size >= 2,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier
+                        .height(38.dp)
+                        .testTag("replay_restart_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Replay,
+                        contentDescription = "Restart drive replay",
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(1, 2, 4, 8).forEach { mult ->
+                        val active = playbackSpeed == mult
+                        Surface(
+                            onClick = { onSelectSpeed(mult) },
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                1.dp,
+                                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier.testTag("replay_speed_${mult}x")
+                        ) {
+                            Text(
+                                text = "${mult}×",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (routePoints.size >= 2 || samples.size >= 2) {
+                Column {
+                    Slider(
+                        value = replayProgress,
+                        onValueChange = onScrubProgress,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFF22C55E),
+                            activeTrackColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .testTag("replay_timeline_slider")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = UnitFormatter.formatDuration(
+                                samples.getOrNull(selectedSampleIndex)?.elapsedSeconds ?: 0L
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!fillAvailableMapHeight) {
+                            Text(
+                                text = "Synced with Speed Graph & G-Force",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = UnitFormatter.formatDuration(
+                                samples.lastOrNull()?.elapsedSeconds ?: trip.durationSeconds
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Line style selector chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                RouteLineStyle.entries.forEach { style ->
+                    FilterChip(
+                        selected = previewLineStyle == style,
+                        onClick = { onSelectLineStyle(style) },
+                        shape = RoundedCornerShape(8.dp),
+                        label = {
+                            Text(
+                                text = style.displayName,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            selectedLabelColor = MaterialTheme.colorScheme.primary
+                        )
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -676,7 +1228,7 @@ private fun CompactStat(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
@@ -690,26 +1242,29 @@ private fun DetailMetricCard(
     label: String,
     value: String,
     accent: Color,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.padding(if (compact) 10.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = value,
-                style = TelemetryNumberStyle.copy(fontSize = 18.sp),
+                style = TelemetryNumberStyle.copy(fontSize = if (compact) 15.sp else 17.sp),
                 color = accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

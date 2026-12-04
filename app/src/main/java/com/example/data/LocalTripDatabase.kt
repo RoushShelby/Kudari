@@ -155,6 +155,8 @@ fun encodeSpeedSamplesJson(samples: List<SpeedSample>): String {
                 put("speed", s.speedMph)
                 put("limit", s.speedLimitMph)
                 put("accel", s.accelerationMs2)
+                put("latG", s.lateralG)
+                put("lonG", s.longitudinalG)
             }
         )
     }
@@ -171,7 +173,9 @@ fun parseSpeedSamplesJson(raw: String): List<SpeedSample> {
                 elapsedSeconds = obj.optLong("t", 0L),
                 speedMph = obj.optDouble("speed", 0.0),
                 speedLimitMph = obj.optDouble("limit", 45.0),
-                accelerationMs2 = obj.optDouble("accel", 0.0)
+                accelerationMs2 = obj.optDouble("accel", 0.0),
+                lateralG = obj.optDouble("latG", 0.0),
+                longitudinalG = obj.optDouble("lonG", 0.0)
             )
         }
     } catch (_: Exception) {

@@ -52,7 +52,9 @@ class TrafficAndRoutingService(
         .build()
 
     // Spatial cell caches to keep OpenStreetMap Overpass & reverse-geocoding queries fast and polite
-    private val speedLimitCache = ConcurrentHashMap<String, SpeedLimitResult>()
+    private val corridorTiles = java.util.concurrent.CopyOnWriteArrayList<RoadCorridorTile>()
+    @Volatile
+    private var lastCorridorErrorMs: Long = 0L
     private val osmMarkersCache = ConcurrentHashMap<String, List<OsmRoadMarker>>()
     private val nearbyPoisCache = ConcurrentHashMap<String, List<MapPoiItem>>()
     private val localityCache = ConcurrentHashMap<String, String>()
@@ -944,58 +946,290 @@ class TrafficAndRoutingService(
     suspend fun lookupRoadSpeedLimit(
         lat: Double,
         lng: Double,
-        fallbackMph: Int
+        fallbackMph: Int,
+        bearingDeg: Float? = null
     ): SpeedLimitResult = withContext(Dispatchers.IO) {
-        val cellKey = String.format(Locale.US, "%.3f_%.3f", lat, lng)
-        speedLimitCache[cellKey]?.let { return@withContext it }
+        val now = System.currentTimeMillis()
+        // Prune stale tiles older than 15 minutes
+        corridorTiles.removeAll { now - it.fetchedAtMs > 15 * 60_000L }
 
-        try {
-            val query = String.format(
-                Locale.US,
-                "[out:json][timeout:4];way(around:40,%.5f,%.5f)[\"highway\"][\"maxspeed\"];out tags 1;",
-                lat, lng
-            )
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val request = Request.Builder()
-                .url("https://overpass-api.de/api/interpreter?data=$encoded")
-                .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext SpeedLimitResult(fallbackMph, null, false)
-                }
-                val root = JSONObject(response.body?.string().orEmpty())
-                val elements = root.optJSONArray("elements")
-                if (elements != null && elements.length() > 0) {
-                    val tags = elements.getJSONObject(0).optJSONObject("tags")
-                    val rawMaxSpeed = tags?.optString("maxspeed").orEmpty()
-                    val roadName = tags?.optString("name")?.takeIf { it.isNotBlank() }
-                    val parsedMph = parseOsmMaxSpeedToMph(rawMaxSpeed)
-                    if (parsedMph != null) {
-                        val res = SpeedLimitResult(parsedMph, roadName, true)
-                        speedLimitCache[cellKey] = res
-                        return@withContext res
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.d("TrafficRouting", "Overpass speed limit skipped: ${e.message}")
+        // Check if we already have a cached 1.5 km road corridor covering this position
+        var tile = corridorTiles.minByOrNull {
+            GpsTelemetryManager.haversineMeters(lat, lng, it.centerLat, it.centerLng)
+        }?.takeIf {
+            GpsTelemetryManager.haversineMeters(lat, lng, it.centerLat, it.centerLng) <= 950.0
         }
 
-        val fallback = SpeedLimitResult(fallbackMph, null, false)
-        speedLimitCache[cellKey] = fallback
-        fallback
+        if (tile == null && (now - lastCorridorErrorMs >= 8_000L)) {
+            val fetchedWays = fetchRoadCorridorWays(lat, lng)
+            if (fetchedWays != null) {
+                val newTile = RoadCorridorTile(
+                    centerLat = lat,
+                    centerLng = lng,
+                    fetchedAtMs = now,
+                    ways = fetchedWays
+                )
+                corridorTiles.add(newTile)
+                while (corridorTiles.size > 6) {
+                    corridorTiles.removeAt(0)
+                }
+                tile = newTile
+            } else {
+                lastCorridorErrorMs = now
+                // Fall back to any cached tile still within 1.45 km edge
+                tile = corridorTiles.minByOrNull {
+                    GpsTelemetryManager.haversineMeters(lat, lng, it.centerLat, it.centerLng)
+                }?.takeIf {
+                    GpsTelemetryManager.haversineMeters(lat, lng, it.centerLat, it.centerLng) <= 1450.0
+                }
+            }
+        }
+
+        val candidateWays = tile?.ways.orEmpty()
+        if (candidateWays.isNotEmpty()) {
+            val matched = matchBestRoadSegment(
+                lat = lat,
+                lng = lng,
+                bearingDeg = bearingDeg,
+                ways = candidateWays,
+                fallbackMph = fallbackMph
+            )
+            if (matched != null) {
+                return@withContext matched
+            }
+        }
+
+        SpeedLimitResult(fallbackMph, null, false)
     }
 
-    private fun parseOsmMaxSpeedToMph(raw: String): Int? {
-        if (raw.isBlank()) return null
-        val lower = raw.lowercase(Locale.US).trim()
-        val digits = Regex("\\d+").find(lower)?.value?.toIntOrNull() ?: return null
-        return if (lower.contains("mph")) {
-            digits.coerceIn(15, 85)
-        } else {
-            (digits * 0.621371).toInt().coerceIn(15, 85)
+    private fun fetchRoadCorridorWays(lat: Double, lng: Double): List<RoadWaySegment>? {
+        val query = String.format(
+            Locale.US,
+            "[out:json][timeout:6];way(around:1500,%.5f,%.5f)[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|living_street)$\"];out tags geom;",
+            lat, lng
+        )
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val endpoints = listOf(
+            "https://overpass-api.de/api/interpreter?data=$encoded",
+            "https://overpass.kumi.systems/api/interpreter?data=$encoded"
+        )
+
+        for (url in endpoints) {
+            try {
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        Log.d("TrafficRouting", "Corridor Overpass HTTP ${response.code} on $url")
+                        return@use
+                    }
+                    val bodyStr = response.body?.string().orEmpty()
+                    if (bodyStr.isBlank()) return@use
+                    val root = JSONObject(bodyStr)
+                    val elements = root.optJSONArray("elements") ?: return emptyList()
+                    val ways = ArrayList<RoadWaySegment>(elements.length())
+
+                    for (i in 0 until elements.length()) {
+                        val el = elements.optJSONObject(i) ?: continue
+                        val tags = el.optJSONObject("tags") ?: continue
+                        val geom = el.optJSONArray("geometry") ?: continue
+                        if (geom.length() < 2) continue
+
+                        val points = ArrayList<Pair<Double, Double>>(geom.length())
+                        for (j in 0 until geom.length()) {
+                            val pt = geom.optJSONObject(j) ?: continue
+                            points.add(pt.optDouble("lat") to pt.optDouble("lon"))
+                        }
+                        if (points.size < 2) continue
+
+                        val highwayClass = tags.optString("highway").trim().lowercase(Locale.US)
+                        val name = tags.optString("name").takeIf { it.isNotBlank() }
+                            ?: tags.optString("ref").takeIf { it.isNotBlank() }
+
+                        val maxSpeed = parseOsmMaxSpeedToMph(tags.optString("maxspeed"))
+                            ?: parseOsmMaxSpeedToMph(tags.optString("maxspeed:advisory"))
+                        val fwdSpeed = parseOsmMaxSpeedToMph(tags.optString("maxspeed:forward"))
+                        val bwdSpeed = parseOsmMaxSpeedToMph(tags.optString("maxspeed:backward"))
+
+                        ways.add(
+                            RoadWaySegment(
+                                wayId = el.optLong("id"),
+                                name = name,
+                                highwayClass = highwayClass,
+                                maxSpeedMph = maxSpeed,
+                                forwardSpeedMph = fwdSpeed,
+                                backwardSpeedMph = bwdSpeed,
+                                points = points
+                            )
+                        )
+                    }
+                    return ways
+                }
+            } catch (e: Exception) {
+                Log.d("TrafficRouting", "Corridor Overpass attempt failed: ${e.message}")
+            }
+        }
+        return null
+    }
+
+    internal data class RoadWaySegment(
+        val wayId: Long,
+        val name: String?,
+        val highwayClass: String,
+        val maxSpeedMph: Int?,
+        val forwardSpeedMph: Int?,
+        val backwardSpeedMph: Int?,
+        val points: List<Pair<Double, Double>>
+    )
+
+    private data class RoadCorridorTile(
+        val centerLat: Double,
+        val centerLng: Double,
+        val fetchedAtMs: Long,
+        val ways: List<RoadWaySegment>
+    )
+
+    companion object {
+        internal fun parseOsmMaxSpeedToMph(raw: String): Int? {
+            if (raw.isBlank()) return null
+            val lower = raw.lowercase(Locale.US).trim()
+            if (lower in setOf("none", "signals", "variable", "walk")) return null
+            val digits = Regex("\\d+").find(lower)?.value?.toIntOrNull() ?: return null
+            return if (lower.contains("mph")) {
+                digits.coerceIn(10, 85)
+            } else if (lower.contains("km/h") || lower.contains("kph") || digits > 85) {
+                Math.round(digits * 0.621371).toInt().coerceIn(10, 85)
+            } else {
+                // Plain numeric maxspeed in OSM is km/h by standard
+                Math.round(digits * 0.621371).toInt().coerceIn(10, 85)
+            }
+        }
+
+        private fun defaultMphForHighwayClass(highwayClass: String, fallbackMph: Int): Int =
+            when (highwayClass) {
+                "motorway" -> 65
+                "trunk" -> 55
+                "primary" -> 50
+                "secondary" -> 45
+                "tertiary" -> 35
+                "residential", "unclassified" -> 30
+                "living_street" -> 20
+                else -> fallbackMph
+            }
+
+        private fun roadClassBonusMeters(highwayClass: String): Double =
+            when (highwayClass) {
+                "motorway", "trunk" -> -7.0
+                "primary" -> -6.0
+                "secondary" -> -4.5
+                "tertiary" -> -2.5
+                "motorway_link", "trunk_link", "primary_link", "secondary_link" -> -1.5
+                else -> 0.0
+            }
+
+        internal fun matchBestRoadSegment(
+            lat: Double,
+            lng: Double,
+            bearingDeg: Float?,
+            ways: List<RoadWaySegment>,
+            fallbackMph: Int
+        ): SpeedLimitResult? {
+            val metersPerDegLat = 111_320.0
+            val metersPerDegLng = (111_320.0 * kotlin.math.cos(Math.toRadians(lat))).coerceAtLeast(1.0)
+            val validBearing = bearingDeg != null && bearingDeg.isFinite() && bearingDeg >= 0f
+
+            var bestScore = Double.MAX_VALUE
+            var bestResult: SpeedLimitResult? = null
+
+            for (way in ways) {
+                val pts = way.points
+                if (pts.size < 2) continue
+
+                var closestDistMeters = Double.MAX_VALUE
+                var closestMovingForward = true
+                var closestHeadingDiff = 0.0
+
+                for (i in 0 until pts.lastIndex) {
+                    val (aLat, aLng) = pts[i]
+                    val (bLat, bLng) = pts[i + 1]
+
+                    // Quick bounding rejection (~80m)
+                    val minLat = minOf(aLat, bLat) - 0.0008
+                    val maxLat = maxOf(aLat, bLat) + 0.0008
+                    val minLng = minOf(aLng, bLng) - 0.0009
+                    val maxLng = maxOf(aLng, bLng) + 0.0009
+                    if (lat < minLat || lat > maxLat || lng < minLng || lng > maxLng) continue
+
+                    val ax = (aLng - lng) * metersPerDegLng
+                    val ay = (aLat - lat) * metersPerDegLat
+                    val bx = (bLng - lng) * metersPerDegLng
+                    val by = (bLat - lat) * metersPerDegLat
+
+                    val dx = bx - ax
+                    val dy = by - ay
+                    val lenSq = dx * dx + dy * dy
+                    val t = if (lenSq > 1e-6) {
+                        ((-ax * dx - ay * dy) / lenSq).coerceIn(0.0, 1.0)
+                    } else {
+                        0.0
+                    }
+                    val projX = ax + t * dx
+                    val projY = ay + t * dy
+                    val dist = kotlin.math.hypot(projX, projY)
+
+                    if (dist < closestDistMeters) {
+                        closestDistMeters = dist
+                        if (validBearing && lenSq > 1e-4) {
+                            val segBearing = ((Math.toDegrees(kotlin.math.atan2(dx, dy)) + 360.0) % 360.0)
+                            val driverBearing = bearingDeg!!.toDouble() % 360.0
+                            val fwdDiff = angularDiffDeg(driverBearing, segBearing)
+                            val bwdDiff = angularDiffDeg(driverBearing, (segBearing + 180.0) % 360.0)
+                            closestMovingForward = fwdDiff <= bwdDiff
+                            closestHeadingDiff = minOf(fwdDiff, bwdDiff)
+                        }
+                    }
+                }
+
+                // Ignore roads farther than 42 meters from the GPS position
+                if (closestDistMeters > 42.0) continue
+
+                val directionalSpeed = if (closestMovingForward) {
+                    way.forwardSpeedMph ?: way.maxSpeedMph ?: way.backwardSpeedMph
+                } else {
+                    way.backwardSpeedMph ?: way.maxSpeedMph ?: way.forwardSpeedMph
+                }
+                val hasExplicitTag = directionalSpeed != null
+                val resolvedSpeed = directionalSpeed ?: defaultMphForHighwayClass(way.highwayClass, fallbackMph)
+
+                val headingPenalty = when {
+                    !validBearing -> 0.0
+                    closestHeadingDiff <= 32.0 -> 0.0
+                    closestHeadingDiff <= 60.0 -> 14.0
+                    else -> 36.0
+                }
+                val tagBonus = if (hasExplicitTag) -6.0 else 4.0
+                val classBonus = roadClassBonusMeters(way.highwayClass)
+                val totalScore = closestDistMeters + headingPenalty + tagBonus + classBonus
+
+                if (totalScore < bestScore) {
+                    bestScore = totalScore
+                    bestResult = SpeedLimitResult(
+                        speedLimitMph = resolvedSpeed,
+                        roadName = way.name,
+                        fromRoadTag = hasExplicitTag
+                    )
+                }
+            }
+
+            return bestResult
+        }
+
+        private fun angularDiffDeg(a: Double, b: Double): Double {
+            val diff = kotlin.math.abs(a - b) % 360.0
+            return if (diff > 180.0) 360.0 - diff else diff
         }
     }
 }

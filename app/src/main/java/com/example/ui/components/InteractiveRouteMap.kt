@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1337,29 +1339,41 @@ fun DrawScope.drawInterchangeableRouteLine(
         }
 
         RouteLineStyle.SPEED_HEATMAP -> {
+            // Single continuous outer casing drawn ONCE underneath so joints never look like dots
+            drawPath(
+                path = fullPath,
+                color = Color.White.copy(alpha = 0.92f),
+                style = Stroke(width = strokeWidthPx * 1.48f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            // Continuous color-interpolated gradient ribbon: Green (normal) -> Amber -> Red (higher speeding)
             for (i in 0 until points.size - 1) {
                 val (p1, speed1) = points[i]
                 val (p2, speed2) = points[i + 1]
-                val avgSpd = (speed1 + speed2) / 2.0
-                val segColor = when {
-                    avgSpd > speedLimitMph + 5.0 -> SignalCrimson
-                    avgSpd > speedLimitMph -> SolarAmber
-                    else -> HyperMint
+                val c1 = speedHeatmapColor(speed1, speedLimitMph)
+                val c2 = speedHeatmapColor(speed2, speedLimitMph)
+                val dx = p2.x - p1.x
+                val dy = p2.y - p1.y
+                if (dx * dx + dy * dy > 0.25f) {
+                    drawLine(
+                        brush = Brush.linearGradient(
+                            colors = listOf(c1, c2),
+                            start = p1,
+                            end = p2
+                        ),
+                        start = p1,
+                        end = p2,
+                        strokeWidth = strokeWidthPx * 1.06f,
+                        cap = StrokeCap.Round
+                    )
+                } else {
+                    drawLine(
+                        color = c2,
+                        start = p1,
+                        end = p2,
+                        strokeWidth = strokeWidthPx * 1.06f,
+                        cap = StrokeCap.Round
+                    )
                 }
-                drawLine(
-                    color = Color.White,
-                    start = p1,
-                    end = p2,
-                    strokeWidth = strokeWidthPx * 1.45f,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = segColor,
-                    start = p1,
-                    end = p2,
-                    strokeWidth = strokeWidthPx * 1.05f,
-                    cap = StrokeCap.Round
-                )
             }
         }
 
@@ -1415,6 +1429,28 @@ fun DrawScope.drawInterchangeableRouteLine(
                 color = Color.White,
                 style = Stroke(width = strokeWidthPx * 0.68f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
+        }
+    }
+}
+
+/**
+ * Maps a point's speed relative to the active speed limit to a smooth continuous heatmap color:
+ * - Normal driving (at or below limit - 4 mph): vibrant Green (HyperMint)
+ * - Approaching / slightly over limit: smooth Green -> Amber blend
+ * - Higher speeding (+2 mph to +15 mph over limit): smooth Amber -> Red (SignalCrimson) blend
+ */
+fun speedHeatmapColor(speedMph: Double, speedLimitMph: Double): Color {
+    val safeLimit = speedLimitMph.coerceAtLeast(15.0)
+    val delta = speedMph - safeLimit
+    return when {
+        delta <= -4.0 -> HyperMint
+        delta <= 2.0 -> {
+            val t = ((delta + 4.0) / 6.0).toFloat().coerceIn(0f, 1f)
+            lerp(HyperMint, SolarAmber, t)
+        }
+        else -> {
+            val t = ((delta - 2.0) / 13.0).toFloat().coerceIn(0f, 1f)
+            lerp(SolarAmber, SignalCrimson, t)
         }
     }
 }

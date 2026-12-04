@@ -62,6 +62,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,6 +89,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import android.net.Uri
 import com.example.auth.AuthScreen
 import com.example.auth.signOutUser
 import com.example.data.BackupStorageSettings
@@ -95,6 +97,7 @@ import com.example.data.DrivePulseDatabase
 import com.example.data.GpsTelemetryManager
 import com.example.data.LocalBackupPreferencesStore
 import com.example.data.MapTileCache
+import com.example.data.ProfileAvatarMode
 import com.example.data.TrafficAndRoutingService
 import com.example.data.TripRepository
 import com.example.model.DriveTrip
@@ -204,17 +207,24 @@ private fun AppContent(
             },
             onAuthSuccess = {
                 backupPrefsStore.setContinueWithoutSignIn(false)
+                if (backupPrefsStore.backupSettings.value.avatarMode == ProfileAvatarMode.RALLY_WHEEL) {
+                    backupPrefsStore.setAvatarMode(ProfileAvatarMode.AUTO)
+                }
                 currentUser = Firebase.auth.currentUser
             }
         )
     } else {
         val sessionKey = user?.uid ?: LocalBackupPreferencesStore.LOCAL_USER_ID
+        val resolvedGooglePhotoUrl = user?.photoUrl?.toString()?.takeIf { it.isNotBlank() }
+            ?: user?.providerData?.firstNotNullOfOrNull { it.photoUrl?.toString()?.takeIf(String::isNotBlank) }
         key(sessionKey) {
             DrivePulseShell(
                 currentUserId = user?.uid,
                 userDisplayName = user?.displayName ?: user?.email ?: "Local Driver",
                 userEmail = user?.email.orEmpty(),
+                userPhotoUrl = resolvedGooglePhotoUrl,
                 themeSettings = themeSettings,
+                backupSettings = backupSettings,
                 backupPrefsStore = backupPrefsStore,
                 isDarkThemeActive = isDarkThemeActive,
                 onSelectThemeMode = onSelectThemeMode,
@@ -231,7 +241,9 @@ private fun DrivePulseShell(
     currentUserId: String?,
     userDisplayName: String,
     userEmail: String,
+    userPhotoUrl: String?,
     themeSettings: AppThemeSettings,
+    backupSettings: BackupStorageSettings,
     backupPrefsStore: LocalBackupPreferencesStore,
     isDarkThemeActive: Boolean,
     onSelectThemeMode: (AppThemeMode) -> Unit,
@@ -327,7 +339,7 @@ private fun DrivePulseShell(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp
+        val useNavRail = maxWidth >= 560.dp || (maxWidth > maxHeight && maxHeight < 500.dp)
 
         if (useNavRail) {
             Row(modifier = Modifier.fillMaxSize()) {
@@ -338,7 +350,7 @@ private fun DrivePulseShell(
                         .statusBarsPadding()
                         .navigationBarsPadding()
                 ) {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     DriveTab.entries.forEach { tab ->
                         val selected = activeTab == tab
                         NavigationRailItem(
@@ -365,6 +377,10 @@ private fun DrivePulseShell(
                         )
                     }
                 }
+                VerticalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -382,11 +398,23 @@ private fun DrivePulseShell(
                         isDarkThemeActive = isDarkThemeActive,
                         userDisplayName = userDisplayName,
                         userEmail = userEmail,
+                        userPhotoUrl = userPhotoUrl,
+                        avatarMode = backupSettings.avatarMode,
+                        customAvatarPath = backupSettings.customAvatarPath,
                         onSelectThemeMode = onSelectThemeMode,
                         onToggleDynamicColor = onToggleDynamicColor,
                         onToggleCloudBackup = { enabled -> backupPrefsStore.setCloudBackupEnabled(enabled) },
+                        onToggleShowCurrentSpeedWhileDriving = { enabled ->
+                            backupPrefsStore.setShowCurrentSpeedWhileDriving(enabled)
+                        },
+                        onPickCustomAvatar = { uri -> backupPrefsStore.saveCustomAvatarFromUri(uri) },
+                        onUseGoogleAvatar = { backupPrefsStore.setAvatarMode(ProfileAvatarMode.AUTO) },
+                        onUseDefaultRallyWheel = { backupPrefsStore.clearCustomAvatarAndReset(ProfileAvatarMode.RALLY_WHEEL) },
                         onGoogleSignInSuccess = {
                             backupPrefsStore.setContinueWithoutSignIn(false)
+                            if (backupPrefsStore.backupSettings.value.avatarMode == ProfileAvatarMode.RALLY_WHEEL) {
+                                backupPrefsStore.setAvatarMode(ProfileAvatarMode.AUTO)
+                            }
                             onAuthChanged()
                         },
                         onSignOut = handleSignOut,
@@ -460,11 +488,23 @@ private fun DrivePulseShell(
                     isDarkThemeActive = isDarkThemeActive,
                     userDisplayName = userDisplayName,
                     userEmail = userEmail,
+                    userPhotoUrl = userPhotoUrl,
+                    avatarMode = backupSettings.avatarMode,
+                    customAvatarPath = backupSettings.customAvatarPath,
                     onSelectThemeMode = onSelectThemeMode,
                     onToggleDynamicColor = onToggleDynamicColor,
                     onToggleCloudBackup = { enabled -> backupPrefsStore.setCloudBackupEnabled(enabled) },
+                    onToggleShowCurrentSpeedWhileDriving = { enabled ->
+                        backupPrefsStore.setShowCurrentSpeedWhileDriving(enabled)
+                    },
+                    onPickCustomAvatar = { uri -> backupPrefsStore.saveCustomAvatarFromUri(uri) },
+                    onUseGoogleAvatar = { backupPrefsStore.setAvatarMode(ProfileAvatarMode.AUTO) },
+                    onUseDefaultRallyWheel = { backupPrefsStore.clearCustomAvatarAndReset(ProfileAvatarMode.RALLY_WHEEL) },
                     onGoogleSignInSuccess = {
                         backupPrefsStore.setContinueWithoutSignIn(false)
+                        if (backupPrefsStore.backupSettings.value.avatarMode == ProfileAvatarMode.RALLY_WHEEL) {
+                            backupPrefsStore.setAvatarMode(ProfileAvatarMode.AUTO)
+                        }
                         onAuthChanged()
                     },
                     onSignOut = handleSignOut,
@@ -501,9 +541,16 @@ private fun DriveTabBody(
     isDarkThemeActive: Boolean,
     userDisplayName: String,
     userEmail: String,
+    userPhotoUrl: String?,
+    avatarMode: ProfileAvatarMode,
+    customAvatarPath: String?,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onToggleCloudBackup: (Boolean) -> Unit,
+    onToggleShowCurrentSpeedWhileDriving: (Boolean) -> Unit,
+    onPickCustomAvatar: (Uri) -> Unit,
+    onUseGoogleAvatar: () -> Unit,
+    onUseDefaultRallyWheel: () -> Unit,
     onGoogleSignInSuccess: () -> Unit,
     onSignOut: () -> Unit,
     onRequestLocation: () -> Unit,
@@ -533,6 +580,8 @@ private fun DriveTabBody(
             DriveTab.STATS -> TripStatsScreen(
                 tripsState = tripsState,
                 selectedTrip = selectedTrip,
+                tileCache = tileCache,
+                isDarkThemeActive = isDarkThemeActive,
                 useMetric = session.preferences.useMetricUnits,
                 storageModeLabel = if (session.isSignedIn && session.cloudBackupEnabled) {
                     "Google Cloud Backup"
@@ -554,13 +603,21 @@ private fun DriveTabBody(
                 activeRoadName = session.activeRoadName,
                 isSignedIn = session.isSignedIn,
                 cloudBackupEnabled = session.cloudBackupEnabled,
+                showCurrentSpeedWhileDriving = session.showCurrentSpeedWhileDriving,
                 unsyncedLocalCount = session.unsyncedLocalCount,
                 backingUpLocalDrives = session.backingUpLocalDrives,
                 userDisplayName = userDisplayName,
                 userEmail = userEmail,
+                userPhotoUrl = userPhotoUrl,
+                avatarMode = avatarMode,
+                customAvatarPath = customAvatarPath,
                 onSelectThemeMode = onSelectThemeMode,
                 onToggleDynamicColor = onToggleDynamicColor,
                 onToggleCloudBackup = onToggleCloudBackup,
+                onToggleShowCurrentSpeedWhileDriving = onToggleShowCurrentSpeedWhileDriving,
+                onPickCustomAvatar = onPickCustomAvatar,
+                onUseGoogleAvatar = onUseGoogleAvatar,
+                onUseDefaultRallyWheel = onUseDefaultRallyWheel,
                 onBackupLocalDrivesNow = { viewModel.backupLocalDrivesNow() },
                 onGoogleSignInSuccess = onGoogleSignInSuccess,
                 onSelectMapStyle = { style ->

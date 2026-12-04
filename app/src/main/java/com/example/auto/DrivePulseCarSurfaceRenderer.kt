@@ -166,18 +166,16 @@ class DrivePulseCarSurfaceRenderer(
         if (!surface.isValid || container.width <= 0 || container.height <= 0) return
 
         val canvas: Canvas = try {
-            surface.lockHardwareCanvas()
-        } catch (_: Throwable) {
-            try {
-                surface.lockCanvas(null)
-            } catch (e: Throwable) {
-                Log.w(TAG, "Unable to lock Android Auto surface: ${e.message}")
-                return
-            }
+            surface.lockCanvas(null)
+        } catch (e: Throwable) {
+            Log.w(TAG, "Unable to lock Android Auto surface: ${e.message}")
+            return
         }
 
         try {
             drawCarScene(canvas, container.width.toFloat(), container.height.toFloat(), container.dpi)
+        } catch (e: Throwable) {
+            Log.w(TAG, "Android Auto frame draw skipped: ${e.message}")
         } finally {
             try {
                 surface.unlockCanvasAndPost(canvas)
@@ -189,7 +187,7 @@ class DrivePulseCarSurfaceRenderer(
 
     private fun drawCarScene(canvas: Canvas, width: Float, height: Float, dpi: Int) {
         val density = (dpi / 160f).coerceIn(1f, 3f)
-        val isDark = carContext.isDarkMode
+        val isDark = runCatching { carContext.isDarkMode }.getOrDefault(true)
         val snap = latestSnapshot
         val mapStyle = snap.mapStyle
         val vectorTheme = mapStyle.resolveVectorTheme(isDark)
@@ -309,7 +307,7 @@ class DrivePulseCarSurfaceRenderer(
             canvas.drawPath(routePath, strokePaint)
         }
 
-        // 5. Tracked GPS Route Trail
+        // 5. Tracked GPS Route Trail (supports smooth continuous Speed Heatmap gradient!)
         if (snap.trackedPath.size >= 2) {
             trackPath.rewind()
             snap.trackedPath.forEachIndexed { idx, pt ->
@@ -317,13 +315,39 @@ class DrivePulseCarSurfaceRenderer(
                 val sy = toScreenY(pt.lat)
                 if (idx == 0) trackPath.moveTo(sx, sy) else trackPath.lineTo(sx, sy)
             }
+            strokePaint.shader = null
             strokePaint.color = Color.WHITE
             strokePaint.strokeWidth = 8.5f * density
             canvas.drawPath(trackPath, strokePaint)
 
-            strokePaint.color = snap.lineColor.color.toArgb()
-            strokePaint.strokeWidth = 5.5f * density
-            canvas.drawPath(trackPath, strokePaint)
+            if (snap.lineStyle == com.example.model.RouteLineStyle.SPEED_HEATMAP) {
+                val limitMph = snap.activeSpeedLimitMph.toDouble().coerceAtLeast(15.0)
+                strokePaint.strokeWidth = 5.8f * density
+                for (i in 0 until snap.trackedPath.lastIndex) {
+                    val p1 = snap.trackedPath[i]
+                    val p2 = snap.trackedPath[i + 1]
+                    val x1 = toScreenX(p1.lng)
+                    val y1 = toScreenY(p1.lat)
+                    val x2 = toScreenX(p2.lng)
+                    val y2 = toScreenY(p2.lat)
+                    val c1 = com.example.ui.components.speedHeatmapColor(p1.speedMph, limitMph).toArgb()
+                    val c2 = com.example.ui.components.speedHeatmapColor(p2.speedMph, limitMph).toArgb()
+                    if ((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1) > 0.5f) {
+                        strokePaint.shader = android.graphics.LinearGradient(
+                            x1, y1, x2, y2, c1, c2, android.graphics.Shader.TileMode.CLAMP
+                        )
+                    } else {
+                        strokePaint.shader = null
+                        strokePaint.color = c2
+                    }
+                    canvas.drawLine(x1, y1, x2, y2, strokePaint)
+                }
+                strokePaint.shader = null
+            } else {
+                strokePaint.color = snap.lineColor.color.toArgb()
+                strokePaint.strokeWidth = 5.5f * density
+                canvas.drawPath(trackPath, strokePaint)
+            }
         }
 
         // 6. Destination Pin

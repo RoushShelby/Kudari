@@ -327,13 +327,17 @@ data class SpeedSample(
     val elapsedSeconds: Long,
     val speedMph: Double,
     val speedLimitMph: Double,
-    val accelerationMs2: Double
+    val accelerationMs2: Double,
+    val lateralG: Double = 0.0,
+    val longitudinalG: Double = 0.0
 ) {
     fun toFirestoreMap(): Map<String, Any> = mapOf(
         "t" to elapsedSeconds,
         "speed" to speedMph,
         "limit" to speedLimitMph,
-        "accel" to accelerationMs2
+        "accel" to accelerationMs2,
+        "latG" to lateralG,
+        "lonG" to longitudinalG
     )
 
     companion object {
@@ -341,7 +345,9 @@ data class SpeedSample(
             elapsedSeconds = (map["t"] as? Number)?.toLong() ?: 0L,
             speedMph = (map["speed"] as? Number)?.toDouble() ?: 0.0,
             speedLimitMph = (map["limit"] as? Number)?.toDouble() ?: 45.0,
-            accelerationMs2 = (map["accel"] as? Number)?.toDouble() ?: 0.0
+            accelerationMs2 = (map["accel"] as? Number)?.toDouble() ?: 0.0,
+            lateralG = (map["latG"] as? Number)?.toDouble() ?: 0.0,
+            longitudinalG = (map["lonG"] as? Number)?.toDouble() ?: 0.0
         )
     }
 }
@@ -646,6 +652,18 @@ object UnitFormatter {
         }
     }
 
-    fun formatAccel(ms2: Double): String =
-        String.format(Locale.US, "%.2f m/s²", ms2.coerceAtLeast(0.0))
+    const val GRAVITY_MS2 = 9.80665
+
+    fun ms2ToG(ms2: Double): Double = ms2 / GRAVITY_MS2
+
+    fun formatGForce(accelMs2: Double): String =
+        String.format(Locale.US, "%.2f g", (accelMs2 / GRAVITY_MS2).coerceAtLeast(0.0))
+
+    fun formatGValue(g: Double): String =
+        String.format(Locale.US, "%.2f g", g.coerceAtLeast(0.0))
+
+    fun formatSignedG(g: Double): String =
+        String.format(Locale.US, "%+.2f g", g)
+
+    fun formatAccel(ms2: Double): String = formatGForce(ms2)
 }

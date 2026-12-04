@@ -44,12 +44,20 @@
     <string name="cd_clear_destination">Clear destination</string>
     <string name="cd_delete_trip">Delete trip record</string>
     <string name="cd_rename_trip">Rename trip</string>
-    <string name="settings_legal_section">Safety, Privacy &amp; Map Attribution</string>
+    <string name="settings_legal_section">Safety, Privacy &amp; Credits</string>
     <string name="safety_disclaimer_title">Driving Safety &amp; Map Accuracy</string>
     <string name="safety_disclaimer_body">Map data, routes, traffic estimates, and speed limits may be inaccurate or outdated. Always obey posted road signs, traffic laws, and real-world road conditions, and never interact with your phone while driving.</string>
     <string name="privacy_notice_title">Location Privacy &amp; Data Control</string>
     <string name="privacy_notice_body">Nearby search and waypoint lookups process coordinates in memory without logging. Public community road reports are rounded to ~110 m (3 decimal places) to protect exact addresses. Recorded trips remain on-device unless you enable Google Cloud Backup, and you can delete any drive anytime in Trip Stats.</string>
-    <string name="map_attribution_title">Open Map Data &amp; Attribution</string>
-    <string name="map_attribution_body">Vector map data © OpenStreetMap contributors (ODbL) via OpenFreeMap • Routing via OSRM • Satellite imagery © Esri. Keyless open-data architecture with no paid third-party map API keys.</string>
+    <string name="map_attribution_title">Open Map Data &amp; UI Credits</string>
+    <string name="map_attribution_body">Vector map data © OpenStreetMap contributors (ODbL) via OpenFreeMap • Routing via OSRM • Satellite imagery © Esri. UI design system inspired by shadcn/ui (MIT License — ui.shadcn.com).</string>
+    <string name="settings_show_speed_title">Show Current Speed While Driving</string>
+    <string name="settings_show_speed_desc">Display live speedometer next to the speed limit sign during an active drive</string>
     <string name="auth_safety_caption">Switch storage anytime in Settings • Always obey posted road signs &amp; traffic laws • © OpenStreetMap contributors</string>
+    <string name="cd_profile_avatar">Driver profile picture</string>
+    <string name="action_change_avatar">Change Photo</string>
+    <string name="avatar_dialog_title">Profile Picture</string>
+    <string name="avatar_option_choose_photo">Choose Photo from Device</string>
+    <string name="avatar_option_use_google">Use Google Account Photo</string>
+    <string name="avatar_option_use_rally_wheel">Use Default Rally Wheel</string>
 </resources>
