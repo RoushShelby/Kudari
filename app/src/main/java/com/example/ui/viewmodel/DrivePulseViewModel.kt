@@ -9,6 +9,7 @@ import com.example.data.DriveConsentRequiredException
 import com.example.data.GpsTelemetryManager
 import com.example.data.LocalBackupPreferencesStore
 import com.example.data.RawGpsFix
+import com.example.data.SavedPlacesStore
 import com.example.data.TrafficAndRoutingService
 import com.example.data.TripRepository
 import com.example.model.DestinationSuggestion
@@ -52,6 +53,8 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
+
+enum class PlannerField { START, DESTINATION }
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -125,6 +128,14 @@ data class DriveSessionUiState(
     val customFinish: GeoPointData? = null,
     val stageStartedAtMs: Long? = null,
     val lastStageTimeMs: Long? = null,
+    /** Readable label for the custom start ("Dropped pin", a searched place...). */
+    val customStartLabel: String? = null,
+    /** Two-field start/destination planner is showing in place of the single search bar. */
+    val routePlannerOpen: Boolean = false,
+    val plannerActiveField: PlannerField = PlannerField.START,
+    val startQuery: String = "",
+    val recentPlaces: List<DestinationSuggestion> = emptyList(),
+    val favoritePlaces: List<DestinationSuggestion> = emptyList(),
     /** Set when Google needs the driver to re-approve Drive access (e.g. after 7-day test expiry). */
     val driveConsentIntent: android.app.PendingIntent? = null
 )
@@ -135,7 +146,8 @@ class DrivePulseViewModel(
     private val localPrefsStore: LocalBackupPreferencesStore,
     private val trafficService: TrafficAndRoutingService,
     private val gpsManager: GpsTelemetryManager,
-    private val currentUserId: String?
+    private val currentUserId: String?,
+    private val savedPlacesStore: SavedPlacesStore? = null
 ) : ViewModel() {
 
     private val _session = MutableStateFlow(
@@ -228,7 +240,148 @@ class DrivePulseViewModel(
         observeBackupSettingsAndUnsyncedCount()
         observeUserPreferences()
         observeCommunityRoadReports()
+        observeSavedPlaces()
         startMasterClockLoop()
+    }
+
+    private fun observeSavedPlaces() {
+        val store = savedPlacesStore ?: return
+        viewModelScope.launch {
+            store.recents.collect { list -> _session.update { it.copy(recentPlaces = list) } }
+        }
+        viewModelScope.launch {
+            store.favorites.collect { list -> _session.update { it.copy(favoritePlaces = list) } }
+        }
+    }
+
+    fun toggleFavorite(place: DestinationSuggestion) {
+        val nowFav = savedPlacesStore?.toggleFavorite(place) ?: return
+        _session.update {
+            it.copy(statusMessage = if (nowFav) "Saved ${place.shortName} to favorites" else "Removed ${place.shortName} from favorites")
+        }
+    }
+
+    fun clearRecentPlaces() {
+        savedPlacesStore?.clearRecents()
+    }
+
+    // --- Two-field route planner (start + destination) ---
+
+    fun openRoutePlanner(field: PlannerField = PlannerField.START) {
+        _session.update { it.copy(routePlannerOpen = true, plannerActiveField = field, destinationSuggestions = emptyList()) }
+    }
+
+    fun closeRoutePlanner() {
+        destinationSearchJob?.cancel()
+        _session.update {
+            it.copy(
+                routePlannerOpen = false,
+                startQuery = "",
+                customStart = null,
+                customStartLabel = null,
+                stageStartedAtMs = null,
+                destinationSuggestions = emptyList(),
+                searchingDestinations = false
+            )
+        }
+        // Route again from the live position now the custom start is gone.
+        if (_session.value.selectedDestination != null) {
+            viewModelScope.launch { refreshTrafficRoutesInternal(silent = false) }
+        }
+    }
+
+    fun setPlannerActiveField(field: PlannerField) {
+        _session.update { it.copy(plannerActiveField = field) }
+    }
+
+    /** A long-press on the map fills whichever planner field is active, then moves on to the next. */
+    fun onMapLongPress(lat: Double, lng: Double) {
+        val state = _session.value
+        val field = if (!state.routePlannerOpen) PlannerField.START else state.plannerActiveField
+        _session.update { it.copy(routePlannerOpen = true) }
+        if (field == PlannerField.START) {
+            setCustomStart(lat, lng, "Dropped pin")
+            _session.update { it.copy(plannerActiveField = PlannerField.DESTINATION) }
+        } else {
+            setCustomFinish(lat, lng)
+        }
+    }
+
+    fun onStartQueryChanged(query: String, fallbackLat: Double? = null, fallbackLng: Double? = null) {
+        _session.update {
+            it.copy(
+                startQuery = query,
+                plannerActiveField = PlannerField.START,
+                destinationSuggestions = if (query.trim().length < 2) emptyList() else it.destinationSuggestions
+            )
+        }
+        destinationSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _session.update { it.copy(searchingDestinations = false) }
+            return
+        }
+        destinationSearchJob = viewModelScope.launch {
+            delay(300L)
+            executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false)
+        }
+    }
+
+    /** Use the live GPS position as the start again. */
+    fun useCurrentLocationAsStart() {
+        _session.update {
+            it.copy(customStart = null, customStartLabel = null, startQuery = "", stageStartedAtMs = null)
+        }
+        if (_session.value.selectedDestination != null) {
+            viewModelScope.launch { refreshTrafficRoutesInternal(silent = false) }
+        }
+    }
+
+    /** Picks a search result or saved place for whichever planner field is active. */
+    fun selectPlace(place: DestinationSuggestion) {
+        val state = _session.value
+        if (state.routePlannerOpen && state.plannerActiveField == PlannerField.START) {
+            savedPlacesStore?.addRecent(place)
+            destinationSearchJob?.cancel()
+            _session.update {
+                it.copy(destinationSuggestions = emptyList(), searchingDestinations = false, plannerActiveField = PlannerField.DESTINATION)
+            }
+            setCustomStart(place.lat, place.lng, place.shortName)
+        } else {
+            selectDestination(place)
+        }
+    }
+
+    /** Swaps start and destination. "Your location" swaps with the live GPS position. */
+    fun swapPlannerFields() {
+        val state = _session.value
+        val dest = state.selectedDestination ?: return
+        val start = state.customStart
+        val startLabel = state.customStartLabel ?: "Start"
+        val newStartLabel = dest.shortName
+        if (start != null) {
+            _session.update {
+                it.copy(customStart = GeoPointData(dest.lat, dest.lng), customStartLabel = newStartLabel, stageStartedAtMs = null)
+            }
+            selectDestination(
+                DestinationSuggestion(
+                    displayName = startLabel,
+                    shortName = startLabel,
+                    lat = start.lat,
+                    lng = start.lng,
+                    category = if (startLabel == "Dropped pin") "Custom stage" else null
+                )
+            )
+            if (startLabel == "Dropped pin") _session.update { it.copy(customFinish = GeoPointData(start.lat, start.lng)) }
+        } else {
+            val gps = state.currentLocation ?: return
+            _session.update {
+                it.copy(customStart = GeoPointData(dest.lat, dest.lng), customStartLabel = newStartLabel, stageStartedAtMs = null)
+            }
+            selectDestination(
+                DestinationSuggestion(displayName = "Your location", shortName = "Your location", lat = gps.lat, lng = gps.lng)
+            )
+        }
     }
 
     private fun observeBackupSettingsAndUnsyncedCount() {
@@ -663,7 +816,9 @@ class DrivePulseViewModel(
         updateStageTimer(point, state)
 
         val activeRoute = state.routeOptions.getOrNull(state.selectedRouteIndex)
-        if (state.selectedDestination == null || activeRoute == null || activeRoute.points.size < 2) {
+        // Directions only run once the driver presses Start Drive; before that the route is a preview.
+        val driving = state.recordingState != RecordingState.IDLE
+        if (!driving || state.selectedDestination == null || activeRoute == null || activeRoute.points.size < 2) {
             routeTracker = null
             trackedRoute = null
             lastRouteAlongMeters = null
@@ -735,11 +890,16 @@ class DrivePulseViewModel(
 
     // --- Custom Stage Start / Finish (long-press on the map) ---
 
-    fun setCustomStart(lat: Double, lng: Double) {
+    fun setCustomStart(lat: Double, lng: Double, label: String = "Dropped pin") {
         _session.update {
-            it.copy(customStart = GeoPointData(lat, lng), stageStartedAtMs = null)
+            it.copy(
+                customStart = GeoPointData(lat, lng),
+                customStartLabel = label,
+                startQuery = "",
+                stageStartedAtMs = null
+            )
         }
-        if (_session.value.customFinish != null) {
+        if (_session.value.selectedDestination != null) {
             viewModelScope.launch { refreshTrafficRoutesInternal(silent = false) }
         }
     }
@@ -752,7 +912,7 @@ class DrivePulseViewModel(
         selectDestination(
             DestinationSuggestion(
                 displayName = String.format(Locale.US, "Stage finish (%.5f, %.5f)", lat, lng),
-                shortName = "Stage Finish",
+                shortName = "Dropped pin",
                 lat = lat,
                 lng = lng,
                 distanceMeters = dist,
@@ -764,7 +924,7 @@ class DrivePulseViewModel(
     fun clearCustomStage() {
         val hadFinish = _session.value.customFinish != null
         _session.update {
-            it.copy(customStart = null, customFinish = null, stageStartedAtMs = null)
+            it.copy(customStart = null, customStartLabel = null, customFinish = null, stageStartedAtMs = null)
         }
         if (hadFinish) clearDestinationRoute()
     }
@@ -958,6 +1118,8 @@ class DrivePulseViewModel(
                 statusMessage = "Live GPS route tracking started"
             )
         }
+        // Directions begin now: show the first pace note without waiting for the next GPS fix.
+        _session.value.currentLocation?.let { updateRouteGuidance(it, _session.value.gpsAccuracyMeters) }
     }
 
     fun pauseDrive() {
@@ -1267,6 +1429,9 @@ class DrivePulseViewModel(
 
     fun selectDestination(destination: DestinationSuggestion) {
         destinationSearchJob?.cancel()
+        if (destination.category != "Custom stage" && destination.shortName != "Your location") {
+            savedPlacesStore?.addRecent(destination)
+        }
         _session.update {
             userPickedAlternate = false
             it.copy(

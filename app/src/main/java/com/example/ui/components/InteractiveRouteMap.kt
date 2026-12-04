@@ -881,8 +881,15 @@ private fun LiveMapOverlayCanvas(
         }
 
         // 4b. Custom stage start (green) and finish (chequered) markers
+        val stagePulse = gpsPulseState.value
         customStart?.let { pt ->
             val off = toScreenOffset(pt.lat, pt.lng)
+            // Pulsing highlight so a dropped pin is easy to spot
+            drawCircle(
+                color = HyperMint.copy(alpha = (1f - stagePulse) * 0.55f),
+                radius = (14f + stagePulse * 22f).dp.toPx(),
+                center = off
+            )
             drawCircle(color = HyperMint.copy(alpha = 0.25f), radius = 20.dp.toPx(), center = off)
             drawCircle(color = Color.White, radius = 11.dp.toPx(), center = off)
             drawCircle(color = Color(0xFF16A34A), radius = 8.dp.toPx(), center = off)
@@ -896,6 +903,11 @@ private fun LiveMapOverlayCanvas(
         }
         customFinish?.let { pt ->
             val off = toScreenOffset(pt.lat, pt.lng)
+            drawCircle(
+                color = SignalCrimson.copy(alpha = (1f - stagePulse) * 0.5f),
+                radius = (14f + stagePulse * 22f).dp.toPx(),
+                center = off
+            )
             val cell = 4.dp.toPx()
             drawCircle(color = Color.White, radius = 12.dp.toPx(), center = off)
             for (r in 0 until 4) for (c in 0 until 4) {
