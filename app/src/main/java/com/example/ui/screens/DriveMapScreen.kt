@@ -37,6 +37,16 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.example.ui.viewmodel.PlannerField
+import com.example.ui.components.SavedPlacesSidebar
+import com.example.ui.components.RoutePlannerBox
+import com.example.ui.components.RouteChoicesSection
+import com.example.ui.components.RecentPlacesPopup
+import com.example.data.SavedPlacesStore
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddAlert
 import androidx.compose.material.icons.rounded.Build
@@ -153,7 +163,8 @@ fun DriveMapScreen(
     var showReportSheet by remember { mutableStateOf(false) }
     var reportNote by remember { mutableStateOf("") }
     var tappedPoi by remember { mutableStateOf<MapPoiItem?>(null) }
-    var longPressPoint by remember { mutableStateOf<GeoPointData?>(null) }
+    var searchFocused by remember { mutableStateOf(false) }
+    var showSavedPlaces by remember { mutableStateOf(false) }
 
     val mapStyle = MapStyle.fromKey(session.preferences.mapStyle)
     val lineStyle = RouteLineStyle.fromKey(session.preferences.lineStyle)
@@ -195,7 +206,7 @@ fun DriveMapScreen(
             customStart = session.customStart,
             customFinish = session.customFinish,
             onLongPress = { lat, lng ->
-                longPressPoint = GeoPointData(lat, lng)
+                if (!isDriving) viewModel.onMapLongPress(lat, lng)
                 tappedPoi = null
                 focusManager.clearFocus()
                 keyboardController?.hide()
@@ -203,48 +214,20 @@ fun DriveMapScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Long-press menu: make this spot the stage start or finish
-        longPressPoint?.let { pt ->
-            StagePointPickerCard(
-                point = pt,
-                hasStart = session.customStart != null,
-                hasFinish = session.customFinish != null,
-                onSetStart = {
-                    viewModel.setCustomStart(pt.lat, pt.lng)
-                    longPressPoint = null
-                },
-                onSetFinish = {
-                    viewModel.setCustomFinish(pt.lat, pt.lng)
-                    longPressPoint = null
-                },
-                onClearStage = {
-                    viewModel.clearCustomStage()
-                    longPressPoint = null
-                },
-                onDismiss = { longPressPoint = null },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .zIndex(6f)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 72.dp)
-                    .widthIn(max = 420.dp)
-            )
-        }
-
         // Rally pace note for the next corner (turn, distance to it, road name)
         val paceNote = session.paceNote
-        if (paceNote != null && session.selectedDestination != null) {
+        // Directions only show once Start Drive is pressed.
+        if (isDriving && paceNote != null && session.selectedDestination != null) {
             PaceNoteBanner(
                 guidance = paceNote,
                 useMetric = useMetric,
                 rerouting = session.rerouting,
                 modifier = Modifier
-                    .align(if (isDriving || isLandscape) Alignment.TopCenter else Alignment.BottomCenter)
+                    .align(Alignment.TopCenter)
                     .zIndex(4f)
-                    .then(if (isDriving || isLandscape) Modifier.statusBarsPadding() else Modifier.navigationBarsPadding())
+                    .statusBarsPadding()
                     .padding(
-                        top = if (isDriving) (if (isLandscape) 8.dp else 62.dp) else 8.dp,
-                        bottom = if (isDriving || isLandscape) 0.dp else 84.dp,
+                        top = if (isLandscape) 8.dp else 62.dp,
                         start = if (isLandscape) 72.dp else 12.dp,
                         end = if (isLandscape) 72.dp else 12.dp
                     )
@@ -380,31 +363,94 @@ fun DriveMapScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ShadcnSearchBar(
-                    query = session.destinationQuery,
-                    hasSelectedDestination = session.selectedDestination != null,
-                    hasSuggestions = session.destinationSuggestions.isNotEmpty(),
-                    isSearching = session.searchingDestinations,
-                    onQueryChange = { typed ->
-                        viewModel.onDestinationQueryChanged(
-                            query = typed,
-                            fallbackLat = cameraState.centerLat,
-                            fallbackLng = cameraState.centerLng
-                        )
-                    },
-                    onSearchAction = {
-                        viewModel.searchDestinations(
-                            fallbackLat = cameraState.centerLat,
-                            fallbackLng = cameraState.centerLng
-                        )
-                        keyboardController?.hide()
-                    },
-                    onClear = {
-                        viewModel.clearDestinationRoute()
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                    }
-                )
+                if (session.routePlannerOpen) {
+                    RoutePlannerBox(
+                        startQuery = session.startQuery,
+                        startLabel = session.customStartLabel,
+                        destinationQuery = session.destinationQuery,
+                        activeField = session.plannerActiveField,
+                        isSearching = session.searchingDestinations,
+                        onStartQueryChange = { typed ->
+                            viewModel.onStartQueryChanged(typed, cameraState.centerLat, cameraState.centerLng)
+                        },
+                        onDestinationQueryChange = { typed ->
+                            viewModel.setPlannerActiveField(PlannerField.DESTINATION)
+                            viewModel.onDestinationQueryChanged(
+                                query = typed,
+                                fallbackLat = cameraState.centerLat,
+                                fallbackLng = cameraState.centerLng
+                            )
+                        },
+                        onFieldFocused = { viewModel.setPlannerActiveField(it) },
+                        onFocusChange = { searchFocused = it },
+                        onSearchAction = { keyboardController?.hide() },
+                        onUseMyLocation = { viewModel.useCurrentLocationAsStart() },
+                        onSwap = { viewModel.swapPlannerFields() },
+                        onClose = {
+                            viewModel.closeRoutePlanner()
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }
+                    )
+                } else {
+                    ShadcnSearchBar(
+                        query = session.destinationQuery,
+                        hasSelectedDestination = session.selectedDestination != null,
+                        hasSuggestions = session.destinationSuggestions.isNotEmpty(),
+                        isSearching = session.searchingDestinations,
+                        onQueryChange = { typed ->
+                            viewModel.onDestinationQueryChanged(
+                                query = typed,
+                                fallbackLat = cameraState.centerLat,
+                                fallbackLng = cameraState.centerLng
+                            )
+                        },
+                        onSearchAction = {
+                            viewModel.searchDestinations(
+                                fallbackLat = cameraState.centerLat,
+                                fallbackLng = cameraState.centerLng
+                            )
+                            keyboardController?.hide()
+                        },
+                        onClear = {
+                            viewModel.clearDestinationRoute()
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        },
+                        onFocusChange = { searchFocused = it },
+                        onOpenDirections = {
+                            viewModel.openRoutePlanner(
+                                if (session.selectedDestination != null) PlannerField.START else PlannerField.DESTINATION
+                            )
+                        }
+                    )
+                }
+
+                // Recent searches & favorites when the search box is tapped
+                val activeQuery = if (session.routePlannerOpen && session.plannerActiveField == PlannerField.START) {
+                    session.startQuery
+                } else {
+                    session.destinationQuery.takeIf { session.selectedDestination == null || session.routePlannerOpen } ?: ""
+                }
+                val showPlacesPopup = searchFocused &&
+                    session.destinationSuggestions.isEmpty() &&
+                    (activeQuery.isBlank() || session.selectedDestination?.shortName == activeQuery) &&
+                    (session.recentPlaces.isNotEmpty() || session.favoritePlaces.isNotEmpty())
+                if (showPlacesPopup) {
+                    RecentPlacesPopup(
+                        recents = session.recentPlaces,
+                        favorites = session.favoritePlaces,
+                        isFavorite = { place -> session.favoritePlaces.any { SavedPlacesStore.samePlace(it, place) } },
+                        maxHeight = if (isLandscape) 200.dp else 300.dp,
+                        onSelect = { place ->
+                            viewModel.selectPlace(place)
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        },
+                        onToggleFavorite = { viewModel.toggleFavorite(it) },
+                        onClearRecents = { viewModel.clearRecentPlaces() }
+                    )
+                }
 
                 // Nearby-First Suggestions Dropdown
                 if (session.destinationSuggestions.isNotEmpty()) {
@@ -413,8 +459,10 @@ fun DriveMapScreen(
                         hasLiveLocation = session.currentLocation != null,
                         useMetric = useMetric,
                         maxHeight = if (isLandscape) 180.dp else 260.dp,
+                        isFavorite = { place -> session.favoritePlaces.any { SavedPlacesStore.samePlace(it, place) } },
+                        onToggleFavorite = { viewModel.toggleFavorite(it) },
                         onSelect = { suggestion ->
-                            viewModel.selectDestination(suggestion)
+                            viewModel.selectPlace(suggestion)
                             focusManager.clearFocus()
                             keyboardController?.hide()
                             if (session.currentLocation == null) {
@@ -427,21 +475,6 @@ fun DriveMapScreen(
                             focusManager.clearFocus()
                             keyboardController?.hide()
                         }
-                    )
-                }
-
-                // Active Destination Summary Pill
-                val activeDest = session.selectedDestination
-                val activeRoute = session.routeOptions.getOrNull(session.selectedRouteIndex)
-                    ?: session.routeOptions.firstOrNull()
-                if (activeDest != null && session.destinationSuggestions.isEmpty()) {
-                    ActiveDestinationPill(
-                        destination = activeDest,
-                        activeRoute = activeRoute,
-                        trafficLoading = session.trafficLoading,
-                        trafficError = session.trafficError,
-                        useMetric = useMetric,
-                        onClick = onOpenTrafficTab
                     )
                 }
 
@@ -569,6 +602,14 @@ fun DriveMapScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ShadcnMapIconButton(
+                        icon = Icons.Rounded.Bookmarks,
+                        contentDescription = "Saved places",
+                        highlighted = session.favoritePlaces.isNotEmpty(),
+                        size = 42.dp,
+                        testTag = "saved_places_button",
+                        onClick = { showSavedPlaces = true }
+                    )
+                    ShadcnMapIconButton(
                         icon = Icons.Rounded.AddAlert,
                         contentDescription = "Report road hazard",
                         highlighted = false,
@@ -620,6 +661,14 @@ fun DriveMapScreen(
                         .padding(end = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    ShadcnMapIconButton(
+                        icon = Icons.Rounded.Bookmarks,
+                        contentDescription = "Saved places",
+                        highlighted = session.favoritePlaces.isNotEmpty(),
+                        size = 44.dp,
+                        testTag = "saved_places_button",
+                        onClick = { showSavedPlaces = true }
+                    )
                     ShadcnMapIconButton(
                         icon = Icons.Rounded.AddAlert,
                         contentDescription = "Report police, accident, or hazard",
@@ -684,8 +733,25 @@ fun DriveMapScreen(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         shadowElevation = 4.dp
                     ) {
+                      Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        session.selectedDestination?.let { dest ->
+                            RouteChoicesSection(
+                                destination = dest,
+                                isFavorite = session.favoritePlaces.any { SavedPlacesStore.samePlace(it, dest) },
+                                routes = session.routeOptions,
+                                selectedIndex = session.selectedRouteIndex,
+                                loading = session.trafficLoading,
+                                error = session.trafficError,
+                                useMetric = useMetric,
+                                onSelectRoute = { viewModel.selectRouteOption(it) },
+                                onToggleFavorite = { viewModel.toggleFavorite(dest) },
+                                onClear = {
+                                    viewModel.clearDestinationRoute()
+                                    if (session.routePlannerOpen) viewModel.closeRoutePlanner()
+                                }
+                            )
+                        }
                         Row(
-                            modifier = Modifier.padding(10.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -722,6 +788,7 @@ fun DriveMapScreen(
                                 )
                             }
                         }
+                      }
                     }
                 }
 
@@ -845,6 +912,26 @@ fun DriveMapScreen(
                                 }
                             }
 
+                            // Route choices for the picked destination sit right above Start Drive
+                            session.selectedDestination?.let { dest ->
+                                RouteChoicesSection(
+                                    destination = dest,
+                                    isFavorite = session.favoritePlaces.any { SavedPlacesStore.samePlace(it, dest) },
+                                    routes = session.routeOptions,
+                                    selectedIndex = session.selectedRouteIndex,
+                                    loading = session.trafficLoading,
+                                    error = session.trafficError,
+                                    useMetric = useMetric,
+                                    onSelectRoute = { viewModel.selectRouteOption(it) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(dest) },
+                                    onClear = {
+                                        viewModel.clearDestinationRoute()
+                                        if (session.routePlannerOpen) viewModel.closeRoutePlanner()
+                                    }
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+
                             // Primary Action Row: Start Drive + Style
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -888,6 +975,18 @@ fun DriveMapScreen(
                 }
             }
         }
+        // Saved places side bar (bookmark button)
+        SavedPlacesSidebar(
+            visible = showSavedPlaces && !isDriving,
+            favorites = session.favoritePlaces,
+            onSelect = { place ->
+                showSavedPlaces = false
+                viewModel.selectPlace(place)
+            },
+            onRemove = { viewModel.toggleFavorite(it) },
+            onDismiss = { showSavedPlaces = false },
+            modifier = Modifier.zIndex(10f)
+        )
     }
 
     if (showCustomizeSheet) {
@@ -1167,82 +1266,6 @@ private fun SpeedAndLimitCornerCluster(
 }
 
 @Composable
-private fun StagePointPickerCard(
-    point: GeoPointData,
-    hasStart: Boolean,
-    hasFinish: Boolean,
-    onSetStart: () -> Unit,
-    onSetFinish: () -> Unit,
-    onClearStage: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 8.dp,
-        modifier = modifier.testTag("stage_point_picker")
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Set stage point",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = String.format(java.util.Locale.US, "%.5f, %.5f", point.lat, point.lng),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close")
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onSetStart,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF16A34A),
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("set_stage_start_button")
-                ) {
-                    Text(if (hasStart) "Move start" else "Start here", fontWeight = FontWeight.SemiBold)
-                }
-                Button(
-                    onClick = onSetFinish,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF18181B),
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("set_stage_finish_button")
-                ) {
-                    Text(if (hasFinish) "Move finish" else "Finish here", fontWeight = FontWeight.SemiBold)
-                }
-            }
-            if (hasStart || hasFinish) {
-                TextButton(onClick = onClearStage, modifier = Modifier.align(Alignment.End)) {
-                    Text("Clear stage")
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun StageTimerPill(
     startedAtMs: Long?,
     lastStageTimeMs: Long?,
@@ -1420,7 +1443,9 @@ private fun ShadcnSearchBar(
     isSearching: Boolean,
     onQueryChange: (String) -> Unit,
     onSearchAction: () -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    onFocusChange: (Boolean) -> Unit = {},
+    onOpenDirections: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -1475,6 +1500,7 @@ private fun ShadcnSearchBar(
                     keyboardActions = KeyboardActions(onSearch = { onSearchAction() }),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onFocusChanged { onFocusChange(it.isFocused) }
                         .testTag("map_destination_search_input")
                 )
             }
@@ -1486,6 +1512,21 @@ private fun ShadcnSearchBar(
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.primary
                 )
+            }
+            if (onOpenDirections != null) {
+                IconButton(
+                    onClick = onOpenDirections,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("open_route_planner_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Directions,
+                        contentDescription = "Directions with a custom start",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
             if (query.isNotEmpty() || hasSelectedDestination) {
                 IconButton(
@@ -1512,6 +1553,8 @@ private fun ShadcnSuggestionsCard(
     hasLiveLocation: Boolean,
     useMetric: Boolean,
     maxHeight: Dp,
+    isFavorite: (DestinationSuggestion) -> Boolean = { false },
+    onToggleFavorite: ((DestinationSuggestion) -> Unit)? = null,
     onSelect: (DestinationSuggestion) -> Unit,
     onClose: () -> Unit
 ) {
@@ -1625,68 +1668,22 @@ private fun ShadcnSuggestionsCard(
                             )
                         }
                     }
+                    if (onToggleFavorite != null) {
+                        val fav = isFavorite(suggestion)
+                        IconButton(
+                            onClick = { onToggleFavorite(suggestion) },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (fav) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                contentDescription = if (fav) "Remove from favorites" else "Add to favorites",
+                                tint = if (fav) Color(0xFFFFC21A) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ActiveDestinationPill(
-    destination: DestinationSuggestion,
-    activeRoute: com.example.model.RouteOption?,
-    trafficLoading: Boolean,
-    trafficError: String?,
-    useMetric: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 3.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("active_destination_route_pill")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "To ${destination.shortName}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = when {
-                        trafficLoading -> "Calculating best route..."
-                        activeRoute != null -> "${UnitFormatter.formatEta(activeRoute.durationSeconds)} • ${
-                            UnitFormatter.formatDistance(activeRoute.distanceMeters, useMetric)
-                        } • ${activeRoute.congestionLevel.label}"
-                        trafficError != null -> trafficError
-                        else -> "Route pinned on map"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (activeRoute != null) HyperMint else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Text(
-                text = "Routes",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(start = 8.dp)
-            )
         }
     }
 }
