@@ -2,140 +2,130 @@ package com.example.auth
 
 import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.util.Log
-import androidx.credentials.ClearCredentialStateRequest
-import androidx.credentials.CredentialManager
-import androidx.credentials.CustomCredential
-import androidx.credentials.GetCredentialRequest
-import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
-import com.google.android.libraries.identity.googleid.GetGoogleIdOption
-import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
-import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
-import com.google.firebase.Firebase
-import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.auth
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalContext
+import com.example.data.DriveBackupClient
+import com.example.data.GoogleAccountStore
+import com.google.android.gms.auth.api.identity.Identity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withContext
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
-
-fun attemptAutoSignIn(
-    context: Context,
-    credentialManager: CredentialManager,
-    onAuthSuccess: () -> Unit,
-    onUnauthenticated: () -> Unit,
-    scope: CoroutineScope
-) {
-    if (Firebase.auth.currentUser != null) {
-        onAuthSuccess()
-        return
-    }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onUnauthenticated()
-        return
-    }
-    val googleIdOption = GetGoogleIdOption.Builder()
-        .setFilterByAuthorizedAccounts(true)
-        .setServerClientId(clientId)
-        .setAutoSelectEnabled(true)
-        .build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(googleIdOption)
-        .build()
-
-    scope.launch {
-        try {
-            val activityContext = context.findActivity() ?: context
-            val cred = credentialManager.getCredential(activityContext, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(
-                    GoogleAuthProvider.getCredential(token, null)
-                ).await()
-                onAuthSuccess()
-            } else {
-                onUnauthenticated()
-            }
-        } catch (_: Exception) {
-            onUnauthenticated()
-        }
-    }
-}
-
-fun onGoogleSignInClicked(
-    context: Context,
-    credentialManager: CredentialManager,
+/**
+ * Google sign-in for Kudari is a single Google Identity Services authorization request for the
+ * Google Drive scope. The consent screen doubles as the account picker, and the Drive "about"
+ * endpoint tells us who signed in. No Firebase, no google-services.json, no web client ID.
+ *
+ * Returns a function that starts the flow.
+ */
+@Composable
+fun rememberGoogleSignIn(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
-    scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
-) {
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
-        return
-    }
-    val activity = context.findActivity()
-    if (activity == null) {
-        onAuthError("Unable to launch sign-in from current context.")
-        return
-    }
+): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val onOk by rememberUpdatedState(onAuthSuccess)
+    val onErr by rememberUpdatedState(onAuthError)
+    val onCancel by rememberUpdatedState(onAuthCancelled)
 
-    val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
-
-    scope.launch {
+    val consentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode != Activity.RESULT_OK) {
+            onCancel()
+            return@rememberLauncherForActivityResult
+        }
         try {
-            val cred = credentialManager.getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(
-                    GoogleAuthProvider.getCredential(token, null)
-                ).await()
-                onAuthSuccess()
+            val result = Identity.getAuthorizationClient(context)
+                .getAuthorizationResultFromIntent(activityResult.data)
+            val token = result.accessToken
+            if (token == null) {
+                onErr("Google did not grant Drive access.")
             } else {
-                onAuthError("Unexpected credential type received.")
+                completeSignIn(context, scope, token, onOk, onErr)
             }
-        } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
         } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Sign in failed. Please try again.")
+            Log.e("Auth", "Drive authorization result failed", e)
+            onErr(e.localizedMessage ?: "Sign in failed. Please try again.")
+        }
+    }
+
+    return {
+        scope.launch {
+            try {
+                val result = Identity.getAuthorizationClient(context)
+                    .authorize(DriveBackupClient.authorizationRequest())
+                    .await()
+                val pending = result.pendingIntent
+                if (result.hasResolution() && pending != null) {
+                    consentLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+                } else {
+                    val token = result.accessToken
+                    if (token == null) onErr("Google did not grant Drive access.")
+                    else completeSignIn(context, scope, token, onOk, onErr)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Auth", "Google sign-in failed", e)
+                onErr(friendlyAuthError(e))
+            }
         }
     }
 }
 
+private fun completeSignIn(
+    context: Context,
+    scope: CoroutineScope,
+    accessToken: String,
+    onSuccess: () -> Unit,
+    onError: (String) -> Unit
+) {
+    scope.launch {
+        try {
+            val account = DriveBackupClient(context).fetchAccount(accessToken)
+            GoogleAccountStore.save(context, account)
+            onSuccess()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("Auth", "Could not read Google account", e)
+            onError(friendlyAuthError(e))
+        }
+    }
+}
+
+private fun friendlyAuthError(e: Exception): String {
+    val msg = e.localizedMessage.orEmpty()
+    return when {
+        msg.contains("10:") || msg.contains("DEVELOPER_ERROR", ignoreCase = true) ->
+            "Google sign-in isn't set up for this build yet (OAuth client / SHA-1 mismatch)."
+        msg.contains("Drive API has not been used", ignoreCase = true) ||
+            msg.contains("disabled", ignoreCase = true) ->
+            "The Google Drive API is not enabled for this app's Google Cloud project."
+        msg.isNotBlank() -> msg
+        else -> "Sign in failed. Please try again."
+    }
+}
+
+/** Forgets the signed-in Google account on this device. Local drives are kept. */
 fun signOutUser(
-    credentialManager: CredentialManager,
+    context: Context,
     scope: CoroutineScope,
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
-        withContext(NonCancellable) {
-            try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
-            } catch (e: Exception) {
-                Log.w("Auth", "Failed to clear credential state: ${e.message}")
-            } finally {
-                Firebase.auth.signOut()
-                onSignOutComplete()
-            }
-        }
+        GoogleAccountStore.clear(context)
+        onSignOutComplete()
     }
 }

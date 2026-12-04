@@ -11,9 +11,9 @@
     <string name="settings_material_you_desc">Pull accent and surface colors automatically from your device wallpaper</string>
     <string name="settings_material_you_unsupported">Requires Android 12 or newer</string>
     <string name="settings_storage_section">Drive Storage &amp; Backup</string>
-    <string name="settings_cloud_backup_title">Back Up Drives to Google Cloud</string>
-    <string name="settings_cloud_backup_on">Drives automatically back up to your Google account and sync across devices</string>
-    <string name="settings_cloud_backup_off">Keeping drives locally on this device only — nothing is uploaded to the cloud</string>
+    <string name="settings_cloud_backup_title">Back Up Drives to Google Drive</string>
+    <string name="settings_cloud_backup_on">Drives automatically back up to the Google Drive folder you picked</string>
+    <string name="settings_cloud_backup_off">Keeping drives locally on this device only — nothing is uploaded to Google Drive</string>
     <string name="continue_locally_cta">Keep Drives Local (No Sign-In)</string>
     <string name="sign_in_title">Kudari Cockpit</string>
     <string name="sign_in_subtitle">Real-time GPS route tracking, interchangeable trail styles, live traffic routing, and post-drive speeding graphs — back up to Google or keep locally.</string>
@@ -48,7 +48,7 @@
     <string name="safety_disclaimer_title">Driving Safety &amp; Map Accuracy</string>
     <string name="safety_disclaimer_body">Map data, routes, traffic estimates, and speed limits may be inaccurate or outdated. Always obey posted road signs, traffic laws, and real-world road conditions, and never interact with your phone while driving.</string>
     <string name="privacy_notice_title">Location Privacy &amp; Data Control</string>
-    <string name="privacy_notice_body">Nearby search and waypoint lookups process coordinates in memory without logging. Public community road reports are rounded to ~110 m (3 decimal places) to protect exact addresses. Recorded trips remain on-device unless you enable Google Cloud Backup, and you can delete any drive anytime in Trip Stats.</string>
+    <string name="privacy_notice_body">Nearby search and waypoint lookups process coordinates in memory without logging. Road reports you pin stay on this device. Recorded trips remain on-device unless you turn on Google Drive backup, which writes them only to the folder you pick, and you can delete any drive anytime in Trip Stats.</string>
     <string name="map_attribution_title">Open Map Data &amp; UI Credits</string>
     <string name="map_attribution_body">Vector map data © OpenStreetMap contributors (ODbL) via OpenFreeMap • Routing via OSRM • Satellite imagery © Esri. UI design system inspired by shadcn/ui (MIT License — ui.shadcn.com).</string>
     <string name="settings_show_speed_title">Show Current Speed While Driving</string>
