@@ -1,7 +1,7 @@
 package com.example.data
 
 import android.content.Context
-import com.example.R
+import android.util.Log
 import com.example.model.DriveTrip
 import com.example.model.DriverPreferences
 import com.example.model.MapStyle
@@ -11,52 +11,50 @@ import com.example.model.RouteLineColor
 import com.example.model.RouteLineStyle
 import com.example.model.RoutePointSample
 import com.example.model.SpeedSample
-import com.google.firebase.Firebase
-import com.google.firebase.Timestamp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.snapshots
+import com.example.model.Timestamp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.tasks.await
-import java.util.Date
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.UUID
 
+/**
+ * Trips and preferences always live on-device in Room / SharedPreferences. When the driver is
+ * signed in with Google and has picked a Google Drive folder, a JSON snapshot of everything is
+ * mirrored to that folder ("kudari_backup.json").
+ *
+ * The (userId, cloudBackupEnabled) parameters are kept so existing callers did not need to change;
+ * "cloud" now means the driver's own Google Drive.
+ */
 class TripRepository(
-    private val db: FirebaseFirestore,
+    context: Context,
     private val localTripDao: LocalTripDao,
     private val localPrefsStore: LocalBackupPreferencesStore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val drive: DriveBackupClient = DriveBackupClient(context)
 ) {
+    private val appContext = context.applicationContext
+
     constructor(context: Context) : this(
-        db = FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        ),
+        context = context,
         localTripDao = DrivePulseDatabase.getInstance(context).localTripDao(),
         localPrefsStore = LocalBackupPreferencesStore(context)
     )
 
     private fun isCloudSessionReady(userId: String?, cloudBackupEnabled: Boolean): Boolean {
         if (!cloudBackupEnabled || userId.isNullOrBlank()) return false
-        return auth.currentUser?.uid == userId
-    }
-
-    private fun requireUserId(expectedUserId: String): String {
-        val uid = auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
-        check(uid == expectedUserId) { "Signed-in user mismatch; refusing cross-user Firestore operation." }
-        return uid
+        if (localPrefsStore.backupSettings.value.driveFolderId.isNullOrBlank()) return false
+        return GoogleAccountStore.current(appContext)?.id == userId
     }
 
     fun observeUnsyncedLocalCount(): Flow<Int> = localTripDao.observeUnsyncedCount()
@@ -64,102 +62,16 @@ class TripRepository(
     fun observeTrips(
         userId: String?,
         cloudBackupEnabled: Boolean
-    ): Flow<List<DriveTrip>> {
-        val localFlow = localTripDao.observeAllTrips().map { entities ->
-            entities.map { it.toDriveTrip() }
-        }
-
-        if (!isCloudSessionReady(userId, cloudBackupEnabled)) {
-            return localFlow
-        }
-
-        val uid = userId!!
-        val path = "users/$uid/trips"
-        val cloudFlow = flow {
-            emitAll(
-                db.collection("users")
-                    .document(uid)
-                    .collection("trips")
-                    .orderBy("createdAt", Query.Direction.DESCENDING)
-                    .snapshots()
-                    .map { snapshot ->
-                        snapshot.toObjects(
-                            DriveTrip::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                    }
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        val exceptionToLog = firestoreError ?: (error as? Exception)
-                        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
-                            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                        }
-                        emit(emptyList())
-                    }
-            )
-        }
-
-        return combine(localFlow, cloudFlow) { localTrips, cloudTrips ->
-            val mergedById = LinkedHashMap<String, DriveTrip>()
-            cloudTrips.forEach { trip -> mergedById[trip.id] = trip }
-            localTrips.forEach { trip ->
-                if (!mergedById.containsKey(trip.id)) {
-                    mergedById[trip.id] = trip
-                }
-            }
-            mergedById.values.sortedByDescending { it.createdAt?.seconds ?: 0L }
-        }
+    ): Flow<List<DriveTrip>> = localTripDao.observeAllTrips().map { entities ->
+        entities.map { it.toDriveTrip() }
     }
 
     fun observePreferences(
         userId: String?,
         cloudBackupEnabled: Boolean
-    ): Flow<DriverPreferences> {
-        if (!isCloudSessionReady(userId, cloudBackupEnabled)) {
-            return localPrefsStore.localDriverPreferences
-        }
-        val uid = userId!!
-        val path = "users/$uid/preferences/settings"
-        return flow {
-            emit(localPrefsStore.localDriverPreferences.value)
-            emitAll(
-                db.collection("users")
-                    .document(uid)
-                    .collection("preferences")
-                    .document("settings")
-                    .snapshots()
-                    .map { snapshot ->
-                        if (snapshot.exists()) {
-                            val remote = snapshot.toObject(
-                                DriverPreferences::class.java,
-                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                            )?.copy(
-                                // Navigation options such as avoid-tolls live on this device only.
-                                avoidTolls = localPrefsStore.localDriverPreferences.value.avoidTolls
-                            ) ?: localPrefsStore.localDriverPreferences.value
-                            localPrefsStore.saveDriverPreferences(remote)
-                            remote
-                        } else {
-                            localPrefsStore.localDriverPreferences.value.copy(userId = uid)
-                        }
-                    }
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        val exceptionToLog = firestoreError ?: (error as? Exception)
-                        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
-                            handleFirestoreError(exceptionToLog, OperationType.GET, path)
-                        }
-                        emit(localPrefsStore.localDriverPreferences.value)
-                    }
-            )
-        }
-    }
+    ): Flow<DriverPreferences> = localPrefsStore.localDriverPreferences
+
+    suspend fun isTripBackedUp(tripId: String): Boolean = localTripDao.isTripSynced(tripId) == true
 
     suspend fun saveTrip(
         userId: String?,
@@ -182,217 +94,64 @@ class TripRepository(
         speedSamples: List<SpeedSample>,
         routePoints: List<RoutePointSample>
     ): Result<DriveTrip> {
-        val safeTitle = sanitizePlainText(title, 100).ifBlank { "Recorded Drive" }
-        val safeDest = sanitizePlainText(destinationLabel, 140)
-        val safeTraffic = sanitizePlainText(trafficSummary, 200)
-        val safeDistance = distanceMeters.coerceIn(0.0, 50_000_000.0)
-        val safeDuration = durationSeconds.coerceIn(0L, 864_000L)
-        val safeMaxSpeed = maxSpeedMph.coerceIn(0.0, 350.0)
-        val safeAvgSpeed = avgSpeedMph.coerceIn(0.0, 350.0)
-        val safeAvgAccel = avgAccelerationMs2.coerceIn(0.0, 50.0)
-        val safeMaxAccel = maxAccelerationMs2.coerceIn(0.0, 50.0)
-        val safeViolations = speedLimitViolations.coerceIn(0L, 10_000L)
-        val safeMaxExcess = maxExcessSpeedMph.coerceIn(0.0, 250.0)
-        val safeSpeedingDur = speedingDurationSeconds.coerceIn(0L, 864_000L)
-
-        val boundedSamples = downsample(speedSamples, 240).map { it.toFirestoreMap() }
-        val boundedRoute = downsample(routePoints, 300).map { it.toFirestoreMap() }
-        val nowMs = System.currentTimeMillis()
-        val nowTs = Timestamp(Date(nowMs))
-
-        // Local-Only path: save strictly on-device in Room without touching Firestore
-        if (!isCloudSessionReady(userId, cloudBackupEnabled)) {
-            return try {
-                val localId = "$LOCAL_ID_PREFIX${UUID.randomUUID().toString().replace("-", "").take(16)}"
-                val localTrip = DriveTrip(
-                    id = localId,
-                    userId = userId ?: LocalBackupPreferencesStore.LOCAL_USER_ID,
-                    title = safeTitle,
-                    destinationLabel = safeDest,
-                    distanceMeters = safeDistance,
-                    durationSeconds = safeDuration,
-                    maxSpeedMph = safeMaxSpeed,
-                    avgSpeedMph = safeAvgSpeed,
-                    avgAccelerationMs2 = safeAvgAccel,
-                    maxAccelerationMs2 = safeMaxAccel,
-                    speedLimitViolations = safeViolations,
-                    maxExcessSpeedMph = safeMaxExcess,
-                    speedingDurationSeconds = safeSpeedingDur,
-                    mapStyle = mapStyle.name,
-                    lineStyle = lineStyle.name,
-                    lineColorKey = lineColor.name,
-                    trafficSummary = safeTraffic,
-                    speedSamples = boundedSamples,
-                    routePoints = boundedRoute,
-                    createdAt = nowTs,
-                    updatedAt = nowTs
-                )
-                localTripDao.upsertTrip(localTrip.toLocalEntity(syncedToCloud = false, nowMs = nowMs))
-                Result.success(localTrip)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
-
-        // Google Cloud Backup enabled path: save to Firestore + cache locally in Room
-        val uid = userId!!
-        var docPath = "users/$uid/trips"
         return try {
-            val verifiedUid = requireUserId(uid)
-            val docRef = db.collection("users")
-                .document(verifiedUid)
-                .collection("trips")
-                .document()
-            docPath = docRef.path
-
-            val payload = mapOf(
-                "userId" to verifiedUid,
-                "title" to safeTitle,
-                "destinationLabel" to safeDest,
-                "distanceMeters" to safeDistance,
-                "durationSeconds" to safeDuration,
-                "maxSpeedMph" to safeMaxSpeed,
-                "avgSpeedMph" to safeAvgSpeed,
-                "avgAccelerationMs2" to safeAvgAccel,
-                "maxAccelerationMs2" to safeMaxAccel,
-                "speedLimitViolations" to safeViolations,
-                "maxExcessSpeedMph" to safeMaxExcess,
-                "speedingDurationSeconds" to safeSpeedingDur,
-                "mapStyle" to mapStyle.name,
-                "lineStyle" to lineStyle.name,
-                "lineColorKey" to lineColor.name,
-                "trafficSummary" to safeTraffic,
-                "speedSamples" to boundedSamples,
-                "routePoints" to boundedRoute,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-
-            docRef.set(payload).await()
-
-            val savedTrip = DriveTrip(
-                id = docRef.id,
-                userId = verifiedUid,
-                title = safeTitle,
-                destinationLabel = safeDest,
-                distanceMeters = safeDistance,
-                durationSeconds = safeDuration,
-                maxSpeedMph = safeMaxSpeed,
-                avgSpeedMph = safeAvgSpeed,
-                avgAccelerationMs2 = safeAvgAccel,
-                maxAccelerationMs2 = safeMaxAccel,
-                speedLimitViolations = safeViolations,
-                maxExcessSpeedMph = safeMaxExcess,
-                speedingDurationSeconds = safeSpeedingDur,
+            val nowMs = System.currentTimeMillis()
+            val nowTs = Timestamp.fromEpochMillis(nowMs)
+            val trip = DriveTrip(
+                id = "$TRIP_ID_PREFIX${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                userId = userId ?: LocalBackupPreferencesStore.LOCAL_USER_ID,
+                title = sanitizePlainText(title, 100).ifBlank { "Recorded Drive" },
+                destinationLabel = sanitizePlainText(destinationLabel, 140),
+                distanceMeters = distanceMeters.coerceIn(0.0, 50_000_000.0),
+                durationSeconds = durationSeconds.coerceIn(0L, 864_000L),
+                maxSpeedMph = maxSpeedMph.coerceIn(0.0, 350.0),
+                avgSpeedMph = avgSpeedMph.coerceIn(0.0, 350.0),
+                avgAccelerationMs2 = avgAccelerationMs2.coerceIn(0.0, 50.0),
+                maxAccelerationMs2 = maxAccelerationMs2.coerceIn(0.0, 50.0),
+                speedLimitViolations = speedLimitViolations.coerceIn(0L, 10_000L),
+                maxExcessSpeedMph = maxExcessSpeedMph.coerceIn(0.0, 250.0),
+                speedingDurationSeconds = speedingDurationSeconds.coerceIn(0L, 864_000L),
                 mapStyle = mapStyle.name,
                 lineStyle = lineStyle.name,
                 lineColorKey = lineColor.name,
-                trafficSummary = safeTraffic,
-                speedSamples = boundedSamples,
-                routePoints = boundedRoute,
+                trafficSummary = sanitizePlainText(trafficSummary, 200),
+                speedSamples = downsample(speedSamples, 240).map { it.toFirestoreMap() },
+                routePoints = downsample(routePoints, 300).map { it.toFirestoreMap() },
                 createdAt = nowTs,
                 updatedAt = nowTs
             )
-            localTripDao.upsertTrip(savedTrip.toLocalEntity(syncedToCloud = true, nowMs = nowMs))
-            Result.success(savedTrip)
+            localTripDao.upsertTrip(trip.toLocalEntity(syncedToCloud = false, nowMs = nowMs))
+
+            if (isCloudSessionReady(userId, cloudBackupEnabled)) {
+                // Best effort: if Drive is unreachable the trip stays queued as "not backed up".
+                runCatching { syncToDrive() }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    Log.w(TAG, "Drive backup after save failed: ${e.message}")
+                }
+            }
+            Result.success(trip)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
-            // Graceful offline fallback: keep the drive safely on-device in Room
-            val fallbackId = "$LOCAL_ID_PREFIX${UUID.randomUUID().toString().replace("-", "").take(16)}"
-            val localFallback = DriveTrip(
-                id = fallbackId,
-                userId = uid,
-                title = safeTitle,
-                destinationLabel = safeDest,
-                distanceMeters = safeDistance,
-                durationSeconds = safeDuration,
-                maxSpeedMph = safeMaxSpeed,
-                avgSpeedMph = safeAvgSpeed,
-                avgAccelerationMs2 = safeAvgAccel,
-                maxAccelerationMs2 = safeMaxAccel,
-                speedLimitViolations = safeViolations,
-                maxExcessSpeedMph = safeMaxExcess,
-                speedingDurationSeconds = safeSpeedingDur,
-                mapStyle = mapStyle.name,
-                lineStyle = lineStyle.name,
-                lineColorKey = lineColor.name,
-                trafficSummary = safeTraffic,
-                speedSamples = boundedSamples,
-                routePoints = boundedRoute,
-                createdAt = nowTs,
-                updatedAt = nowTs
-            )
-            runCatching {
-                localTripDao.upsertTrip(localFallback.toLocalEntity(syncedToCloud = false, nowMs = nowMs))
-            }
-            Result.success(localFallback)
+            Result.failure(e)
         }
     }
 
+    /** Uploads every drive not yet in Google Drive. Returns how many were pending. */
     suspend fun backupLocalTripsToCloud(userId: String): Result<Int> {
-        var docPath = "users/$userId/trips"
         return try {
-            val uid = requireUserId(userId)
-            val unsynced = localTripDao.getUnsyncedTrips()
-            if (unsynced.isEmpty()) return Result.success(0)
-
-            var uploadedCount = 0
-            for (entity in unsynced) {
-                val trip = entity.toDriveTrip()
-                val docRef = db.collection("users")
-                    .document(uid)
-                    .collection("trips")
-                    .document()
-                docPath = docRef.path
-
-                val boundedSamples = downsample(trip.parsedSpeedSamples(), 240).map { it.toFirestoreMap() }
-                val boundedRoute = downsample(trip.parsedRoutePoints(), 300).map { it.toFirestoreMap() }
-
-                val payload = mapOf(
-                    "userId" to uid,
-                    "title" to trip.title.trim().ifBlank { "Recorded Drive" }.take(100),
-                    "destinationLabel" to trip.destinationLabel.trim().take(140),
-                    "distanceMeters" to trip.distanceMeters.coerceIn(0.0, 50_000_000.0),
-                    "durationSeconds" to trip.durationSeconds.coerceIn(0L, 864_000L),
-                    "maxSpeedMph" to trip.maxSpeedMph.coerceIn(0.0, 350.0),
-                    "avgSpeedMph" to trip.avgSpeedMph.coerceIn(0.0, 350.0),
-                    "avgAccelerationMs2" to trip.avgAccelerationMs2.coerceIn(0.0, 50.0),
-                    "maxAccelerationMs2" to trip.maxAccelerationMs2.coerceIn(0.0, 50.0),
-                    "speedLimitViolations" to trip.speedLimitViolations.coerceIn(0L, 10_000L),
-                    "maxExcessSpeedMph" to trip.maxExcessSpeedMph.coerceIn(0.0, 250.0),
-                    "speedingDurationSeconds" to trip.speedingDurationSeconds.coerceIn(0L, 864_000L),
-                    "mapStyle" to MapStyle.fromKey(trip.mapStyle).name,
-                    "lineStyle" to RouteLineStyle.fromKey(trip.lineStyle).name,
-                    "lineColorKey" to RouteLineColor.fromKey(trip.lineColorKey).name,
-                    "trafficSummary" to trip.trafficSummary.trim().take(200),
-                    "speedSamples" to boundedSamples,
-                    "routePoints" to boundedRoute,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                docRef.set(payload).await()
-
-                // Replace the local-only row with the synced cloud row
-                localTripDao.deleteTripById(entity.id)
-                localTripDao.upsertTrip(
-                    entity.copy(
-                        id = docRef.id,
-                        userId = uid,
-                        syncedToCloud = true,
-                        updatedAtMs = System.currentTimeMillis()
-                    )
-                )
-                uploadedCount += 1
+            check(GoogleAccountStore.current(appContext)?.id == userId) {
+                "Sign in with Google before backing up."
             }
-            Result.success(uploadedCount)
+            check(!localPrefsStore.backupSettings.value.driveFolderId.isNullOrBlank()) {
+                "Pick a Google Drive folder for backups first."
+            }
+            val pending = localTripDao.getUnsyncedTrips().size
+            syncToDrive()
+            Result.success(pending)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
@@ -403,33 +162,16 @@ class TripRepository(
         tripId: String,
         newTitle: String
     ): Result<Unit> {
-        val docPath = "users/$userId/trips/$tripId"
         return try {
             require(tripId.isNotBlank()) { "Trip ID must not be blank" }
             val safeTitle = sanitizePlainText(newTitle, 100)
             require(safeTitle.isNotEmpty()) { "Trip title cannot be blank" }
-
             localTripDao.renameTrip(tripId, safeTitle, System.currentTimeMillis())
-
-            if (isCloudSessionReady(userId, cloudBackupEnabled) && !tripId.startsWith(LOCAL_ID_PREFIX)) {
-                val uid = requireUserId(userId!!)
-                db.collection("users")
-                    .document(uid)
-                    .collection("trips")
-                    .document(tripId)
-                    .update(
-                        mapOf(
-                            "title" to safeTitle,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    )
-                    .await()
-            }
+            if (isCloudSessionReady(userId, cloudBackupEnabled)) scheduleDriveSync()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
@@ -439,26 +181,14 @@ class TripRepository(
         cloudBackupEnabled: Boolean,
         tripId: String
     ): Result<Unit> {
-        val docPath = "users/$userId/trips/$tripId"
         return try {
             require(tripId.isNotBlank()) { "Trip ID must not be blank" }
-
             localTripDao.deleteTripById(tripId)
-
-            if (isCloudSessionReady(userId, cloudBackupEnabled) && !tripId.startsWith(LOCAL_ID_PREFIX)) {
-                val uid = requireUserId(userId!!)
-                db.collection("users")
-                    .document(uid)
-                    .collection("trips")
-                    .document(tripId)
-                    .delete()
-                    .await()
-            }
+            if (isCloudSessionReady(userId, cloudBackupEnabled)) scheduleDriveSync()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }
@@ -469,96 +199,105 @@ class TripRepository(
         prefs: DriverPreferences
     ): Result<Unit> {
         localPrefsStore.saveDriverPreferences(prefs)
-        if (!isCloudSessionReady(userId, cloudBackupEnabled)) {
-            return Result.success(Unit)
-        }
+        if (isCloudSessionReady(userId, cloudBackupEnabled)) scheduleDriveSync()
+        return Result.success(Unit)
+    }
 
-        val docPath = "users/$userId/preferences/settings"
+    // --- Google Drive mirror ---
+
+    /**
+     * Called right after the driver picks a backup folder: pulls in any drives already saved in
+     * that folder (e.g. from another phone), then uploads the merged history.
+     * Returns the number of drives restored from Drive.
+     */
+    suspend fun restoreFromDriveAndSync(applyRemotePreferences: Boolean): Result<Int> {
         return try {
-            val uid = requireUserId(userId!!)
-            val docRef = db.collection("users")
-                .document(uid)
-                .collection("preferences")
-                .document("settings")
-
-            val safeMapStyle = MapStyle.fromKey(prefs.mapStyle).name
-            val safeLineStyle = RouteLineStyle.fromKey(prefs.lineStyle).name
-            val safeLineColor = RouteLineColor.fromKey(prefs.lineColorKey).name
-            val safeWidth = prefs.lineWidthDp.coerceIn(2.0, 12.0)
-            val safeLimit = prefs.defaultSpeedLimitMph.coerceIn(15L, 90L)
-
-            val existingSnap = docRef.get().await()
-            if (existingSnap.exists()) {
-                docRef.update(
-                    mapOf(
-                        "mapStyle" to safeMapStyle,
-                        "lineStyle" to safeLineStyle,
-                        "lineColorKey" to safeLineColor,
-                        "lineWidthDp" to safeWidth,
-                        "useMetricUnits" to prefs.useMetricUnits,
-                        "defaultSpeedLimitMph" to safeLimit,
-                        "vibrationAlertEnabled" to prefs.vibrationAlertEnabled,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                docRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "mapStyle" to safeMapStyle,
-                        "lineStyle" to safeLineStyle,
-                        "lineColorKey" to safeLineColor,
-                        "lineWidthDp" to safeWidth,
-                        "useMetricUnits" to prefs.useMetricUnits,
-                        "defaultSpeedLimitMph" to safeLimit,
-                        "vibrationAlertEnabled" to prefs.vibrationAlertEnabled,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            val folderId = localPrefsStore.backupSettings.value.driveFolderId
+                ?: throw IllegalStateException("Pick a Google Drive folder for backups first.")
+            val restored = syncMutex.withLock {
+                val token = drive.requireAccessToken()
+                val fileId = drive.findFileId(token, folderId, DriveBackupClient.BACKUP_FILE_NAME)
+                var count = 0
+                if (fileId != null) {
+                    val snapshot = JSONObject(drive.downloadText(token, fileId))
+                    count = mergeSnapshot(snapshot, applyRemotePreferences)
+                }
+                // Everything in the new folder must be re-uploaded.
+                localTripDao.markAllTripsUnsynced()
+                uploadSnapshotLocked(token, folderId, fileId)
+                count
             }
-            Result.success(Unit)
+            Result.success(restored)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Log.w(TAG, "Drive restore failed", e)
             Result.failure(e)
         }
     }
 
-    // --- Real-Time Community Road Reports (Police, Accidents, Hazards, Jams, Speed Cams) ---
-
-    fun observeActiveRoadReports(signedInUserId: String?): Flow<List<RoadReport>> {
-        if (signedInUserId.isNullOrBlank() || auth.currentUser?.uid != signedInUserId) {
-            return flowOf(emptyList())
-        }
-        val uid = signedInUserId
-        val path = "road_reports"
-        return flow {
-            emitAll(
-                db.collection("road_reports")
-                    .whereEqualTo("active", true)
-                    .snapshots()
-                    .map { snapshot ->
-                        snapshot.toObjects(
-                            RoadReport::class.java,
-                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                        )
-                    }
-                    .catch { error ->
-                        val firestoreError = generateSequence(error) { it.cause }
-                            .filterIsInstance<FirebaseFirestoreException>()
-                            .firstOrNull()
-                        if (firestoreError == null && error is CancellationException) throw error
-                        val exceptionToLog = firestoreError ?: (error as? Exception)
-                        if (exceptionToLog != null && auth.currentUser?.uid == uid) {
-                            handleFirestoreError(exceptionToLog, OperationType.LIST, path)
-                        }
-                        emit(emptyList())
-                    }
-            )
+    /** Uploads the full snapshot to the picked folder now. */
+    suspend fun syncToDrive() {
+        val folderId = localPrefsStore.backupSettings.value.driveFolderId ?: return
+        syncMutex.withLock {
+            val token = drive.requireAccessToken()
+            uploadSnapshotLocked(token, folderId, null)
         }
     }
+
+    /** Debounced background sync, used after small edits like renames and settings changes. */
+    private fun scheduleDriveSync() {
+        pendingSyncJob?.cancel()
+        pendingSyncJob = backgroundScope.launch {
+            delay(1_500L)
+            runCatching { syncToDrive() }.onFailure { e ->
+                if (e !is CancellationException) Log.w(TAG, "Background Drive sync failed: ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun uploadSnapshotLocked(token: String, folderId: String, knownFileId: String?) {
+        val snapshotAtMs = System.currentTimeMillis()
+        val trips = localTripDao.getAllTrips()
+        val json = buildSnapshot(trips, localPrefsStore.localDriverPreferences.value, snapshotAtMs)
+        drive.uploadJson(token, folderId, DriveBackupClient.BACKUP_FILE_NAME, json.toString(), knownFileId)
+        localTripDao.markTripsSynced(trips.map { it.id }, snapshotAtMs)
+        localPrefsStore.setLastDriveBackupAt(snapshotAtMs)
+    }
+
+    private suspend fun mergeSnapshot(snapshot: JSONObject, applyRemotePreferences: Boolean): Int {
+        val existing = localTripDao.getAllTripIds().toHashSet()
+        val trips = snapshot.optJSONArray("trips") ?: JSONArray()
+        var restored = 0
+        for (i in 0 until trips.length()) {
+            val entity = runCatching { trips.getJSONObject(i).toLocalTripEntity() }.getOrNull() ?: continue
+            if (entity.id in existing) continue
+            localTripDao.upsertTrip(entity)
+            restored += 1
+        }
+        if (applyRemotePreferences) {
+            snapshot.optJSONObject("preferences")?.let { p ->
+                val current = localPrefsStore.localDriverPreferences.value
+                localPrefsStore.saveDriverPreferences(
+                    current.copy(
+                        mapStyle = p.optString("mapStyle", current.mapStyle),
+                        lineStyle = p.optString("lineStyle", current.lineStyle),
+                        lineColorKey = p.optString("lineColorKey", current.lineColorKey),
+                        lineWidthDp = p.optDouble("lineWidthDp", current.lineWidthDp),
+                        useMetricUnits = p.optBoolean("useMetricUnits", current.useMetricUnits),
+                        defaultSpeedLimitMph = p.optLong("defaultSpeedLimitMph", current.defaultSpeedLimitMph),
+                        vibrationAlertEnabled = p.optBoolean("vibrationAlertEnabled", current.vibrationAlertEnabled)
+                    )
+                )
+            }
+        }
+        return restored
+    }
+
+    // --- Road reports (kept on this device now that the shared Firebase backend is gone) ---
+
+    fun observeActiveRoadReports(signedInUserId: String?): Flow<List<RoadReport>> =
+        deviceRoadReports.map { reports -> reports.filter { it.active } }
 
     suspend fun createRoadReport(
         userId: String,
@@ -567,82 +306,33 @@ class TripRepository(
         lng: Double,
         note: String
     ): Result<Unit> {
-        var docPath = "road_reports"
-        return try {
-            val uid = requireUserId(userId)
-            val docRef = db.collection("road_reports").document()
-            docPath = docRef.path
-            // Fuzz public coordinates to 3 decimal places (~110 m area) to protect exact private addresses
-            val fuzzedLat = fuzzCoordinate(lat, -90.0, 90.0)
-            val fuzzedLng = fuzzCoordinate(lng, -180.0, 180.0)
-            val safeNote = sanitizePlainText(note, 140)
-            val payload = mapOf(
-                "reporterId" to uid,
-                "reportType" to type.name,
-                "lat" to fuzzedLat,
-                "lng" to fuzzedLng,
-                "note" to safeNote,
-                "confirmations" to 1L,
-                "active" to true,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
-            Result.failure(e)
-        }
+        val now = Timestamp.now()
+        val report = RoadReport(
+            id = "rep_${UUID.randomUUID().toString().take(8)}",
+            reporterId = userId,
+            reportType = type.name,
+            lat = fuzzCoordinate(lat, -90.0, 90.0),
+            lng = fuzzCoordinate(lng, -180.0, 180.0),
+            note = sanitizePlainText(note, 140),
+            confirmations = 1L,
+            active = true,
+            createdAt = now,
+            updatedAt = now
+        )
+        deviceRoadReports.update { listOf(report) + it }
+        return Result.success(Unit)
     }
 
     suspend fun confirmRoadReport(reportId: String): Result<Unit> {
-        val docPath = "road_reports/$reportId"
-        return try {
-            val uid = auth.currentUser?.uid
-                ?: throw IllegalStateException("User must be signed in before confirming a report.")
-            check(uid.isNotBlank())
-            require(reportId.isNotBlank())
-            db.collection("road_reports")
-                .document(reportId)
-                .update(
-                    mapOf(
-                        "confirmations" to FieldValue.increment(1L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                .await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
+        deviceRoadReports.update { list ->
+            list.map { if (it.id == reportId) it.copy(confirmations = it.confirmations + 1L, updatedAt = Timestamp.now()) else it }
         }
+        return Result.success(Unit)
     }
 
     suspend fun resolveRoadReport(userId: String, reportId: String): Result<Unit> {
-        val docPath = "road_reports/$reportId"
-        return try {
-            requireUserId(userId)
-            require(reportId.isNotBlank())
-            db.collection("road_reports")
-                .document(reportId)
-                .update(
-                    mapOf(
-                        "active" to false,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-                .await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
-        }
+        deviceRoadReports.update { list -> list.filterNot { it.id == reportId } }
+        return Result.success(Unit)
     }
 
     private fun <T> downsample(items: List<T>, maxCount: Int): List<T> {
@@ -657,7 +347,93 @@ class TripRepository(
     }
 
     companion object {
+        private const val TAG = "TripRepository"
         const val LOCAL_ID_PREFIX = "local_"
+        const val TRIP_ID_PREFIX = "trip_"
+        private const val SNAPSHOT_VERSION = 1
+
+        private val syncMutex = Mutex()
+        private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        @Volatile
+        private var pendingSyncJob: Job? = null
+        private val deviceRoadReports = MutableStateFlow<List<RoadReport>>(emptyList())
+
+        fun buildSnapshot(
+            trips: List<LocalTripEntity>,
+            prefs: DriverPreferences,
+            exportedAtMs: Long
+        ): JSONObject {
+            val tripArray = JSONArray()
+            trips.forEach { tripArray.put(it.toSnapshotJson()) }
+            return JSONObject()
+                .put("app", "Kudari")
+                .put("version", SNAPSHOT_VERSION)
+                .put("exportedAtMs", exportedAtMs)
+                .put(
+                    "preferences",
+                    JSONObject()
+                        .put("mapStyle", prefs.mapStyle)
+                        .put("lineStyle", prefs.lineStyle)
+                        .put("lineColorKey", prefs.lineColorKey)
+                        .put("lineWidthDp", prefs.lineWidthDp)
+                        .put("useMetricUnits", prefs.useMetricUnits)
+                        .put("defaultSpeedLimitMph", prefs.defaultSpeedLimitMph)
+                        .put("vibrationAlertEnabled", prefs.vibrationAlertEnabled)
+                )
+                .put("trips", tripArray)
+        }
+
+        private fun LocalTripEntity.toSnapshotJson(): JSONObject = JSONObject()
+            .put("id", id)
+            .put("userId", userId)
+            .put("title", title)
+            .put("destinationLabel", destinationLabel)
+            .put("distanceMeters", distanceMeters)
+            .put("durationSeconds", durationSeconds)
+            .put("maxSpeedMph", maxSpeedMph)
+            .put("avgSpeedMph", avgSpeedMph)
+            .put("avgAccelerationMs2", avgAccelerationMs2)
+            .put("maxAccelerationMs2", maxAccelerationMs2)
+            .put("speedLimitViolations", speedLimitViolations)
+            .put("maxExcessSpeedMph", maxExcessSpeedMph)
+            .put("speedingDurationSeconds", speedingDurationSeconds)
+            .put("mapStyle", mapStyle)
+            .put("lineStyle", lineStyle)
+            .put("lineColorKey", lineColorKey)
+            .put("trafficSummary", trafficSummary)
+            .put("speedSamples", runCatching { JSONArray(speedSamplesJson) }.getOrElse { JSONArray() })
+            .put("routePoints", runCatching { JSONArray(routePointsJson) }.getOrElse { JSONArray() })
+            .put("createdAtMs", createdAtMs)
+            .put("updatedAtMs", updatedAtMs)
+
+        fun JSONObject.toLocalTripEntity(): LocalTripEntity {
+            val id = getString("id")
+            require(id.isNotBlank())
+            return LocalTripEntity(
+                id = id,
+                userId = optString("userId"),
+                title = sanitizePlainText(optString("title"), 100).ifBlank { "Recorded Drive" },
+                destinationLabel = sanitizePlainText(optString("destinationLabel"), 140),
+                distanceMeters = optDouble("distanceMeters", 0.0),
+                durationSeconds = optLong("durationSeconds", 0L),
+                maxSpeedMph = optDouble("maxSpeedMph", 0.0),
+                avgSpeedMph = optDouble("avgSpeedMph", 0.0),
+                avgAccelerationMs2 = optDouble("avgAccelerationMs2", 0.0),
+                maxAccelerationMs2 = optDouble("maxAccelerationMs2", 0.0),
+                speedLimitViolations = optLong("speedLimitViolations", 0L),
+                maxExcessSpeedMph = optDouble("maxExcessSpeedMph", 0.0),
+                speedingDurationSeconds = optLong("speedingDurationSeconds", 0L),
+                mapStyle = MapStyle.fromKey(optString("mapStyle")).name,
+                lineStyle = RouteLineStyle.fromKey(optString("lineStyle")).name,
+                lineColorKey = RouteLineColor.fromKey(optString("lineColorKey")).name,
+                trafficSummary = sanitizePlainText(optString("trafficSummary"), 200),
+                speedSamplesJson = optJSONArray("speedSamples")?.toString() ?: "[]",
+                routePointsJson = optJSONArray("routePoints")?.toString() ?: "[]",
+                createdAtMs = optLong("createdAtMs", System.currentTimeMillis()),
+                updatedAtMs = optLong("updatedAtMs", System.currentTimeMillis()),
+                syncedToCloud = true
+            )
+        }
 
         fun fuzzCoordinate(value: Double, min: Double, max: Double): Double {
             val clamped = value.coerceIn(min, max)

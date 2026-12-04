@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auto.AutoDriveCommandHandler
 import com.example.auto.DriveAutoBridge
+import com.example.data.DriveConsentRequiredException
 import com.example.data.GpsTelemetryManager
 import com.example.data.LocalBackupPreferencesStore
 import com.example.data.RawGpsFix
@@ -30,8 +31,7 @@ import com.example.model.UnitFormatter
 import com.example.navigation.PaceNoteGuidance
 import com.example.navigation.RouteProgressTracker
 import com.example.navigation.formatStageTime
-import com.google.firebase.Timestamp
-import com.google.firebase.firestore.FirebaseFirestoreException
+import com.example.model.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -124,7 +124,9 @@ data class DriveSessionUiState(
     val customStart: GeoPointData? = null,
     val customFinish: GeoPointData? = null,
     val stageStartedAtMs: Long? = null,
-    val lastStageTimeMs: Long? = null
+    val lastStageTimeMs: Long? = null,
+    /** Set when Google needs the driver to re-approve Drive access (e.g. after 7-day test expiry). */
+    val driveConsentIntent: android.app.PendingIntent? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -152,13 +154,9 @@ class DrivePulseViewModel(
             tripRepository.observeTrips(currentUserId, backupActive)
                 .map<List<DriveTrip>, UiState<List<DriveTrip>>> { UiState.Success(it) }
                 .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    val rootError = firestoreError ?: error
-                    Log.w(TAG, "Error observing trips", rootError)
-                    emit(UiState.Error(rootError.message ?: "Unable to load trip history"))
+                    if (error is CancellationException) throw error
+                    Log.w(TAG, "Error observing trips", error)
+                    emit(UiState.Error(error.message ?: "Unable to load trip history"))
                 }
         }
         .stateIn(
@@ -253,14 +251,10 @@ class DrivePulseViewModel(
     }
 
     private fun observeCommunityRoadReports() {
-        if (currentUserId.isNullOrBlank()) return
         viewModelScope.launch {
             tripRepository.observeActiveRoadReports(currentUserId)
                 .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
+                    if (error is CancellationException) throw error
                     Log.w(TAG, "Road reports stream warning: ${error.message}")
                 }
                 .collect { reports ->
@@ -278,10 +272,7 @@ class DrivePulseViewModel(
                     tripRepository.observePreferences(currentUserId, backupActive)
                 }
                 .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
+                    if (error is CancellationException) throw error
                     Log.w(TAG, "Preferences stream warning: ${error.message}")
                 }
                 .collect { prefs ->
@@ -1038,8 +1029,10 @@ class DrivePulseViewModel(
 
             result.fold(
                 onSuccess = { saved ->
-                    val savedWhere = if (backupActive && !saved.id.startsWith(TripRepository.LOCAL_ID_PREFIX)) {
-                        "Trip saved & backed up to Google Cloud!"
+                    val savedWhere = if (backupActive && tripRepository.isTripBackedUp(saved.id)) {
+                        "Trip saved & backed up to Google Drive!"
+                    } else if (backupActive) {
+                        "Trip saved on this device. Google Drive backup will retry later."
                     } else {
                         "Trip saved locally on this device!"
                     }
@@ -1076,7 +1069,7 @@ class DrivePulseViewModel(
             result.fold(
                 onSuccess = { count ->
                     val msg = if (count > 0) {
-                        "Backed up $count local drive${if (count == 1) "" else "s"} to Google Cloud"
+                        "Backed up $count local drive${if (count == 1) "" else "s"} to Google Drive"
                     } else {
                         "All drives are already backed up"
                     }
@@ -1088,12 +1081,51 @@ class DrivePulseViewModel(
                     _session.update {
                         it.copy(
                             backingUpLocalDrives = false,
-                            statusMessage = "Cloud backup failed: ${err.localizedMessage ?: "Check connection"}"
+                            driveConsentIntent = (err as? DriveConsentRequiredException)?.pendingIntent,
+                            statusMessage = if (err is DriveConsentRequiredException) {
+                                "Approve Google Drive access to finish the backup"
+                            } else {
+                                "Google Drive backup failed: ${err.localizedMessage ?: "Check connection"}"
+                            }
                         )
                     }
                 }
             )
         }
+    }
+
+    /**
+     * Called after the driver picks a Google Drive backup folder: merges any drives already in that
+     * folder and uploads everything on this device.
+     */
+    fun onDriveFolderSelected(folderLabel: String) {
+        if (currentUserId.isNullOrBlank()) return
+        viewModelScope.launch {
+            _session.update { it.copy(backingUpLocalDrives = true) }
+            val result = tripRepository.restoreFromDriveAndSync(applyRemotePreferences = true)
+            _session.update { state ->
+                state.copy(
+                    backingUpLocalDrives = false,
+                    statusMessage = result.fold(
+                        onSuccess = { restored ->
+                            if (restored > 0) {
+                                "Restored $restored drive${if (restored == 1) "" else "s"} from $folderLabel and backed up"
+                            } else {
+                                "Backing up to $folderLabel"
+                            }
+                        },
+                        onFailure = { err -> "Google Drive backup failed: ${err.localizedMessage ?: "Check connection"}" }
+                    ),
+                    driveConsentIntent = (result.exceptionOrNull() as? DriveConsentRequiredException)?.pendingIntent
+                
+                )
+            }
+        }
+    }
+
+    fun onDriveConsentHandled(granted: Boolean) {
+        _session.update { it.copy(driveConsentIntent = null) }
+        if (granted) backupLocalDrivesNow()
     }
 
     fun clearLastSavedTripNotice() {
@@ -1396,7 +1428,7 @@ class DrivePulseViewModel(
             _session.update {
                 it.copy(
                     roadReports = listOf(localReport) + it.roadReports,
-                    statusMessage = "${type.displayName} pinned locally (sign in with Google to share live)"
+                    statusMessage = "${type.displayName} pinned on this device"
                 )
             }
             return
@@ -1412,7 +1444,7 @@ class DrivePulseViewModel(
             res.fold(
                 onSuccess = {
                     _session.update {
-                        it.copy(statusMessage = "${type.displayName} marker posted live to map")
+                        it.copy(statusMessage = "${type.displayName} pinned on the map")
                     }
                     if (_session.value.selectedDestination != null) {
                         refreshTrafficRoutesInternal(silent = true)
@@ -1443,7 +1475,7 @@ class DrivePulseViewModel(
             val res = tripRepository.confirmRoadReport(reportId)
             res.fold(
                 onSuccess = {
-                    _session.update { it.copy(statusMessage = "Confirmed — thanks for helping drivers!") }
+                    _session.update { it.copy(statusMessage = "Marker confirmed") }
                 },
                 onFailure = { err ->
                     _session.update { it.copy(statusMessage = "Could not confirm: ${err.localizedMessage}") }
