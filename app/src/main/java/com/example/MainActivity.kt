@@ -349,6 +349,20 @@ private fun DrivePulseShell(
     }
     val openFolderPicker: () -> Unit = { showFolderPicker = true }
 
+    // Google asks testers to re-approve Drive access periodically; show that screen when needed.
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onDriveConsentHandled(result.resultCode == android.app.Activity.RESULT_OK)
+    }
+    LaunchedEffect(session.driveConsentIntent) {
+        session.driveConsentIntent?.let { pending ->
+            driveConsentLauncher.launch(
+                androidx.activity.result.IntentSenderRequest.Builder(pending.intentSender).build()
+            )
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 560.dp || (maxWidth > maxHeight && maxHeight < 500.dp)
 

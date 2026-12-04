@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auto.AutoDriveCommandHandler
 import com.example.auto.DriveAutoBridge
+import com.example.data.DriveConsentRequiredException
 import com.example.data.GpsTelemetryManager
 import com.example.data.LocalBackupPreferencesStore
 import com.example.data.RawGpsFix
@@ -110,7 +111,9 @@ data class DriveSessionUiState(
     val cloudBackupEnabled: Boolean = false,
     val showCurrentSpeedWhileDriving: Boolean = true,
     val unsyncedLocalCount: Int = 0,
-    val backingUpLocalDrives: Boolean = false
+    val backingUpLocalDrives: Boolean = false,
+    /** Set when Google needs the driver to re-approve Drive access (e.g. after 7-day test expiry). */
+    val driveConsentIntent: android.app.PendingIntent? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -871,7 +874,12 @@ class DrivePulseViewModel(
                     _session.update {
                         it.copy(
                             backingUpLocalDrives = false,
-                            statusMessage = "Google Drive backup failed: ${err.localizedMessage ?: "Check connection"}"
+                            driveConsentIntent = (err as? DriveConsentRequiredException)?.pendingIntent,
+                            statusMessage = if (err is DriveConsentRequiredException) {
+                                "Approve Google Drive access to finish the backup"
+                            } else {
+                                "Google Drive backup failed: ${err.localizedMessage ?: "Check connection"}"
+                            }
                         )
                     }
                 }
@@ -900,10 +908,17 @@ class DrivePulseViewModel(
                             }
                         },
                         onFailure = { err -> "Google Drive backup failed: ${err.localizedMessage ?: "Check connection"}" }
-                    )
+                    ),
+                    driveConsentIntent = (result.exceptionOrNull() as? DriveConsentRequiredException)?.pendingIntent
+                
                 )
             }
         }
+    }
+
+    fun onDriveConsentHandled(granted: Boolean) {
+        _session.update { it.copy(driveConsentIntent = null) }
+        if (granted) backupLocalDrivesNow()
     }
 
     fun clearLastSavedTripNotice() {
