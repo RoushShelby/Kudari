@@ -27,6 +27,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.example.R
 import com.example.data.DrivePulseDatabase
+import com.example.data.GoogleAccountStore
 import com.example.data.GpsTelemetryManager
 import com.example.data.LocalBackupPreferencesStore
 import com.example.data.RawGpsFix
@@ -38,9 +39,6 @@ import com.example.model.RouteLineColor
 import com.example.model.RouteLineStyle
 import com.example.model.RoutePointSample
 import com.example.model.SpeedSample
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -337,12 +335,10 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
             try {
                 val appCtx = carContext.applicationContext
                 val localPrefsStore = LocalBackupPreferencesStore(appCtx)
-                val databaseId = appCtx.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
                 val localDao = DrivePulseDatabase.getInstance(appCtx).localTripDao()
-                val repo = TripRepository(db, localDao, localPrefsStore)
+                val repo = TripRepository(appCtx, localDao, localPrefsStore)
 
-                val userId = Firebase.auth.currentUser?.uid
+                val userId = GoogleAccountStore.current(appCtx)?.id
                 val backupActive = !userId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
                 val timeLabel = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date())
                 val avgSpeed = if (standaloneSpeedCount > 0L) standaloneSpeedSum / standaloneSpeedCount else snap.currentSpeedMph

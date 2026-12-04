@@ -13,7 +13,7 @@ import androidx.room.RoomDatabase
 import com.example.model.DriveTrip
 import com.example.model.RoutePointSample
 import com.example.model.SpeedSample
-import com.google.firebase.Timestamp
+import com.example.model.Timestamp
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -59,7 +59,22 @@ interface LocalTripDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTrip(trip: LocalTripEntity)
 
-    @Query("UPDATE local_trips SET title = :newTitle, updatedAtMs = :updatedAtMs WHERE id = :tripId")
+    @Query("SELECT * FROM local_trips ORDER BY createdAtMs DESC")
+    suspend fun getAllTrips(): List<LocalTripEntity>
+
+    @Query("SELECT id FROM local_trips")
+    suspend fun getAllTripIds(): List<String>
+
+    @Query("SELECT syncedToCloud FROM local_trips WHERE id = :tripId")
+    suspend fun isTripSynced(tripId: String): Boolean?
+
+    @Query("UPDATE local_trips SET syncedToCloud = 1 WHERE id IN (:tripIds) AND updatedAtMs <= :snapshotAtMs")
+    suspend fun markTripsSynced(tripIds: List<String>, snapshotAtMs: Long)
+
+    @Query("UPDATE local_trips SET syncedToCloud = 0")
+    suspend fun markAllTripsUnsynced()
+
+    @Query("UPDATE local_trips SET title = :newTitle, updatedAtMs = :updatedAtMs, syncedToCloud = 0 WHERE id = :tripId")
     suspend fun renameTrip(tripId: String, newTitle: String, updatedAtMs: Long)
 
     @Query("DELETE FROM local_trips WHERE id = :tripId")

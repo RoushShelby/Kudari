@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.GpsNotFixed
 import androidx.compose.material.icons.rounded.LightMode
@@ -85,9 +86,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.R
-import com.example.auth.onGoogleSignInClicked
+import com.example.auth.rememberGoogleSignIn
 import com.example.data.ProfileAvatarMode
 import com.example.model.DriverPreferences
 import com.example.model.MapStyle
@@ -119,6 +119,9 @@ fun SettingsScreen(
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onToggleCloudBackup: (Boolean) -> Unit,
+    driveFolderName: String?,
+    lastDriveBackupAtMs: Long,
+    onChangeDriveFolder: () -> Unit,
     onToggleShowCurrentSpeedWhileDriving: (Boolean) -> Unit,
     onPickCustomAvatar: (Uri) -> Unit,
     onUseGoogleAvatar: () -> Unit,
@@ -133,7 +136,6 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var signingIn by remember { mutableStateOf(false) }
     var signInError by remember { mutableStateOf<String?>(null) }
@@ -152,25 +154,21 @@ fun SettingsScreen(
     val activeMapStyle = MapStyle.fromKey(driverPreferences.mapStyle)
     val activeLineStyle = RouteLineStyle.fromKey(driverPreferences.lineStyle)
 
+    val startGoogleSignIn = rememberGoogleSignIn(
+        onAuthSuccess = {
+            signingIn = false
+            onGoogleSignInSuccess()
+        },
+        onAuthError = { msg ->
+            signingIn = false
+            signInError = msg
+        },
+        onAuthCancelled = { signingIn = false }
+    )
     val handleGoogleSignIn: () -> Unit = {
         signInError = null
         signingIn = true
-        onGoogleSignInClicked(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                signingIn = false
-                onGoogleSignInSuccess()
-            },
-            onAuthError = { msg ->
-                signingIn = false
-                signInError = msg
-            },
-            scope = scope,
-            onAuthCancelled = {
-                signingIn = false
-            }
-        )
+        startGoogleSignIn()
     }
 
     BoxWithConstraints(
@@ -299,6 +297,9 @@ fun SettingsScreen(
                             signInError = signInError,
                             onChangeAvatarClick = { showAvatarDialog = true },
                             onToggleCloudBackup = onToggleCloudBackup,
+                            driveFolderName = driveFolderName,
+                            lastDriveBackupAtMs = lastDriveBackupAtMs,
+                            onChangeDriveFolder = onChangeDriveFolder,
                             onBackupLocalDrivesNow = onBackupLocalDrivesNow,
                             onGoogleSignIn = handleGoogleSignIn,
                             onSignOut = onSignOut
@@ -388,6 +389,9 @@ fun SettingsScreen(
                             signInError = signInError,
                             onChangeAvatarClick = { showAvatarDialog = true },
                             onToggleCloudBackup = onToggleCloudBackup,
+                            driveFolderName = driveFolderName,
+                            lastDriveBackupAtMs = lastDriveBackupAtMs,
+                            onChangeDriveFolder = onChangeDriveFolder,
                             onBackupLocalDrivesNow = onBackupLocalDrivesNow,
                             onGoogleSignIn = handleGoogleSignIn,
                             onSignOut = onSignOut
@@ -803,6 +807,57 @@ private fun ThemeSectionCard(
 }
 
 @Composable
+private fun DriveFolderRow(
+    folderName: String?,
+    lastBackupAtMs: Long,
+    onChangeFolder: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Folder,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = folderName ?: "No Google Drive folder picked yet",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (lastBackupAtMs > 0L) {
+                        "Last backup " + java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.getDefault())
+                            .format(java.util.Date(lastBackupAtMs))
+                    } else {
+                        "Backups go to kudari_backup.json in this folder"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            TextButton(
+                onClick = onChangeFolder,
+                modifier = Modifier.testTag("change_drive_folder_button")
+            ) {
+                Text(if (folderName == null) "Pick" else "Change")
+            }
+        }
+    }
+}
+
+@Composable
 private fun StorageAndCloudCard(
     isSignedIn: Boolean,
     cloudBackupEnabled: Boolean,
@@ -817,6 +872,9 @@ private fun StorageAndCloudCard(
     signInError: String?,
     onChangeAvatarClick: () -> Unit,
     onToggleCloudBackup: (Boolean) -> Unit,
+    driveFolderName: String?,
+    lastDriveBackupAtMs: Long,
+    onChangeDriveFolder: () -> Unit,
     onBackupLocalDrivesNow: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onSignOut: () -> Unit
@@ -840,7 +898,8 @@ private fun StorageAndCloudCard(
                 },
                 title = stringResource(R.string.settings_storage_section),
                 subtitle = when {
-                    isSignedIn && cloudBackupEnabled -> "Google Cloud Backup Active"
+                    isSignedIn && cloudBackupEnabled && driveFolderName != null -> "Google Drive Backup Active"
+                    isSignedIn && cloudBackupEnabled -> "Signed In • Pick a Google Drive Folder"
                     isSignedIn -> "Signed In • Keeping Drives Locally Only"
                     else -> "Local-Only Mode • Stored On This Device"
                 }
@@ -881,7 +940,15 @@ private fun StorageAndCloudCard(
                     )
                 }
 
-                if (unsyncedLocalCount > 0) {
+                if (cloudBackupEnabled) {
+                    DriveFolderRow(
+                        folderName = driveFolderName,
+                        lastBackupAtMs = lastDriveBackupAtMs,
+                        onChangeFolder = onChangeDriveFolder
+                    )
+                }
+
+                if (unsyncedLocalCount > 0 && cloudBackupEnabled && driveFolderName != null) {
                     OutlinedButton(
                         onClick = onBackupLocalDrivesNow,
                         enabled = !backingUpLocalDrives,
@@ -973,7 +1040,7 @@ private fun StorageAndCloudCard(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Text(
-                        text = "All recorded drives, route traces, and telemetry graphs are stored privately on this device. Sign in with Google anytime for optional cloud backup or live shared road reports.",
+                        text = "All recorded drives, route traces, and telemetry graphs are stored privately on this device. Sign in with Google anytime to back them up to a Google Drive folder you choose.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(12.dp)
@@ -1012,7 +1079,7 @@ private fun StorageAndCloudCard(
                     } else {
                         Icon(Icons.AutoMirrored.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sign in with Google for Cloud Backup", fontWeight = FontWeight.SemiBold)
+                        Text("Sign in with Google to Back Up to Drive", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

@@ -90,7 +90,7 @@ import com.example.ui.theme.SignalCrimson
 import com.example.ui.theme.SolarAmber
 import com.example.ui.theme.TelemetryNumberStyle
 import com.example.ui.viewmodel.UiState
-import com.google.firebase.Timestamp
+import com.example.model.Timestamp
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Locale
