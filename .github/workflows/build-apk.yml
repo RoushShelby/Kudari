@@ -1,9 +1,12 @@
-name: Build Debug APK
+name: Build and Release APK
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -32,10 +35,9 @@ jobs:
           keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android
 
       - name: Create google-services.json
-        run: |
-          cat << 'EOF' > app/google-services.json
-          ${{ secrets.GOOGLE_SERVICES_JSON }}
-          EOF
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: python3 -c 'import os; open("app/google-services.json", "w").write(os.environ["GOOGLE_SERVICES_JSON"])'
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -43,8 +45,9 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Publish APK to GitHub Release
+        uses: softprops/action-gh-release@v3
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          tag_name: v1.0.${{ github.run_number }}
+          name: DrivePulse v1.0.${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk
