@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">DrivePulse</string>
+    <string name="app_name">Kudari</string>
     <string name="nav_drive">Live Drive</string>
     <string name="nav_traffic">Traffic</string>
     <string name="nav_stats">Trip Stats</string>
@@ -15,7 +15,7 @@
     <string name="settings_cloud_backup_on">Drives automatically back up to the Google Drive folder you picked</string>
     <string name="settings_cloud_backup_off">Keeping drives locally on this device only — nothing is uploaded to Google Drive</string>
     <string name="continue_locally_cta">Keep Drives Local (No Sign-In)</string>
-    <string name="sign_in_title">DrivePulse Cockpit</string>
+    <string name="sign_in_title">Kudari Cockpit</string>
     <string name="sign_in_subtitle">Real-time GPS route tracking, interchangeable trail styles, live traffic routing, and post-drive speeding graphs — back up to Google or keep locally.</string>
     <string name="sign_in_google_cta">Sign in with Google</string>
     <string name="sign_out">Sign Out</string>

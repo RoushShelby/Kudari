@@ -616,7 +616,7 @@ private fun ThemeSectionCard(
                 subtitle = if (themeSettings.useDynamicColor) {
                     "Material You • ${if (isDarkThemeActive) "Dark" else "Light"}"
                 } else {
-                    "DrivePulse Zinc • ${if (isDarkThemeActive) "Dark" else "Light"}"
+                    "Kudari Zinc • ${if (isDarkThemeActive) "Dark" else "Light"}"
                 }
             )
 

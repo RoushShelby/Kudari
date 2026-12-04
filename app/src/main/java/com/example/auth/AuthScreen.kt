@@ -142,7 +142,7 @@ fun AuthScreen(
                     }
                     Column {
                         Text(
-                            text = "DRIVEPULSE",
+                            text = "KUDARI",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )

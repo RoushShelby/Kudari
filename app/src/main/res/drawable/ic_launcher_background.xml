@@ -1,5 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="#0B111E" />
-</shape>
+<!-- Kudari launcher icon: touge road winding toward Japanese mountains. Generated; see PR. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0 L108,0 L108,108 L0,108 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54" android:startY="0"
+                android:endX="54" android:endY="108">
+                    <item android:color="#05080F" android:offset="0" />
+                    <item android:color="#0E1628" android:offset="0.55" />
+                    <item android:color="#16213A" android:offset="0.6" />
+                    <item android:color="#05080F" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M21.55,18 A0.45,0.45 0 1,1 22.45,18 A0.45,0.45 0 1,1 21.55,18 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M30.65,11 A0.35,0.35 0 1,1 31.35,11 A0.35,0.35 0 1,1 30.65,11 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M79.55,15 A0.45,0.45 0 1,1 80.45,15 A0.45,0.45 0 1,1 79.55,15 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M87.65,27 A0.35,0.35 0 1,1 88.35,27 A0.35,0.35 0 1,1 87.65,27 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M69.7,9 A0.3,0.3 0 1,1 70.3,9 A0.3,0.3 0 1,1 69.7,9 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M17.7,33 A0.3,0.3 0 1,1 18.3,33 A0.3,0.3 0 1,1 17.7,33 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M91.7,40 A0.3,0.3 0 1,1 92.3,40 A0.3,0.3 0 1,1 91.7,40 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.55" android:pathData="M39.75,16 A0.25,0.25 0 1,1 40.25,16 A0.25,0.25 0 1,1 39.75,16 Z" />
+</vector>

@@ -1,5 +1,5 @@
 {
-  "name": "DrivePulse",
+  "name": "Kudari",
   "description": "Real-time GPS route tracker with customizable map styles, interchangeable route lines, speed and acceleration telemetry, speed limit safety warnings, live traffic routing with 1-minute updates, and post-driving stats with speeding graphs.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
