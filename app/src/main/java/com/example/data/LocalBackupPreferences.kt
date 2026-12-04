@@ -84,7 +84,8 @@ class LocalBackupPreferencesStore(context: Context) {
         lineWidthDp = prefs.getFloat(KEY_LINE_WIDTH, 5.5f).toDouble().coerceIn(2.0, 12.0),
         useMetricUnits = prefs.getBoolean(KEY_METRIC_UNITS, false),
         defaultSpeedLimitMph = prefs.getLong(KEY_DEFAULT_LIMIT, 45L).coerceIn(15L, 90L),
-        vibrationAlertEnabled = prefs.getBoolean(KEY_VIBRATION, true)
+        vibrationAlertEnabled = prefs.getBoolean(KEY_VIBRATION, true),
+        avoidTolls = prefs.getBoolean(KEY_AVOID_TOLLS, false)
     )
 
     fun setCloudBackupEnabled(enabled: Boolean) {
@@ -206,6 +207,7 @@ class LocalBackupPreferencesStore(context: Context) {
             .putBoolean(KEY_METRIC_UNITS, safe.useMetricUnits)
             .putLong(KEY_DEFAULT_LIMIT, safe.defaultSpeedLimitMph)
             .putBoolean(KEY_VIBRATION, safe.vibrationAlertEnabled)
+            .putBoolean(KEY_AVOID_TOLLS, safe.avoidTolls)
             .apply()
         _localDriverPreferences.value = safe
     }
@@ -225,6 +227,7 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_METRIC_UNITS = "use_metric_units"
         private const val KEY_DEFAULT_LIMIT = "default_speed_limit_mph"
         private const val KEY_VIBRATION = "vibration_alert_enabled"
+        private const val KEY_AVOID_TOLLS = "avoid_tolls"
         private const val KEY_DRIVE_FOLDER_ID = "drive_backup_folder_id"
         private const val KEY_DRIVE_FOLDER_NAME = "drive_backup_folder_name"
         private const val KEY_LAST_DRIVE_BACKUP = "drive_last_backup_at_ms"

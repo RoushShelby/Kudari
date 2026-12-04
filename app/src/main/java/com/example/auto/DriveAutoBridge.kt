@@ -8,6 +8,7 @@ import com.example.model.RecordingState
 import com.example.model.RouteLineColor
 import com.example.model.RouteLineStyle
 import com.example.model.RouteOption
+import com.example.navigation.PaceNoteGuidance
 import com.example.ui.viewmodel.DriveSessionUiState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,7 +35,9 @@ data class AutoTelemetrySnapshot(
     val trackedPath: List<GeoPointData> = emptyList(),
     val activeRoute: RouteOption? = null,
     val selectedDestination: DestinationSuggestion? = null,
-    val nearbyPois: List<MapPoiItem> = emptyList()
+    val nearbyPois: List<MapPoiItem> = emptyList(),
+    val paceNote: PaceNoteGuidance? = null,
+    val rerouting: Boolean = false
 )
 
 interface AutoDriveCommandHandler {
@@ -82,7 +85,9 @@ object DriveAutoBridge {
             trackedPath = state.trackedPath,
             activeRoute = activeRoute,
             selectedDestination = state.selectedDestination,
-            nearbyPois = state.nearbyPois
+            nearbyPois = state.nearbyPois,
+            paceNote = state.paceNote?.takeIf { state.selectedDestination != null },
+            rerouting = state.rerouting
         )
     }
 

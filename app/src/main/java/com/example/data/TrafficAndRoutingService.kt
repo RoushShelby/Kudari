@@ -14,7 +14,11 @@ import com.example.model.PoiCategory
 import com.example.model.RoadReport
 import com.example.model.RoadReportType
 import com.example.model.RouteOption
+import com.example.navigation.RouteManeuver
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -58,6 +62,9 @@ class TrafficAndRoutingService(
     private val osmMarkersCache = ConcurrentHashMap<String, List<OsmRoadMarker>>()
     private val nearbyPoisCache = ConcurrentHashMap<String, List<MapPoiItem>>()
     private val localityCache = ConcurrentHashMap<String, String>()
+    private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var prefetchInFlight = false
 
     /**
      * Strict Nearby-First Destination Search:
@@ -647,80 +654,163 @@ class TrafficAndRoutingService(
         originLng: Double,
         destLat: Double,
         destLng: Double,
-        activeReports: List<RoadReport> = emptyList()
+        activeReports: List<RoadReport> = emptyList(),
+        viaPoints: List<GeoPointData> = emptyList(),
+        avoidTolls: Boolean = false
     ): Result<List<RouteOption>> = withContext(Dispatchers.IO) {
         try {
-            val coords = String.format(
-                Locale.US,
-                "%.6f,%.6f;%.6f,%.6f",
-                originLng, originLat, destLng, destLat
-            )
-            val url =
-                "https://router.project-osrm.org/route/v1/driving/$coords" +
-                    "?overview=full&geometries=geojson&alternatives=true&steps=false&annotations=speed"
-
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "DrivePulseAndroid/1.0")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    return@withContext Result.failure(Exception("OSRM Routing HTTP ${response.code}"))
-                }
-                val root = JSONObject(response.body?.string().orEmpty())
-                val routesArr = root.optJSONArray("routes")
-                    ?: return@withContext Result.success(emptyList())
-                val options = mutableListOf<RouteOption>()
-                for (i in 0 until routesArr.length()) {
-                    val route = routesArr.getJSONObject(i)
-                    val distMeters = route.optDouble("distance", 0.0)
-                    val baseDurationSec = route.optDouble("duration", 0.0).toLong()
-                    val pts = parseGeoJsonPoints(route.optJSONObject("geometry"))
-
-                    val (incidentCount, incidentPenaltySec) = scoreCorridorReports(pts, activeReports)
-                    val adjustedDurationSec = baseDurationSec + incidentPenaltySec
-                    val avgSpeedMs = if (adjustedDurationSec > 0L) distMeters / adjustedDurationSec else 12.0
-                    val congestion = when {
-                        incidentPenaltySec >= 300L || avgSpeedMs < 7.5 -> CongestionLevel.HEAVY
-                        incidentPenaltySec >= 90L || avgSpeedMs < 13.5 -> CongestionLevel.MODERATE
-                        else -> CongestionLevel.CLEAR
-                    }
-                    val estDelaySec = incidentPenaltySec + when {
-                        incidentPenaltySec > 0L -> 0L
-                        congestion == CongestionLevel.HEAVY -> (baseDurationSec * 0.20).toLong()
-                        congestion == CongestionLevel.MODERATE -> (baseDurationSec * 0.08).toLong()
-                        else -> 0L
-                    }
-
-                    val label = if (i == 0) "OpenStreetMap Optimal Route" else "Alternative Stage ${i + 1}"
-                    val sourceNote = if (incidentCount > 0) {
-                        "OSM/OSRM + $incidentCount Crowd Alert${if (incidentCount == 1) "" else "s"}"
-                    } else {
-                        "OpenStreetMap / OSRM Live"
-                    }
-                    options.add(
-                        RouteOption(
-                            id = "osrm_$i",
-                            name = label,
-                            distanceMeters = distMeters,
-                            durationSeconds = adjustedDurationSec,
-                            trafficDelaySeconds = estDelaySec,
-                            congestionLevel = congestion,
-                            points = pts,
-                            recommended = i == 0,
-                            sourceLabel = sourceNote
-                        )
-                    )
-                }
-                val sorted = options.sortedBy { it.durationSeconds }
-                    .mapIndexed { idx, opt -> opt.copy(recommended = idx == 0) }
-                Result.success(sorted)
+            val waypoints = buildList {
+                add(originLng to originLat)
+                viaPoints.forEach { add(it.lng to it.lat) }
+                add(destLng to destLat)
             }
+            val coords = waypoints.joinToString(";") { (lng, lat) ->
+                String.format(Locale.US, "%.6f,%.6f", lng, lat)
+            }
+            // OSRM only returns alternatives for plain A to B requests.
+            val alternatives = if (viaPoints.isEmpty()) "true" else "false"
+            val baseUrl =
+                "https://router.project-osrm.org/route/v1/driving/$coords" +
+                    "?overview=full&geometries=geojson&alternatives=$alternatives&steps=true&annotations=speed"
+
+            var tollAvoidanceUnavailable = false
+            var root: JSONObject? = null
+            if (avoidTolls) {
+                root = executeOsrm("$baseUrl&exclude=toll")
+                if (root == null) tollAvoidanceUnavailable = true
+            }
+            if (root == null) {
+                root = executeOsrm(baseUrl)
+                    ?: return@withContext Result.failure(Exception("OSRM routing failed"))
+            }
+
+            val routesArr = root.optJSONArray("routes")
+                ?: return@withContext Result.success(emptyList())
+            val options = mutableListOf<RouteOption>()
+            for (i in 0 until routesArr.length()) {
+                val route = routesArr.getJSONObject(i)
+                val distMeters = route.optDouble("distance", 0.0)
+                val baseDurationSec = route.optDouble("duration", 0.0).toLong()
+                val pts = parseGeoJsonPoints(route.optJSONObject("geometry"))
+                val maneuvers = parseManeuvers(route.optJSONArray("legs"))
+
+                val (incidentCount, incidentPenaltySec) = scoreCorridorReports(pts, activeReports)
+                val adjustedDurationSec = baseDurationSec + incidentPenaltySec
+                val avgSpeedMs = if (adjustedDurationSec > 0L) distMeters / adjustedDurationSec else 12.0
+                val congestion = when {
+                    incidentPenaltySec >= 300L || avgSpeedMs < 7.5 -> CongestionLevel.HEAVY
+                    incidentPenaltySec >= 90L || avgSpeedMs < 13.5 -> CongestionLevel.MODERATE
+                    else -> CongestionLevel.CLEAR
+                }
+                val estDelaySec = incidentPenaltySec + when {
+                    incidentPenaltySec > 0L -> 0L
+                    congestion == CongestionLevel.HEAVY -> (baseDurationSec * 0.20).toLong()
+                    congestion == CongestionLevel.MODERATE -> (baseDurationSec * 0.08).toLong()
+                    else -> 0L
+                }
+
+                val label = when {
+                    viaPoints.isNotEmpty() -> "Custom Stage Route"
+                    i == 0 -> "OpenStreetMap Optimal Route"
+                    else -> "Alternative Stage ${i + 1}"
+                }
+                val tollNote = when {
+                    avoidTolls && !tollAvoidanceUnavailable -> " • No tolls"
+                    tollAvoidanceUnavailable -> " • Tolls could not be avoided"
+                    else -> ""
+                }
+                val sourceNote = if (incidentCount > 0) {
+                    "OSM/OSRM + $incidentCount Crowd Alert${if (incidentCount == 1) "" else "s"}$tollNote"
+                } else {
+                    "OpenStreetMap / OSRM Live$tollNote"
+                }
+                options.add(
+                    RouteOption(
+                        id = "osrm_$i",
+                        name = label,
+                        distanceMeters = distMeters,
+                        durationSeconds = adjustedDurationSec,
+                        trafficDelaySeconds = estDelaySec,
+                        congestionLevel = congestion,
+                        points = pts,
+                        recommended = i == 0,
+                        sourceLabel = sourceNote,
+                        maneuvers = maneuvers,
+                        tollAvoidanceUnavailable = tollAvoidanceUnavailable
+                    )
+                )
+            }
+            val sorted = options.sortedBy { it.durationSeconds }
+                .mapIndexed { idx, opt -> opt.copy(recommended = idx == 0) }
+            Result.success(sorted)
         } catch (e: Exception) {
             Log.w("TrafficRouting", "OSRM routing error: ${e.message}")
             Result.failure(e)
         }
+    }
+
+    private fun executeOsrm(url: String): JSONObject? {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "KudariAndroid/1.0")
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    Log.d("TrafficRouting", "OSRM HTTP ${response.code}: ${body.take(160)}")
+                    return null
+                }
+                val json = JSONObject(body)
+                if (json.optString("code") != "Ok") null else json
+            }
+        } catch (e: Exception) {
+            Log.d("TrafficRouting", "OSRM request failed: ${e.message}")
+            null
+        }
+    }
+
+    /** Flattens OSRM legs/steps into maneuvers placed by distance along the whole route. */
+    private fun parseManeuvers(legs: JSONArray?): List<RouteManeuver> {
+        if (legs == null) return emptyList()
+        val out = ArrayList<RouteManeuver>()
+        var along = 0.0
+        for (l in 0 until legs.length()) {
+            val leg = legs.optJSONObject(l) ?: continue
+            val steps = leg.optJSONArray("steps") ?: continue
+            val isLastLeg = l == legs.length() - 1
+            for (s in 0 until steps.length()) {
+                val step = steps.optJSONObject(s) ?: continue
+                val maneuver = step.optJSONObject("maneuver")
+                val loc = maneuver?.optJSONArray("location")
+                if (maneuver != null && loc != null && loc.length() >= 2) {
+                    val type = maneuver.optString("type")
+                    val name = step.optString("name").takeIf { it.isNotBlank() }
+                    val ref = step.optString("ref").takeIf { it.isNotBlank() }
+                    val roadName = when {
+                        name != null && ref != null && !name.contains(ref) -> "$name ($ref)"
+                        else -> name ?: ref
+                    }
+                    out.add(
+                        RouteManeuver(
+                            lat = loc.getDouble(1),
+                            lng = loc.getDouble(0),
+                            type = type,
+                            modifier = maneuver.optString("modifier").takeIf { it.isNotBlank() },
+                            bearingBefore = maneuver.optInt("bearing_before", 0),
+                            bearingAfter = maneuver.optInt("bearing_after", 0),
+                            roadName = roadName,
+                            distanceFromStartMeters = along,
+                            roundaboutExit = if (maneuver.has("exit")) maneuver.optInt("exit") else null,
+                            isWaypoint = type == "arrive" && !isLastLeg
+                        )
+                    )
+                }
+                along += step.optDouble("distance", 0.0)
+            }
+        }
+        // A waypoint's "depart" step repeats the arrive point; drop departs after the first leg.
+        return out.filterIndexed { idx, m -> !(m.type == "depart" && idx > 0) }
     }
 
     private fun parseGeoJsonPoints(geom: JSONObject?): List<GeoPointData> {
@@ -943,63 +1033,92 @@ class TrafficAndRoutingService(
             }
         }
 
+    /**
+     * Speed limit for the road at [lat],[lng]. Once a 1.5 km road corridor is cached this answers
+     * from memory without waiting on the network: the next corridor is fetched in the background,
+     * centred ahead of the driver ([prefetchLat],[prefetchLng]), well before the current one runs out.
+     */
     suspend fun lookupRoadSpeedLimit(
         lat: Double,
         lng: Double,
         fallbackMph: Int,
-        bearingDeg: Float? = null
+        bearingDeg: Float? = null,
+        prefetchLat: Double? = null,
+        prefetchLng: Double? = null
     ): SpeedLimitResult = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        // Prune stale tiles older than 15 minutes
         corridorTiles.removeAll { now - it.fetchedAtMs > 15 * 60_000L }
 
-        // Check if we already have a cached 1.5 km road corridor covering this position
-        var tile = corridorTiles.minByOrNull {
+        var tile = nearestTile(lat, lng, 1100.0)
+        if (tile == null && now - lastCorridorErrorMs >= 8_000L) {
+            // Nothing cached here at all: this one fetch has to block.
+            tile = fetchAndCacheTile(lat, lng)
+            if (tile == null) {
+                lastCorridorErrorMs = now
+                tile = nearestTile(lat, lng, 1450.0)
+            }
+        }
+
+        // Start the next corridor early so a limit change is never waiting on Overpass.
+        val needsPrefetch = tile == null ||
+            GpsTelemetryManager.haversineMeters(lat, lng, tile.centerLat, tile.centerLng) > 550.0
+        if (needsPrefetch && !prefetchInFlight && now - lastCorridorErrorMs >= 8_000L) {
+            val pLat = prefetchLat ?: lat
+            val pLng = prefetchLng ?: lng
+            if (nearestTile(pLat, pLng, 550.0) == null) {
+                prefetchInFlight = true
+                prefetchScope.launch {
+                    try {
+                        if (fetchAndCacheTile(pLat, pLng) == null) {
+                            lastCorridorErrorMs = System.currentTimeMillis()
+                        }
+                    } finally {
+                        prefetchInFlight = false
+                    }
+                }
+            }
+        }
+
+        matchFromTiles(lat, lng, bearingDeg, fallbackMph, tile)
+            ?: SpeedLimitResult(fallbackMph, null, false)
+    }
+
+    /** Cached-only lookup (never touches the network), used to preview the limit just ahead. */
+    fun peekCachedSpeedLimit(lat: Double, lng: Double, bearingDeg: Float?, fallbackMph: Int): SpeedLimitResult? =
+        matchFromTiles(lat, lng, bearingDeg, fallbackMph, nearestTile(lat, lng, 1450.0))
+
+    private fun matchFromTiles(
+        lat: Double,
+        lng: Double,
+        bearingDeg: Float?,
+        fallbackMph: Int,
+        primary: RoadCorridorTile?
+    ): SpeedLimitResult? {
+        val ways = primary?.ways.orEmpty()
+        if (ways.isEmpty()) return null
+        return matchBestRoadSegment(lat, lng, bearingDeg, ways, fallbackMph)
+    }
+
+    private fun nearestTile(lat: Double, lng: Double, maxMeters: Double): RoadCorridorTile? =
+        corridorTiles.minByOrNull {
             GpsTelemetryManager.haversineMeters(lat, lng, it.centerLat, it.centerLng)
         }?.takeIf {
-            GpsTelemetryManager.haversineMeters(lat, lng, it.centerLat, it.centerLng) <= 950.0
+            GpsTelemetryManager.haversineMeters(lat, lng, it.centerLat, it.centerLng) <= maxMeters
         }
 
-        if (tile == null && (now - lastCorridorErrorMs >= 8_000L)) {
-            val fetchedWays = fetchRoadCorridorWays(lat, lng)
-            if (fetchedWays != null) {
-                val newTile = RoadCorridorTile(
-                    centerLat = lat,
-                    centerLng = lng,
-                    fetchedAtMs = now,
-                    ways = fetchedWays
-                )
-                corridorTiles.add(newTile)
-                while (corridorTiles.size > 6) {
-                    corridorTiles.removeAt(0)
-                }
-                tile = newTile
-            } else {
-                lastCorridorErrorMs = now
-                // Fall back to any cached tile still within 1.45 km edge
-                tile = corridorTiles.minByOrNull {
-                    GpsTelemetryManager.haversineMeters(lat, lng, it.centerLat, it.centerLng)
-                }?.takeIf {
-                    GpsTelemetryManager.haversineMeters(lat, lng, it.centerLat, it.centerLng) <= 1450.0
-                }
-            }
+    private fun fetchAndCacheTile(lat: Double, lng: Double): RoadCorridorTile? {
+        val ways = fetchRoadCorridorWays(lat, lng) ?: return null
+        val newTile = RoadCorridorTile(
+            centerLat = lat,
+            centerLng = lng,
+            fetchedAtMs = System.currentTimeMillis(),
+            ways = ways
+        )
+        corridorTiles.add(newTile)
+        while (corridorTiles.size > 6) {
+            corridorTiles.removeAt(0)
         }
-
-        val candidateWays = tile?.ways.orEmpty()
-        if (candidateWays.isNotEmpty()) {
-            val matched = matchBestRoadSegment(
-                lat = lat,
-                lng = lng,
-                bearingDeg = bearingDeg,
-                ways = candidateWays,
-                fallbackMph = fallbackMph
-            )
-            if (matched != null) {
-                return@withContext matched
-            }
-        }
-
-        SpeedLimitResult(fallbackMph, null, false)
+        return newTile
     }
 
     private fun fetchRoadCorridorWays(lat: Double, lng: Double): List<RoadWaySegment>? {

@@ -1,0 +1,61 @@
+package com.example
+
+import com.example.model.GeoPointData
+import com.example.navigation.PaceDirection
+import com.example.navigation.PaceNoteGrade
+import com.example.navigation.PaceNoteGrader
+import com.example.navigation.RouteManeuver
+import com.example.navigation.RouteProgressTracker
+import com.example.navigation.formatStageTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PaceNotesTest {
+
+    private fun maneuver(type: String, modifier: String?, before: Int, after: Int, at: Double = 0.0, waypoint: Boolean = false) =
+        RouteManeuver(0.0, 0.0, type, modifier, before, after, "Test Rd", at, null, waypoint)
+
+    @Test
+    fun gradesCornersLikeRallyPaceNotes() {
+        assertEquals(PaceNoteGrade.SIX, PaceNoteGrader.grade(maneuver("turn", "slight left", 0, 335))!!.grade)
+        assertEquals(PaceNoteGrade.SQUARE, PaceNoteGrader.grade(maneuver("turn", "right", 0, 90))!!.grade)
+        assertEquals(PaceNoteGrade.HAIRPIN, PaceNoteGrader.grade(maneuver("turn", "sharp left", 0, 190))!!.grade)
+        val left = PaceNoteGrader.grade(maneuver("turn", "left", 90, 0))!!
+        assertEquals(PaceDirection.LEFT, left.direction)
+        assertEquals("Sq Left", left.callout)
+    }
+
+    @Test
+    fun skipsDepartAndStraightAndMarksStartFinish() {
+        assertNull(PaceNoteGrader.grade(maneuver("depart", null, 0, 0)))
+        assertNull(PaceNoteGrader.grade(maneuver("turn", "straight", 0, 2)))
+        assertEquals(PaceNoteGrade.START, PaceNoteGrader.grade(maneuver("arrive", null, 0, 0, waypoint = true))!!.grade)
+        assertEquals(PaceNoteGrade.FINISH, PaceNoteGrader.grade(maneuver("arrive", null, 0, 0))!!.grade)
+    }
+
+    @Test
+    fun trackerGivesDistanceToNextTurnAndDetectsOffset() {
+        val pts = (0..100).map { GeoPointData(37.0 + it * 0.0001, -122.0) }
+        val turnAt = 555.0
+        val tracker = RouteProgressTracker(pts, listOf(maneuver("turn", "right", 0, 90, at = turnAt)))
+        val match = tracker.match(37.002, -122.0)!!
+        assertTrue(match.offsetMeters < 1.0)
+        val g = tracker.guidanceAt(match.alongMeters, offRoute = false)
+        assertNotNull(g)
+        assertEquals(turnAt - match.alongMeters, g!!.distanceToTurnMeters, 0.5)
+        assertEquals("Test Rd", g.roadName)
+
+        val off = tracker.match(37.002, -121.999)!!
+        assertTrue(off.offsetMeters > 80.0)
+    }
+
+    @Test
+    fun formatsStageTimeAndDistances() {
+        assertEquals("2:41.7", formatStageTime(161_734))
+        assertEquals("280 ft", PaceNoteGrader.formatDistance(87.0, useMetric = false))
+        assertEquals("150 m", PaceNoteGrader.formatDistance(152.0, useMetric = true))
+    }
+}

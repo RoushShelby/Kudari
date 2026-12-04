@@ -45,9 +45,13 @@ class GpsTelemetryManager(context: Context) {
 
     @SuppressLint("MissingPermission")
     fun observeLocationFixes(): Flow<RawGpsFix> = callbackFlow {
+        // 1 Hz GNSS fixes delivered immediately (no batching, no waiting for a "better" fix) so they
+        // arrive evenly spaced. The UI interpolates between fixes per frame (LiveMotionSmoother).
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
             .setMinUpdateIntervalMillis(500L)
             .setMinUpdateDistanceMeters(0f)
+            .setMaxUpdateDelayMillis(0L)
+            .setWaitForAccurateLocation(false)
             .build()
 
         var fallbackListener: LocationListener? = null
@@ -77,7 +81,8 @@ class GpsTelemetryManager(context: Context) {
 
         val fusedCallback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
-                result.lastLocation?.let { emitLocation(it) }
+                // Deliver every fix in the result (not just the last) so no samples are dropped.
+                result.locations.forEach { emitLocation(it) }
             }
         }
 

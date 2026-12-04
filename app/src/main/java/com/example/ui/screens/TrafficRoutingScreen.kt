@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.MoneyOff
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -48,6 +49,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -126,6 +128,8 @@ fun TrafficRoutingScreen(
                         viewModel = viewModel,
                         useMetric = useMetric
                     )
+
+                    RouteOptionsToggleCard(session = session, viewModel = viewModel)
 
                     QuickRoadReportCard(viewModel = viewModel)
 
@@ -247,6 +251,10 @@ fun TrafficRoutingScreen(
                     }
 
                     item {
+                        RouteOptionsToggleCard(session = session, viewModel = viewModel)
+                    }
+
+                    item {
                         QuickRoadReportCard(viewModel = viewModel)
                     }
 
@@ -322,6 +330,56 @@ fun TrafficRoutingScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RouteOptionsToggleCard(
+    session: DriveSessionUiState,
+    viewModel: DrivePulseViewModel
+) {
+    val avoidTolls = session.preferences.avoidTolls
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoneyOff,
+                contentDescription = null,
+                tint = if (avoidTolls) HyperMint else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Avoid tolls",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                val activeRoute = session.routeOptions.getOrNull(session.selectedRouteIndex)
+                Text(
+                    text = if (avoidTolls && activeRoute?.tollAvoidanceUnavailable == true) {
+                        "No toll-free route found, so this route may use tolls."
+                    } else {
+                        "Route around toll roads, bridges and tunnels."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = avoidTolls,
+                onCheckedChange = { checked ->
+                    viewModel.updatePreferences { it.copy(avoidTolls = checked) }
+                },
+                modifier = Modifier.testTag("avoid_tolls_switch")
+            )
         }
     }
 }

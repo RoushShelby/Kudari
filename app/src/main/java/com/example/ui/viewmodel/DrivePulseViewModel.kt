@@ -28,6 +28,9 @@ import com.example.model.RouteOption
 import com.example.model.RoutePointSample
 import com.example.model.SpeedSample
 import com.example.model.UnitFormatter
+import com.example.navigation.PaceNoteGuidance
+import com.example.navigation.RouteProgressTracker
+import com.example.navigation.formatStageTime
 import com.example.model.Timestamp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -112,6 +115,16 @@ data class DriveSessionUiState(
     val showCurrentSpeedWhileDriving: Boolean = true,
     val unsyncedLocalCount: Int = 0,
     val backingUpLocalDrives: Boolean = false,
+    /** Next rally pace note on the active route (turn, distance to it, road name). */
+    val paceNote: PaceNoteGuidance? = null,
+    val rerouting: Boolean = false,
+    /** Lower or higher posted limit a short way ahead, shown before the sign is reached. */
+    val upcomingSpeedLimitMph: Int? = null,
+    /** Custom stage start and finish set by long-pressing the map. */
+    val customStart: GeoPointData? = null,
+    val customFinish: GeoPointData? = null,
+    val stageStartedAtMs: Long? = null,
+    val lastStageTimeMs: Long? = null,
     /** Set when Google needs the driver to re-approve Drive access (e.g. after 7-day test expiry). */
     val driveConsentIntent: android.app.PendingIntent? = null
 )
@@ -171,6 +184,20 @@ class DrivePulseViewModel(
     private var consecutiveViolationTicks = 0
     private var wasViolatingLastTick = false
     private var lastVibrationMs = 0L
+
+    // Turn-by-turn route following & auto rerouting
+    private var routeTracker: RouteProgressTracker? = null
+    private var trackedRoute: RouteOption? = null
+    private var lastRouteAlongMeters: Double? = null
+    private var offRouteTicks = 0
+    private var lastRerouteMs = 0L
+    private var rerouteJob: Job? = null
+    private var userPickedAlternate = false
+
+    // Speed limit timing
+    private var pendingLimitMph: Int? = null
+    private var pendingLimitHits = 0
+    private var limitDropGraceUntilMs = 0L
 
     // Rolling window accumulators for every-minute update summaries
     private var minuteCounter = 0
@@ -425,46 +452,40 @@ class DrivePulseViewModel(
             )
         }
 
-        // Lookup posted OSM speed limit asynchronously using heading-aware 1.5 km road corridor cache
+        // Follow the active route first so the speed-limit lookahead can use the road ahead.
+        updateRouteGuidance(enrichedPoint, fix.accuracyMeters)
+
+        // Posted OSM speed limit, matched slightly ahead of the GPS fix to cancel out fix latency
         val currentState = _session.value
         if (currentState.manualSpeedLimitOverride == null && speedLimitLookupJob?.isActive != true) {
             speedLimitLookupJob = viewModelScope.launch {
-                val bearingForMatch = if (computedSpeedMph >= 2.0 && computedBearing > 0f) {
-                    computedBearing
+                val moving = computedSpeedMph >= 2.0 && computedBearing > 0f
+                val bearingForMatch = if (moving) computedBearing else null
+                val speedMs = computedSpeedMph / 2.23693629
+                // ~1.2 s of travel: GPS fix age plus lookup time, so limit changes land at the sign.
+                val leadMeters = if (moving) (speedMs * 1.2).coerceIn(0.0, 40.0) else 0.0
+                val matchPoint = pointAheadOf(enrichedPoint, computedBearing, leadMeters, moving)
+                val prefetchPoint = pointAheadOf(enrichedPoint, computedBearing, 900.0, moving)
+                val fallback = _session.value.preferences.defaultSpeedLimitMph.toInt()
+                val limitRes = trafficService.lookupRoadSpeedLimit(
+                    lat = matchPoint.lat,
+                    lng = matchPoint.lng,
+                    fallbackMph = fallback,
+                    bearingDeg = bearingForMatch,
+                    prefetchLat = prefetchPoint.lat,
+                    prefetchLng = prefetchPoint.lng
+                )
+                // Preview the limit a few seconds ahead (cache only, no network).
+                val upcoming = if (moving) {
+                    val aheadMeters = (speedMs * 8.0).coerceIn(120.0, 320.0)
+                    val aheadPt = pointAheadOf(enrichedPoint, computedBearing, aheadMeters, true)
+                    trafficService.peekCachedSpeedLimit(aheadPt.lat, aheadPt.lng, bearingForMatch, fallback)
+                        ?.takeIf { it.fromRoadTag }?.speedLimitMph
                 } else {
                     null
                 }
-                val limitRes = trafficService.lookupRoadSpeedLimit(
-                    lat = enrichedPoint.lat,
-                    lng = enrichedPoint.lng,
-                    fallbackMph = _session.value.preferences.defaultSpeedLimitMph.toInt(),
-                    bearingDeg = bearingForMatch
-                )
                 if (_session.value.manualSpeedLimitOverride == null) {
-                    _session.update { st ->
-                        // Keep previous explicit road tag if we briefly cross an untagged culvert/bridge on the same road
-                        val sameRoadUntagged = !limitRes.fromRoadTag &&
-                            st.speedLimitFromRoadTag &&
-                            (limitRes.roadName == null || limitRes.roadName.equals(st.activeRoadName, ignoreCase = true))
-
-                        val nextLimit = if (sameRoadUntagged) st.activeSpeedLimitMph else limitRes.speedLimitMph
-                        val nextRoadName = limitRes.roadName ?: st.activeRoadName
-                        val nextFromTag = if (sameRoadUntagged) true else limitRes.fromRoadTag
-
-                        // Re-evaluate speeding instantly so stepping from 45 -> 50 -> 55 -> 60 mph clears alerts immediately
-                        val nextExcess = (st.currentSpeedMph - nextLimit.toDouble()).coerceAtLeast(0.0)
-                        val stillExceeding = st.currentSpeedMph > nextLimit.toDouble() + 1.5
-                        if (!stillExceeding) {
-                            consecutiveViolationTicks = 0
-                        }
-                        st.copy(
-                            activeSpeedLimitMph = nextLimit,
-                            activeRoadName = nextRoadName,
-                            speedLimitFromRoadTag = nextFromTag,
-                            excessSpeedMph = nextExcess,
-                            speedViolationActive = if (!stillExceeding) false else st.speedViolationActive
-                        )
-                    }
+                    _session.update { st -> applySpeedLimitResult(st, limitRes, upcoming) }
                 }
             }
         }
@@ -492,8 +513,10 @@ class DrivePulseViewModel(
         _session.update { state ->
             val limit = state.activeSpeedLimitMph.toDouble()
             val excess = (computedSpeedMph - limit).coerceAtLeast(0.0)
-            // Require 1.5 mph grace tolerance & 2 consecutive GPS ticks to prevent false alarms at zone transitions
-            val rawExceeding = computedSpeedMph > limit + 1.5
+            // Require 1.5 mph grace tolerance & 2 consecutive GPS ticks to prevent false alarms at zone transitions.
+            // Right after the limit drops, give the driver a few seconds to slow down before flagging.
+            val inDropGrace = System.currentTimeMillis() < limitDropGraceUntilMs
+            val rawExceeding = computedSpeedMph > limit + 1.5 && !inDropGrace
             if (rawExceeding) {
                 consecutiveViolationTicks += 1
             } else {
@@ -562,6 +585,190 @@ class DrivePulseViewModel(
         }
     }
 
+    private fun applySpeedLimitResult(
+        st: DriveSessionUiState,
+        limitRes: com.example.data.SpeedLimitResult,
+        upcoming: Int?
+    ): DriveSessionUiState {
+        // Keep previous explicit road tag if we briefly cross an untagged culvert/bridge on the same road
+        val sameRoadUntagged = !limitRes.fromRoadTag &&
+            st.speedLimitFromRoadTag &&
+            (limitRes.roadName == null || limitRes.roadName.equals(st.activeRoadName, ignoreCase = true))
+        val candidate = if (sameRoadUntagged) st.activeSpeedLimitMph else limitRes.speedLimitMph
+        val nextRoadName = limitRes.roadName ?: st.activeRoadName
+        val nextFromTag = if (sameRoadUntagged) true else limitRes.fromRoadTag
+
+        // A change must be seen on two lookups in a row (about one second) so a side road at a
+        // junction can't flash a wrong limit. A new road name confirms it immediately.
+        val roadChanged = limitRes.roadName != null &&
+            !limitRes.roadName.equals(st.activeRoadName, ignoreCase = true)
+        val nextLimit = if (candidate == st.activeSpeedLimitMph) {
+            pendingLimitMph = null
+            pendingLimitHits = 0
+            candidate
+        } else {
+            if (pendingLimitMph == candidate) pendingLimitHits += 1 else {
+                pendingLimitMph = candidate
+                pendingLimitHits = 1
+            }
+            if (pendingLimitHits >= 2 || roadChanged || !st.speedLimitFromRoadTag) {
+                pendingLimitMph = null
+                pendingLimitHits = 0
+                if (candidate < st.activeSpeedLimitMph) {
+                    limitDropGraceUntilMs = System.currentTimeMillis() + 5_000L
+                }
+                candidate
+            } else {
+                st.activeSpeedLimitMph
+            }
+        }
+
+        // Re-evaluate speeding instantly so stepping from 45 -> 50 -> 55 -> 60 mph clears alerts immediately
+        val nextExcess = (st.currentSpeedMph - nextLimit.toDouble()).coerceAtLeast(0.0)
+        val stillExceeding = st.currentSpeedMph > nextLimit.toDouble() + 1.5
+        if (!stillExceeding) {
+            consecutiveViolationTicks = 0
+        }
+        return st.copy(
+            activeSpeedLimitMph = nextLimit,
+            activeRoadName = nextRoadName,
+            speedLimitFromRoadTag = nextFromTag,
+            upcomingSpeedLimitMph = upcoming?.takeIf { it != nextLimit },
+            excessSpeedMph = nextExcess,
+            speedViolationActive = if (!stillExceeding) false else st.speedViolationActive
+        )
+    }
+
+    /** A point [meters] ahead: along the active route when following one, else along the heading. */
+    private fun pointAheadOf(origin: GeoPointData, bearing: Float, meters: Double, moving: Boolean): GeoPointData {
+        if (meters <= 0.5 || !moving) return origin
+        val tracker = routeTracker
+        val along = lastRouteAlongMeters
+        if (tracker != null && along != null && offRouteTicks == 0) {
+            tracker.pointAhead(along, meters)?.let { return it }
+        }
+        val rad = Math.toRadians(bearing.toDouble())
+        val dLat = meters * kotlin.math.cos(rad) / 111_320.0
+        val dLng = meters * kotlin.math.sin(rad) /
+            (111_320.0 * kotlin.math.cos(Math.toRadians(origin.lat))).coerceAtLeast(1.0)
+        return GeoPointData(lat = origin.lat + dLat, lng = origin.lng + dLng)
+    }
+
+    /**
+     * Follows the driver along the selected route: picks the next rally pace note, runs the custom
+     * stage timer, and reroutes automatically after a few fixes clearly off the route.
+     */
+    private fun updateRouteGuidance(point: GeoPointData, accuracyMeters: Float) {
+        val state = _session.value
+        updateStageTimer(point, state)
+
+        val activeRoute = state.routeOptions.getOrNull(state.selectedRouteIndex)
+        if (state.selectedDestination == null || activeRoute == null || activeRoute.points.size < 2) {
+            routeTracker = null
+            trackedRoute = null
+            lastRouteAlongMeters = null
+            offRouteTicks = 0
+            if (state.paceNote != null) _session.update { it.copy(paceNote = null) }
+            return
+        }
+        if (activeRoute !== trackedRoute) {
+            routeTracker = RouteProgressTracker(activeRoute.points, activeRoute.maneuvers)
+            trackedRoute = activeRoute
+            offRouteTicks = 0
+        }
+        val tracker = routeTracker ?: return
+        val match = tracker.match(point.lat, point.lng) ?: return
+
+        val offThreshold = maxOf(45.0, accuracyMeters * 1.5 + 15.0)
+        val clearlyOff = match.offsetMeters > offThreshold && point.speedMph >= 4.0
+        offRouteTicks = when {
+            clearlyOff -> offRouteTicks + 1
+            match.offsetMeters < 25.0 -> 0
+            else -> offRouteTicks
+        }
+        val offRoute = offRouteTicks >= 3
+        if (!offRoute) lastRouteAlongMeters = match.alongMeters
+
+        val guidance = tracker.guidanceAt(lastRouteAlongMeters ?: match.alongMeters, offRoute)
+        _session.update { it.copy(paceNote = guidance) }
+
+        val now = System.currentTimeMillis()
+        val arrived = tracker.totalMeters - match.alongMeters < 35.0 && !offRoute
+        if (offRoute && !arrived && rerouteJob?.isActive != true && now - lastRerouteMs >= 12_000L) {
+            lastRerouteMs = now
+            rerouteJob = viewModelScope.launch {
+                _session.update { it.copy(rerouting = true) }
+                userPickedAlternate = false
+                refreshTrafficRoutesInternal(silent = true, isReroute = true)
+                _session.update { it.copy(rerouting = false, secondsUntilNextUpdate = 60) }
+            }
+        }
+    }
+
+    private fun updateStageTimer(point: GeoPointData, state: DriveSessionUiState) {
+        val start = state.customStart ?: return
+        val now = System.currentTimeMillis()
+        val dStart = GpsTelemetryManager.haversineMeters(point.lat, point.lng, start.lat, start.lng)
+        if (state.stageStartedAtMs == null) {
+            if (dStart <= 30.0 && point.speedMph >= 2.0) {
+                _session.update { it.copy(stageStartedAtMs = now) }
+                // Past the start line: route straight to the finish from here.
+                if (state.customFinish != null) {
+                    viewModelScope.launch { refreshTrafficRoutesInternal(silent = true, isReroute = true) }
+                }
+            }
+            return
+        }
+        val finish = state.customFinish ?: return
+        val dFinish = GpsTelemetryManager.haversineMeters(point.lat, point.lng, finish.lat, finish.lng)
+        if (dFinish <= 30.0 && now - state.stageStartedAtMs > 5_000L) {
+            val stageMs = now - state.stageStartedAtMs
+            _session.update {
+                it.copy(
+                    stageStartedAtMs = null,
+                    lastStageTimeMs = stageMs,
+                    statusMessage = "Stage complete: ${formatStageTime(stageMs)}"
+                )
+            }
+        }
+    }
+
+    // --- Custom Stage Start / Finish (long-press on the map) ---
+
+    fun setCustomStart(lat: Double, lng: Double) {
+        _session.update {
+            it.copy(customStart = GeoPointData(lat, lng), stageStartedAtMs = null)
+        }
+        if (_session.value.customFinish != null) {
+            viewModelScope.launch { refreshTrafficRoutesInternal(silent = false) }
+        }
+    }
+
+    fun setCustomFinish(lat: Double, lng: Double) {
+        val finish = GeoPointData(lat, lng)
+        val here = _session.value.currentLocation
+        val dist = here?.let { GpsTelemetryManager.haversineMeters(it.lat, it.lng, lat, lng) }
+        _session.update { it.copy(customFinish = finish) }
+        selectDestination(
+            DestinationSuggestion(
+                displayName = String.format(Locale.US, "Stage finish (%.5f, %.5f)", lat, lng),
+                shortName = "Stage Finish",
+                lat = lat,
+                lng = lng,
+                distanceMeters = dist,
+                category = "Custom stage"
+            )
+        )
+    }
+
+    fun clearCustomStage() {
+        val hadFinish = _session.value.customFinish != null
+        _session.update {
+            it.copy(customStart = null, customFinish = null, stageStartedAtMs = null)
+        }
+        if (hadFinish) clearDestinationRoute()
+    }
+
     private fun computeBearingDegrees(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Float {
         val phi1 = Math.toRadians(lat1)
         val phi2 = Math.toRadians(lat2)
@@ -580,8 +787,14 @@ class DrivePulseViewModel(
     private fun startMasterClockLoop() {
         timerJob?.cancel()
         timerJob = viewModelScope.launch {
+            // Drift-free 1 Hz tick: schedule against absolute deadlines so the trip clock advances
+            // exactly once per real second instead of slipping by the loop's own processing time.
+            var nextTickMs = android.os.SystemClock.elapsedRealtime() + 1000L
             while (isActive) {
-                delay(1000L)
+                delay((nextTickMs - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                nextTickMs += 1000L
+                val lateBy = android.os.SystemClock.elapsedRealtime() - nextTickMs
+                if (lateBy > 5_000L) nextTickMs = android.os.SystemClock.elapsedRealtime() + 1000L
                 val state = _session.value
                 val recording = state.recordingState == RecordingState.RECORDING
                 val hasRoute = state.selectedDestination != null
@@ -932,6 +1145,7 @@ class DrivePulseViewModel(
     // --- Customization Actions (Interchangeable Route Line & Map Styles) ---
 
     fun updatePreferences(transform: (DriverPreferences) -> DriverPreferences) {
+        val previousAvoidTolls = _session.value.preferences.avoidTolls
         val updated = transform(_session.value.preferences).copy(
             userId = currentUserId ?: LocalBackupPreferencesStore.LOCAL_USER_ID
         )
@@ -944,9 +1158,13 @@ class DrivePulseViewModel(
                 activeSpeedLimitMph = newLimit
             )
         }
+        val tollsChanged = previousAvoidTolls != updated.avoidTolls
         val backupActive = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
         viewModelScope.launch {
             tripRepository.savePreferences(currentUserId, backupActive, updated)
+        }
+        if (tollsChanged && _session.value.selectedDestination != null) {
+            viewModelScope.launch { refreshTrafficRoutesInternal(silent = false) }
         }
     }
 
@@ -1050,8 +1268,10 @@ class DrivePulseViewModel(
     fun selectDestination(destination: DestinationSuggestion) {
         destinationSearchJob?.cancel()
         _session.update {
+            userPickedAlternate = false
             it.copy(
                 selectedDestination = destination,
+                customFinish = if (destination.category == "Custom stage") it.customFinish else null,
                 destinationQuery = destination.shortName,
                 destinationSuggestions = emptyList(),
                 searchingDestinations = false,
@@ -1067,6 +1287,7 @@ class DrivePulseViewModel(
     fun selectRouteOption(index: Int) {
         _session.update { state ->
             val safeIdx = index.coerceIn(0, (state.routeOptions.size - 1).coerceAtLeast(0))
+            userPickedAlternate = safeIdx != 0
             state.copy(selectedRouteIndex = safeIdx)
         }
     }
@@ -1077,6 +1298,9 @@ class DrivePulseViewModel(
                 selectedDestination = null,
                 routeOptions = emptyList(),
                 selectedRouteIndex = 0,
+                paceNote = null,
+                customFinish = null,
+                rerouting = false,
                 destinationQuery = "",
                 destinationSuggestions = emptyList(),
                 trafficError = null
@@ -1091,20 +1315,48 @@ class DrivePulseViewModel(
         }
     }
 
-    private suspend fun refreshTrafficRoutesInternal(silent: Boolean) {
+    private suspend fun refreshTrafficRoutesInternal(silent: Boolean, isReroute: Boolean = false) {
         val dest = _session.value.selectedDestination ?: return
-        val origin = _session.value.currentLocation
-        if (origin == null) {
-            if (!silent) {
-                _session.update {
-                    it.copy(trafficError = "Waiting for live GPS lock before computing traffic route.")
-                }
+        val stateNow = _session.value
+        val gps = stateNow.currentLocation
+        val customStart = stateNow.customStart
+        val stageRunning = stateNow.stageStartedAtMs != null
+
+        // With a custom start line: drive to the start, then on to the finish. Without GPS,
+        // preview the stage from its start line.
+        val origin: GeoPointData
+        val via: List<GeoPointData>
+        when {
+            customStart != null && !stageRunning && gps == null -> {
+                origin = customStart
+                via = emptyList()
             }
-            return
+            customStart != null && !stageRunning && gps != null &&
+                GpsTelemetryManager.haversineMeters(gps.lat, gps.lng, customStart.lat, customStart.lng) > 60.0 -> {
+                origin = gps
+                via = listOf(customStart)
+            }
+            gps != null -> {
+                origin = gps
+                via = emptyList()
+            }
+            else -> {
+                if (!silent) {
+                    _session.update {
+                        it.copy(trafficError = "Waiting for live GPS lock before computing traffic route.")
+                    }
+                }
+                return
+            }
         }
 
         if (!silent) {
             _session.update { it.copy(trafficLoading = true, trafficError = null) }
+        }
+
+        val previousRoute = stateNow.routeOptions.getOrNull(stateNow.selectedRouteIndex)
+        val previousRemaining = routeTracker?.let { t ->
+            lastRouteAlongMeters?.let { t.totalMeters - it }
         }
 
         val result = trafficService.fetchBestRoutes(
@@ -1112,20 +1364,39 @@ class DrivePulseViewModel(
             originLng = origin.lng,
             destLat = dest.lat,
             destLng = dest.lng,
-            activeReports = _session.value.roadReports
+            activeReports = stateNow.roadReports,
+            viaPoints = via,
+            avoidTolls = stateNow.preferences.avoidTolls
         )
 
         result.fold(
             onSuccess = { options ->
                 val refreshedAt = SimpleDateFormat("h:mm:ss a", Locale.US).format(Date())
+                // Periodic refreshes keep the driver on the alternative they picked instead of
+                // silently swapping routes under them; a real reroute always takes the best route.
+                val keepIdx = if (!isReroute && userPickedAlternate && previousRoute != null && options.size > 1) {
+                    val target = previousRemaining ?: previousRoute.distanceMeters
+                    options.indices.minByOrNull { kotlin.math.abs(options[it].distanceMeters - target) } ?: 0
+                } else {
+                    0
+                }
+                // Drop the old tracker so the next GPS fix re-matches against the new geometry.
+                routeTracker = null
+                trackedRoute = null
+                lastRouteAlongMeters = null
+                offRouteTicks = 0
                 _session.update {
                     it.copy(
                         trafficLoading = false,
                         routeOptions = options,
-                        selectedRouteIndex = 0,
+                        selectedRouteIndex = keepIdx,
                         trafficError = if (options.isEmpty()) "No drivable routes found." else null,
                         lastTrafficRefreshLabel = refreshedAt
                     )
+                }
+                // Refresh the pace note right away rather than waiting for the next fix.
+                _session.value.currentLocation?.let { loc ->
+                    updateRouteGuidance(loc, _session.value.gpsAccuracyMeters)
                 }
             },
             onFailure = { error ->

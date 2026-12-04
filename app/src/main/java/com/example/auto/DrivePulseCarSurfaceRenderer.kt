@@ -7,13 +7,16 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.util.Log
+import android.view.Choreographer
 import android.view.Surface
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceCallback
 import androidx.car.app.SurfaceContainer
 import androidx.compose.ui.graphics.toArgb
 import com.example.data.GpsTelemetryManager
+import com.example.data.LiveMotionSmoother
 import com.example.data.MapTileCache
 import com.example.data.VectorMapTileEngine
 import com.example.model.CongestionLevel
@@ -68,6 +71,17 @@ class DrivePulseCarSurfaceRenderer(
     private var hasSnappedToGps: Boolean = false
     private var latestSnapshot: AutoTelemetrySnapshot = DriveAutoBridge.snapshot.value
 
+    // Smooth per-frame motion between ~1 Hz GPS fixes (shared logic with the phone map)
+    private val motionSmoother = LiveMotionSmoother()
+    private val choreographer: Choreographer = Choreographer.getInstance()
+    private val frameCallback = Choreographer.FrameCallback { onFrame(it) }
+    private var frameLoopRunning = false
+    private var dirty = true
+    private var destroyed = false
+    private var lastRenderMs = 0L
+    private var idleSinceMs = 0L
+    private var useHardwareCanvas = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+
     // Reusable zero-allocation paints & geometry
     private val tileBitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
     private val dstRectF = RectF()
@@ -95,47 +109,114 @@ class DrivePulseCarSurfaceRenderer(
     fun updateSnapshot(snapshot: AutoTelemetrySnapshot) {
         latestSnapshot = snapshot
         val loc = snapshot.currentLocation
-        if (loc != null && (followGps || !hasSnappedToGps)) {
-            cameraLat = loc.lat.coerceIn(-85.0, 85.0)
-            cameraLng = wrapLng(loc.lng)
-            hasSnappedToGps = true
+        if (loc == null) {
+            motionSmoother.reset()
+        } else {
+            motionSmoother.onFix(loc, monotonicMs())
+            if (!hasSnappedToGps) {
+                cameraLat = motionSmoother.lat.coerceIn(-85.0, 85.0)
+                cameraLng = wrapLng(motionSmoother.lng)
+                hasSnappedToGps = true
+            }
         }
-        renderFrame()
+        requestRender()
     }
 
     fun recenterOnGps() {
         followGps = true
-        latestSnapshot.currentLocation?.let { loc ->
-            cameraLat = loc.lat.coerceIn(-85.0, 85.0)
-            cameraLng = wrapLng(loc.lng)
+        if (motionSmoother.hasPosition) {
+            cameraLat = motionSmoother.lat.coerceIn(-85.0, 85.0)
+            cameraLng = wrapLng(motionSmoother.lng)
             hasSnappedToGps = true
         }
-        renderFrame()
+        requestRender()
     }
 
     fun onDarkModeChanged() {
-        renderFrame()
+        requestRender()
     }
 
     fun destroy() {
+        destroyed = true
+        stopFrameLoop()
         renderScope.cancel()
         surfaceContainer = null
     }
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
         this.surfaceContainer = surfaceContainer
-        renderFrame()
+        requestRender()
     }
 
     override fun onVisibleAreaChanged(visibleArea: Rect) {
         this.visibleArea = Rect(visibleArea)
-        renderFrame()
+        requestRender()
     }
 
     override fun onStableAreaChanged(stableArea: Rect) {
         this.stableArea = Rect(stableArea)
-        renderFrame()
+        requestRender()
     }
+
+    /**
+     * Marks the scene dirty and makes sure the vsync-driven frame loop is running. All redraws go through
+     * here, so many updates in one frame (snapshot + tile + gesture) collapse into a single draw.
+     */
+    fun requestRender() {
+        dirty = true
+        startFrameLoop()
+    }
+
+    private fun startFrameLoop() {
+        if (frameLoopRunning || destroyed) return
+        frameLoopRunning = true
+        idleSinceMs = 0L
+        choreographer.postFrameCallback(frameCallback)
+    }
+
+    private fun stopFrameLoop() {
+        if (!frameLoopRunning) return
+        frameLoopRunning = false
+        choreographer.removeFrameCallback(frameCallback)
+    }
+
+    /**
+     * Per-vsync tick: advance the GPS motion smoother, glide the follow camera with it, and redraw at up
+     * to [TARGET_FRAME_INTERVAL_MS] while anything is moving. Stops itself after a short idle period.
+     */
+    private fun onFrame(frameTimeNanos: Long) {
+        if (!frameLoopRunning || destroyed) return
+        val nowMs = frameTimeNanos / 1_000_000L
+        val moved = motionSmoother.step(nowMs)
+        if (motionSmoother.hasPosition && followGps) {
+            val newLat = motionSmoother.lat.coerceIn(-85.0, 85.0)
+            val newLng = wrapLng(motionSmoother.lng)
+            if (newLat != cameraLat || newLng != cameraLng) {
+                cameraLat = newLat
+                cameraLng = newLng
+                hasSnappedToGps = true
+            }
+        }
+        if (moved) dirty = true
+
+        if (dirty && surfaceContainer != null) {
+            if (nowMs - lastRenderMs >= TARGET_FRAME_INTERVAL_MS) {
+                dirty = false
+                lastRenderMs = nowMs
+                renderFrame()
+            }
+            idleSinceMs = 0L
+        } else {
+            if (idleSinceMs == 0L) idleSinceMs = nowMs
+            if (nowMs - idleSinceMs > IDLE_STOP_MS) {
+                frameLoopRunning = false
+                return
+            }
+        }
+        choreographer.postFrameCallback(frameCallback)
+    }
+
+    private fun monotonicMs(): Long = System.nanoTime() / 1_000_000L
 
     override fun onSurfaceDestroyed(surfaceContainer: SurfaceContainer) {
         if (this.surfaceContainer?.surface == surfaceContainer.surface) {
@@ -150,24 +231,31 @@ class DrivePulseCarSurfaceRenderer(
         val cy = latToWorldY(cameraLat, worldSize) + distanceY
         cameraLng = wrapLng(worldXToLng(cx, worldSize))
         cameraLat = worldYToLat(cy, worldSize).coerceIn(-85.0, 85.0)
-        renderFrame()
+        requestRender()
     }
 
     override fun onScale(focusX: Float, focusY: Float, scaleFactor: Float) {
         if (scaleFactor <= 0.01f) return
         val delta = ln(scaleFactor.toDouble()) / ln(2.0)
         zoomLevel = (zoomLevel + delta).coerceIn(AUTO_MIN_ZOOM, AUTO_MAX_ZOOM)
-        renderFrame()
+        requestRender()
     }
 
-    fun renderFrame() {
+    private fun renderFrame() {
         val container = surfaceContainer ?: return
         val surface: Surface = container.surface ?: return
         if (!surface.isValid || container.width <= 0 || container.height <= 0) return
 
+        // GPU-backed canvas keeps 30 fps map redraws cheap; fall back to software once if the host refuses.
         val canvas: Canvas = try {
-            surface.lockCanvas(null)
+            if (useHardwareCanvas) surface.lockHardwareCanvas() else surface.lockCanvas(null)
         } catch (e: Throwable) {
+            if (useHardwareCanvas) {
+                Log.w(TAG, "Hardware canvas unavailable, using software: ${e.message}")
+                useHardwareCanvas = false
+                dirty = true
+                return
+            }
             Log.w(TAG, "Unable to lock Android Auto surface: ${e.message}")
             return
         }
@@ -188,7 +276,11 @@ class DrivePulseCarSurfaceRenderer(
     private fun drawCarScene(canvas: Canvas, width: Float, height: Float, dpi: Int) {
         val density = (dpi / 160f).coerceIn(1f, 3f)
         val isDark = runCatching { carContext.isDarkMode }.getOrDefault(true)
-        val snap = latestSnapshot
+        val rawSnap = latestSnapshot
+        // Draw the puck, heading and speed readout from the smoothed per-frame state.
+        val snap = motionSmoother.currentPoint()?.let { smooth ->
+            rawSnap.copy(currentLocation = smooth, currentSpeedMph = motionSmoother.speedMph)
+        } ?: rawSnap
         val mapStyle = snap.mapStyle
         val vectorTheme = mapStyle.resolveVectorTheme(isDark)
             ?: com.example.model.MapStyle.DAYLIGHT.resolveVectorTheme(isDark)!!
@@ -245,7 +337,7 @@ class DrivePulseCarSurfaceRenderer(
                         renderScope.launch {
                             try {
                                 val ready = engine.fetchAndRenderTile(styleKey, vectorTheme, zInt, wrappedX, ty)
-                                if (ready) renderFrame()
+                                if (ready) requestRender()
                             } finally {
                                 pendingTileKeys.remove(reqKey)
                             }
@@ -315,6 +407,14 @@ class DrivePulseCarSurfaceRenderer(
                 val sy = toScreenY(pt.lat)
                 if (idx == 0) trackPath.moveTo(sx, sy) else trackPath.lineTo(sx, sy)
             }
+            // Keep the trail attached to the gliding puck between GPS fixes.
+            val puck = snap.currentLocation
+            val lastPt = snap.trackedPath.last()
+            if (puck != null &&
+                GpsTelemetryManager.haversineMeters(lastPt.lat, lastPt.lng, puck.lat, puck.lng) in 0.5..80.0
+            ) {
+                trackPath.lineTo(toScreenX(puck.lng), toScreenY(puck.lat))
+            }
             strokePaint.shader = null
             strokePaint.color = Color.WHITE
             strokePaint.strokeWidth = 8.5f * density
@@ -330,6 +430,10 @@ class DrivePulseCarSurfaceRenderer(
                     val y1 = toScreenY(p1.lat)
                     val x2 = toScreenX(p2.lng)
                     val y2 = toScreenY(p2.lat)
+                    // Skip off-screen segments: avoids allocating hundreds of gradients per frame.
+                    if ((x1 < 0f && x2 < 0f) || (x1 > width && x2 > width) ||
+                        (y1 < 0f && y2 < 0f) || (y1 > height && y2 > height)
+                    ) continue
                     val c1 = com.example.ui.components.speedHeatmapColor(p1.speedMph, limitMph).toArgb()
                     val c2 = com.example.ui.components.speedHeatmapColor(p2.speedMph, limitMph).toArgb()
                     if ((x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1) > 0.5f) {
@@ -390,6 +494,9 @@ class DrivePulseCarSurfaceRenderer(
             canvas.drawCircle(gx, gy, 7f * density, fillPaint)
         }
 
+        // 7b. Rally pace note for the next corner (top centre, clear of the action strip)
+        snap.paceNote?.let { drawPaceNoteCard(canvas, safeRect, density, snap, it) }
+
         // 8. ALWAYS-VISIBLE BOTTOM-LEFT HUD: Trip Time & Miles to Destination / Trip
         drawBottomLeftTripCard(canvas, safeRect, density, isDark, snap)
 
@@ -412,6 +519,120 @@ class DrivePulseCarSurfaceRenderer(
             textPaint.color = if (isDark) 0xFFCBD5E1.toInt() else 0xFF3F3F46.toInt()
             canvas.drawText(attrText, cx, bottom - 4.5f * density, textPaint)
         }
+    }
+
+    private val paceArrowPath = Path()
+
+    private fun drawPaceNoteCard(
+        canvas: Canvas,
+        safeRect: Rect,
+        density: Float,
+        snap: AutoTelemetrySnapshot,
+        guidance: com.example.navigation.PaceNoteGuidance
+    ) {
+        val note = guidance.note
+        val accent = note.grade.colorArgb.toInt()
+        val signSize = 64f * density
+        val pad = 10f * density
+        val distText = if (snap.rerouting || guidance.offRoute) {
+            "Rerouting…"
+        } else {
+            com.example.navigation.PaceNoteGrader.formatDistance(guidance.distanceToTurnMeters, snap.useMetricUnits)
+        }
+        val callText = buildString {
+            append(note.callout.uppercase(Locale.US))
+            guidance.intoNote?.let { append("  INTO  ").append(it.callout.uppercase(Locale.US)) }
+        }
+        val roadText = (guidance.roadName ?: "Unnamed road").let { if (it.length > 28) it.take(27) + "…" else it }
+
+        textPaint.textAlign = Paint.Align.LEFT
+        textPaint.textSkewX = -0.18f
+        textPaint.textSize = 26f * density
+        val distW = textPaint.measureText(distText)
+        textPaint.textSize = 13f * density
+        val callW = textPaint.measureText(callText)
+        textPaint.textSkewX = 0f
+        textPaint.textSize = 13f * density
+        val roadW = textPaint.measureText(roadText)
+        val textW = maxOf(distW, callW, roadW)
+
+        val cardW = pad + signSize + pad + textW + pad * 1.6f
+        val cardH = signSize + pad * 1.4f
+        val cx = (safeRect.left + safeRect.right) * 0.5f
+        val top = safeRect.top + 10f * density
+        cardRectF.set(cx - cardW * 0.5f, top, cx + cardW * 0.5f, top + cardH)
+        bgPaint.color = 0xF20B0F17.toInt()
+        canvas.drawRoundRect(cardRectF, 14f * density, 14f * density, bgPaint)
+        strokePaint.color = (accent and 0x00FFFFFF) or (0x8C shl 24)
+        strokePaint.strokeWidth = 1.5f * density
+        canvas.drawRoundRect(cardRectF, 14f * density, 14f * density, strokePaint)
+
+        // Sign: tilted rounded square with the corner arrow
+        val sx = cardRectF.left + pad
+        val sy = cardRectF.top + pad * 0.7f
+        val inset = signSize * 0.1f
+        val box = signSize - inset * 2
+        canvas.save()
+        canvas.rotate(-5f, sx + signSize * 0.5f, sy + signSize * 0.5f)
+        signRectF.set(sx + inset, sy + inset, sx + inset + box, sy + inset + box)
+        fillPaint.color = 0xEB2A1618.toInt()
+        canvas.drawRoundRect(signRectF, box * 0.2f, box * 0.2f, fillPaint)
+        strokePaint.color = accent
+        strokePaint.strokeWidth = signSize * 0.065f
+        canvas.drawRoundRect(signRectF, box * 0.2f, box * 0.2f, strokePaint)
+        val shape = com.example.navigation.PaceSignGeometry.shapeFor(note)
+        fun px(x: Float) = sx + inset + x * box
+        fun py(y: Float) = sy + inset + y * box
+        shape.roundaboutCircle?.let { (rx, ry, rr) ->
+            canvas.drawCircle(px(rx), py(ry), rr * box, strokePaint)
+        }
+        paceArrowPath.rewind()
+        var penUp = true
+        for ((x, y) in shape.arrow) {
+            if (x.isNaN()) { penUp = true; continue }
+            if (penUp) paceArrowPath.moveTo(px(x), py(y)) else paceArrowPath.lineTo(px(x), py(y))
+            penUp = false
+        }
+        val tip = shape.headTip
+        val hl = shape.headLeft
+        val hr = shape.headRight
+        if (tip != null && hl != null && hr != null) {
+            paceArrowPath.moveTo(px(hl.first), py(hl.second))
+            paceArrowPath.lineTo(px(tip.first), py(tip.second))
+            paceArrowPath.lineTo(px(hr.first), py(hr.second))
+        }
+        canvas.drawPath(paceArrowPath, strokePaint)
+        canvas.restore()
+
+        // Grade call in the sign's corner (6, Sq, Hp, Start, Fin)
+        val label = when (note.grade) {
+            com.example.navigation.PaceNoteGrade.START -> "START"
+            com.example.navigation.PaceNoteGrade.FINISH -> "FIN"
+            com.example.navigation.PaceNoteGrade.STRAIGHT -> ""
+            com.example.navigation.PaceNoteGrade.ROUNDABOUT -> note.roundaboutExit?.let { "R$it" } ?: "Rb"
+            else -> note.grade.label
+        }
+        if (label.isNotEmpty()) {
+            textPaint.textSkewX = -0.2f
+            textPaint.textSize = if (label.length > 2) 13f * density else 24f * density
+            textPaint.setShadowLayer(3f * density, 1.5f * density, 1.5f * density, Color.BLACK)
+            textPaint.color = Color.WHITE
+            canvas.drawText(label, sx, sy + signSize - 2f * density, textPaint)
+            textPaint.clearShadowLayer()
+        }
+
+        // Distance, call and road name
+        val tx = sx + signSize + pad
+        textPaint.textSkewX = -0.18f
+        textPaint.textSize = 26f * density
+        textPaint.color = if (snap.rerouting || guidance.offRoute) 0xFFFFC21A.toInt() else Color.WHITE
+        canvas.drawText(distText, tx, cardRectF.top + pad + 22f * density, textPaint)
+        textPaint.textSize = 13f * density
+        textPaint.color = accent
+        canvas.drawText(callText, tx, cardRectF.top + pad + 40f * density, textPaint)
+        textPaint.textSkewX = 0f
+        textPaint.color = 0xFFD4D4D8.toInt()
+        canvas.drawText(roadText, tx, cardRectF.top + pad + 57f * density, textPaint)
     }
 
     private fun drawBottomLeftTripCard(
@@ -661,5 +882,7 @@ class DrivePulseCarSurfaceRenderer(
 
     private companion object {
         const val TAG = "DrivePulseAutoSurface"
+        const val TARGET_FRAME_INTERVAL_MS = 30L // ~30 fps cap for the head unit
+        const val IDLE_STOP_MS = 2_000L
     }
 }

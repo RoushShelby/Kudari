@@ -377,7 +377,10 @@ data class RouteOption(
     val congestionLevel: CongestionLevel,
     val points: List<GeoPointData>,
     val recommended: Boolean,
-    val sourceLabel: String
+    val sourceLabel: String,
+    val maneuvers: List<com.example.navigation.RouteManeuver> = emptyList(),
+    /** True when the driver asked to avoid tolls but the router could not honour it. */
+    val tollAvoidanceUnavailable: Boolean = false
 )
 
 data class DestinationSuggestion(
@@ -587,6 +590,7 @@ data class DriverPreferences(
     val useMetricUnits: Boolean = false,
     val defaultSpeedLimitMph: Long = 45L,
     val vibrationAlertEnabled: Boolean = true,
+    val avoidTolls: Boolean = false,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null
 )
