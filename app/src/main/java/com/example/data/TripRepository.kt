@@ -136,6 +136,9 @@ class TripRepository(
                             val remote = snapshot.toObject(
                                 DriverPreferences::class.java,
                                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )?.copy(
+                                // Navigation options such as avoid-tolls live on this device only.
+                                avoidTolls = localPrefsStore.localDriverPreferences.value.avoidTolls
                             ) ?: localPrefsStore.localDriverPreferences.value
                             localPrefsStore.saveDriverPreferences(remote)
                             remote

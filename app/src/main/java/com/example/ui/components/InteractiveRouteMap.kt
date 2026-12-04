@@ -112,6 +112,14 @@ class MapCameraState(
         centerLng = wrapLng(lng)
     }
 
+    /** Map coordinate under a screen pixel inside a viewport of [viewportW] x [viewportH]. */
+    fun screenToLatLng(x: Float, y: Float, viewportW: Float, viewportH: Float): Pair<Double, Double> {
+        val worldSize = TILE_SIZE_PX * 2.0.pow(zoomLevel)
+        val wx = lngToWorldX(centerLng, worldSize) + (x - viewportW * 0.5)
+        val wy = latToWorldY(centerLat, worldSize) + (y - viewportH * 0.5)
+        return worldYToLat(wy, worldSize).coerceIn(-85.0, 85.0) to wrapLng(worldXToLng(wx, worldSize))
+    }
+
     fun zoomBy(delta: Double) {
         zoomLevel = (zoomLevel + delta).coerceIn(MIN_ZOOM, MAX_ZOOM)
     }
@@ -197,8 +205,12 @@ fun InteractiveRouteMap(
     tileCache: MapTileCache,
     onUserPan: () -> Unit,
     onPoiTapped: (MapPoiItem) -> Unit = {},
+    customStart: GeoPointData? = null,
+    customFinish: GeoPointData? = null,
+    onLongPress: ((Double, Double) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val onLongPressState = rememberUpdatedState(onLongPress)
     var hasSnappedToGps by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -234,9 +246,29 @@ fun InteractiveRouteMap(
                     var didMultiTouch = false
                     var didMove = false
                     var totalPanPx = 0f
+                    var longPressFired = false
+                    val longPressMs = viewConfiguration.longPressTimeoutMillis
 
-                    do {
-                        val event = awaitPointerEvent()
+                    while (true) {
+                        // While the finger rests still, wait out the long-press timeout.
+                        val waitingForLongPress = !longPressFired && !didMove && !didMultiTouch &&
+                            onLongPressState.value != null
+                        val event = if (waitingForLongPress) {
+                            val elapsed = (currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis) - down.uptimeMillis
+                            val remaining = (longPressMs - elapsed).coerceAtLeast(1L)
+                            withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                        } else {
+                            awaitPointerEvent()
+                        }
+                        if (event == null) {
+                            longPressFired = true
+                            val (lat, lng) = cameraState.screenToLatLng(
+                                downPos.x, downPos.y,
+                                size.width.toFloat(), size.height.toFloat()
+                            )
+                            onLongPressState.value?.invoke(lat, lng)
+                            continue
+                        }
                         val pressedChanges = event.changes.filter { it.pressed }
                         val pressedCount = pressedChanges.size
                         if (pressedCount >= 2) {
@@ -276,9 +308,12 @@ fun InteractiveRouteMap(
                             val p = pressedChanges[0]
                             velocityTracker.addPosition(p.uptimeMillis, p.position)
                         }
-                    } while (event.changes.any { it.pressed })
+                        if (event.changes.none { it.pressed }) break
+                    }
 
-                    if (!didMove && !didMultiTouch) {
+                    if (longPressFired) {
+                        // Long press handled: no tap, no fling.
+                    } else if (!didMove && !didMultiTouch) {
                         // Hit-test visible POI pins & labels for one-tap routing
                         var bestTarget: RenderedPoiTarget? = null
                         var bestDist = Float.MAX_VALUE
@@ -353,6 +388,8 @@ fun InteractiveRouteMap(
             selectedDestination = selectedDestination,
             roadReports = roadReports,
             osmMarkers = osmMarkers,
+            customStart = customStart,
+            customFinish = customFinish,
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -660,6 +697,8 @@ private fun LiveMapOverlayCanvas(
     selectedDestination: DestinationSuggestion?,
     roadReports: List<RoadReport>,
     osmMarkers: List<OsmRoadMarker>,
+    customStart: GeoPointData? = null,
+    customFinish: GeoPointData? = null,
     modifier: Modifier = Modifier
 ) {
     val pulseTransition = rememberInfiniteTransition(label = "gpsPulse")
@@ -793,6 +832,33 @@ private fun LiveMapOverlayCanvas(
             drawCircle(color = SignalCrimson.copy(alpha = 0.22f), radius = 18.dp.toPx(), center = destOff)
             drawCircle(color = Color.White, radius = 9.5.dp.toPx(), center = destOff)
             drawCircle(color = SignalCrimson, radius = 6.5.dp.toPx(), center = destOff)
+        }
+
+        // 4b. Custom stage start (green) and finish (chequered) markers
+        customStart?.let { pt ->
+            val off = toScreenOffset(pt.lat, pt.lng)
+            drawCircle(color = HyperMint.copy(alpha = 0.25f), radius = 20.dp.toPx(), center = off)
+            drawCircle(color = Color.White, radius = 11.dp.toPx(), center = off)
+            drawCircle(color = Color(0xFF16A34A), radius = 8.dp.toPx(), center = off)
+            drawLine(
+                color = Color.White,
+                start = Offset(off.x - 4.5.dp.toPx(), off.y),
+                end = Offset(off.x + 4.5.dp.toPx(), off.y),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+        customFinish?.let { pt ->
+            val off = toScreenOffset(pt.lat, pt.lng)
+            val cell = 4.dp.toPx()
+            drawCircle(color = Color.White, radius = 12.dp.toPx(), center = off)
+            for (r in 0 until 4) for (c in 0 until 4) {
+                drawRect(
+                    color = if ((r + c) % 2 == 0) Color(0xFF111111) else Color.White,
+                    topLeft = Offset(off.x - cell * 2 + c * cell, off.y - cell * 2 + r * cell),
+                    size = androidx.compose.ui.geometry.Size(cell, cell)
+                )
+            }
         }
 
         // 5. Live GPS Position Puck with Heading Cone & Animated Pulse Ring
