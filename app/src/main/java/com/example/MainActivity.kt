@@ -99,6 +99,7 @@ import com.example.data.BackupStorageSettings
 import com.example.data.DrivePulseDatabase
 import com.example.data.GpsTelemetryManager
 import com.example.data.LocalBackupPreferencesStore
+import com.example.data.SavedPlacesStore
 import com.example.data.MapTileCache
 import com.example.data.ProfileAvatarMode
 import com.example.data.TrafficAndRoutingService
@@ -267,7 +268,8 @@ private fun DrivePulseShell(
                     localPrefsStore = backupPrefsStore,
                     trafficService = TrafficAndRoutingService(app),
                     gpsManager = GpsTelemetryManager(app),
-                    currentUserId = currentUserId
+                    currentUserId = currentUserId,
+                    savedPlacesStore = SavedPlacesStore(app)
                 )
             }
         }
