@@ -64,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -110,6 +111,7 @@ import com.example.ui.screens.TripStatsScreen
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeSettings
 import com.example.ui.theme.DrivePulseTheme
+import com.example.ui.theme.LocalThemePreferencesStore
 import com.example.ui.theme.ThemePreferencesStore
 import com.example.ui.viewmodel.DrivePulseViewModel
 
@@ -147,16 +149,19 @@ class MainActivity : ComponentActivity() {
 
             DrivePulseTheme(
                 darkTheme = isDarkTheme,
-                dynamicColor = themeSettings.useDynamicColor
+                dynamicColor = themeSettings.useDynamicColor,
+                seedPalette = themeSettings.activeSeeds
             ) {
-                AppContent(
-                    themeSettings = themeSettings,
-                    backupSettings = backupSettings,
-                    backupPrefsStore = backupPrefsStore,
-                    isDarkThemeActive = isDarkTheme,
-                    onSelectThemeMode = { themeStore.setThemeMode(it) },
-                    onToggleDynamicColor = { themeStore.setUseDynamicColor(it) }
-                )
+                CompositionLocalProvider(LocalThemePreferencesStore provides themeStore) {
+                    AppContent(
+                        themeSettings = themeSettings,
+                        backupSettings = backupSettings,
+                        backupPrefsStore = backupPrefsStore,
+                        isDarkThemeActive = isDarkTheme,
+                        onSelectThemeMode = { themeStore.setThemeMode(it) },
+                        onToggleDynamicColor = { themeStore.setUseDynamicColor(it) }
+                    )
+                }
             }
         }
     }

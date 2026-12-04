@@ -93,9 +93,11 @@ import com.example.model.DriverPreferences
 import com.example.model.MapStyle
 import com.example.model.RouteLineStyle
 import com.example.ui.components.DriverProfileAvatar
+import com.example.ui.components.ThemeColorSourceSection
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeSettings
 import com.example.ui.theme.HyperMint
+import com.example.ui.theme.ThemeColorSource
 import com.example.ui.theme.SolarAmber
 
 @Composable
@@ -613,11 +615,12 @@ private fun ThemeSectionCard(
             SectionHeader(
                 icon = Icons.Rounded.Palette,
                 title = stringResource(R.string.settings_theme_section),
-                subtitle = if (themeSettings.useDynamicColor) {
-                    "Material You • ${if (isDarkThemeActive) "Dark" else "Light"}"
-                } else {
-                    "Kudari Zinc • ${if (isDarkThemeActive) "Dark" else "Light"}"
-                }
+                subtitle = when (themeSettings.colorSource) {
+                    ThemeColorSource.KUDARI -> "Kudari Zinc"
+                    ThemeColorSource.MATERIAL_YOU -> "Material You"
+                    ThemeColorSource.PHOTO -> "Photo palette"
+                    ThemeColorSource.CUSTOM -> "Custom palette"
+                } + " • ${if (isDarkThemeActive) "Dark" else "Light"}"
             )
 
             // Quick Dark / Light Toggle
@@ -678,41 +681,11 @@ private fun ThemeSectionCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Material You Dynamic Color Toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_material_you),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (dynamicSupported) {
-                            stringResource(R.string.settings_material_you_desc)
-                        } else {
-                            stringResource(R.string.settings_material_you_unsupported)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = themeSettings.useDynamicColor,
-                    enabled = dynamicSupported,
-                    onCheckedChange = onToggleDynamicColor,
-                    modifier = Modifier.testTag("material_you_switch")
-                )
-            }
+            // Palette source: Kudari, Material You, a wallpaper photo, or custom colors
+            ThemeColorSourceSection(
+                themeSettings = themeSettings,
+                dynamicSupported = dynamicSupported
+            )
 
             // Active Palette Swatches
             Surface(
@@ -727,11 +700,7 @@ private fun ThemeSectionCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = if (themeSettings.useDynamicColor) {
-                            "ACTIVE MATERIAL YOU PALETTE"
-                        } else {
-                            "ACTIVE DESIGN PALETTE"
-                        },
+                        text = "ACTIVE ${themeSettings.colorSource.label.uppercase()} PALETTE",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
