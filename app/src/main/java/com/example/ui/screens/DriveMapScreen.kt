@@ -356,6 +356,15 @@ fun DriveMapScreen(
                 )
                 MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
                 MapCompassButton(cameraState = cameraState, size = 44.dp)
+                // Road alerts are reported while driving, so the button only shows then.
+                ShadcnMapIconButton(
+                    icon = Icons.Rounded.AddAlert,
+                    contentDescription = "Report police, accident, or hazard",
+                    highlighted = false,
+                    size = 44.dp,
+                    testTag = "report_incident_fab",
+                    onClick = { showReportSheet = true }
+                )
             }
 
             // Sleek Compact Speeding Alert Pill (Top-Center in landscape, below controls in portrait)
@@ -460,37 +469,54 @@ fun DriveMapScreen(
                         }
                     )
                 } else {
-                    ShadcnSearchBar(
-                        query = session.destinationQuery,
-                        hasSelectedDestination = session.selectedDestination != null,
-                        hasSuggestions = session.destinationSuggestions.isNotEmpty(),
-                        isSearching = session.searchingDestinations,
-                        onQueryChange = { typed ->
-                            viewModel.onDestinationQueryChanged(
-                                query = typed,
-                                fallbackLat = cameraState.centerLat,
-                                fallbackLng = cameraState.centerLng
-                            )
-                        },
-                        onSearchAction = {
-                            viewModel.searchDestinations(
-                                fallbackLat = cameraState.centerLat,
-                                fallbackLng = cameraState.centerLng
-                            )
-                            keyboardController?.hide()
-                        },
-                        onClear = {
-                            viewModel.clearDestinationRoute()
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        },
-                        onFocusChange = { searchFocused = it },
-                        onOpenDirections = {
-                            viewModel.openRoutePlanner(
-                                if (session.selectedDestination != null) PlannerField.START else PlannerField.DESTINATION
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            ShadcnSearchBar(
+                                query = session.destinationQuery,
+                                hasSelectedDestination = session.selectedDestination != null,
+                                hasSuggestions = session.destinationSuggestions.isNotEmpty(),
+                                isSearching = session.searchingDestinations,
+                                onQueryChange = { typed ->
+                                    viewModel.onDestinationQueryChanged(
+                                        query = typed,
+                                        fallbackLat = cameraState.centerLat,
+                                        fallbackLng = cameraState.centerLng
+                                    )
+                                },
+                                onSearchAction = {
+                                    viewModel.searchDestinations(
+                                        fallbackLat = cameraState.centerLat,
+                                        fallbackLng = cameraState.centerLng
+                                    )
+                                    keyboardController?.hide()
+                                },
+                                onClear = {
+                                    viewModel.clearDestinationRoute()
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                },
+                                onFocusChange = { searchFocused = it },
+                                onOpenDirections = {
+                                    viewModel.openRoutePlanner(
+                                        if (session.selectedDestination != null) PlannerField.START else PlannerField.DESTINATION
+                                    )
+                                }
                             )
                         }
-                    )
+                        // Saved places, right beside the search bar
+                        ShadcnMapIconButton(
+                            icon = Icons.Rounded.Bookmarks,
+                            contentDescription = "Saved places",
+                            highlighted = session.favoritePlaces.isNotEmpty(),
+                            size = 46.dp,
+                            testTag = "saved_places_button",
+                            onClick = { showSavedPlaces = true }
+                        )
+                    }
                 }
 
                 // Recent searches & favorites when the search box is tapped
@@ -669,22 +695,6 @@ fun DriveMapScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ShadcnMapIconButton(
-                        icon = Icons.Rounded.Bookmarks,
-                        contentDescription = "Saved places",
-                        highlighted = session.favoritePlaces.isNotEmpty(),
-                        size = 42.dp,
-                        testTag = "saved_places_button",
-                        onClick = { showSavedPlaces = true }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.AddAlert,
-                        contentDescription = "Report road hazard",
-                        highlighted = false,
-                        size = 42.dp,
-                        testTag = "report_incident_fab",
-                        onClick = { showReportSheet = true }
-                    )
-                    ShadcnMapIconButton(
                         icon = Icons.Rounded.Layers,
                         contentDescription = stringResource(R.string.cd_customize_layers),
                         highlighted = true,
@@ -730,22 +740,6 @@ fun DriveMapScreen(
                         .padding(end = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.Bookmarks,
-                        contentDescription = "Saved places",
-                        highlighted = session.favoritePlaces.isNotEmpty(),
-                        size = 44.dp,
-                        testTag = "saved_places_button",
-                        onClick = { showSavedPlaces = true }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.AddAlert,
-                        contentDescription = "Report police, accident, or hazard",
-                        highlighted = false,
-                        size = 44.dp,
-                        testTag = "report_incident_fab",
-                        onClick = { showReportSheet = true }
-                    )
                     ShadcnMapIconButton(
                         icon = Icons.Rounded.Layers,
                         contentDescription = stringResource(R.string.cd_customize_layers),
