@@ -74,6 +74,24 @@ jobs:
           TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
         run: ./gradlew assembleDebug
 
+      # Room writes the database schema during the build. A new or changed schema file must be committed,
+      # so a database change can never ship without its migration being reviewable.
+      - name: Check Room schema is committed
+        run: |
+          if [ -n "$(git status --porcelain app/schemas)" ]; then
+            git status --porcelain app/schemas
+            echo "::error::Room schema changed. Download the room-schema artifact and commit app/schemas."
+            exit 1
+          fi
+
+      - name: Upload Room schema
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-schema
+          path: app/schemas/
+          if-no-files-found: ignore
+
       - name: Name APK Kudari-Ver.<version>
         if: github.event_name != 'pull_request'
         run: cp app/build/outputs/apk/debug/app-debug.apk "app/build/outputs/apk/debug/Kudari-Ver.1.0.${{ github.run_number }}.apk"
