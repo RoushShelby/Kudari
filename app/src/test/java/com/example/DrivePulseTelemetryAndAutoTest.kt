@@ -133,6 +133,78 @@ class DrivePulseTelemetryAndAutoTest {
     }
 
     @Test
+    fun `speed limit switches at a mapped sign mid-way, per direction of travel`() {
+        // One unsplit way running east, 45 mph, with a 30 mph sign at vertex 2 for eastbound
+        // traffic and a 55 mph sign at vertex 1 for westbound traffic.
+        val points = listOf(
+            30.5100 to -97.8600,
+            30.5100 to -97.8550,
+            30.5100 to -97.8500,
+            30.5100 to -97.8450
+        )
+        val way = TrafficAndRoutingService.RoadWaySegment(
+            wayId = 10L,
+            name = "Main St",
+            highwayClass = "secondary",
+            maxSpeedMph = 45,
+            forwardSpeedMph = null,
+            backwardSpeedMph = null,
+            points = points,
+            signs = listOf(
+                TrafficAndRoutingService.SpeedSign(pointIndex = 2, speedMph = 30, forward = true),
+                TrafficAndRoutingService.SpeedSign(pointIndex = 1, speedMph = 55, forward = false)
+            )
+        )
+        val ways = listOf(way)
+
+        val eastBeforeSign = TrafficAndRoutingService.matchBestRoadSegment(30.5100, -97.8510, 90f, ways, 45)
+        val eastAfterSign = TrafficAndRoutingService.matchBestRoadSegment(30.5100, -97.8495, 90f, ways, 45)
+        assertEquals(45, eastBeforeSign?.speedLimitMph)
+        assertEquals(30, eastAfterSign?.speedLimitMph)
+        // Passing the sign changes the zone key, which is what makes the switch instant.
+        assertTrue(eastBeforeSign?.zoneKey != eastAfterSign?.zoneKey)
+
+        val westBeforeSign = TrafficAndRoutingService.matchBestRoadSegment(30.5100, -97.8540, 270f, ways, 45)
+        val westAfterSign = TrafficAndRoutingService.matchBestRoadSegment(30.5100, -97.8560, 270f, ways, 45)
+        assertEquals(45, westBeforeSign?.speedLimitMph)
+        assertEquals(55, westAfterSign?.speedLimitMph)
+        // The eastbound-only 30 sign never applies to westbound traffic.
+        val westPastEastSign = TrafficAndRoutingService.matchBestRoadSegment(30.5100, -97.8460, 270f, ways, 45)
+        assertEquals(45, westPastEastSign?.speedLimitMph)
+    }
+
+    @Test
+    fun `sign direction tags resolve against the way bearing`() {
+        val eastbound = listOf(30.5100 to -97.8600, 30.5100 to -97.8500)
+        assertEquals(true, TrafficAndRoutingService.signFromDirection(0, 30, "forward", eastbound)?.forward)
+        assertEquals(false, TrafficAndRoutingService.signFromDirection(0, 30, "backward", eastbound)?.forward)
+        // A sign facing west is read by eastbound drivers.
+        assertEquals(true, TrafficAndRoutingService.signFromDirection(0, 30, "W", eastbound)?.forward)
+        assertEquals(false, TrafficAndRoutingService.signFromDirection(1, 30, "90", eastbound)?.forward)
+        assertEquals(null, TrafficAndRoutingService.signFromDirection(0, 30, "", eastbound))
+    }
+
+    @Test
+    fun `turning onto a cross street matches the new road as soon as heading follows it`() {
+        val ways = listOf(
+            TrafficAndRoutingService.RoadWaySegment(
+                wayId = 1L, name = "Main St", highwayClass = "primary", maxSpeedMph = 45,
+                forwardSpeedMph = null, backwardSpeedMph = null,
+                points = listOf(30.5100 to -97.8600, 30.5100 to -97.8400)
+            ),
+            TrafficAndRoutingService.RoadWaySegment(
+                wayId = 2L, name = "Oak Ln", highwayClass = "residential", maxSpeedMph = 25,
+                forwardSpeedMph = null, backwardSpeedMph = null,
+                points = listOf(30.5100 to -97.8500, 30.5130 to -97.8500)
+            )
+        )
+        // ~15 m up the side street, still mid-turn (heading 45 degrees).
+        val midTurn = TrafficAndRoutingService.matchBestRoadSegment(30.51014, -97.8500, 45f, ways, 45)
+        assertEquals(25, midTurn?.speedLimitMph)
+        assertEquals(2L, midTurn?.wayId)
+    }
+
+    @Test
     fun `osm maxspeed parser handles mph and kmh cleanly`() {
         assertEquals(55, TrafficAndRoutingService.parseOsmMaxSpeedToMph("55 mph"))
         assertEquals(60, TrafficAndRoutingService.parseOsmMaxSpeedToMph("60 mph"))
