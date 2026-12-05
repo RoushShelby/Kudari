@@ -120,8 +120,11 @@ class TrafficAndRoutingService(
             "none"
         }
         val cacheKey = "${trimmed.lowercase(Locale.US)}|$cellKey|$fullSearch"
+        // Places already on the map (tiles and live lookup) answer instantly and can't be
+        // missed by the online services.
+        val onMap = LocalPlaceIndex.search(trimmed, nearLat, nearLng)
         synchronized(searchCache) { searchCache[cacheKey] }?.let {
-            send(it)
+            send(deduplicateAndSortByDistance(onMap + it, nearLat, nearLng).take(8))
             return@channelFlow
         }
 
@@ -138,6 +141,8 @@ class TrafficAndRoutingService(
                 emitLock.unlock()
             }
         }
+
+        publish(onMap)
 
         coroutineScope {
             if (nearLat != null && nearLng != null) {

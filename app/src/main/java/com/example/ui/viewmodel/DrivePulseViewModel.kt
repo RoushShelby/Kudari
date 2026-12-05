@@ -685,6 +685,7 @@ class DrivePulseViewModel(
             nearbyPoisLookupJob = viewModelScope.launch {
                 val res = trafficService.fetchNearbyMapPois(enrichedPoint.lat, enrichedPoint.lng)
                 res.getOrNull()?.let { pois ->
+                    com.example.data.LocalPlaceIndex.remember(pois)
                     _session.update { it.copy(nearbyPois = pois) }
                 }
             }
