@@ -217,6 +217,8 @@ class DrivePulseViewModel(
     // Speed limit timing
     private var pendingLimitMph: Int? = null
     private var pendingLimitHits = 0
+    private var activeZoneKey: String? = null
+    private var activeHighwayClass: String? = null
     private var limitDropGraceUntilMs = 0L
 
     // Rolling window accumulators for every-minute update summaries
@@ -768,18 +770,37 @@ class DrivePulseViewModel(
         limitRes: com.example.data.SpeedLimitResult,
         upcoming: Int?
     ): DriveSessionUiState {
-        // Keep previous explicit road tag if we briefly cross an untagged culvert/bridge on the same road
+        // Keep the previous posted limit across a short untagged piece of the same road (a bridge or
+        // culvert split off as its own way). An unnamed road only counts as "the same road" when it
+        // is the same kind of road; turning onto an unnamed side road takes that road's limit.
         val sameRoadUntagged = !limitRes.fromRoadTag &&
             st.speedLimitFromRoadTag &&
-            (limitRes.roadName == null || limitRes.roadName.equals(st.activeRoadName, ignoreCase = true))
+            if (limitRes.roadName == null) {
+                limitRes.highwayClass != null && limitRes.highwayClass == activeHighwayClass
+            } else {
+                limitRes.roadName.equals(st.activeRoadName, ignoreCase = true)
+            }
         val candidate = if (sameRoadUntagged) st.activeSpeedLimitMph else limitRes.speedLimitMph
-        val nextRoadName = limitRes.roadName ?: st.activeRoadName
+        // Drop the old name once we've turned onto an unnamed road, so it isn't shown there.
+        val nextRoadName = when {
+            limitRes.roadName != null -> limitRes.roadName
+            limitRes.wayId == null -> st.activeRoadName
+            limitRes.highwayClass == activeHighwayClass -> st.activeRoadName
+            else -> null
+        }
         val nextFromTag = if (sameRoadUntagged) true else limitRes.fromRoadTag
 
-        // A change must be seen on two lookups in a row (about one second) so a side road at a
-        // junction can't flash a wrong limit. A new road name confirms it immediately.
+        // Entering a different road piece (a turn, or the point where OSM splits the road at a
+        // speed-limit sign) or passing a mapped sign switches the limit on this very fix. Only a
+        // change with no such boundary behind it has to repeat on a second fix, so GPS jitter
+        // can't flash a wrong number.
         val roadChanged = limitRes.roadName != null &&
             !limitRes.roadName.equals(st.activeRoadName, ignoreCase = true)
+        val zoneChanged = limitRes.zoneKey != null && limitRes.zoneKey != activeZoneKey
+        if (limitRes.wayId != null) {
+            activeZoneKey = limitRes.zoneKey
+            activeHighwayClass = limitRes.highwayClass
+        }
         val nextLimit = if (candidate == st.activeSpeedLimitMph) {
             pendingLimitMph = null
             pendingLimitHits = 0
@@ -789,7 +810,7 @@ class DrivePulseViewModel(
                 pendingLimitMph = candidate
                 pendingLimitHits = 1
             }
-            if (pendingLimitHits >= 2 || roadChanged || !st.speedLimitFromRoadTag) {
+            if (pendingLimitHits >= 2 || roadChanged || zoneChanged || !st.speedLimitFromRoadTag) {
                 pendingLimitMph = null
                 pendingLimitHits = 0
                 if (candidate < st.activeSpeedLimitMph) {

@@ -39,8 +39,16 @@ import kotlin.coroutines.resume
 data class SpeedLimitResult(
     val speedLimitMph: Int,
     val roadName: String?,
-    val fromRoadTag: Boolean
-)
+    val fromRoadTag: Boolean,
+    /** OSM way the driver was matched to, or null when no road matched. */
+    val wayId: Long? = null,
+    /** Point index of the last speed-limit sign passed on that way, or null if none. */
+    val signIndex: Int? = null,
+    val highwayClass: String? = null
+) {
+    /** Changes the moment the driver enters a new road piece or passes a speed-limit sign. */
+    val zoneKey: String? get() = wayId?.let { "$it:${signIndex ?: -1}" }
+}
 
 /**
  * 100% Keyless, Nearby-First Destination Search, Traffic Routing & Crowdsourced Road Data Backend:
@@ -1238,7 +1246,9 @@ class TrafficAndRoutingService(
     private fun fetchRoadCorridorWays(lat: Double, lng: Double): List<RoadWaySegment>? {
         val query = String.format(
             Locale.US,
-            "[out:json][timeout:6];way(around:1500,%.5f,%.5f)[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|living_street)$\"];out tags geom;",
+            // Ways with their node ids and geometry, plus any speed-limit sign nodes on them so a limit
+            // can change exactly where a sign stands, even when the way itself isn't split there.
+            "[out:json][timeout:8];way(around:1500,%.5f,%.5f)[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|living_street)$\"]->.r;.r out geom;node(w.r)[\"maxspeed\"];out;",
             lat, lng
         )
         val encoded = URLEncoder.encode(query, "UTF-8")
@@ -1265,8 +1275,21 @@ class TrafficAndRoutingService(
                     val elements = root.optJSONArray("elements") ?: return emptyList()
                     val ways = ArrayList<RoadWaySegment>(elements.length())
 
+                    // Speed-limit sign nodes: id -> (maxspeed, direction tag)
+                    val signNodes = HashMap<Long, Pair<Int, String>>()
                     for (i in 0 until elements.length()) {
                         val el = elements.optJSONObject(i) ?: continue
+                        if (el.optString("type") != "node") continue
+                        val tags = el.optJSONObject("tags") ?: continue
+                        val mph = parseOsmMaxSpeedToMph(tags.optString("maxspeed")) ?: continue
+                        val dir = tags.optString("traffic_sign:direction")
+                            .ifBlank { tags.optString("direction") }
+                        signNodes[el.optLong("id")] = mph to dir
+                    }
+
+                    for (i in 0 until elements.length()) {
+                        val el = elements.optJSONObject(i) ?: continue
+                        if (el.optString("type", "way") != "way") continue
                         val tags = el.optJSONObject("tags") ?: continue
                         val geom = el.optJSONArray("geometry") ?: continue
                         if (geom.length() < 2) continue
@@ -1277,6 +1300,16 @@ class TrafficAndRoutingService(
                             points.add(pt.optDouble("lat") to pt.optDouble("lon"))
                         }
                         if (points.size < 2) continue
+
+                        val nodeIds = el.optJSONArray("nodes")
+                        val signs = if (nodeIds != null && nodeIds.length() == points.size && points.size == geom.length() && signNodes.isNotEmpty()) {
+                            (0 until nodeIds.length()).mapNotNull { idx ->
+                                val (mph, dir) = signNodes[nodeIds.optLong(idx)] ?: return@mapNotNull null
+                                signFromDirection(idx, mph, dir, points)
+                            }
+                        } else {
+                            emptyList()
+                        }
 
                         val highwayClass = tags.optString("highway").trim().lowercase(Locale.US)
                         val name = tags.optString("name").takeIf { it.isNotBlank() }
@@ -1295,7 +1328,8 @@ class TrafficAndRoutingService(
                                 maxSpeedMph = maxSpeed,
                                 forwardSpeedMph = fwdSpeed,
                                 backwardSpeedMph = bwdSpeed,
-                                points = points
+                                points = points,
+                                signs = signs
                             )
                         )
                     }
@@ -1315,7 +1349,18 @@ class TrafficAndRoutingService(
         val maxSpeedMph: Int?,
         val forwardSpeedMph: Int?,
         val backwardSpeedMph: Int?,
-        val points: List<Pair<Double, Double>>
+        val points: List<Pair<Double, Double>>,
+        val signs: List<SpeedSign> = emptyList()
+    )
+
+    /**
+     * A speed-limit sign standing on a way at vertex [pointIndex]. It sets the limit from there on
+     * for traffic travelling along the way's direction ([forward]) or against it.
+     */
+    internal data class SpeedSign(
+        val pointIndex: Int,
+        val speedMph: Int,
+        val forward: Boolean
     )
 
     private data class RoadCorridorTile(
@@ -1339,6 +1384,61 @@ class TrafficAndRoutingService(
             } else {
                 // Plain numeric maxspeed in OSM is km/h by standard
                 Math.round(digits * 0.621371).toInt().coerceIn(10, 85)
+            }
+        }
+
+        /**
+         * Reads a sign's direction tag. "forward"/"backward" are relative to the way; a compass
+         * value is the way the sign faces, so it is read by traffic heading the opposite way.
+         * A sign with no direction is skipped: guessing would show the wrong limit half the time.
+         */
+        internal fun signFromDirection(
+            index: Int,
+            mph: Int,
+            dir: String,
+            points: List<Pair<Double, Double>>
+        ): SpeedSign? {
+            val d = dir.trim().lowercase(Locale.US)
+            val forward = when {
+                d == "forward" -> true
+                d == "backward" -> false
+                else -> {
+                    val facing = compassDegrees(d) ?: return null
+                    val a = points[if (index < points.lastIndex) index else index - 1]
+                    val b = points[if (index < points.lastIndex) index + 1 else index]
+                    val wayBearing = bearingDeg(a.first, a.second, b.first, b.second)
+                    angularDiffDeg((facing + 180.0) % 360.0, wayBearing) < 90.0
+                }
+            }
+            return SpeedSign(index, mph, forward)
+        }
+
+        private fun compassDegrees(d: String): Double? {
+            d.toDoubleOrNull()?.let { return ((it % 360.0) + 360.0) % 360.0 }
+            val names = listOf("n", "nne", "ne", "ene", "e", "ese", "se", "sse", "s", "ssw", "sw", "wsw", "w", "wnw", "nw", "nnw")
+            val i = names.indexOf(d)
+            return if (i >= 0) i * 22.5 else null
+        }
+
+        private fun bearingDeg(aLat: Double, aLng: Double, bLat: Double, bLng: Double): Double {
+            val dx = (bLng - aLng) * kotlin.math.cos(Math.toRadians(aLat))
+            val dy = bLat - aLat
+            return (Math.toDegrees(kotlin.math.atan2(dx, dy)) + 360.0) % 360.0
+        }
+
+        /**
+         * The last sign the driver has passed on [way], given they are on segment [segIndex]
+         * (between vertices segIndex and segIndex+1) at fraction [t] and moving [forward].
+         */
+        internal fun lastPassedSign(way: RoadWaySegment, segIndex: Int, t: Double, forward: Boolean): SpeedSign? {
+            if (way.signs.isEmpty()) return null
+            return if (forward) {
+                // Passed: signs at vertex <= segIndex, or at segIndex+1 once we're right on it.
+                val reached = if (t >= 0.999) segIndex + 1 else segIndex
+                way.signs.filter { it.forward && it.pointIndex <= reached }.maxByOrNull { it.pointIndex }
+            } else {
+                val reached = if (t <= 0.001) segIndex else segIndex + 1
+                way.signs.filter { !it.forward && it.pointIndex >= reached }.minByOrNull { it.pointIndex }
             }
         }
 
@@ -1385,6 +1485,8 @@ class TrafficAndRoutingService(
                 var closestDistMeters = Double.MAX_VALUE
                 var closestMovingForward = true
                 var closestHeadingDiff = 0.0
+                var closestSeg = 0
+                var closestT = 0.0
 
                 for (i in 0 until pts.lastIndex) {
                     val (aLat, aLng) = pts[i]
@@ -1416,6 +1518,8 @@ class TrafficAndRoutingService(
 
                     if (dist < closestDistMeters) {
                         closestDistMeters = dist
+                        closestSeg = i
+                        closestT = t
                         if (validBearing && lenSq > 1e-4) {
                             val segBearing = ((Math.toDegrees(kotlin.math.atan2(dx, dy)) + 360.0) % 360.0)
                             val driverBearing = bearingDeg!!.toDouble() % 360.0
@@ -1430,7 +1534,14 @@ class TrafficAndRoutingService(
                 // Ignore roads farther than 42 meters from the GPS position
                 if (closestDistMeters > 42.0) continue
 
-                val directionalSpeed = if (closestMovingForward) {
+                // A sign we've already passed on this way wins over the way's own tag. Signs only
+                // count when we know which way the driver is heading.
+                val passedSign = if (validBearing) {
+                    lastPassedSign(way, closestSeg, closestT, closestMovingForward)
+                } else {
+                    null
+                }
+                val directionalSpeed = passedSign?.speedMph ?: if (closestMovingForward) {
                     way.forwardSpeedMph ?: way.maxSpeedMph ?: way.backwardSpeedMph
                 } else {
                     way.backwardSpeedMph ?: way.maxSpeedMph ?: way.forwardSpeedMph
@@ -1453,7 +1564,10 @@ class TrafficAndRoutingService(
                     bestResult = SpeedLimitResult(
                         speedLimitMph = resolvedSpeed,
                         roadName = way.name,
-                        fromRoadTag = hasExplicitTag
+                        fromRoadTag = hasExplicitTag,
+                        wayId = way.wayId,
+                        signIndex = passedSign?.pointIndex,
+                        highwayClass = way.highwayClass
                     )
                 }
             }
