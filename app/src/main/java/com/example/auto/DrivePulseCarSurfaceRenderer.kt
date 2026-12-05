@@ -282,7 +282,7 @@ class DrivePulseCarSurfaceRenderer(
         } ?: rawSnap
         val mapStyle = snap.mapStyle
         val vectorTheme = mapStyle.resolveVectorTheme(isDark)
-            ?: com.example.model.MapStyle.DAYLIGHT.resolveVectorTheme(isDark)!!
+            ?: com.example.model.MapStyle.RALLY.resolveVectorTheme(isDark)!!
 
         // Safe viewport rect respecting Android Auto's top action bar and system bars
         val safeRect = stableArea?.takeIf { !it.isEmpty }

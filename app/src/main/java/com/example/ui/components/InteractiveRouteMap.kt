@@ -38,6 +38,7 @@ import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -802,20 +803,23 @@ private fun MapLibreBaseMap(
         onDispose { }
     }
 
-    val styleKey = "${mapStyle.name}_${if (isDarkTheme) "dark" else "light"}"
+    // The map takes its tint from the app theme (palette, Material You or wallpaper colors).
+    val accent = MaterialTheme.colorScheme.primary
+    val surface = MaterialTheme.colorScheme.background
+    val styleKey = "${mapStyle.name}_${if (isDarkTheme) "dark" else "light"}_${accent.toArgb()}_${surface.toArgb()}"
     LaunchedEffect(mapReady, styleKey) {
         val map = bridge.map ?: return@LaunchedEffect
         if (loadedStyleKey == styleKey) return@LaunchedEffect
         loadedStyleKey = styleKey
-        val json = MapLibreStyleBuilder.build(mapStyle, isDarkTheme, threeDState.value)
+        val json = MapLibreStyleBuilder.build(mapStyle, isDarkTheme, threeDState.value, accent, surface)
         map.setStyle(Style.Builder().fromJson(json)) { style ->
-            applyBuildingMode(style, threeDState.value)
+            applyBuildingMode(style, threeDState.value && mapStyle.buildings3d)
         }
     }
 
     LaunchedEffect(mapReady, threeD) {
         val style = bridge.map?.style ?: return@LaunchedEffect
-        if (style.isFullyLoaded) applyBuildingMode(style, threeD)
+        if (style.isFullyLoaded) applyBuildingMode(style, threeD && mapStyle.buildings3d)
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)

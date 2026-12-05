@@ -834,7 +834,7 @@ private fun ThemeSectionCard(
                     )
                     Column {
                         Text(
-                            text = "Vector Map Style",
+                            text = "Map Style",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -848,10 +848,10 @@ private fun ThemeSectionCard(
                 }
                 Surface(
                     onClick = {
-                        val next = if (activeMapStyle == MapStyle.STREET) {
-                            MapStyle.DAYLIGHT
+                        val next = if (activeMapStyle == MapStyle.RALLY) {
+                            MapStyle.MODERN
                         } else {
-                            MapStyle.STREET
+                            MapStyle.RALLY
                         }
                         onSelectMapStyle(next)
                     },
@@ -861,7 +861,7 @@ private fun ThemeSectionCard(
                     modifier = Modifier.testTag("quick_map_theme_toggle")
                 ) {
                     Text(
-                        text = if (activeMapStyle == MapStyle.STREET) "Use Rally Map" else "Use Night Map",
+                        text = if (activeMapStyle == MapStyle.RALLY) "Use Modern Map" else "Use Rally Map",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.SemiBold,

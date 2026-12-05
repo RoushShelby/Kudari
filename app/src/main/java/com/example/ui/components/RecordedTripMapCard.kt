@@ -193,7 +193,7 @@ fun RecordedTripMapCanvas(
     val activeMapStyle = if (useSatellite) {
         MapStyle.SATELLITE
     } else if (initialMapStyle == MapStyle.SATELLITE) {
-        MapStyle.DAYLIGHT
+        MapStyle.MODERN
     } else {
         initialMapStyle
     }
