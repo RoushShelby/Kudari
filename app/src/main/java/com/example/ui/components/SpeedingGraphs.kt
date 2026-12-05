@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.kudariShape
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Spring
@@ -166,7 +167,7 @@ fun SpeedProfileGraph(
     val safeIndex = if (samples.isEmpty()) 0 else selectedIndex.coerceIn(0, samples.lastIndex)
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
@@ -206,7 +207,7 @@ fun SpeedProfileGraph(
             if (inspected != null) {
                 val isOver = inspected.speedMph > inspected.speedLimitMph + 0.5
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = kudariShape(8.dp),
                     color = if (isOver) MaterialTheme.colorScheme.errorContainer
                     else MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -536,7 +537,7 @@ fun TractionCircleGraph(
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         color = Color(0xFF101318),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
         shadowElevation = 2.dp,
@@ -573,13 +574,13 @@ fun TractionCircleGraph(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(kudariShape(10.dp))
                     .background(
                         Brush.radialGradient(
                             colors = listOf(Color(0xFF1A2029), Color(0xFF0D1015))
                         )
                     )
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), kudariShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 // Centered Traction Circle Canvas
@@ -695,9 +696,9 @@ fun TractionCircleGraph(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(kudariShape(8.dp))
                     .background(Color(0xFF181D26))
-                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(8.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.10f), kudariShape(8.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -752,7 +753,7 @@ fun SpeedComplianceDistribution(
     val overPct = (overCount * 100f / total)
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.fillMaxWidth()
@@ -771,7 +772,7 @@ fun SpeedComplianceDistribution(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(14.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(kudariShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 if (safePct > 0f) {
@@ -825,7 +826,7 @@ fun RoutePreviewCanvas(
 
     Canvas(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
+            .clip(kudariShape(12.dp))
             .background(previewBg)
     ) {
         val step = 28.dp.toPx()

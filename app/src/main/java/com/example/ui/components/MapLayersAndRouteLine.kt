@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.kudariShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -76,7 +77,7 @@ fun MapLayersPanel(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = kudariShape(18.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 8.dp,
@@ -178,7 +179,7 @@ fun MapLayersPanel(
 private fun ViewModeSegment(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
+        shape = kudariShape(8.dp),
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.testTag("layers_view_${label.lowercase()}")
@@ -202,7 +203,7 @@ private fun MapStyleTile(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = kudariShape(16.dp),
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
         else MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(
@@ -222,7 +223,7 @@ private fun MapStyleTile(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(kudariShape(10.dp))
                     .background(style.fallbackBgColor)
             ) {
                 Canvas(modifier = Modifier.fillMaxWidth().height(44.dp)) {
@@ -332,7 +333,7 @@ fun RouteLineCustomizationSection(
                     val isSelected = style == selectedLine
                     Surface(
                         onClick = { onSelectLineStyle(style) },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = kudariShape(14.dp),
                         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                         else MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(

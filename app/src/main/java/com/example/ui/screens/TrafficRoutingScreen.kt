@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.kudariShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -225,7 +226,7 @@ private fun AlertSummaryCard(
     onToggleFilter: (RoadReportType) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = kudariShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, (nearest?.type?.color ?: HyperMint).copy(alpha = 0.45f))
     ) {
@@ -243,7 +244,7 @@ private fun AlertSummaryCard(
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(kudariShape(12.dp))
                             .background(HyperMint.copy(alpha = 0.18f)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -282,7 +283,7 @@ private fun AlertSummaryCard(
                     )
                 }
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = kudariShape(8.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(
@@ -367,7 +368,7 @@ private fun ReportTile(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = kudariShape(14.dp),
         color = type.color.copy(alpha = 0.12f),
         border = BorderStroke(1.dp, type.color.copy(alpha = 0.45f)),
         modifier = modifier
@@ -432,7 +433,7 @@ private fun RoadAlertRow(
 ) {
     val report = alert.report
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = kudariShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, alert.type.color.copy(alpha = if (report != null) 0.45f else 0.25f))
     ) {
@@ -492,7 +493,7 @@ private fun RoadAlertRow(
 @Composable
 private fun NoAlertsCard(filtered: Boolean) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = kudariShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     ) {
         Column(

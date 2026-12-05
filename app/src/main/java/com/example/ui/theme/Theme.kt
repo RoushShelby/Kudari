@@ -11,6 +11,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -154,6 +155,7 @@ fun DrivePulseTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     dynamicColor: Boolean = false,
     seedPalette: SeedPalette? = null,
+    uiStyle: AppUiStyle = AppUiStyle.RALLY,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -168,10 +170,13 @@ fun DrivePulseTheme(
         else -> DrivePulseLightColorScheme
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        shapes = DrivePulseShapes,
-        content = content
-    )
+    val rally = uiStyle == AppUiStyle.RALLY
+    CompositionLocalProvider(LocalUiStyle provides uiStyle) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = if (rally) RallyTypography else Typography,
+            shapes = if (rally) RallyShapes else DrivePulseShapes,
+            content = content
+        )
+    }
 }

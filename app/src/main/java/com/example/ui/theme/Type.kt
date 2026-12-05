@@ -1,6 +1,8 @@
 package com.example.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -59,11 +61,16 @@ val RallyLabelStyle = TextStyle(
     letterSpacing = 1.2.sp
 )
 
-val TelemetryNumberStyle = TextStyle(
+private val MinimalTelemetryNumberStyle = TextStyle(
     fontFamily = JetBrainsMonoFontFamily,
     fontWeight = FontWeight.Bold,
     fontFeatureSettings = "tnum"
 )
+
+/** Telemetry numerals: slanted Saira in the Rally UI, JetBrains Mono in the Minimal UI. */
+val TelemetryNumberStyle: TextStyle
+    @Composable @ReadOnlyComposable
+    get() = if (isRallyUi) RallyNumberStyle else MinimalTelemetryNumberStyle
 
 val Typography = Typography(
     displayLarge = TextStyle(

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.kudariShape
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -97,6 +98,10 @@ import com.example.model.RouteLineStyle
 import com.example.ui.components.RouteLineCustomizationSection
 import com.example.ui.components.DriverProfileAvatar
 import com.example.ui.components.ThemeColorSourceSection
+import com.example.ui.theme.AppUiStyle
+import com.example.ui.theme.LocalThemePreferencesStore
+import androidx.compose.material.icons.rounded.SportsScore
+import androidx.compose.material.icons.rounded.CropSquare
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeSettings
 import com.example.ui.theme.HyperMint
@@ -213,7 +218,7 @@ fun SettingsScreen(
                         )
                     }
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = kudariShape(6.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
@@ -469,7 +474,7 @@ private fun DriverStatusCard(
     onChangeAvatarClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
@@ -535,7 +540,7 @@ private fun DriverStatusCard(
             }
             Surface(
                 onClick = onChangeAvatarClick,
-                shape = RoundedCornerShape(8.dp),
+                shape = kudariShape(8.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier.testTag("settings_change_avatar_button")
@@ -561,7 +566,7 @@ private fun DrivingTelemetryCard(
     onVibrationChanged: (Boolean) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -621,7 +626,7 @@ private fun RouteLineSettingsCard(
     onLineWidthChanged: (Double) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.testTag("route_line_settings_card")
@@ -659,7 +664,7 @@ private fun ThemeSectionCard(
     onSelectMapStyle: (MapStyle) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -679,6 +684,42 @@ private fun ThemeSectionCard(
                     ThemeColorSource.CUSTOM -> "Custom palette"
                 } + " • ${if (isDarkThemeActive) "Dark" else "Light"}"
             )
+
+            // UI style: Rally (slanted Saira type, chamfered cards) or the original Minimal look
+            val themeStore = LocalThemePreferencesStore.current
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "UI STYLE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(kudariShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, kudariShape(8.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ThemeModeSegment(
+                        label = AppUiStyle.RALLY.label,
+                        icon = Icons.Rounded.SportsScore,
+                        selected = themeSettings.uiStyle == AppUiStyle.RALLY,
+                        testTag = "ui_style_rally",
+                        onClick = { themeStore?.setUiStyle(AppUiStyle.RALLY) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ThemeModeSegment(
+                        label = AppUiStyle.MINIMAL.label,
+                        icon = Icons.Rounded.CropSquare,
+                        selected = themeSettings.uiStyle == AppUiStyle.MINIMAL,
+                        testTag = "ui_style_minimal",
+                        onClick = { themeStore?.setUiStyle(AppUiStyle.MINIMAL) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
 
             // Quick Dark / Light Toggle
             SettingsToggleRow(
@@ -700,12 +741,12 @@ private fun ThemeSectionCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(kudariShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .border(
                         1.dp,
                         MaterialTheme.colorScheme.outlineVariant,
-                        RoundedCornerShape(8.dp)
+                        kudariShape(8.dp)
                     )
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -746,7 +787,7 @@ private fun ThemeSectionCard(
 
             // Active Palette Swatches
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = kudariShape(8.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
@@ -814,7 +855,7 @@ private fun ThemeSectionCard(
                         }
                         onSelectMapStyle(next)
                     },
-                    shape = RoundedCornerShape(8.dp),
+                    shape = kudariShape(8.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.testTag("quick_map_theme_toggle")
@@ -839,7 +880,7 @@ private fun DriveFolderRow(
     onChangeFolder: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = kudariShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
@@ -906,7 +947,7 @@ private fun StorageAndCloudCard(
     onSignOut: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -978,7 +1019,7 @@ private fun StorageAndCloudCard(
                     OutlinedButton(
                         onClick = onBackupLocalDrivesNow,
                         enabled = !backingUpLocalDrives,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = kudariShape(8.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1045,7 +1086,7 @@ private fun StorageAndCloudCard(
 
                 Button(
                     onClick = onSignOut,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = kudariShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError
@@ -1061,7 +1102,7 @@ private fun StorageAndCloudCard(
                 }
             } else {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = kudariShape(8.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
@@ -1084,7 +1125,7 @@ private fun StorageAndCloudCard(
                 Button(
                     onClick = onGoogleSignIn,
                     enabled = !signingIn,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = kudariShape(8.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -1116,7 +1157,7 @@ private fun StorageAndCloudCard(
 @Composable
 private fun SafetyPrivacyCreditsCard() {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.testTag("settings_safety_privacy_card")
@@ -1175,9 +1216,9 @@ private fun SectionHeader(
         Box(
             modifier = Modifier
                 .size(34.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(kudariShape(8.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, kudariShape(8.dp)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -1298,12 +1339,12 @@ private fun ThemeModeSegment(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(6.dp),
+        shape = kudariShape(6.dp),
         color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
         border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
         modifier = modifier
             .height(40.dp)
-            .clip(RoundedCornerShape(6.dp))
+            .clip(kudariShape(6.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
@@ -1376,7 +1417,7 @@ private fun ProfilePictureDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         title = {
             Text(
                 text = stringResource(R.string.avatar_dialog_title),
@@ -1414,7 +1455,7 @@ private fun ProfilePictureDialog(
 
                 Button(
                     onClick = onChoosePhotoFromDevice,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = kudariShape(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(46.dp)
@@ -1435,7 +1476,7 @@ private fun ProfilePictureDialog(
                 if (isSignedIn && !googlePhotoUrl.isNullOrBlank()) {
                     OutlinedButton(
                         onClick = onUseGooglePhoto,
-                        shape = RoundedCornerShape(8.dp),
+                        shape = kudariShape(8.dp),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1454,7 +1495,7 @@ private fun ProfilePictureDialog(
 
                 OutlinedButton(
                     onClick = onUseDefaultRallyWheel,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = kudariShape(8.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
