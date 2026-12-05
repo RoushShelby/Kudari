@@ -38,7 +38,7 @@ class DriveBackupSnapshotTest {
         speedLimitViolations = 2L,
         maxExcessSpeedMph = 6.0,
         speedingDurationSeconds = 14L,
-        mapStyle = "DAYLIGHT",
+        mapStyle = "RALLY",
         lineStyle = "NEON_SOLID",
         lineColorKey = "AMBER",
         trafficSummary = "Clear",
