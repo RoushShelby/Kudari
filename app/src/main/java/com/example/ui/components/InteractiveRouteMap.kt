@@ -52,9 +52,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -835,6 +841,7 @@ private fun PoiPinsCanvas(
     }
     val poiTagBgPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
     val poiTagBorderPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE } }
+    val iconPainters: Map<PoiCategory, Painter> = PoiCategory.entries.associateWith { rememberVectorPainter(it.icon) }
 
     Canvas(modifier = modifier) {
         val zoomLevel = cameraState.zoomLevel
@@ -878,7 +885,8 @@ private fun PoiPinsCanvas(
                 poiLabelPaint = poiLabelPaint,
                 poiCodePaint = poiCodePaint,
                 poiTagBgPaint = poiTagBgPaint,
-                poiTagBorderPaint = poiTagBorderPaint
+                poiTagBorderPaint = poiTagBorderPaint,
+                iconPainters = iconPainters
             )
         }
     }
@@ -930,6 +938,9 @@ private fun LiveMapOverlayCanvas(
     val reusableRoutePath = remember { Path() }
     val reusableTrackPath = remember { Path() }
     val reusableConePath = remember { Path() }
+    val reusableAlertPath = remember { Path() }
+    val alertPainters: Map<RoadReportType, Painter> =
+        RoadReportType.entries.associateWith { rememberVectorPainter(it.icon) }
 
     Canvas(modifier = modifier) {
         // Read in the draw phase only: per-frame puck motion redraws this canvas without recomposing.
@@ -1081,26 +1092,83 @@ private fun LiveMapOverlayCanvas(
             }
         }
 
-        // 3. Public Crowdsourced Markers & Shared Driver Road Reports
+        // 3. Road alerts (driver reports + mapped speed cameras etc.): a colored badge with a white
+        // icon on a small pointer whose tip sits on the spot. Driver reports also get a soft
+        // pulsing halo so fresh alerts catch the eye.
+        val alertPulse = gpsPulseState.value
+        fun drawAlertBadge(off: Offset, type: RoadReportType, live: Boolean, scale: Float) {
+            val half = 13.dp.toPx() * scale
+            val corner = 8.dp.toPx() * scale
+            val pointer = 6.dp.toPx() * scale
+            val border = 2.dp.toPx() * scale
+            val cx = off.x
+            val cy = off.y - pointer - half
+            if (live) {
+                drawCircle(
+                    color = type.color.copy(alpha = (1f - alertPulse) * 0.45f),
+                    radius = half + (4f + alertPulse * 16f).dp.toPx(),
+                    center = Offset(cx, cy)
+                )
+            }
+            // Shadow
+            drawRoundRect(
+                color = Color.Black.copy(alpha = 0.28f),
+                topLeft = Offset(cx - half - border, cy - half - border + 2.dp.toPx()),
+                size = androidx.compose.ui.geometry.Size((half + border) * 2, (half + border) * 2),
+                cornerRadius = CornerRadius(corner + border)
+            )
+            // Pointer (white outline, then color)
+            reusableAlertPath.rewind()
+            reusableAlertPath.moveTo(cx - pointer - border, cy + half - 1f)
+            reusableAlertPath.lineTo(cx + pointer + border, cy + half - 1f)
+            reusableAlertPath.lineTo(off.x, off.y + border * 0.6f)
+            reusableAlertPath.close()
+            drawPath(reusableAlertPath, Color.White)
+            reusableAlertPath.rewind()
+            reusableAlertPath.moveTo(cx - pointer, cy + half - 1f)
+            reusableAlertPath.lineTo(cx + pointer, cy + half - 1f)
+            reusableAlertPath.lineTo(off.x, off.y - border * 0.4f)
+            reusableAlertPath.close()
+            drawPath(reusableAlertPath, type.color)
+            // Badge
+            drawRoundRect(
+                color = Color.White,
+                topLeft = Offset(cx - half - border, cy - half - border),
+                size = androidx.compose.ui.geometry.Size((half + border) * 2, (half + border) * 2),
+                cornerRadius = CornerRadius(corner + border)
+            )
+            drawRoundRect(
+                color = type.color,
+                topLeft = Offset(cx - half, cy - half),
+                size = androidx.compose.ui.geometry.Size(half * 2, half * 2),
+                cornerRadius = CornerRadius(corner)
+            )
+            alertPainters[type]?.let { painter ->
+                val iconPx = half * 1.3f
+                translate(left = cx - iconPx / 2f, top = cy - iconPx / 2f) {
+                    with(painter) {
+                        draw(
+                            size = androidx.compose.ui.geometry.Size(iconPx, iconPx),
+                            colorFilter = ColorFilter.tint(Color.White)
+                        )
+                    }
+                }
+            }
+        }
+
         osmMarkers.forEach { marker ->
             if (!inFront(marker.lat, marker.lng)) return@forEach
             val off = toScreenOffset(marker.lat, marker.lng)
-            if (off.x in -40f..(size.width + 40f) && off.y in -40f..(size.height + 40f)) {
-                drawCircle(color = Color.White, radius = 9.dp.toPx(), center = off)
-                drawCircle(color = marker.type.color, radius = 6.5.dp.toPx(), center = off)
-                drawCircle(color = Color.White, radius = 2.dp.toPx(), center = off)
+            if (off.x in -40f..(size.width + 40f) && off.y in -10f..(size.height + 60f)) {
+                drawAlertBadge(off, marker.type, live = false, scale = 0.8f)
             }
         }
 
         roadReports.forEach { report ->
             if (!inFront(report.lat, report.lng)) return@forEach
             val off = toScreenOffset(report.lat, report.lng)
-            if (off.x in -60f..(size.width + 60f) && off.y in -60f..(size.height + 60f)) {
-                val type = RoadReportType.fromKey(report.reportType)
-                drawCircle(color = type.color.copy(alpha = 0.22f), radius = 18.dp.toPx(), center = off)
-                drawCircle(color = Color.White, radius = 11.dp.toPx(), center = off)
-                drawCircle(color = type.color, radius = 8.5.dp.toPx(), center = off)
-                drawCircle(color = Color.White, radius = 3.dp.toPx(), center = off)
+            if (off.x in -60f..(size.width + 60f) && off.y in -10f..(size.height + 80f)) {
+                drawAlertBadge(off, RoadReportType.fromKey(report.reportType), live = true, scale = 1f)
             }
         }
 
@@ -1213,21 +1281,22 @@ private fun DrawScope.drawPoiOverlayPass(
     poiLabelPaint: Paint,
     poiCodePaint: Paint,
     poiTagBgPaint: Paint,
-    poiTagBorderPaint: Paint
+    poiTagBorderPaint: Paint,
+    iconPainters: Map<PoiCategory, Painter>
 ) {
     val maxPois = when {
         zoomLevel >= 15.6 -> 24
         zoomLevel >= 14.6 -> 16
         else -> 10
     }
-    val diamondR = 10.dp.toPx()
+    val diamondR = 11.dp.toPx()
     val ringStroke = 1.6.dp.toPx()
     val shadowOffY = 1.3.dp.toPx()
     val tagOverlap = 3.dp.toPx()
     val tagPadLeft = 7.dp.toPx()
     val tagPadRight = 6.dp.toPx()
     val codeGap = 4.dp.toPx()
-    val tagHalfH = 8.5.dp.toPx()
+    val tagHalfH = 9.dp.toPx()
     val tagCorner = 3.5.dp.toPx()
     val poiTextPx = 9.8.dp.toPx()
     val poiCodePx = 8.0.dp.toPx()
@@ -1269,16 +1338,13 @@ private fun DrawScope.drawPoiOverlayPass(
         if (dedupName in drawnNames) return
 
         val displayLabel = if (poi.name.length > 19) "${poi.name.take(17).trimEnd()}…" else poi.name
-        val codeText = poi.category.rallyCode
-        val codeW = poiCodePaint.measureText(codeText)
         val textW = poiLabelPaint.measureText(displayLabel)
 
-        val tagLeft = sx + diamondR - tagOverlap
-        val codeX = tagLeft + tagPadLeft
-        val labelStartX = codeX + codeW + codeGap
+        val tagLeft = sx + diamondR + 3.dp.toPx()
+        val labelStartX = tagLeft + tagPadLeft
         val tagRight = labelStartX + textW + tagPadRight
 
-        // Collision check across diamond + attached pace-note callout tag
+        // Collision check across marker + attached name label
         val boxL = sx - diamondR - boxPadX
         val boxT = sy - boxHalfH
         val boxR = (tagRight + boxPadX).coerceAtMost(size.width - 8f)
@@ -1295,33 +1361,36 @@ private fun DrawScope.drawPoiOverlayPass(
         drawnPoiCount += 1
 
         val accentColor = if (isDarkTheme) poi.category.pinColorDark else poi.category.pinColorLight
-        val codeColor = if (isDarkTheme) poi.category.labelColorDark else poi.category.labelColorLight
 
-        // 1. Tactical Rally Pace-Note Placard (drawn behind right point of diamond)
+        // 1. Name label pill beside the marker
         poiTagRectF.set(tagLeft, sy - tagHalfH + shadowOffY, tagRight, sy + tagHalfH + shadowOffY)
-        nc.drawRoundRect(poiTagRectF, tagCorner, tagCorner, poiShadowPaint)
-
+        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiShadowPaint)
         poiTagRectF.set(tagLeft, sy - tagHalfH, tagRight, sy + tagHalfH)
-        nc.drawRoundRect(poiTagRectF, tagCorner, tagCorner, poiTagBgPaint)
-        poiTagBorderPaint.color = accentColor.copy(alpha = if (isDarkTheme) 0.72f else 0.58f).toArgb()
-        nc.drawRoundRect(poiTagRectF, tagCorner, tagCorner, poiTagBorderPaint)
-
-        // Monospace rally sector code (PIT / SVC / SUP / MED) + crisp business name
-        poiCodePaint.color = codeColor.toArgb()
-        nc.drawText(codeText, codeX, sy + poiCodePx * 0.34f, poiCodePaint)
+        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiTagBgPaint)
+        poiTagBorderPaint.color = accentColor.copy(alpha = if (isDarkTheme) 0.55f else 0.45f).toArgb()
+        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiTagBorderPaint)
         nc.drawText(displayLabel, labelStartX, sy + poiTextPx * 0.34f, poiLabelPaint)
 
-        // 2. Rotated Rally Checkpoint Diamond Beacon anchored at exact GPS coordinate
-        setDiamondPath(sx, sy + shadowOffY, diamondR + 0.5f)
-        nc.drawPath(poiDiamondPath, poiShadowPaint)
-
-        setDiamondPath(sx, sy, diamondR)
+        // 2. Category marker: its own shape and color (circle = food, diamond = gas, ...)
+        val shadowPath = poiShapePath(poi.category.shape, sx, sy + shadowOffY, diamondR + 0.5f).asAndroidPath()
+        nc.drawPath(shadowPath, poiShadowPaint)
+        val shapePath = poiShapePath(poi.category.shape, sx, sy, diamondR).asAndroidPath()
         poiPinFillPaint.color = accentColor.toArgb()
-        nc.drawPath(poiDiamondPath, poiPinFillPaint)
-        nc.drawPath(poiDiamondPath, poiPinBorderPaint)
+        nc.drawPath(shapePath, poiPinFillPaint)
+        nc.drawPath(shapePath, poiPinBorderPaint)
 
-        // Minimal white motorsport waypoint glyph inside diamond
-        drawPoiCategoryGlyph(nc, poi.category, sx, sy, diamondR * 0.84f, poiGlyphPaint)
+        // 3. White category icon inside the marker
+        iconPainters[poi.category]?.let { painter ->
+            val iconPx = diamondR * 1.05f
+            translate(left = sx - iconPx / 2f, top = sy - iconPx / 2f) {
+                with(painter) {
+                    draw(
+                        size = androidx.compose.ui.geometry.Size(iconPx, iconPx),
+                        colorFilter = ColorFilter.tint(Color.White)
+                    )
+                }
+            }
+        }
 
         renderedPoiTargets.add(
             RenderedPoiTarget(
@@ -1339,96 +1408,6 @@ private fun DrawScope.drawPoiOverlayPass(
         val poi = nearbyPois[i]
         val off = project(poi.lat, poi.lng)
         tryDrawSinglePoi(off.x, off.y, poi)
-    }
-}
-
-/**
- * Draws crisp minimal white motorsport glyphs inside each rotated rally checkpoint diamond.
- */
-private fun drawPoiCategoryGlyph(
-    nc: android.graphics.Canvas,
-    category: PoiCategory,
-    cx: Float,
-    cy: Float,
-    pinR: Float,
-    paint: Paint
-) {
-    val s = pinR * 0.46f
-    val strokeW = (pinR * 0.16f).coerceAtLeast(1.4f)
-    paint.strokeWidth = strokeW
-
-    when (category) {
-        PoiCategory.FOOD_DRINK -> {
-            // Pit-stop utensil bars
-            paint.style = Paint.Style.STROKE
-            val lx = cx - s * 0.4f
-            val rx = cx + s * 0.4f
-            nc.drawLine(lx, cy - s * 0.82f, lx, cy + s * 0.82f, paint)
-            nc.drawLine(lx - s * 0.28f, cy - s * 0.82f, lx - s * 0.28f, cy - s * 0.14f, paint)
-            nc.drawLine(lx + s * 0.28f, cy - s * 0.82f, lx + s * 0.28f, cy - s * 0.14f, paint)
-            nc.drawLine(lx - s * 0.28f, cy - s * 0.14f, lx + s * 0.28f, cy - s * 0.14f, paint)
-            nc.drawLine(rx, cy - s * 0.82f, rx, cy + s * 0.82f, paint)
-            paint.style = Paint.Style.FILL
-            nc.drawOval(rx - s * 0.25f, cy - s * 0.85f, rx + s * 0.25f, cy + s * 0.05f, paint)
-        }
-
-        PoiCategory.AUTO_PARTS -> {
-            // Service-park wrench silhouette
-            paint.style = Paint.Style.STROKE
-            nc.drawLine(cx - s * 0.62f, cy + s * 0.62f, cx + s * 0.62f, cy - s * 0.62f, paint)
-            nc.drawCircle(cx + s * 0.52f, cy - s * 0.52f, s * 0.34f, paint)
-            paint.style = Paint.Style.FILL
-            nc.drawCircle(cx - s * 0.62f, cy + s * 0.62f, s * 0.22f, paint)
-        }
-
-        PoiCategory.SHOPPING -> {
-            // Supply crate / bag icon
-            paint.style = Paint.Style.FILL
-            nc.drawRect(cx - s * 0.64f, cy - s * 0.24f, cx + s * 0.64f, cy + s * 0.76f, paint)
-            paint.style = Paint.Style.STROKE
-            nc.drawArc(
-                cx - s * 0.38f,
-                cy - s * 0.82f,
-                cx + s * 0.38f,
-                cy + s * 0.04f,
-                180f,
-                180f,
-                false,
-                paint
-            )
-        }
-
-        PoiCategory.HEALTH -> {
-            // Medical cross (+)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = strokeW * 1.4f
-            nc.drawLine(cx - s * 0.7f, cy, cx + s * 0.7f, cy, paint)
-            nc.drawLine(cx, cy - s * 0.7f, cx, cy + s * 0.7f, paint)
-        }
-
-        PoiCategory.LODGING -> {
-            // Bivouac tent chevron
-            paint.style = Paint.Style.STROKE
-            nc.drawLine(cx - s * 0.75f, cy + s * 0.62f, cx, cy - s * 0.68f, paint)
-            nc.drawLine(cx, cy - s * 0.68f, cx + s * 0.75f, cy + s * 0.62f, paint)
-            nc.drawLine(cx - s * 0.75f, cy + s * 0.62f, cx + s * 0.75f, cy + s * 0.62f, paint)
-        }
-
-        PoiCategory.OUTDOORS -> {
-            // Stage flag / waypoint pennant
-            paint.style = Paint.Style.STROKE
-            nc.drawLine(cx - s * 0.45f, cy - s * 0.78f, cx - s * 0.45f, cy + s * 0.8f, paint)
-            paint.style = Paint.Style.FILL
-            nc.drawRect(cx - s * 0.45f, cy - s * 0.75f, cx + s * 0.65f, cy - s * 0.05f, paint)
-        }
-
-        PoiCategory.CIVIC -> {
-            // Control checkpoint target reticle
-            paint.style = Paint.Style.STROKE
-            nc.drawCircle(cx, cy, s * 0.62f, paint)
-            paint.style = Paint.Style.FILL
-            nc.drawCircle(cx, cy, s * 0.24f, paint)
-        }
     }
 }
 

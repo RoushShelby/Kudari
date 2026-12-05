@@ -135,6 +135,9 @@ import com.example.model.UnitFormatter
 import com.example.ui.components.InteractiveRouteMap
 import com.example.ui.components.MapCameraState
 import com.example.ui.components.MapLayersPanel
+import com.example.ui.components.PoiCategoryBadge
+import com.example.ui.components.hint
+import com.example.ui.components.icon
 import com.example.ui.components.SpeedLimitAlertSheet
 import com.example.ui.components.PaceNoteBanner
 import com.example.ui.theme.HyperMint
@@ -175,6 +178,21 @@ fun DriveMapScreen(
         context.getSharedPreferences("kudari_map_view", android.content.Context.MODE_PRIVATE)
     }
     var map3d by remember { mutableStateOf(mapViewPrefs.getBoolean("three_d", true)) }
+    // Place types the driver turned off in the Layers panel.
+    var hiddenPoiCategories by remember {
+        mutableStateOf(
+            mapViewPrefs.getStringSet("hidden_poi", emptySet()).orEmpty()
+                .mapNotNull { PoiCategory.fromKey(it) }.toSet()
+        )
+    }
+    val togglePoiCategory: (PoiCategory) -> Unit = { category ->
+        hiddenPoiCategories = if (category in hiddenPoiCategories) {
+            hiddenPoiCategories - category
+        } else {
+            hiddenPoiCategories + category
+        }
+        mapViewPrefs.edit().putStringSet("hidden_poi", hiddenPoiCategories.map { it.name }.toSet()).apply()
+    }
     val toggleMap3d: () -> Unit = {
         map3d = !map3d
         mapViewPrefs.edit().putBoolean("three_d", map3d).apply()
@@ -229,7 +247,11 @@ fun DriveMapScreen(
             selectedDestination = session.selectedDestination,
             roadReports = session.roadReports,
             osmMarkers = session.osmMarkers,
-            nearbyPois = session.nearbyPois,
+            nearbyPois = if (hiddenPoiCategories.isEmpty()) {
+                session.nearbyPois
+            } else {
+                session.nearbyPois.filter { it.category !in hiddenPoiCategories }
+            },
             followGps = followGps,
             recenterNonce = recenterNonce,
             tileCache = tileCache,
@@ -335,6 +357,15 @@ fun DriveMapScreen(
                 )
                 MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
                 MapCompassButton(cameraState = cameraState, size = 44.dp)
+                // Road alerts are reported while driving, so the button only shows then.
+                ShadcnMapIconButton(
+                    icon = Icons.Rounded.AddAlert,
+                    contentDescription = "Report police, accident, or hazard",
+                    highlighted = false,
+                    size = 44.dp,
+                    testTag = "report_incident_fab",
+                    onClick = { showReportSheet = true }
+                )
             }
 
             // Sleek Compact Speeding Alert Pill (Top-Center in landscape, below controls in portrait)
@@ -439,37 +470,54 @@ fun DriveMapScreen(
                         }
                     )
                 } else {
-                    ShadcnSearchBar(
-                        query = session.destinationQuery,
-                        hasSelectedDestination = session.selectedDestination != null,
-                        hasSuggestions = session.destinationSuggestions.isNotEmpty(),
-                        isSearching = session.searchingDestinations,
-                        onQueryChange = { typed ->
-                            viewModel.onDestinationQueryChanged(
-                                query = typed,
-                                fallbackLat = cameraState.centerLat,
-                                fallbackLng = cameraState.centerLng
-                            )
-                        },
-                        onSearchAction = {
-                            viewModel.searchDestinations(
-                                fallbackLat = cameraState.centerLat,
-                                fallbackLng = cameraState.centerLng
-                            )
-                            keyboardController?.hide()
-                        },
-                        onClear = {
-                            viewModel.clearDestinationRoute()
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        },
-                        onFocusChange = { searchFocused = it },
-                        onOpenDirections = {
-                            viewModel.openRoutePlanner(
-                                if (session.selectedDestination != null) PlannerField.START else PlannerField.DESTINATION
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            ShadcnSearchBar(
+                                query = session.destinationQuery,
+                                hasSelectedDestination = session.selectedDestination != null,
+                                hasSuggestions = session.destinationSuggestions.isNotEmpty(),
+                                isSearching = session.searchingDestinations,
+                                onQueryChange = { typed ->
+                                    viewModel.onDestinationQueryChanged(
+                                        query = typed,
+                                        fallbackLat = cameraState.centerLat,
+                                        fallbackLng = cameraState.centerLng
+                                    )
+                                },
+                                onSearchAction = {
+                                    viewModel.searchDestinations(
+                                        fallbackLat = cameraState.centerLat,
+                                        fallbackLng = cameraState.centerLng
+                                    )
+                                    keyboardController?.hide()
+                                },
+                                onClear = {
+                                    viewModel.clearDestinationRoute()
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                },
+                                onFocusChange = { searchFocused = it },
+                                onOpenDirections = {
+                                    viewModel.openRoutePlanner(
+                                        if (session.selectedDestination != null) PlannerField.START else PlannerField.DESTINATION
+                                    )
+                                }
                             )
                         }
-                    )
+                        // Saved places, right beside the search bar
+                        ShadcnMapIconButton(
+                            icon = Icons.Rounded.Bookmarks,
+                            contentDescription = "Saved places",
+                            highlighted = session.favoritePlaces.isNotEmpty(),
+                            size = 46.dp,
+                            testTag = "saved_places_button",
+                            onClick = { showSavedPlaces = true }
+                        )
+                    }
                 }
 
                 // Recent searches & favorites when the search box is tapped
@@ -655,22 +703,6 @@ fun DriveMapScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ShadcnMapIconButton(
-                        icon = Icons.Rounded.Bookmarks,
-                        contentDescription = "Saved places",
-                        highlighted = session.favoritePlaces.isNotEmpty(),
-                        size = 42.dp,
-                        testTag = "saved_places_button",
-                        onClick = { showSavedPlaces = true }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.AddAlert,
-                        contentDescription = "Report road hazard",
-                        highlighted = false,
-                        size = 42.dp,
-                        testTag = "report_incident_fab",
-                        onClick = { showReportSheet = true }
-                    )
-                    ShadcnMapIconButton(
                         icon = Icons.Rounded.Layers,
                         contentDescription = stringResource(R.string.cd_customize_layers),
                         highlighted = true,
@@ -716,22 +748,6 @@ fun DriveMapScreen(
                         .padding(end = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.Bookmarks,
-                        contentDescription = "Saved places",
-                        highlighted = session.favoritePlaces.isNotEmpty(),
-                        size = 44.dp,
-                        testTag = "saved_places_button",
-                        onClick = { showSavedPlaces = true }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.AddAlert,
-                        contentDescription = "Report police, accident, or hazard",
-                        highlighted = false,
-                        size = 44.dp,
-                        testTag = "report_incident_fab",
-                        onClick = { showReportSheet = true }
-                    )
                     ShadcnMapIconButton(
                         icon = Icons.Rounded.Layers,
                         contentDescription = stringResource(R.string.cd_customize_layers),
@@ -1066,7 +1082,10 @@ fun DriveMapScreen(
                     viewModel.updatePreferences { it.copy(mapStyle = style.name) }
                 },
                 onSet3d = { want -> if (want != map3d) toggleMap3d() },
-                onDismiss = { showLayersPanel = false }
+                onDismiss = { showLayersPanel = false },
+                isDarkTheme = isDarkThemeActive,
+                hiddenPoiCategories = hiddenPoiCategories,
+                onTogglePoiCategory = togglePoiCategory
             )
         }
     }
@@ -1095,69 +1114,99 @@ fun DriveMapScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "LIVE COMMUNITY ROAD REPORT",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
+                        text = "Report on the road",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Drop a Marker at Your GPS Location",
-                        style = MaterialTheme.typography.titleLarge
+                        text = "Pinned at your current location for other drivers",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
                 OutlinedTextField(
                     value = reportNote,
                     onValueChange = { reportNote = it.take(140) },
-                    label = { Text("Optional note (e.g. Right lane blocked)") },
+                    placeholder = { Text("Add a note (optional), e.g. right lane blocked") },
                     singleLine = true,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RoadReportType.entries.forEach { type ->
-                        Surface(
-                            onClick = {
-                                viewModel.submitRoadReport(type, reportNote)
-                                reportNote = ""
-                                showReportSheet = false
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("quick_report_${type.name.lowercase()}")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Report ${type.displayName}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    RoadReportType.entries.chunked(2).forEach { rowTypes ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rowTypes.forEach { type ->
+                                RoadAlertReportTile(
+                                    type = type,
+                                    onClick = {
+                                        viewModel.submitRoadReport(type, reportNote)
+                                        reportNote = ""
+                                        showReportSheet = false
+                                    },
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = type.color
-                                ) {
-                                    Text(
-                                        text = type.shortBadge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
                             }
+                            if (rowTypes.size == 1) Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** One big, colored "report this" button in the road report sheet. */
+@Composable
+private fun RoadAlertReportTile(
+    type: RoadReportType,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = type.color.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, type.color.copy(alpha = 0.45f)),
+        modifier = modifier
+            .height(104.dp)
+            .testTag("quick_report_${type.name.lowercase()}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(type.color),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = type.icon,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column {
+                Text(
+                    text = type.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = type.hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -1769,15 +1818,6 @@ private fun TappedWaypointCard(
     onClose: () -> Unit
 ) {
     val poiPinColor = if (isDarkTheme) poi.category.pinColorDark else poi.category.pinColorLight
-    val poiIcon = when (poi.category) {
-        PoiCategory.FOOD_DRINK -> Icons.Rounded.Restaurant
-        PoiCategory.AUTO_PARTS -> Icons.Rounded.Build
-        PoiCategory.SHOPPING -> Icons.Rounded.ShoppingBag
-        PoiCategory.HEALTH -> Icons.Rounded.LocalHospital
-        PoiCategory.LODGING -> Icons.Rounded.Hotel
-        PoiCategory.OUTDOORS -> Icons.Rounded.Park
-        PoiCategory.CIVIC -> Icons.Rounded.Flag
-    }
     val distMeters = currentLocation?.let { loc ->
         GpsTelemetryManager.haversineMeters(loc.lat, loc.lng, poi.lat, poi.lng)
     }
@@ -1798,24 +1838,7 @@ private fun TappedWaypointCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Box(
-                modifier = Modifier.size(34.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .rotate(45f)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(poiPinColor)
-                )
-                Icon(
-                    imageVector = poiIcon,
-                    contentDescription = poi.category.displayName,
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
+            PoiCategoryBadge(category = poi.category, isDarkTheme = isDarkTheme, size = 32.dp)
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1830,8 +1853,6 @@ private fun TappedWaypointCard(
                 )
                 Text(
                     text = buildString {
-                        append(poi.category.rallyCode)
-                        append(" • ")
                         append(poi.category.displayName)
                         if (distMeters != null) {
                             append(" • ")
