@@ -3,6 +3,7 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
+  alias(libs.plugins.androidx.room)
 }
 
 android {
@@ -13,8 +14,10 @@ android {
     applicationId = "com.kudari.app"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "6.0"
+    // CI numbers every build with its run number so each release installs over the last one.
+    val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+    versionCode = runNumber ?: 6
+    versionName = if (runNumber != null) "1.0.$runNumber" else "6.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -24,14 +27,14 @@ android {
     buildConfigField("String", "TOMTOM_API_KEY", "\"$tomtomKey\"")
   }
 
-  // Do not remove or modify these signingConfigs. They are necessary for building, installing,
-  // and updating Android apps in AI Studio.
+  // Release builds are signed with the key named by the KEYSTORE_PATH, KEY_ALIAS, STORE_PASSWORD and
+  // KEY_PASSWORD environment variables. CI uses the same key as earlier builds so installs update.
   signingConfigs {
     create("release") {
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
+      keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
@@ -47,13 +50,9 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
@@ -66,10 +65,19 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  lint {
+    baseline = file("lint-baseline.xml")
+    abortOnError = true
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
   }
+}
+
+// Room writes each database version's schema here; CI fails if a change is not committed.
+room {
+  schemaDirectory("$projectDir/schemas")
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files

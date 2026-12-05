@@ -81,7 +81,7 @@ interface LocalTripDao {
     suspend fun deleteTripById(tripId: String)
 }
 
-@Database(entities = [LocalTripEntity::class], version = 1, exportSchema = false)
+@Database(entities = [LocalTripEntity::class], version = 1, exportSchema = true)
 abstract class DrivePulseDatabase : RoomDatabase() {
     abstract fun localTripDao(): LocalTripDao
 
