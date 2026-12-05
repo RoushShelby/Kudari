@@ -80,6 +80,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -105,6 +106,8 @@ import com.example.data.ProfileAvatarMode
 import com.example.data.TrafficAndRoutingService
 import com.example.data.TripRepository
 import com.example.model.DriveTrip
+import com.example.model.RecordingState
+import com.example.tracking.DriveTrackingService
 import com.example.ui.screens.DriveMapScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TrafficRoutingScreen
@@ -301,12 +304,39 @@ private fun DrivePulseShell(
         if (hasFine || hasCoarse) {
             viewModel.onLocationPermissionResult(true)
         } else {
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
+            val requested = mutableListOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
             )
+            // Lets the "Drive in progress" notification show while recording with the screen off.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                requested += Manifest.permission.POST_NOTIFICATIONS
+            }
+            locationPermissionLauncher.launch(requested.toTypedArray())
+        }
+    }
+
+    // While a drive is active (Start Drive until Stop & Save), keep the screen awake and run the
+    // tracking foreground service. keepScreenOn is FLAG_KEEP_SCREEN_ON: it only stops the screen
+    // timing out, so the power button still turns the screen off, and the foreground service keeps
+    // GPS and the drive tick running while it is off.
+    val driveActive = session.recordingState != RecordingState.IDLE
+    val hostView = LocalView.current
+    DisposableEffect(driveActive) {
+        if (driveActive) {
+            hostView.keepScreenOn = true
+            DriveTrackingService.start(context.applicationContext)
+        } else {
+            hostView.keepScreenOn = false
+            DriveTrackingService.stop(context.applicationContext)
+        }
+        onDispose {
+            hostView.keepScreenOn = false
+            // Leaving the app for good ends the drive's view model, so end the service with it.
+            // (A rotation or other config change also disposes, but must not stop tracking.)
+            if ((context as? ComponentActivity)?.isFinishing == true) {
+                DriveTrackingService.stop(context.applicationContext)
+            }
         }
     }
 
