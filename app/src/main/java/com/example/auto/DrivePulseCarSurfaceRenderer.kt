@@ -7,7 +7,6 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.os.Build
 import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
@@ -80,7 +79,7 @@ class DrivePulseCarSurfaceRenderer(
     private var destroyed = false
     private var lastRenderMs = 0L
     private var idleSinceMs = 0L
-    private var useHardwareCanvas = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+    private var lastRenderCostMs = 0L
 
     // Reusable zero-allocation paints & geometry
     private val tileBitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
@@ -200,10 +199,15 @@ class DrivePulseCarSurfaceRenderer(
         if (moved) dirty = true
 
         if (dirty && surfaceContainer != null) {
-            if (nowMs - lastRenderMs >= TARGET_FRAME_INTERVAL_MS) {
+            // Leave the main thread at least as much idle time as a draw costs, so the car host's
+            // template/binder callbacks are never starved on slower head units.
+            val minInterval = maxOf(TARGET_FRAME_INTERVAL_MS, lastRenderCostMs * 2)
+            if (nowMs - lastRenderMs >= minInterval) {
                 dirty = false
                 lastRenderMs = nowMs
+                val start = System.nanoTime()
                 renderFrame()
+                lastRenderCostMs = (System.nanoTime() - start) / 1_000_000L
             }
             idleSinceMs = 0L
         } else {
@@ -246,16 +250,11 @@ class DrivePulseCarSurfaceRenderer(
         val surface: Surface = container.surface ?: return
         if (!surface.isValid || container.width <= 0 || container.height <= 0) return
 
-        // GPU-backed canvas keeps 30 fps map redraws cheap; fall back to software once if the host refuses.
+        // Software canvas only: the Android Auto host's surface does not reliably accept GPU
+        // (lockHardwareCanvas) frames, which left the car screen blank.
         val canvas: Canvas = try {
-            if (useHardwareCanvas) surface.lockHardwareCanvas() else surface.lockCanvas(null)
+            surface.lockCanvas(null)
         } catch (e: Throwable) {
-            if (useHardwareCanvas) {
-                Log.w(TAG, "Hardware canvas unavailable, using software: ${e.message}")
-                useHardwareCanvas = false
-                dirty = true
-                return
-            }
             Log.w(TAG, "Unable to lock Android Auto surface: ${e.message}")
             return
         }
