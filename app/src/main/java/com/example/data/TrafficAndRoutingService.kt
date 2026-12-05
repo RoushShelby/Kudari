@@ -71,6 +71,7 @@ class TrafficAndRoutingService(
     private var lastCorridorErrorMs: Long = 0L
     private val osmMarkersCache = ConcurrentHashMap<String, List<OsmRoadMarker>>()
     private val nearbyPoisCache = ConcurrentHashMap<String, List<MapPoiItem>>()
+    @Volatile private var poiRetryAfterMs = 0L
     private val localityCache = ConcurrentHashMap<String, String>()
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -1069,6 +1070,12 @@ class TrafficAndRoutingService(
         withContext(Dispatchers.IO) {
             val cellKey = String.format(Locale.US, "%.2f_%.2f", lat, lng)
             nearbyPoisCache[cellKey]?.let { return@withContext Result.success(it) }
+            // This runs on every GPS fix; after a failure (Overpass is often busy or rate limits
+            // us) wait a bit instead of retrying every second. The map also reads places from its
+            // own tiles, so markers still show meanwhile.
+            if (System.currentTimeMillis() < poiRetryAfterMs) {
+                return@withContext Result.failure(Exception("Overpass POI lookup backing off"))
+            }
 
             try {
                 val query = String.format(
@@ -1087,6 +1094,7 @@ class TrafficAndRoutingService(
 
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
+                        poiRetryAfterMs = System.currentTimeMillis() + POI_RETRY_DELAY_MS
                         return@withContext Result.failure(Exception("Overpass POI HTTP ${response.code}"))
                     }
                     val root = JSONObject(response.body?.string().orEmpty())
@@ -1141,6 +1149,7 @@ class TrafficAndRoutingService(
                     Result.success(sorted)
                 }
             } catch (e: Exception) {
+                poiRetryAfterMs = System.currentTimeMillis() + POI_RETRY_DELAY_MS
                 Log.d("TrafficRouting", "Nearby OSM POIs skipped: ${e.message}")
                 Result.failure(e)
             }
@@ -1362,6 +1371,7 @@ class TrafficAndRoutingService(
     )
 
     companion object {
+        private const val POI_RETRY_DELAY_MS = 90_000L
         internal fun parseOsmMaxSpeedToMph(raw: String): Int? {
             if (raw.isBlank()) return null
             val lower = raw.lowercase(Locale.US).trim()

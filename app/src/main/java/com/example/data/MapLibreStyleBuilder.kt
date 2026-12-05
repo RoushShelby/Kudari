@@ -19,6 +19,7 @@ object MapLibreStyleBuilder {
     const val OPENFREEMAP_TILEJSON = "https://tiles.openfreemap.org/planet"
     const val OPENFREEMAP_GLYPHS = "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf"
 
+    const val VECTOR_SOURCE_ID = "openmaptiles"
     const val LAYER_BUILDING_FLAT = "building-flat"
     const val LAYER_BUILDING_OUTLINE = "building-outline"
     const val LAYER_BUILDING_3D = "building-3d"
@@ -157,6 +158,9 @@ object MapLibreStyleBuilder {
         "fill-extrusion-opacity": 0.92,
         "fill-extrusion-vertical-gradient": true
       } },
+
+    { "id": "poi-probe", "type": "circle", "source": "openmaptiles", "source-layer": "poi", "minzoom": 13,
+      "paint": { "circle-radius": 0, "circle-opacity": 0 } },
 
     { "id": "road-label", "type": "symbol", "source": "openmaptiles", "source-layer": "transportation_name", "minzoom": 13,
       "filter": ["has", "name"],
