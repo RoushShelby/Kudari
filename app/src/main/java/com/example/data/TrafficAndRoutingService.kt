@@ -1066,7 +1066,7 @@ class TrafficAndRoutingService(
                 val query = String.format(
                     Locale.US,
                     "[out:json][timeout:6];(" +
-                        "nwr(around:2800,%.5f,%.5f)[\"name\"][\"amenity\"~\"^(restaurant|fast_food|cafe|bakery|bar|pub|ice_cream|fuel|pharmacy|hospital|bank)$\"];" +
+                        "nwr(around:2800,%.5f,%.5f)[\"name\"][\"amenity\"~\"^(restaurant|fast_food|cafe|bakery|bar|pub|ice_cream|fuel|charging_station|car_wash|pharmacy|hospital|clinic)$\"];" +
                         "nwr(around:3200,%.5f,%.5f)[\"name\"][\"shop\"~\"^(car_parts|car_repair|tyres|car|motorcycle|supermarket|convenience|grocery|hardware|doityourself|department_store|mall|electronics)$\"];" +
                         ");out center 75;",
                     lat, lng, lat, lng
@@ -1106,13 +1106,11 @@ class TrafficAndRoutingService(
                         if (!seenNames.add(dedupKey)) continue
 
                         val rank = when (category) {
-                            PoiCategory.AUTO_PARTS -> if (shopTag in setOf("car_parts", "car_repair", "tyres")) 4 else 9
+                            PoiCategory.GAS -> 3
+                            PoiCategory.AUTO_PARTS -> if (shopTag in setOf("car_parts", "car_repair", "tyres")) 5 else 9
                             PoiCategory.FOOD_DRINK -> 7
                             PoiCategory.SHOPPING -> 13
                             PoiCategory.HEALTH -> 16
-                            PoiCategory.LODGING -> 20
-                            PoiCategory.OUTDOORS -> 24
-                            PoiCategory.CIVIC -> 28
                         }
 
                         pois.add(

@@ -512,69 +512,66 @@ data class OsmRoadMarker(
     val lng: Double
 )
 
+/** Marker outline used for a place category, so categories read at a glance by shape and color. */
+enum class PoiShape { CIRCLE, DIAMOND, SQUARE, TRIANGLE, HEXAGON }
+
+/**
+ * The few general place types shown on the map. Each has its own color and marker shape.
+ * [rallyCode] is a short tag kept for compact labels.
+ */
 enum class PoiCategory(
     val rallyCode: String,
     val displayName: String,
+    val shape: PoiShape,
     val pinColorLight: Color,
     val pinColorDark: Color,
     val labelColorLight: Color,
     val labelColorDark: Color
 ) {
     FOOD_DRINK(
-        rallyCode = "PIT",
-        displayName = "Food Pit Stop",
-        pinColorLight = Color(0xFFD9480F),
-        pinColorDark = Color(0xFFFF7A3D),
-        labelColorLight = Color(0xFF9C3209),
-        labelColorDark = Color(0xFFFFB088)
+        rallyCode = "FOOD",
+        displayName = "Food",
+        shape = PoiShape.CIRCLE,
+        pinColorLight = Color(0xFFEA580C),
+        pinColorDark = Color(0xFFFB923C),
+        labelColorLight = Color(0xFF9A3412),
+        labelColorDark = Color(0xFFFED7AA)
+    ),
+    GAS(
+        rallyCode = "GAS",
+        displayName = "Gas",
+        shape = PoiShape.DIAMOND,
+        pinColorLight = Color(0xFF16A34A),
+        pinColorDark = Color(0xFF4ADE80),
+        labelColorLight = Color(0xFF166534),
+        labelColorDark = Color(0xFFBBF7D0)
     ),
     AUTO_PARTS(
-        rallyCode = "SVC",
-        displayName = "Service & Parts",
-        pinColorLight = Color(0xFF0284C7),
-        pinColorDark = Color(0xFF38BDF8),
-        labelColorLight = Color(0xFF0369A1),
-        labelColorDark = Color(0xFF7DD3FC)
+        rallyCode = "AUTO",
+        displayName = "Auto Service",
+        shape = PoiShape.SQUARE,
+        pinColorLight = Color(0xFF2563EB),
+        pinColorDark = Color(0xFF60A5FA),
+        labelColorLight = Color(0xFF1E40AF),
+        labelColorDark = Color(0xFFBFDBFE)
     ),
     SHOPPING(
-        rallyCode = "SUP",
-        displayName = "Supply Point",
-        pinColorLight = Color(0xFFB45309),
-        pinColorDark = Color(0xFFFBBF24),
-        labelColorLight = Color(0xFF92400E),
-        labelColorDark = Color(0xFFFDE68A)
+        rallyCode = "SHOP",
+        displayName = "Stores",
+        shape = PoiShape.TRIANGLE,
+        pinColorLight = Color(0xFFCA8A04),
+        pinColorDark = Color(0xFFFACC15),
+        labelColorLight = Color(0xFF854D0E),
+        labelColorDark = Color(0xFFFEF08A)
     ),
     HEALTH(
         rallyCode = "MED",
-        displayName = "Medical Point",
+        displayName = "Medical",
+        shape = PoiShape.HEXAGON,
         pinColorLight = Color(0xFFDC2626),
         pinColorDark = Color(0xFFF87171),
-        labelColorLight = Color(0xFFB91C1C),
-        labelColorDark = Color(0xFFFCA5A5)
-    ),
-    LODGING(
-        rallyCode = "BIV",
-        displayName = "Bivouac Stay",
-        pinColorLight = Color(0xFF7C3AED),
-        pinColorDark = Color(0xFFA78BFA),
-        labelColorLight = Color(0xFF6D28D9),
-        labelColorDark = Color(0xFFC4B5FD)
-    ),
-    OUTDOORS(
-        rallyCode = "SEC",
-        displayName = "Stage Sector",
-        pinColorLight = Color(0xFF15803D),
-        pinColorDark = Color(0xFF4ADE80),
-        labelColorLight = Color(0xFF166534),
-        labelColorDark = Color(0xFF86EFAC)
-    ),
-    CIVIC(
-        rallyCode = "CP",
-        displayName = "Control Point",
-        pinColorLight = Color(0xFF334155),
-        pinColorDark = Color(0xFF94A3B8),
-        labelColorLight = Color(0xFF1E293B),
-        labelColorDark = Color(0xFFCBD5E1)
+        labelColorLight = Color(0xFF991B1B),
+        labelColorDark = Color(0xFFFECACA)
     );
 
     companion object {
@@ -582,30 +579,25 @@ enum class PoiCategory(
             val c = cls.lowercase(Locale.US).trim()
             val s = subclass.lowercase(Locale.US).trim()
             return when {
-                s in setOf("car_parts", "car_repair", "tyres", "car", "motorcycle", "car_wash", "fuel", "charging_station") ||
-                    c in setOf("fuel", "car_parts", "car_repair", "car", "parking") -> AUTO_PARTS
+                s in setOf("fuel", "charging_station") || c in setOf("fuel", "charging_station") -> GAS
+
+                s in setOf("car_parts", "car_repair", "tyres", "car", "motorcycle", "car_wash") ||
+                    c in setOf("car_parts", "car_repair", "car", "car_wash") -> AUTO_PARTS
 
                 s in setOf("restaurant", "fast_food", "cafe", "bakery", "bar", "pub", "ice_cream", "food_court", "coffee", "biergarten") ||
                     c in setOf("restaurant", "fast_food", "cafe", "bar", "pub", "bakery", "ice_cream", "food_and_drink") -> FOOD_DRINK
 
-                s in setOf("supermarket", "convenience", "grocery", "department_store", "mall", "hardware", "doityourself", "electronics", "clothes", "shoes", "furniture", "variety_store", "wholesale", "alcohol", "beverages", "books", "gift", "pet", "florist", "hairdresser") ||
-                    c in setOf("shop", "grocery", "supermarket", "clothing_store", "hardware", "shopping", "commercial") -> SHOPPING
+                s in setOf("supermarket", "convenience", "grocery", "department_store", "mall", "hardware", "doityourself", "electronics", "variety_store", "wholesale") ||
+                    c in setOf("grocery", "supermarket", "convenience", "hardware", "shopping") -> SHOPPING
 
-                s in setOf("hospital", "clinic", "pharmacy", "dentist", "doctors", "veterinary") ||
-                    c in setOf("hospital", "pharmacy", "doctors", "dentist", "clinic", "health") -> HEALTH
-
-                s in setOf("hotel", "motel", "hostel", "guest_house", "chalet") ||
-                    c in setOf("lodging", "hotel", "motel") -> LODGING
-
-                s in setOf("park", "playground", "stadium", "golf_course", "garden", "camp_site", "attraction", "museum", "zoo", "theme_park", "cinema", "theatre") ||
-                    c in setOf("park", "pitch", "stadium", "museum", "attraction", "campsite", "entertainment") -> OUTDOORS
-
-                s in setOf("school", "college", "university", "library", "bank", "atm", "post_office", "police", "fire_station", "townhall") ||
-                    c in setOf("school", "college", "library", "bank", "post", "police", "town_hall") -> CIVIC
+                s in setOf("hospital", "clinic", "pharmacy", "doctors", "urgent_care") ||
+                    c in setOf("hospital", "pharmacy", "doctors", "clinic", "health") -> HEALTH
 
                 else -> null
             }
         }
+
+        fun fromKey(raw: String?): PoiCategory? = entries.firstOrNull { it.name == raw }
     }
 }
 
