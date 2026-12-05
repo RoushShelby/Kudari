@@ -193,6 +193,11 @@ fun DriveMapScreen(
         }
         mapViewPrefs.edit().putStringSet("hidden_poi", hiddenPoiCategories.map { it.name }.toSet()).apply()
     }
+    var showPlaces by remember { mutableStateOf(mapViewPrefs.getBoolean("show_poi", true)) }
+    val setShowPlaces: (Boolean) -> Unit = { show ->
+        showPlaces = show
+        mapViewPrefs.edit().putBoolean("show_poi", show).apply()
+    }
     val toggleMap3d: () -> Unit = {
         map3d = !map3d
         mapViewPrefs.edit().putBoolean("three_d", map3d).apply()
@@ -247,11 +252,9 @@ fun DriveMapScreen(
             selectedDestination = session.selectedDestination,
             roadReports = session.roadReports,
             osmMarkers = session.osmMarkers,
-            nearbyPois = if (hiddenPoiCategories.isEmpty()) {
-                session.nearbyPois
-            } else {
-                session.nearbyPois.filter { it.category !in hiddenPoiCategories }
-            },
+            nearbyPois = session.nearbyPois,
+            showPois = showPlaces,
+            hiddenPoiCategories = hiddenPoiCategories,
             followGps = followGps,
             recenterNonce = recenterNonce,
             tileCache = tileCache,
@@ -1085,7 +1088,9 @@ fun DriveMapScreen(
                 onDismiss = { showLayersPanel = false },
                 isDarkTheme = isDarkThemeActive,
                 hiddenPoiCategories = hiddenPoiCategories,
-                onTogglePoiCategory = togglePoiCategory
+                onTogglePoiCategory = togglePoiCategory,
+                showPlaces = showPlaces,
+                onSetShowPlaces = setShowPlaces
             )
         }
     }

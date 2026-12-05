@@ -80,6 +80,7 @@ import com.example.data.MapTileCache
 import com.example.model.CongestionLevel
 import com.example.model.DestinationSuggestion
 import com.example.model.GeoPointData
+import com.example.model.MapPlaces
 import com.example.model.MapPoiItem
 import com.example.model.MapStyle
 import com.example.model.OsmRoadMarker
@@ -95,6 +96,9 @@ import com.example.ui.theme.InkPrimary
 import com.example.ui.theme.SignalCrimson
 import com.example.ui.theme.SolarAmber
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import org.maplibre.android.style.sources.VectorSource
+import org.maplibre.geojson.Point
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -339,6 +343,8 @@ fun InteractiveRouteMap(
     roadReports: List<RoadReport> = emptyList(),
     osmMarkers: List<OsmRoadMarker> = emptyList(),
     nearbyPois: List<MapPoiItem> = emptyList(),
+    showPois: Boolean = true,
+    hiddenPoiCategories: Set<PoiCategory> = emptySet(),
     followGps: Boolean,
     recenterNonce: Int,
     tileCache: MapTileCache,
@@ -366,6 +372,39 @@ fun InteractiveRouteMap(
     LaunchedEffect(density) { cameraState.pixelScale = density.toDouble() }
 
     val bridge = remember { MapLibreCameraBridge() }
+
+    // Places baked into the map tiles, read from whatever the map is showing. They need no network
+    // call, so markers show up even when the live OpenStreetMap lookup fails or is rate limited.
+    var tilePois by remember { mutableStateOf<List<MapPoiItem>>(emptyList()) }
+    LaunchedEffect(bridge, showPois) {
+        if (!showPois) {
+            tilePois = emptyList()
+            return@LaunchedEffect
+        }
+        var lastKey = ""
+        var lastQueryMs = 0L
+        while (isActive) {
+            delay(800L)
+            val now = System.currentTimeMillis()
+            val key = "${(cameraState.centerLat * 2000).toLong()}_${(cameraState.centerLng * 2000).toLong()}_${(cameraState.zoomLevel * 4).toInt()}"
+            // Re-read when the camera moved, and every few seconds anyway while tiles finish loading.
+            if (key == lastKey && now - lastQueryMs < 4000L) continue
+            lastKey = key
+            lastQueryMs = now
+            if (cameraState.zoomLevel - 1.0 < POI_MIN_GL_ZOOM) {
+                if (tilePois.isNotEmpty()) tilePois = emptyList()
+                continue
+            }
+            tilePois = queryTilePois(bridge)
+        }
+    }
+    val shownPois = remember(nearbyPois, tilePois, hiddenPoiCategories, showPois) {
+        if (!showPois) {
+            emptyList()
+        } else {
+            MapPlaces.merge(nearbyPois, tilePois, hiddenPoiCategories, cameraState.centerLat, cameraState.centerLng)
+        }
+    }
     // While following during a drive, the map turns so the car's heading points up and the car
     // sits in the lower part of the screen, showing more road ahead (behind-the-car view).
     val headingUpState = rememberUpdatedState(headingUpFollow)
@@ -453,7 +492,7 @@ fun InteractiveRouteMap(
             focusFractionState = focusFractionState,
             isDarkTheme = isDarkTheme,
             ringColor = mapStyle.resolveVectorTheme(isDarkTheme)?.ground ?: Color(0xFF10141C),
-            nearbyPois = nearbyPois,
+            nearbyPois = shownPois,
             renderedPoiTargets = renderedPoiTargets,
             modifier = Modifier.fillMaxSize()
         )
@@ -780,6 +819,39 @@ private fun MapLibreBaseMap(
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)
+}
+
+/** Lowest MapLibre zoom at which place markers are drawn (matches the overlay's cut-off). */
+private const val POI_MIN_GL_ZOOM = 13.6
+
+/** Reads the named places (food, gas, shops, ...) out of the map tiles that are loaded right now. */
+private fun queryTilePois(bridge: MapLibreCameraBridge): List<MapPoiItem> {
+    val style = bridge.map?.style ?: return emptyList()
+    if (!style.isFullyLoaded) return emptyList()
+    val source = style.getSource(MapLibreStyleBuilder.VECTOR_SOURCE_ID) as? VectorSource ?: return emptyList()
+    return try {
+        val features = source.querySourceFeatures(arrayOf("poi"), null)
+        val out = ArrayList<MapPoiItem>(minOf(features.size, 400))
+        for (f in features) {
+            val pt = f.geometry() as? Point ?: continue
+            fun str(key: String): String? =
+                if (f.hasNonNullValueForProperty(key)) f.getStringProperty(key) else null
+            val rank = if (f.hasNonNullValueForProperty("rank")) f.getNumberProperty("rank")?.toInt() else null
+            MapPlaces.fromTile(
+                id = f.id(),
+                name = str("name") ?: str("name_en") ?: str("name:latin"),
+                cls = str("class"),
+                subclass = str("subclass"),
+                tileRank = rank,
+                lat = pt.latitude(),
+                lng = pt.longitude()
+            )?.let { out.add(it) }
+            if (out.size >= 400) break
+        }
+        out
+    } catch (e: Exception) {
+        emptyList()
+    }
 }
 
 private fun applyBuildingMode(style: Style, threeD: Boolean) {
