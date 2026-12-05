@@ -37,7 +37,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -73,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.example.data.SavedPlacesStore
 import com.example.model.CongestionLevel
 import com.example.model.DestinationSuggestion
 import com.example.model.RouteOption
@@ -282,6 +285,7 @@ private fun PlannerInputField(
 /** Popup under the search bar with starred favourites and recent searches. */
 @Composable
 fun RecentPlacesPopup(
+    home: DestinationSuggestion?,
     recents: List<DestinationSuggestion>,
     favorites: List<DestinationSuggestion>,
     isFavorite: (DestinationSuggestion) -> Boolean,
@@ -307,6 +311,22 @@ fun RecentPlacesPopup(
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = 4.dp)
         ) {
+            if (home != null) {
+                HomeRow(home = home, onClick = { onSelect(SavedPlacesStore.homeSuggestion(home)) }, onRemove = null, testTag = "home_place_row")
+            } else {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Outlined.Home, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "Set Home: pick a place, then tap the house on its route card.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             if (favorites.isNotEmpty()) {
                 SectionHeader(icon = Icons.Rounded.Star, title = "FAVORITES", tint = StarGold)
                 Row(
@@ -376,6 +396,55 @@ fun RecentPlacesPopup(
                     )
                 }
             }
+        }
+    }
+}
+
+/** The saved Home, shown at the top of the saved and recent lists. */
+@Composable
+private fun HomeRow(
+    home: DestinationSuggestion,
+    onClick: () -> Unit,
+    onRemove: (() -> Unit)?,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 12.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)) {
+            Icon(
+                Icons.Rounded.Home,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(6.dp).size(18.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = SavedPlacesStore.HOME_LABEL,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = home.displayName.ifBlank { home.shortName },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (onRemove != null) {
+            IconButton(onClick = onRemove, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = "Remove Home", modifier = Modifier.size(18.dp))
+            }
+        } else {
+            Spacer(modifier = Modifier.width(10.dp))
         }
     }
 }
@@ -455,9 +524,11 @@ fun PlaceRow(
 @Composable
 fun SavedPlacesSidebar(
     visible: Boolean,
+    home: DestinationSuggestion?,
     favorites: List<DestinationSuggestion>,
     onSelect: (DestinationSuggestion) -> Unit,
     onRemove: (DestinationSuggestion) -> Unit,
+    onRemoveHome: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -507,9 +578,18 @@ fun SavedPlacesSidebar(
                         }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (home != null) {
+                        HomeRow(
+                            home = home,
+                            onClick = { onSelect(SavedPlacesStore.homeSuggestion(home)) },
+                            onRemove = onRemoveHome,
+                            testTag = "saved_home"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    }
                     if (favorites.isEmpty()) {
                         Text(
-                            text = "Tap the star next to any search result, recent place or destination to save it here.",
+                            text = "Tap the star next to any search result, recent place or destination to save it here. Tap the house on a route card to make it Home.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp)
@@ -543,6 +623,7 @@ fun SavedPlacesSidebar(
 fun RouteChoicesSection(
     destination: DestinationSuggestion,
     isFavorite: Boolean,
+    isHome: Boolean,
     routes: List<RouteOption>,
     selectedIndex: Int,
     loading: Boolean,
@@ -550,6 +631,7 @@ fun RouteChoicesSection(
     useMetric: Boolean,
     onSelectRoute: (Int) -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleHome: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -566,6 +648,16 @@ fun RouteChoicesSection(
                 modifier = Modifier.weight(1f)
             )
             if (destination.category != "Custom stage") {
+                IconButton(onClick = onToggleHome, modifier = Modifier.size(34.dp).testTag("home_destination_button")) {
+                    Icon(
+                        imageVector = if (isHome) Icons.Rounded.Home else Icons.Outlined.Home,
+                        contentDescription = if (isHome) "Remove Home" else "Set as Home",
+                        tint = if (isHome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            if (destination.category != "Custom stage" && destination.category != "Home") {
                 IconButton(onClick = onToggleFavorite, modifier = Modifier.size(34.dp).testTag("favorite_destination_button")) {
                     Icon(
                         imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
