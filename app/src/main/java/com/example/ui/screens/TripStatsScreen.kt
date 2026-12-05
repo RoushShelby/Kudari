@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.kudariShape
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -149,7 +150,7 @@ fun TripStatsScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = kudariShape(12.dp),
                         color = MaterialTheme.colorScheme.errorContainer,
                         border = BorderStroke(1.dp, SignalCrimson.copy(alpha = 0.45f))
                     ) {
@@ -206,7 +207,7 @@ fun TripStatsScreen(
                                         )
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(6.dp),
+                                        shape = kudariShape(6.dp),
                                         color = MaterialTheme.colorScheme.surface,
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                     ) {
@@ -236,7 +237,7 @@ fun TripStatsScreen(
                         // Lifetime Summary KPI Strip
                         item {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = kudariShape(12.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                             ) {
@@ -258,7 +259,7 @@ fun TripStatsScreen(
                                                 color = MaterialTheme.colorScheme.primary
                                             )
                                             Surface(
-                                                shape = RoundedCornerShape(6.dp),
+                                                shape = kudariShape(6.dp),
                                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                             ) {
@@ -303,7 +304,7 @@ fun TripStatsScreen(
                         if (trips.isEmpty()) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = kudariShape(12.dp),
                                     color = MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                 ) {
@@ -390,7 +391,7 @@ private fun TripListItemCard(
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
@@ -430,7 +431,7 @@ private fun TripListItemCard(
                     )
                     if (trip.speedLimitViolations > 0) {
                         Surface(
-                            shape = RoundedCornerShape(6.dp),
+                            shape = kudariShape(6.dp),
                             color = SignalCrimson.copy(alpha = 0.16f)
                         ) {
                             Text(
@@ -748,7 +749,7 @@ private fun TripDetailScreen(
     if (showRenameDialog) {
         AlertDialog(
             onDismissRequest = { showRenameDialog = false },
-            shape = RoundedCornerShape(12.dp),
+            shape = kudariShape(12.dp),
             title = { Text("Rename Trip") },
             text = {
                 OutlinedTextField(
@@ -756,7 +757,7 @@ private fun TripDetailScreen(
                     onValueChange = { renameText = it.take(100) },
                     label = { Text("Trip title") },
                     singleLine = true,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = kudariShape(8.dp)
                 )
             },
             confirmButton = {
@@ -782,7 +783,7 @@ private fun TripDetailScreen(
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            shape = RoundedCornerShape(12.dp),
+            shape = kudariShape(12.dp),
             title = { Text("Delete Trip Record?") },
             text = { Text("This permanently deletes the recorded route, stats, and speeding graphs from your account.") },
             confirmButton = {
@@ -942,7 +943,7 @@ private fun TripMetricGrid(
 @Composable
 private fun TrafficSummaryStrip(summary: String) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = kudariShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -992,7 +993,7 @@ private fun RecordedRouteReplayCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.testTag("recorded_route_map_card")
@@ -1023,7 +1024,7 @@ private fun RecordedRouteReplayCard(
                 val activeSample = samples.getOrNull(selectedSampleIndex)
                 if (activeSample != null) {
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = kudariShape(6.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
@@ -1062,7 +1063,7 @@ private fun RecordedRouteReplayCard(
                 Button(
                     onClick = onToggleReplay,
                     enabled = routePoints.size >= 2 || samples.size >= 2,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = kudariShape(8.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (isReplaying) SolarAmber else MaterialTheme.colorScheme.primary,
@@ -1088,7 +1089,7 @@ private fun RecordedRouteReplayCard(
                 OutlinedButton(
                     onClick = onRestartReplay,
                     enabled = routePoints.size >= 2 || samples.size >= 2,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = kudariShape(8.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     contentPadding = PaddingValues(horizontal = 8.dp),
                     modifier = Modifier
@@ -1109,7 +1110,7 @@ private fun RecordedRouteReplayCard(
                         val active = playbackSpeed == mult
                         Surface(
                             onClick = { onSelectSpeed(mult) },
-                            shape = RoundedCornerShape(6.dp),
+                            shape = kudariShape(6.dp),
                             color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                             else MaterialTheme.colorScheme.surfaceVariant,
                             border = BorderStroke(
@@ -1184,7 +1185,7 @@ private fun RecordedRouteReplayCard(
                     FilterChip(
                         selected = previewLineStyle == style,
                         onClick = { onSelectLineStyle(style) },
-                        shape = RoundedCornerShape(8.dp),
+                        shape = kudariShape(8.dp),
                         label = {
                             Text(
                                 text = style.displayName,
@@ -1246,7 +1247,7 @@ private fun DetailMetricCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = kudariShape(10.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier

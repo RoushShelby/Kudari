@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.kudariShape
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -59,7 +60,7 @@ fun PaceNoteBanner(
         label = "paceNoteAccent"
     )
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = kudariShape(14.dp),
         color = Color(0xF20B0F17),
         border = BorderStroke(1.5.dp, accent.copy(alpha = 0.55f)),
         shadowElevation = 6.dp,

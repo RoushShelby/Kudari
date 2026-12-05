@@ -49,11 +49,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -114,7 +114,10 @@ import com.example.ui.screens.DriveMapScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TrafficRoutingScreen
 import com.example.ui.screens.TripStatsScreen
+import com.example.ui.components.RallyBottomBar
+import com.example.ui.components.RallyNavItem
 import com.example.ui.theme.AppThemeMode
+import com.example.ui.theme.isRallyUi
 import com.example.ui.theme.AppThemeSettings
 import com.example.ui.theme.DrivePulseTheme
 import com.example.ui.theme.LocalThemePreferencesStore
@@ -156,7 +159,8 @@ class MainActivity : ComponentActivity() {
             DrivePulseTheme(
                 darkTheme = isDarkTheme,
                 dynamicColor = themeSettings.useDynamicColor,
-                seedPalette = themeSettings.activeSeeds
+                seedPalette = themeSettings.activeSeeds,
+                uiStyle = themeSettings.uiStyle
             ) {
                 CompositionLocalProvider(LocalThemePreferencesStore provides themeStore) {
                     AppContent(
@@ -514,39 +518,57 @@ private fun DrivePulseShell(
                 snackbarHost = { SwipeableSnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
-                    Column {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 0.dp
-                        ) {
-                            DriveTab.entries.forEach { tab ->
-                                val selected = activeTab == tab
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = {
-                                        activeTab = tab
-                                        if (tab != DriveTab.STATS) selectedTrip = null
-                                    },
-                                    icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = stringResource(tab.labelRes)
-                                        )
-                                    },
-                                    label = { Text(stringResource(tab.labelRes)) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                    ),
-                                    modifier = Modifier.testTag(tab.testTag)
-                                )
+                    val tabs = DriveTab.entries
+                    if (!isRallyUi) {
+                        Column {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 0.dp
+                            ) {
+                                tabs.forEach { tab ->
+                                    val selected = activeTab == tab
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = {
+                                            activeTab = tab
+                                            if (tab != DriveTab.STATS) selectedTrip = null
+                                        },
+                                        icon = {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = stringResource(tab.labelRes)
+                                            )
+                                        },
+                                        label = { Text(stringResource(tab.labelRes)) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                        ),
+                                        modifier = Modifier.testTag(tab.testTag)
+                                    )
+                                }
                             }
                         }
-                    }
+                    } else RallyBottomBar(
+                        items = tabs.map { tab ->
+                            RallyNavItem(
+                                label = stringResource(tab.labelRes),
+                                selectedIcon = tab.selectedIcon,
+                                unselectedIcon = tab.unselectedIcon,
+                                testTag = tab.testTag
+                            )
+                        },
+                        selectedIndex = tabs.indexOf(activeTab),
+                        onSelect = { index ->
+                            val tab = tabs[index]
+                            activeTab = tab
+                            if (tab != DriveTab.STATS) selectedTrip = null
+                        }
+                    )
                 }
             ) { innerPadding ->
                 DriveTabBody(

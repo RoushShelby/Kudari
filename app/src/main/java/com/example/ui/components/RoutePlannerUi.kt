@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.kudariShape
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -105,7 +106,7 @@ fun RoutePlannerBox(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = kudariShape(14.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 4.dp,
@@ -212,7 +213,7 @@ private fun PlannerInputField(
 ) {
     val borderColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = kudariShape(10.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(if (active) 2.dp else 1.dp, borderColor)
     ) {
@@ -290,7 +291,7 @@ fun RecentPlacesPopup(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = kudariShape(10.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 6.dp,
@@ -625,7 +626,7 @@ private fun RouteChoiceCard(
     }
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = kudariShape(10.dp),
         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
         border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.widthIn(min = 128.dp)

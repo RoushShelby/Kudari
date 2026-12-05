@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.kudariShape
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -283,12 +284,12 @@ private fun SourceChip(
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(8.dp),
+        shape = kudariShape(8.dp),
         color = if (selected) scheme.primaryContainer else scheme.surfaceVariant,
         border = BorderStroke(1.dp, if (selected) scheme.primary else scheme.outlineVariant),
         modifier = modifier
             .height(42.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(kudariShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(testTag)
     ) {
@@ -325,7 +326,7 @@ private fun SeedRoleRow(
         SeedRole.entries.forEach { role ->
             val selected = highlighted == role
             Surface(
-                shape = RoundedCornerShape(8.dp),
+                shape = kudariShape(8.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     if (selected) 2.dp else 1.dp,
@@ -333,7 +334,7 @@ private fun SeedRoleRow(
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(kudariShape(8.dp))
                     .clickable { onRoleClick(role) }
                     .testTag("seed_role_${role.name.lowercase()}")
             ) {
@@ -421,9 +422,9 @@ fun ColorPickerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(kudariShape(10.dp))
                         .background(Color(current))
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outline, kudariShape(10.dp))
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PresetColors.chunked(6).forEach { row ->
@@ -502,7 +503,7 @@ private fun GradientSlider(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(kudariShape(5.dp))
                     .background(Brush.horizontalGradient(gradient))
             )
             Slider(

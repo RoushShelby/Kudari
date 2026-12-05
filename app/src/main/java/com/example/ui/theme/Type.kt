@@ -1,9 +1,12 @@
 package com.example.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -28,11 +31,46 @@ val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
 
-val TelemetryNumberStyle = TextStyle(
+/**
+ * Saira Condensed (SIL OFL 1.1, see licenses/SairaCondensed-OFL.txt): the rally display face used on
+ * the drive dock and bottom bar. Slanted (synthesized oblique) it reads like stage-plate and
+ * livery lettering.
+ */
+val RallyFontFamily = FontFamily(
+    Font(R.font.saira_condensed_semibold, FontWeight.SemiBold),
+    Font(R.font.saira_condensed_bold, FontWeight.Bold),
+    Font(R.font.saira_condensed_extrabold, FontWeight.ExtraBold)
+)
+
+/** Big slanted rally numerals (speedometer, G meter). */
+val RallyNumberStyle = TextStyle(
+    fontFamily = RallyFontFamily,
+    fontWeight = FontWeight.ExtraBold,
+    fontStyle = FontStyle.Italic,
+    fontFeatureSettings = "tnum",
+    letterSpacing = (-0.5).sp
+)
+
+/** Uppercase slanted rally labels (buttons, tab names, small captions). */
+val RallyLabelStyle = TextStyle(
+    fontFamily = RallyFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontStyle = FontStyle.Italic,
+    fontSize = 13.sp,
+    lineHeight = 16.sp,
+    letterSpacing = 1.2.sp
+)
+
+private val MinimalTelemetryNumberStyle = TextStyle(
     fontFamily = JetBrainsMonoFontFamily,
     fontWeight = FontWeight.Bold,
     fontFeatureSettings = "tnum"
 )
+
+/** Telemetry numerals: slanted Saira in the Rally UI, JetBrains Mono in the Minimal UI. */
+val TelemetryNumberStyle: TextStyle
+    @Composable @ReadOnlyComposable
+    get() = if (isRallyUi) RallyNumberStyle else MinimalTelemetryNumberStyle
 
 val Typography = Typography(
     displayLarge = TextStyle(

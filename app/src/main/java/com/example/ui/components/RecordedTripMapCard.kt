@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.kudariShape
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -237,7 +238,7 @@ fun RecordedTripMapCanvas(
         modifier = modifier
             .fillMaxWidth()
             .then(if (mapHeight != null) Modifier.height(mapHeight) else Modifier)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(kudariShape(10.dp))
             .testTag("recorded_trip_map_canvas")
     ) {
         Canvas(
@@ -566,7 +567,7 @@ fun RecordedTripMapCanvas(
 
         // Bottom-left OpenStreetMap attribution badge
         Surface(
-            shape = RoundedCornerShape(6.dp),
+            shape = kudariShape(6.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
@@ -583,7 +584,7 @@ fun RecordedTripMapCanvas(
 
         // Bottom-right Start / Finish / Replay legend pill
         Surface(
-            shape = RoundedCornerShape(6.dp),
+            shape = kudariShape(6.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier
@@ -622,7 +623,7 @@ private fun MiniMapActionButton(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = kudariShape(10.dp),
         color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
         border = BorderStroke(
             1.dp,

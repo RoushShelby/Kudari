@@ -42,7 +42,9 @@ data class AppThemeSettings(
     val photoSeeds: SeedPalette? = null,
     /** Every distinct color extracted from the last uploaded photo, so roles can be swapped. */
     val photoColors: List<Int> = emptyList(),
-    val customSeeds: SeedPalette = SeedPalette.KudariDefault
+    val customSeeds: SeedPalette = SeedPalette.KudariDefault,
+    /** Rally (default) or the original Minimal look. */
+    val uiStyle: AppUiStyle = AppUiStyle.RALLY
 ) {
     val useDynamicColor: Boolean get() = colorSource == ThemeColorSource.MATERIAL_YOU
 
@@ -87,13 +89,19 @@ class ThemePreferencesStore(context: Context) {
             colorSource = source,
             photoSeeds = photoSeeds,
             photoColors = photoColors,
-            customSeeds = customSeeds
+            customSeeds = customSeeds,
+            uiStyle = AppUiStyle.fromKey(prefs.getString(KEY_UI_STYLE, null))
         )
     }
 
     fun setThemeMode(mode: AppThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
         _settings.update { it.copy(themeMode = mode) }
+    }
+
+    fun setUiStyle(style: AppUiStyle) {
+        prefs.edit().putString(KEY_UI_STYLE, style.name).apply()
+        _settings.update { it.copy(uiStyle = style) }
     }
 
     /** Kept for the existing Material You switch: on picks Material You, off goes back to Kudari. */
@@ -153,6 +161,7 @@ class ThemePreferencesStore(context: Context) {
         private const val KEY_PHOTO_SEEDS = "photo_seeds"
         private const val KEY_PHOTO_COLORS = "photo_colors"
         private const val KEY_CUSTOM_SEEDS = "custom_seeds"
+        private const val KEY_UI_STYLE = "ui_style"
     }
 }
 

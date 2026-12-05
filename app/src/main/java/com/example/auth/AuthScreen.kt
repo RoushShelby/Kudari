@@ -1,5 +1,6 @@
 package com.example.auth
 
+import com.example.ui.theme.kudariShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -168,7 +169,7 @@ fun AuthScreen(
 
             // 2. Flexible Race Track Hero Banner (fills available height cleanly with zero bottom gap)
             Card(
-                shape = RoundedCornerShape(20.dp),
+                shape = kudariShape(20.dp),
                 border = BorderStroke(
                     1.dp,
                     Brush.linearGradient(
@@ -262,7 +263,7 @@ fun AuthScreen(
 
             if (errorMessage != null) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = kudariShape(12.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f))
                 ) {
@@ -286,7 +287,7 @@ fun AuthScreen(
                         startGoogleSignIn()
                     },
                     enabled = !isLoading,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = kudariShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -320,7 +321,7 @@ fun AuthScreen(
                 OutlinedButton(
                     onClick = onContinueLocally,
                     enabled = !isLoading,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = kudariShape(16.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -357,7 +358,7 @@ private fun FeatureRow(
     body: String
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = kudariShape(16.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
@@ -371,7 +372,7 @@ private fun FeatureRow(
             Box(
                 modifier = Modifier
                     .size(38.dp)
-                    .clip(RoundedCornerShape(11.dp))
+                    .clip(kudariShape(11.dp))
                     .background(accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
