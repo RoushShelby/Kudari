@@ -40,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import com.example.ui.viewmodel.PlannerField
 import com.example.ui.components.SavedPlacesSidebar
+import com.example.ui.components.SwipeRightToDismiss
 import com.example.ui.components.RoutePlannerBox
 import com.example.ui.components.RouteChoicesSection
 import com.example.ui.components.RecentPlacesPopup
@@ -593,43 +594,50 @@ fun DriveMapScreen(
                 // Post-Save Quick Jump Banner
                 val savedTrip = session.lastSavedTrip
                 if (savedTrip != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-                        border = BorderStroke(1.dp, HyperMint),
-                        shadowElevation = 3.dp,
-                        modifier = Modifier.fillMaxWidth()
+                    // Swipe right to dismiss the banner.
+                    SwipeRightToDismiss(
+                        resetKey = savedTrip.id,
+                        onDismissed = { viewModel.clearLastSavedTripNotice() },
+                        modifier = Modifier.fillMaxWidth().testTag("saved_trip_banner")
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                            border = BorderStroke(1.dp, HyperMint),
+                            shadowElevation = 3.dp,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Drive Saved",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = HyperMint,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "${UnitFormatter.formatDistance(savedTrip.distanceMeters, useMetric)} • Max ${
-                                        UnitFormatter.formatSpeedDecimal(savedTrip.maxSpeedMph, useMetric)
-                                    }",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            TextButton(
-                                onClick = {
-                                    viewModel.clearLastSavedTripNotice()
-                                    onInspectSavedTrip(savedTrip)
-                                },
-                                modifier = Modifier.testTag("view_saved_trip_stats_button")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("Replay & Stats", color = HyperMint, fontWeight = FontWeight.Bold)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Drive Saved",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = HyperMint,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${UnitFormatter.formatDistance(savedTrip.distanceMeters, useMetric)} • Max ${
+                                            UnitFormatter.formatSpeedDecimal(savedTrip.maxSpeedMph, useMetric)
+                                        }",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        viewModel.clearLastSavedTripNotice()
+                                        onInspectSavedTrip(savedTrip)
+                                    },
+                                    modifier = Modifier.testTag("view_saved_trip_stats_button")
+                                ) {
+                                    Text("Replay & Stats", color = HyperMint, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
