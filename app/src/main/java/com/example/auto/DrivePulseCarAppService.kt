@@ -357,7 +357,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                     speedLimitViolations = standaloneViolations,
                     maxExcessSpeedMph = standaloneMaxExcess,
                     speedingDurationSeconds = standaloneSpeedingSecs,
-                    mapStyle = MapStyle.RALLY,
+                    mapStyle = MapStyle.MODERN,
                     lineStyle = RouteLineStyle.NEON_SOLID,
                     lineColor = RouteLineColor.AMBER,
                     trafficSummary = "Android Auto Live GPS Drive",

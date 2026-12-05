@@ -3,6 +3,7 @@ package com.example.data
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.example.model.MapStyle
+import com.example.model.RallyWorld
 import com.example.model.VectorMapTheme
 import com.example.model.tintedWith
 
@@ -25,6 +26,17 @@ object MapLibreStyleBuilder {
     const val LAYER_BUILDING_OUTLINE = "building-outline"
     const val LAYER_BUILDING_3D = "building-3d"
 
+    /** Rally map: images the app adds to the style (procedural textures). */
+    const val IMAGE_RALLY_DIRT = "rally-dirt"
+    const val IMAGE_RALLY_GRASS = "rally-grass"
+
+    /** Rally map: GeoJSON sources the app fills with 3D scenery and the finish arch. */
+    const val SOURCE_RALLY_SCENERY = "rally-scenery"
+    const val SOURCE_RALLY_FINISH = "rally-finish"
+
+    /** Lowest zoom at which the Rally map shows trees and fences. */
+    const val RALLY_SCENERY_MIN_ZOOM = 15.0
+
     /** Layers shown only in 2D. */
     val flatBuildingLayers = listOf(LAYER_BUILDING_FLAT, LAYER_BUILDING_OUTLINE)
 
@@ -41,10 +53,10 @@ object MapLibreStyleBuilder {
         surface: Color? = null
     ): String {
         val theme = resolveTheme(mapStyle, isDarkTheme, accent, surface)
-        return if (theme == null) {
-            satelliteStyle(mapStyle.tileUrlTemplate)
-        } else {
-            vectorStyle(theme, buildings3d && mapStyle.buildings3d)
+        return when {
+            theme == null -> satelliteStyle(mapStyle.tileUrlTemplate)
+            mapStyle == MapStyle.RALLY -> rallyStyle(theme)
+            else -> vectorStyle(theme, buildings3d && mapStyle.buildings3d)
         }
     }
 
@@ -203,6 +215,143 @@ object MapLibreStyleBuilder {
         "text-max-width": 8
       },
       "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6, "text-opacity": 0.85 } }
+  ]
+}
+""".trimIndent()
+    }
+
+    /**
+     * Road width in pixels that matches [RallyWorld.roadWidthMeters] on the ground (at the
+     * latitude in [RallyWorld.STYLE_COS_LAT]), so the 3D fences line up with the drawn road edge.
+     * [extraMeters] widens it (for the verge under the road).
+     */
+    private fun rallyWidth(extraMeters: Double): String {
+        val meters = """["+", ["match", ["get", "class"],
+          "motorway", ${RallyWorld.roadWidthMeters("motorway")},
+          ["trunk", "primary"], ${RallyWorld.roadWidthMeters("primary")},
+          ["secondary", "tertiary"], ${RallyWorld.roadWidthMeters("secondary")},
+          "minor", ${RallyWorld.roadWidthMeters("minor")},
+          ${RallyWorld.roadWidthMeters("service")}], $extraMeters]"""
+        // Pixels per meter at zoom z: 2^z * 512 / (earth circumference * cos(lat)).
+        val pxPerMeterZ0 = 512.0 / (40_075_016.0 * RallyWorld.STYLE_COS_LAT)
+        val z14 = pxPerMeterZ0 * Math.pow(2.0, 14.0)
+        val z20 = pxPerMeterZ0 * Math.pow(2.0, 20.0)
+        return """["interpolate", ["exponential", 2], ["zoom"],
+          8, 0.6,
+          14, ["*", $meters, $z14],
+          20, ["*", $meters, $z20]]"""
+    }
+
+    /**
+     * Rally map: grass everywhere, every road a dirt track with a darker verge, olive scrub for
+     * parks and woods, and two GeoJSON layers the app fills at street zoom with 3D pines, fences,
+     * guard rails and the finish-line arch. Textures are added by the app as style images.
+     */
+    private fun rallyStyle(t: VectorMapTheme): String {
+        val ground = hex(t.ground)
+        val water = hex(t.water)
+        val park = hex(t.park)
+        val bFill = hex(t.buildingFill)
+        val bRim = hex(t.buildingRim)
+        val verge = hex(t.roadCasing)
+        val dirt = hex(t.roadMinor)
+        val rail = hex(t.railColor)
+        val label = hex(t.labelText)
+        val halo = hex(t.labelHalo)
+        val roadClasses = RallyWorld.drivableClasses.joinToString(",") { "\"$it\"" }
+        val emptyGeo = """{ "type": "geojson", "data": { "type": "FeatureCollection", "features": [] } }"""
+
+        return """
+{
+  "version": 8,
+  "name": "Kudari Rally",
+  "glyphs": "$OPENFREEMAP_GLYPHS",
+  "sources": {
+    "openmaptiles": { "type": "vector", "url": "$OPENFREEMAP_TILEJSON" },
+    "$SOURCE_RALLY_SCENERY": $emptyGeo,
+    "$SOURCE_RALLY_FINISH": $emptyGeo
+  },
+  "layers": [
+    { "id": "background", "type": "background",
+      "paint": { "background-color": "$ground", "background-pattern": "$IMAGE_RALLY_GRASS" } },
+    { "id": "park", "type": "fill", "source": "openmaptiles", "source-layer": "park",
+      "paint": { "fill-color": "$park", "fill-opacity": 0.45 } },
+    { "id": "landcover-green", "type": "fill", "source": "openmaptiles", "source-layer": "landcover",
+      "filter": ["in", ["get", "class"], ["literal", ["wood","wetland"]]],
+      "paint": { "fill-color": "$park", "fill-opacity": 0.4 } },
+    { "id": "water", "type": "fill", "source": "openmaptiles", "source-layer": "water",
+      "filter": ["!=", ["get", "brunnel"], "tunnel"],
+      "paint": { "fill-color": "$water" } },
+    { "id": "waterway", "type": "line", "source": "openmaptiles", "source-layer": "waterway",
+      "paint": { "line-color": "$water", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.5, 16, 2.5] } },
+
+    { "id": "path", "type": "line", "source": "openmaptiles", "source-layer": "transportation", "minzoom": 14,
+      "filter": ["==", ["get", "class"], "path"],
+      "layout": { "line-cap": "round" },
+      "paint": { "line-color": "$dirt", "line-width": ["interpolate", ["linear"], ["zoom"], 14, 0.8, 18, 2.2],
+                 "line-dasharray": [2, 1.5] } },
+    { "id": "rail", "type": "line", "source": "openmaptiles", "source-layer": "transportation", "minzoom": 12,
+      "filter": ["in", ["get", "class"], ["literal", ["rail","transit"]]],
+      "paint": { "line-color": "$rail", "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.6, 18, 2],
+                 "line-dasharray": [3, 3] } },
+
+    { "id": "rally-verge", "type": "line", "source": "openmaptiles", "source-layer": "transportation", "minzoom": 8,
+      "filter": ["in", ["get", "class"], ["literal", [$roadClasses]]],
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": { "line-color": "$verge", "line-opacity": 0.85, "line-width": ${rallyWidth(2.0)} } },
+    { "id": "rally-road", "type": "line", "source": "openmaptiles", "source-layer": "transportation", "minzoom": 8,
+      "filter": ["in", ["get", "class"], ["literal", [$roadClasses]]],
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": { "line-color": "$dirt", "line-pattern": "$IMAGE_RALLY_DIRT", "line-width": ${rallyWidth(0.0)} } },
+
+    { "id": "$LAYER_BUILDING_FLAT", "type": "fill", "source": "openmaptiles", "source-layer": "building", "minzoom": 13,
+      "paint": { "fill-color": "$bFill", "fill-opacity": ["interpolate", ["linear"], ["zoom"], 13, 0, 14, 1] } },
+    { "id": "$LAYER_BUILDING_OUTLINE", "type": "line", "source": "openmaptiles", "source-layer": "building", "minzoom": 14,
+      "paint": { "line-color": "$bRim", "line-width": ["interpolate", ["linear"], ["zoom"], 14, 0.4, 18, 1.4] } },
+
+    { "id": "rally-scenery-3d", "type": "fill-extrusion", "source": "$SOURCE_RALLY_SCENERY", "minzoom": $RALLY_SCENERY_MIN_ZOOM,
+      "paint": {
+        "fill-extrusion-color": ["get", "color"],
+        "fill-extrusion-base": ["get", "b"],
+        "fill-extrusion-height": ["get", "h"],
+        "fill-extrusion-opacity": ["interpolate", ["linear"], ["zoom"], $RALLY_SCENERY_MIN_ZOOM, 0, ${RALLY_SCENERY_MIN_ZOOM + 0.4}, 1],
+        "fill-extrusion-vertical-gradient": true
+      } },
+    { "id": "rally-finish-3d", "type": "fill-extrusion", "source": "$SOURCE_RALLY_FINISH",
+      "paint": {
+        "fill-extrusion-color": ["get", "color"],
+        "fill-extrusion-base": ["get", "b"],
+        "fill-extrusion-height": ["get", "h"],
+        "fill-extrusion-vertical-gradient": true
+      } },
+
+    { "id": "poi-probe", "type": "circle", "source": "openmaptiles", "source-layer": "poi", "minzoom": 13,
+      "paint": { "circle-radius": 0, "circle-opacity": 0 } },
+
+    { "id": "road-label", "type": "symbol", "source": "openmaptiles", "source-layer": "transportation_name", "minzoom": 14,
+      "filter": ["has", "name"],
+      "layout": {
+        "symbol-placement": "line",
+        "text-field": ["coalesce", ["get", "name:latin"], ["get", "name"]],
+        "text-font": ["Noto Sans Bold"],
+        "text-transform": "uppercase",
+        "text-letter-spacing": 0.08,
+        "text-size": ["interpolate", ["linear"], ["zoom"], 14, 9, 16, 11.5, 19, 14],
+        "text-max-angle": 30,
+        "symbol-spacing": 360
+      },
+      "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6 } },
+    { "id": "place-label", "type": "symbol", "source": "openmaptiles", "source-layer": "place",
+      "filter": ["in", ["get", "class"], ["literal", ["city","town","village","suburb","neighbourhood","hamlet"]]],
+      "layout": {
+        "text-field": ["coalesce", ["get", "name:latin"], ["get", "name"]],
+        "text-font": ["Noto Sans Bold"],
+        "text-transform": "uppercase",
+        "text-letter-spacing": 0.1,
+        "text-size": ["match", ["get", "class"], "city", 15, "town", 13, 11],
+        "text-max-width": 8
+      },
+      "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6, "text-opacity": 0.9 } }
   ]
 }
 """.trimIndent()
