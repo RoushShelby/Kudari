@@ -195,6 +195,34 @@ private val MinimalDarkVectorTheme = VectorMapTheme(
     shieldText = Color(0xFFFAFAFA)
 )
 
+/**
+ * Kudari's signature map look: near-black navy ground, muted slate streets, outlined building
+ * footprints and quiet gray uppercase street names, so the orange route and position dot pop.
+ */
+private val NavyVectorTheme = VectorMapTheme(
+    ground = Color(0xFF0B0E14),
+    grid = Color(0xFF141A24),
+    water = Color(0xFF0E1E33),
+    waterRim = Color(0xFF15304F),
+    park = Color(0xFF0D1214),
+    parkRim = Color(0xFF131A1E),
+    buildingFill = Color(0xFF242A35),
+    buildingRim = Color(0xFF3A4251),
+    roadCasing = Color(0xFF0B0E14),
+    roadMinor = Color(0xFF161B25),
+    roadSecondary = Color(0xFF1D2330),
+    roadPrimary = Color(0xFF283041),
+    roadPrimaryCasing = Color(0xFF131822),
+    motorwayFill = Color(0xFF323B4E),
+    motorwayCasing = Color(0xFF161B25),
+    railColor = Color(0xFF2A303C),
+    labelText = Color(0xFF98A1B0),
+    labelHalo = Color(0xFF0B0E14),
+    shieldBg = Color(0xFF1A2030),
+    shieldBorder = Color(0xFF4A5468),
+    shieldText = Color(0xFFE2E8F0)
+)
+
 enum class MapStyle(
     val displayName: String,
     val subtitle: String,
@@ -206,6 +234,16 @@ enum class MapStyle(
     val vectorTheme: VectorMapTheme? = null,
     val darkVectorTheme: VectorMapTheme? = null
 ) {
+    NAVY(
+        displayName = "Kudari Navy",
+        subtitle = "Dark Navy with 2D & 3D Buildings",
+        tileUrlTemplate = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        isDarkCanvas = true,
+        fallbackBgColor = Color(0xFF0B0E14),
+        fallbackGridColor = Color(0xFF141A24),
+        vectorTheme = NavyVectorTheme,
+        darkVectorTheme = NavyVectorTheme
+    ),
     MIDNIGHT(
         displayName = "Daylight Vector",
         subtitle = "Clean Vector Roads & Labels",
@@ -262,7 +300,7 @@ enum class MapStyle(
 
     companion object {
         fun fromKey(raw: String?): MapStyle =
-            entries.firstOrNull { it.name == raw } ?: DAYLIGHT
+            entries.firstOrNull { it.name == raw } ?: NAVY
     }
 }
 
@@ -419,7 +457,7 @@ data class DriveTrip(
     val speedLimitViolations: Long = 0L,
     val maxExcessSpeedMph: Double = 0.0,
     val speedingDurationSeconds: Long = 0L,
-    val mapStyle: String = MapStyle.DAYLIGHT.name,
+    val mapStyle: String = MapStyle.NAVY.name,
     val lineStyle: String = RouteLineStyle.NEON_SOLID.name,
     val lineColorKey: String = RouteLineColor.AMBER.name,
     val trafficSummary: String = "",
@@ -583,7 +621,7 @@ data class MapPoiItem(
 @Keep
 data class DriverPreferences(
     val userId: String = "",
-    val mapStyle: String = MapStyle.DAYLIGHT.name,
+    val mapStyle: String = MapStyle.NAVY.name,
     val lineStyle: String = RouteLineStyle.NEON_SOLID.name,
     val lineColorKey: String = RouteLineColor.AMBER.name,
     val lineWidthDp: Double = 5.5,

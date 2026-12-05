@@ -1,6 +1,26 @@
 package com.example.ui.components
 
 import android.graphics.Paint
+import android.graphics.PointF
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.MapLibreStyleBuilder
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
 import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.compose.animation.core.LinearEasing
@@ -23,7 +43,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,15 +66,10 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.example.data.DecodedVectorTile
 import com.example.data.GpsTelemetryManager
 import com.example.data.LiveMotionSmoother
 import com.example.data.MapTileCache
-import com.example.data.VectorMapTileEngine
-import com.example.data.VectorRoadTier
 import com.example.model.CongestionLevel
 import com.example.model.DestinationSuggestion
 import com.example.model.GeoPointData
@@ -68,7 +82,6 @@ import com.example.model.RoadReportType
 import com.example.model.RouteLineColor
 import com.example.model.RouteLineStyle
 import com.example.model.RouteOption
-import com.example.model.VectorMapTheme
 import com.example.ui.theme.ElectricCyan
 import com.example.ui.theme.HyperMint
 import com.example.ui.theme.InkPrimary
@@ -83,23 +96,27 @@ import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sinh
 import kotlin.math.tan
 
 private const val TILE_SIZE_PX = 256.0
 private const val MIN_ZOOM = 3.0
-private const val MAX_ZOOM = 18.5
+private const val MAX_ZOOM = 19.5
+
+/** Camera pitch used by the tilted 3D view, in degrees. */
+const val MAP_3D_TILT_DEG = 58f
 
 /**
  * Draw-phase camera state for InteractiveRouteMap.
  * Reading these properties only inside Canvas draw blocks guarantees zero Compose recompositions
  * across the screen during panning, flinging, and pinch-zooming.
+ *
+ * [pixelScale] is the screen pixels per 256-unit tile pixel. The MapLibre map sets it to the
+ * display density, so zoom `z` here equals MapLibre zoom `z - 1` and finger pans map 1:1.
  */
 @Stable
 class MapCameraState(
@@ -110,15 +127,18 @@ class MapCameraState(
     var centerLat by mutableDoubleStateOf(initialLat)
     var centerLng by mutableDoubleStateOf(initialLng)
     var zoomLevel by mutableDoubleStateOf(initialZoom.coerceIn(MIN_ZOOM, MAX_ZOOM))
+    var pixelScale by mutableDoubleStateOf(1.0)
+
+    private fun worldSizeAt(zoom: Double): Double = TILE_SIZE_PX * pixelScale * 2.0.pow(zoom)
 
     fun snapTo(lat: Double, lng: Double) {
         centerLat = lat.coerceIn(-85.0, 85.0)
         centerLng = wrapLng(lng)
     }
 
-    /** Map coordinate under a screen pixel inside a viewport of [viewportW] x [viewportH]. */
+    /** Map coordinate under a screen pixel inside a viewport of [viewportW] x [viewportH] (top-down). */
     fun screenToLatLng(x: Float, y: Float, viewportW: Float, viewportH: Float): Pair<Double, Double> {
-        val worldSize = TILE_SIZE_PX * 2.0.pow(zoomLevel)
+        val worldSize = worldSizeAt(zoomLevel)
         val wx = lngToWorldX(centerLng, worldSize) + (x - viewportW * 0.5)
         val wy = latToWorldY(centerLat, worldSize) + (y - viewportH * 0.5)
         return worldYToLat(wy, worldSize).coerceIn(-85.0, 85.0) to wrapLng(worldXToLng(wx, worldSize))
@@ -129,7 +149,7 @@ class MapCameraState(
     }
 
     fun panByPixels(dx: Float, dy: Float) {
-        val worldSize = TILE_SIZE_PX * 2.0.pow(zoomLevel)
+        val worldSize = worldSizeAt(zoomLevel)
         val cx = lngToWorldX(centerLng, worldSize) - dx
         val cy = latToWorldY(centerLat, worldSize) - dy
         centerLng = wrapLng(worldXToLng(cx, worldSize))
@@ -154,8 +174,8 @@ class MapCameraState(
             oldZoom
         }
 
-        val oldWorldSize = TILE_SIZE_PX * 2.0.pow(oldZoom)
-        val newWorldSize = TILE_SIZE_PX * 2.0.pow(newZoom)
+        val oldWorldSize = worldSizeAt(oldZoom)
+        val newWorldSize = worldSizeAt(newZoom)
         val scaleRatio = newWorldSize / oldWorldSize
 
         val offsetX = if (centroid != Offset.Unspecified) centroid.x - viewportW * 0.5 else 0.0
@@ -171,14 +191,75 @@ class MapCameraState(
         centerLng = wrapLng(worldXToLng(newCenterWorldX, newWorldSize))
         centerLat = worldYToLat(newCenterWorldY, newWorldSize).coerceIn(-85.0, 85.0)
     }
+
+    /** Top-down fallback projection, used until the GL map is ready. */
+    internal fun flatToScreen(lat: Double, lng: Double, viewportW: Float, viewportH: Float): Offset {
+        val worldSize = worldSizeAt(zoomLevel)
+        return Offset(
+            x = (lngToWorldX(lng, worldSize) - lngToWorldX(centerLng, worldSize) + viewportW * 0.5).toFloat(),
+            y = (latToWorldY(lat, worldSize) - latToWorldY(centerLat, worldSize) + viewportH * 0.5).toFloat()
+        )
+    }
 }
 
-private data class PositionedLabelTile(
-    val tile: DecodedVectorTile,
-    val originX: Float,
-    val originY: Float,
-    val tilePx: Float
-)
+/**
+ * Keeps the MapLibre GL camera in lockstep with [MapCameraState] and exposes its projection, so
+ * the Compose overlays (route, puck, pins) land on the right spot in both the 2D and tilted views.
+ * The camera is only ever pushed one way (state -> MapLibre); MapLibre's own gestures are off.
+ */
+@Stable
+class MapLibreCameraBridge {
+    var map: MapLibreMap? = null
+    var tiltDeg: Double = 0.0
+    private var lastLat = Double.NaN
+    private var lastLng = Double.NaN
+    private var lastZoom = Double.NaN
+    private var lastTilt = Double.NaN
+    private val scratchPoint = PointF()
+
+    val isTilted: Boolean get() = map != null && tiltDeg > 1.0
+
+    fun sync(cam: MapCameraState) {
+        val m = map ?: return
+        val lat = cam.centerLat
+        val lng = cam.centerLng
+        val zoom = cam.zoomLevel - 1.0
+        val tilt = tiltDeg
+        if (lat == lastLat && lng == lastLng && zoom == lastZoom && tilt == lastTilt) return
+        lastLat = lat
+        lastLng = lng
+        lastZoom = zoom
+        lastTilt = tilt
+        m.moveCamera(
+            CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder()
+                    .target(LatLng(lat, lng))
+                    .zoom(zoom)
+                    .tilt(tilt)
+                    .bearing(0.0)
+                    .build()
+            )
+        )
+    }
+
+    fun invalidate() {
+        lastLat = Double.NaN
+    }
+
+    fun toScreen(lat: Double, lng: Double): Offset? {
+        val m = map ?: return null
+        val p = m.projection.toScreenLocation(LatLng(lat, lng))
+        return Offset(p.x, p.y)
+    }
+
+    fun fromScreen(x: Float, y: Float): Pair<Double, Double>? {
+        val m = map ?: return null
+        scratchPoint.set(x, y)
+        val ll = m.projection.fromScreenLocation(scratchPoint)
+        if (ll.latitude.isNaN() || ll.longitude.isNaN()) return null
+        return ll.latitude to ll.longitude
+    }
+}
 
 private data class RenderedPoiTarget(
     val screenX: Float,
@@ -212,8 +293,11 @@ fun InteractiveRouteMap(
     customStart: GeoPointData? = null,
     customFinish: GeoPointData? = null,
     onLongPress: ((Double, Double) -> Unit)? = null,
+    threeD: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    @Suppress("UNUSED_VARIABLE")
+    val unusedTileCache = tileCache // Kept for call-site compatibility; the GL map caches its own tiles.
     val onLongPressState = rememberUpdatedState(onLongPress)
     var hasSnappedToGps by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -222,6 +306,16 @@ fun InteractiveRouteMap(
     val onUserPanState = rememberUpdatedState(onUserPan)
     val onPoiTappedState = rememberUpdatedState(onPoiTapped)
     val renderedPoiTargets = remember { ArrayList<RenderedPoiTarget>(32) }
+
+    val density = LocalDensity.current.density
+    LaunchedEffect(density) { cameraState.pixelScale = density.toDouble() }
+
+    val bridge = remember { MapLibreCameraBridge() }
+    val tiltState = animateFloatAsState(
+        targetValue = if (threeD) MAP_3D_TILT_DEG else 0f,
+        animationSpec = tween(durationMillis = 650),
+        label = "mapTilt"
+    )
 
     // Per-frame motion smoothing: GPS arrives ~1 Hz, but the puck, heading cone and follow camera
     // glide at display refresh rate using dead-reckoning between fixes (see LiveMotionSmoother).
@@ -264,154 +358,54 @@ fun InteractiveRouteMap(
     // Track active fling inertia job so any new touch cancels inertia instantly
     var flingJob by remember { mutableStateOf<Job?>(null) }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .pointerInput(cameraState) {
-                val tapSlopPx = 8.dp.toPx()
-                val pinHitRadiusPx = 30.dp.toPx()
-                val labelHitHalfHeightPx = 18.dp.toPx()
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val downPos = down.position
-                    flingJob?.cancel()
-                    flingJob = null
-
-                    val velocityTracker = VelocityTracker()
-                    var didMultiTouch = false
-                    var didMove = false
-                    var totalPanPx = 0f
-                    var longPressFired = false
-                    val longPressMs = viewConfiguration.longPressTimeoutMillis
-
-                    while (true) {
-                        // While the finger rests still, wait out the long-press timeout.
-                        val waitingForLongPress = !longPressFired && !didMove && !didMultiTouch &&
-                            onLongPressState.value != null
-                        val event = if (waitingForLongPress) {
-                            val elapsed = (currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis) - down.uptimeMillis
-                            val remaining = (longPressMs - elapsed).coerceAtLeast(1L)
-                            withTimeoutOrNull(remaining) { awaitPointerEvent() }
-                        } else {
-                            awaitPointerEvent()
-                        }
-                        if (event == null) {
-                            longPressFired = true
-                            val (lat, lng) = cameraState.screenToLatLng(
-                                downPos.x, downPos.y,
-                                size.width.toFloat(), size.height.toFloat()
-                            )
-                            onLongPressState.value?.invoke(lat, lng)
-                            continue
-                        }
-                        val pressedChanges = event.changes.filter { it.pressed }
-                        val pressedCount = pressedChanges.size
-                        if (pressedCount >= 2) {
-                            didMultiTouch = true
-                        }
-
-                        val zoomChange = event.calculateZoom()
-                        val panChange = event.calculatePan()
-                        val centroid = event.calculateCentroid(useCurrent = true)
-
-                        if (panChange != Offset.Zero || zoomChange != 1f) {
-                            totalPanPx += hypot(panChange.x, panChange.y)
-                            if (totalPanPx > tapSlopPx || zoomChange != 1f) {
-                                didMove = true
-                                if (followGpsState.value) {
-                                    onUserPanState.value()
-                                }
-                                cameraState.transformBy(
-                                    centroid = centroid,
-                                    pan = panChange,
-                                    zoomFactor = zoomChange,
-                                    viewportW = size.width.toFloat(),
-                                    viewportH = size.height.toFloat()
-                                )
-                            }
-
-                            if (!didMultiTouch && pressedCount == 1) {
-                                val p = pressedChanges[0]
-                                velocityTracker.addPosition(p.uptimeMillis, p.position)
-                            }
-                            event.changes.forEach { change ->
-                                if (change.position != change.previousPosition) {
-                                    change.consume()
-                                }
-                            }
-                        } else if (!didMultiTouch && pressedCount == 1) {
-                            val p = pressedChanges[0]
-                            velocityTracker.addPosition(p.uptimeMillis, p.position)
-                        }
-                        if (event.changes.none { it.pressed }) break
-                    }
-
-                    if (longPressFired) {
-                        // Long press handled: no tap, no fling.
-                    } else if (!didMove && !didMultiTouch) {
-                        // Hit-test visible POI pins & labels for one-tap routing
-                        var bestTarget: RenderedPoiTarget? = null
-                        var bestDist = Float.MAX_VALUE
-                        for (i in 0 until renderedPoiTargets.size) {
-                            val target = renderedPoiTargets[i]
-                            val dPin = hypot(downPos.x - target.screenX, downPos.y - target.screenY)
-                            val hitLabel = downPos.x in (target.screenX - 12f)..target.labelRightX &&
-                                abs(downPos.y - target.screenY) <= labelHitHalfHeightPx
-                            if (dPin <= pinHitRadiusPx || hitLabel) {
-                                val score = if (dPin <= pinHitRadiusPx) dPin else dPin * 0.7f
-                                if (score < bestDist) {
-                                    bestDist = score
-                                    bestTarget = target
-                                }
-                            }
-                        }
-                        if (bestTarget != null) {
-                            onPoiTappedState.value(bestTarget.poi)
-                        }
-                    } else if (didMove && !didMultiTouch) {
-                        // Launch smooth exponential deceleration fling after a single-finger swipe
-                        val vel = velocityTracker.calculateVelocity()
-                        val initialVx = vel.x.coerceIn(-4800f, 4800f)
-                        val initialVy = vel.y.coerceIn(-4800f, 4800f)
-                        if (hypot(initialVx, initialVy) > 140f) {
-                            flingJob = scope.launch {
-                                var vx = initialVx
-                                var vy = initialVy
-                                var lastFrameNs = 0L
-                                while (isActive && hypot(vx, vy) > 22f) {
-                                    withFrameNanos { frameNs ->
-                                        if (lastFrameNs != 0L) {
-                                            val dt = ((frameNs - lastFrameNs) / 1_000_000_000f)
-                                                .coerceIn(0.001f, 0.05f)
-                                            cameraState.panByPixels(vx * dt, vy * dt)
-                                            val decay = exp(-5.2f * dt)
-                                            vx *= decay
-                                            vy *= decay
-                                        }
-                                        lastFrameNs = frameNs
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    /**
+     * Moves the map so the ground point at ([fromX], [fromY]) ends up under ([toX], [toY]).
+     * In the tilted view this goes through the GL projection, so drags follow the finger.
+     */
+    fun dragMap(fromX: Float, fromY: Float, toX: Float, toY: Float) {
+        if (bridge.isTilted) {
+            bridge.sync(cameraState)
+            val a = bridge.fromScreen(fromX, fromY)
+            val b = bridge.fromScreen(toX, toY)
+            if (a != null && b != null) {
+                cameraState.snapTo(
+                    cameraState.centerLat + (a.first - b.first),
+                    cameraState.centerLng + (a.second - b.second)
+                )
+                return
             }
-    ) {
-        // Layer 1: Static Base Map + Crisp Pre-Anchored Labels + Google Maps-Style POIs
-        // Isolated from 60fps GPS pulse animations so it ONLY redraws when the camera or tiles change!
-        BaseMapCanvas(
+        }
+        cameraState.panByPixels(toX - fromX, toY - fromY)
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        // Layer 1: GPU-rendered vector base map (MapLibre + OpenFreeMap) with 2D / tilted 3D views.
+        MapLibreBaseMap(
+            bridge = bridge,
             cameraState = cameraState,
             mapStyle = mapStyle,
             isDarkTheme = isDarkTheme,
-            nearbyPois = nearbyPois,
-            renderedPoiTargets = renderedPoiTargets,
-            tileCache = tileCache,
+            threeD = threeD,
             modifier = Modifier.fillMaxSize()
         )
 
-        // Layer 2: Lightweight Live Telemetry, Routes, Reports & Animated GPS Puck Overlay
+        // Layer 2: Rally waypoint pins for nearby POIs, projected through the live camera.
+        PoiPinsCanvas(
+            cameraState = cameraState,
+            bridge = bridge,
+            tiltState = tiltState,
+            isDarkTheme = isDarkTheme,
+            ringColor = mapStyle.resolveVectorTheme(isDarkTheme)?.ground ?: Color(0xFF10141C),
+            nearbyPois = nearbyPois,
+            renderedPoiTargets = renderedPoiTargets,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Layer 3: Lightweight Live Telemetry, Routes, Reports & Animated GPS Puck Overlay
         LiveMapOverlayCanvas(
             cameraState = cameraState,
+            bridge = bridge,
+            tiltState = tiltState,
             lineStyle = lineStyle,
             lineColor = lineColor,
             lineWidthDp = lineWidthDp,
@@ -427,51 +421,270 @@ fun InteractiveRouteMap(
             customFinish = customFinish,
             modifier = Modifier.fillMaxSize()
         )
+
+        // Layer 4: Transparent gesture surface on top, so pans, pinches, taps and long presses
+        // always drive MapCameraState (the GL map never handles touches itself).
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(cameraState) {
+                    val tapSlopPx = 8.dp.toPx()
+                    val pinHitRadiusPx = 30.dp.toPx()
+                    val labelHitHalfHeightPx = 18.dp.toPx()
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val downPos = down.position
+                        flingJob?.cancel()
+                        flingJob = null
+
+                        val velocityTracker = VelocityTracker()
+                        var didMultiTouch = false
+                        var didMove = false
+                        var totalPanPx = 0f
+                        var longPressFired = false
+                        val longPressMs = viewConfiguration.longPressTimeoutMillis
+
+                        while (true) {
+                            // While the finger rests still, wait out the long-press timeout.
+                            val waitingForLongPress = !longPressFired && !didMove && !didMultiTouch &&
+                                onLongPressState.value != null
+                            val event = if (waitingForLongPress) {
+                                val elapsed = (currentEvent.changes.firstOrNull()?.uptimeMillis ?: down.uptimeMillis) - down.uptimeMillis
+                                val remaining = (longPressMs - elapsed).coerceAtLeast(1L)
+                                withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                            } else {
+                                awaitPointerEvent()
+                            }
+                            if (event == null) {
+                                longPressFired = true
+                                bridge.sync(cameraState)
+                                val (lat, lng) = bridge.fromScreen(downPos.x, downPos.y)
+                                    ?: cameraState.screenToLatLng(
+                                        downPos.x, downPos.y,
+                                        size.width.toFloat(), size.height.toFloat()
+                                    )
+                                onLongPressState.value?.invoke(lat, lng)
+                                continue
+                            }
+                            val pressedChanges = event.changes.filter { it.pressed }
+                            val pressedCount = pressedChanges.size
+                            if (pressedCount >= 2) {
+                                didMultiTouch = true
+                            }
+
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = true)
+
+                            if (panChange != Offset.Zero || zoomChange != 1f) {
+                                totalPanPx += hypot(panChange.x, panChange.y)
+                                if (totalPanPx > tapSlopPx || zoomChange != 1f) {
+                                    didMove = true
+                                    if (followGpsState.value) {
+                                        onUserPanState.value()
+                                    }
+                                    if (bridge.isTilted) {
+                                        val c = if (centroid != Offset.Unspecified) centroid else Offset(size.width / 2f, size.height / 2f)
+                                        dragMap(c.x - panChange.x, c.y - panChange.y, c.x, c.y)
+                                        if (zoomChange != 1f && zoomChange > 0.01f) {
+                                            cameraState.zoomBy(ln(zoomChange.toDouble()) / ln(2.0))
+                                        }
+                                    } else {
+                                        cameraState.transformBy(
+                                            centroid = centroid,
+                                            pan = panChange,
+                                            zoomFactor = zoomChange,
+                                            viewportW = size.width.toFloat(),
+                                            viewportH = size.height.toFloat()
+                                        )
+                                    }
+                                }
+
+                                if (!didMultiTouch && pressedCount == 1) {
+                                    val p = pressedChanges[0]
+                                    velocityTracker.addPosition(p.uptimeMillis, p.position)
+                                }
+                                event.changes.forEach { change ->
+                                    if (change.position != change.previousPosition) {
+                                        change.consume()
+                                    }
+                                }
+                            } else if (!didMultiTouch && pressedCount == 1) {
+                                val p = pressedChanges[0]
+                                velocityTracker.addPosition(p.uptimeMillis, p.position)
+                            }
+                            if (event.changes.none { it.pressed }) break
+                        }
+
+                        if (longPressFired) {
+                            // Long press handled: no tap, no fling.
+                        } else if (!didMove && !didMultiTouch) {
+                            // Hit-test visible POI pins & labels for one-tap routing
+                            var bestTarget: RenderedPoiTarget? = null
+                            var bestDist = Float.MAX_VALUE
+                            for (i in 0 until renderedPoiTargets.size) {
+                                val target = renderedPoiTargets[i]
+                                val dPin = hypot(downPos.x - target.screenX, downPos.y - target.screenY)
+                                val hitLabel = downPos.x in (target.screenX - 12f)..target.labelRightX &&
+                                    abs(downPos.y - target.screenY) <= labelHitHalfHeightPx
+                                if (dPin <= pinHitRadiusPx || hitLabel) {
+                                    val score = if (dPin <= pinHitRadiusPx) dPin else dPin * 0.7f
+                                    if (score < bestDist) {
+                                        bestDist = score
+                                        bestTarget = target
+                                    }
+                                }
+                            }
+                            if (bestTarget != null) {
+                                onPoiTappedState.value(bestTarget.poi)
+                            }
+                        } else if (didMove && !didMultiTouch) {
+                            // Launch smooth exponential deceleration fling after a single-finger swipe
+                            val vel = velocityTracker.calculateVelocity()
+                            val initialVx = vel.x.coerceIn(-4800f, 4800f)
+                            val initialVy = vel.y.coerceIn(-4800f, 4800f)
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            if (hypot(initialVx, initialVy) > 140f) {
+                                flingJob = scope.launch {
+                                    var vx = initialVx
+                                    var vy = initialVy
+                                    var lastFrameNs = 0L
+                                    while (isActive && hypot(vx, vy) > 22f) {
+                                        withFrameNanos { frameNs ->
+                                            if (lastFrameNs != 0L) {
+                                                val dt = ((frameNs - lastFrameNs) / 1_000_000_000f)
+                                                    .coerceIn(0.001f, 0.05f)
+                                                dragMap(cx, cy, cx + vx * dt, cy + vy * dt)
+                                                val decay = exp(-5.2f * dt)
+                                                vx *= decay
+                                                vy *= decay
+                                            }
+                                            lastFrameNs = frameNs
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        )
     }
 }
 
+/**
+ * Hosts the MapLibre [MapView]. Style JSON is generated from the app's map themes and only
+ * reloaded when the theme changes; the 2D/3D switch just flips building layer visibility while
+ * the camera pitch animates.
+ */
 @Composable
-private fun BaseMapCanvas(
+private fun MapLibreBaseMap(
+    bridge: MapLibreCameraBridge,
     cameraState: MapCameraState,
     mapStyle: MapStyle,
     isDarkTheme: Boolean,
-    nearbyPois: List<MapPoiItem>,
-    renderedPoiTargets: ArrayList<RenderedPoiTarget>,
-    tileCache: MapTileCache,
+    threeD: Boolean,
     modifier: Modifier = Modifier
 ) {
-    var tileRevision by remember { mutableIntStateOf(0) }
-    val scope = rememberCoroutineScope()
-    val pendingKeys = remember { HashSet<String>() }
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val threeDState = rememberUpdatedState(threeD)
+    var loadedStyleKey by remember { mutableStateOf<String?>(null) }
+    var mapReady by remember { mutableStateOf(false) }
 
-    // Reusable zero-allocation native drawing objects
-    val tileBitmapPaint = remember {
-        Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+    val mapView = remember {
+        MapLibre.getInstance(context.applicationContext)
+        val options = MapLibreMapOptions.createFromAttributes(context)
+            .textureMode(true)
+            .attributionEnabled(false)
+            .logoEnabled(false)
+            .compassEnabled(false)
+        MapView(context, options).apply { onCreate(null) }
     }
-    val dstRectF = remember { RectF() }
-    val shieldRectF = remember { RectF() }
-    val visibleLabelTiles = remember { ArrayList<PositionedLabelTile>(16) }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> mapView.onStart()
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                Lifecycle.Event.ON_STOP -> mapView.onStop()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        // Catch up with the current lifecycle state.
+        val state = lifecycleOwner.lifecycle.currentState
+        if (state.isAtLeast(Lifecycle.State.STARTED)) mapView.onStart()
+        if (state.isAtLeast(Lifecycle.State.RESUMED)) mapView.onResume()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            bridge.map = null
+            val now = lifecycleOwner.lifecycle.currentState
+            if (now.isAtLeast(Lifecycle.State.RESUMED)) mapView.onPause()
+            if (now.isAtLeast(Lifecycle.State.STARTED)) mapView.onStop()
+            mapView.onDestroy()
+        }
+    }
+
+    DisposableEffect(mapView) {
+        mapView.getMapAsync { map ->
+            map.uiSettings.setAllGesturesEnabled(false)
+            map.uiSettings.setAttributionEnabled(false)
+            map.uiSettings.setLogoEnabled(false)
+            map.uiSettings.setCompassEnabled(false)
+            map.setMinZoomPreference(1.0)
+            map.setMaxZoomPreference(20.0)
+            map.setMaxPitchPreference(60.0)
+            bridge.map = map
+            bridge.invalidate()
+            bridge.sync(cameraState)
+            mapReady = true
+        }
+        onDispose { }
+    }
+
+    val styleKey = "${mapStyle.name}_${if (isDarkTheme) "dark" else "light"}"
+    LaunchedEffect(mapReady, styleKey) {
+        val map = bridge.map ?: return@LaunchedEffect
+        if (loadedStyleKey == styleKey) return@LaunchedEffect
+        loadedStyleKey = styleKey
+        val json = MapLibreStyleBuilder.build(mapStyle, isDarkTheme, threeDState.value)
+        map.setStyle(Style.Builder().fromJson(json)) { style ->
+            applyBuildingMode(style, threeDState.value)
+        }
+    }
+
+    LaunchedEffect(mapReady, threeD) {
+        val style = bridge.map?.style ?: return@LaunchedEffect
+        if (style.isFullyLoaded) applyBuildingMode(style, threeD)
+    }
+
+    AndroidView(factory = { mapView }, modifier = modifier)
+}
+
+private fun applyBuildingMode(style: Style, threeD: Boolean) {
+    val flat = if (threeD) Property.NONE else Property.VISIBLE
+    val extruded = if (threeD) Property.VISIBLE else Property.NONE
+    MapLibreStyleBuilder.flatBuildingLayers.forEach { id ->
+        style.getLayer(id)?.setProperties(PropertyFactory.visibility(flat))
+    }
+    style.getLayer(MapLibreStyleBuilder.LAYER_BUILDING_3D)?.setProperties(PropertyFactory.visibility(extruded))
+}
+
+@Composable
+private fun PoiPinsCanvas(
+    cameraState: MapCameraState,
+    bridge: MapLibreCameraBridge,
+    tiltState: State<Float>,
+    isDarkTheme: Boolean,
+    ringColor: Color,
+    nearbyPois: List<MapPoiItem>,
+    renderedPoiTargets: ArrayList<RenderedPoiTarget>,
+    modifier: Modifier = Modifier
+) {
     val placedBoxes = remember { ArrayList<RectF>(64) }
     val drawnNames = remember { HashSet<String>(64) }
-
-    val labelTextPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-    }
-    val labelHaloPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-            style = Paint.Style.STROKE
-            strokeJoin = Paint.Join.ROUND
-        }
-    }
-    val shieldFillPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
-    val shieldStrokePaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE } }
-
-    // Pre-allocated rally waypoint diamond, pace-note placard, glyph & code paints (zero per-frame alloc)
     val poiDiamondPath = remember { android.graphics.Path() }
     val poiTagRectF = remember { RectF() }
     val poiShadowPaint = remember {
@@ -510,210 +723,46 @@ private fun BaseMapCanvas(
     val poiTagBorderPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE } }
 
     Canvas(modifier = modifier) {
-        @Suppress("UNUSED_VARIABLE")
-        val rev = tileRevision
-
         val zoomLevel = cameraState.zoomLevel
-        val centerLat = cameraState.centerLat
-        val centerLng = cameraState.centerLng
-        val vectorTheme = mapStyle.resolveVectorTheme(isDarkTheme)
-
-        val zInt = if (vectorTheme != null) {
-            floor(zoomLevel).toInt().coerceIn(2, VectorMapTileEngine.MAX_VECTOR_ZOOM)
-        } else {
-            floor(zoomLevel).toInt().coerceIn(2, 18)
-        }
-        val scale = 2.0.pow(zoomLevel - zInt)
-        val tileDrawPx = TILE_SIZE_PX * scale
-        val worldSizeAtZ = TILE_SIZE_PX * 2.0.pow(zInt)
-        val worldSize = worldSizeAtZ * scale
-        val centerWorldX = lngToWorldX(centerLng, worldSizeAtZ) * scale
-        val centerWorldY = latToWorldY(centerLat, worldSizeAtZ) * scale
-        val topLeftWorldX = centerWorldX - size.width / 2.0
-        val topLeftWorldY = centerWorldY - size.height / 2.0
-
-        val maxTileIndex = (1 shl zInt)
-        val minTileX = floor(topLeftWorldX / tileDrawPx).toInt()
-        val maxTileX = floor((topLeftWorldX + size.width) / tileDrawPx).toInt()
-        val minTileY = floor(topLeftWorldY / tileDrawPx).toInt().coerceAtLeast(0)
-        val maxTileY = floor((topLeftWorldY + size.height) / tileDrawPx).toInt().coerceAtMost(maxTileIndex - 1)
+        @Suppress("UNUSED_VARIABLE")
+        val lat = cameraState.centerLat
+        @Suppress("UNUSED_VARIABLE")
+        val lng = cameraState.centerLng
+        bridge.tiltDeg = tiltState.value.toDouble()
+        bridge.sync(cameraState)
 
         renderedPoiTargets.clear()
-
-        if (vectorTheme != null) {
-            drawRect(color = vectorTheme.ground)
-
-            visibleLabelTiles.clear()
-            var drewAnyTile = false
-
-            // Pass 1: Blit pre-rendered 512x512 vector tile Bitmaps (< 0.4ms total on GPU!)
-            drawIntoCanvas { canvas ->
-                val nc = canvas.nativeCanvas
-                val engine = tileCache.vectorTileEngine
-                val styleKey = "${mapStyle.name}_${if (isDarkTheme) "dark" else "light"}"
-
-                for (tx in minTileX..maxTileX) {
-                    val wrappedX = ((tx % maxTileIndex) + maxTileIndex) % maxTileIndex
-                    val originX = (tx * tileDrawPx - topLeftWorldX).toFloat()
-                    for (ty in minTileY..maxTileY) {
-                        val originY = (ty * tileDrawPx - topLeftWorldY).toFloat()
-                        val tilePxF = tileDrawPx.toFloat()
-                        // +0.75px bleed avoids hairline seams at fractional zoom levels
-                        dstRectF.set(originX, originY, originX + tilePxF + 0.75f, originY + tilePxF + 0.75f)
-
-                        val bmp = engine.getRenderedBitmap(styleKey, zInt, wrappedX, ty)
-                        if (bmp != null) {
-                            nc.drawBitmap(bmp, null, dstRectF, tileBitmapPaint)
-                            drewAnyTile = true
-                            engine.getCachedTile(zInt, wrappedX, ty)?.let { decoded ->
-                                visibleLabelTiles.add(
-                                    PositionedLabelTile(
-                                        tile = decoded,
-                                        originX = originX,
-                                        originY = originY,
-                                        tilePx = tilePxF
-                                    )
-                                )
-                            }
-                        } else {
-                            // Instant ancestor fallback tile so panning/zooming never flashes blank
-                            val fallback = engine.findFallbackBitmap(styleKey, zInt, wrappedX, ty)
-                            if (fallback != null) {
-                                nc.drawBitmap(fallback.bitmap, fallback.srcRect, dstRectF, tileBitmapPaint)
-                                drewAnyTile = true
-                            }
-
-                            val reqKey = "v_${styleKey}_${zInt}_${wrappedX}_${ty}"
-                            if (!engine.isRenderPending(styleKey, zInt, wrappedX, ty) && pendingKeys.add(reqKey)) {
-                                scope.launch {
-                                    try {
-                                        val ready = engine.fetchAndRenderTile(styleKey, vectorTheme, zInt, wrappedX, ty)
-                                        if (ready) {
-                                            tileRevision += 1
-                                        }
-                                    } finally {
-                                        pendingKeys.remove(reqKey)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!drewAnyTile) {
-                // Clean subtle grid only during the first ~150ms before any tile arrives
-                val step = 64.dp.toPx()
-                var gx = 0f
-                while (gx < size.width) {
-                    drawLine(vectorTheme.grid, Offset(gx, 0f), Offset(gx, size.height), 1f)
-                    gx += step
-                }
-                var gy = 0f
-                while (gy < size.height) {
-                    drawLine(vectorTheme.grid, Offset(0f, gy), Offset(size.width, gy), 1f)
-                    gy += step
-                }
-            } else if (visibleLabelTiles.isNotEmpty() || nearbyPois.isNotEmpty()) {
-                // Pass 2: Crisp upright street labels, highway shields, rally stage waypoints & place names
-                drawPreAnchoredVectorLabelsAndPois(
-                    tiles = visibleLabelTiles,
-                    nearbyPois = nearbyPois,
-                    theme = vectorTheme,
-                    isDarkTheme = isDarkTheme,
-                    zoomLevel = zoomLevel,
-                    worldSize = worldSize,
-                    topLeftWorldX = topLeftWorldX,
-                    topLeftWorldY = topLeftWorldY,
-                    placedBoxes = placedBoxes,
-                    drawnNames = drawnNames,
-                    renderedPoiTargets = renderedPoiTargets,
-                    shieldRectF = shieldRectF,
-                    labelTextPaint = labelTextPaint,
-                    labelHaloPaint = labelHaloPaint,
-                    shieldFillPaint = shieldFillPaint,
-                    shieldStrokePaint = shieldStrokePaint,
-                    poiDiamondPath = poiDiamondPath,
-                    poiTagRectF = poiTagRectF,
-                    poiShadowPaint = poiShadowPaint,
-                    poiPinFillPaint = poiPinFillPaint,
-                    poiPinBorderPaint = poiPinBorderPaint,
-                    poiGlyphPaint = poiGlyphPaint,
-                    poiLabelPaint = poiLabelPaint,
-                    poiCodePaint = poiCodePaint,
-                    poiTagBgPaint = poiTagBgPaint,
-                    poiTagBorderPaint = poiTagBorderPaint
-                )
-            }
-        } else {
-            // Satellite Aerial Tile Renderer
-            drawRect(color = mapStyle.fallbackBgColor)
-            for (tx in minTileX..maxTileX) {
-                val wrappedX = ((tx % maxTileIndex) + maxTileIndex) % maxTileIndex
-                for (ty in minTileY..maxTileY) {
-                    val cached = tileCache.getCachedTile(mapStyle, zInt, wrappedX, ty)
-                    if (cached != null) {
-                        val left = (tx * tileDrawPx - topLeftWorldX).roundToInt()
-                        val top = (ty * tileDrawPx - topLeftWorldY).roundToInt()
-                        val dim = tileDrawPx.roundToInt() + 1
-                        drawImage(
-                            image = cached,
-                            dstOffset = IntOffset(left, top),
-                            dstSize = IntSize(dim, dim),
-                            colorFilter = mapStyle.tileColorFilter
-                        )
-                    } else {
-                        val reqKey = "r_${mapStyle.name}_${zInt}_${wrappedX}_${ty}"
-                        if (!tileCache.isTilePending(mapStyle, zInt, wrappedX, ty) && pendingKeys.add(reqKey)) {
-                            scope.launch {
-                                try {
-                                    val loaded = tileCache.fetchTile(mapStyle, zInt, wrappedX, ty)
-                                    if (loaded != null) {
-                                        tileRevision += 1
-                                    }
-                                } finally {
-                                    pendingKeys.remove(reqKey)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (nearbyPois.isNotEmpty() && zoomLevel >= 13.6) {
-                placedBoxes.clear()
-                drawnNames.clear()
-                drawIntoCanvas { canvas ->
-                    drawPoiOverlayPass(
-                        nc = canvas.nativeCanvas,
-                        tiles = emptyList(),
-                        nearbyPois = nearbyPois,
-                        isDarkTheme = true,
-                        ringColorArgb = Color(0xFF10141C).toArgb(),
-                        zoomLevel = zoomLevel,
-                        worldSize = worldSize,
-                        topLeftWorldX = topLeftWorldX,
-                        topLeftWorldY = topLeftWorldY,
-                        minX = 24f,
-                        maxX = size.width - 24f,
-                        minY = 78f,
-                        maxY = size.height - 200f,
-                        placedBoxes = placedBoxes,
-                        drawnNames = drawnNames,
-                        renderedPoiTargets = renderedPoiTargets,
-                        poiDiamondPath = poiDiamondPath,
-                        poiTagRectF = poiTagRectF,
-                        poiShadowPaint = poiShadowPaint,
-                        poiPinFillPaint = poiPinFillPaint,
-                        poiPinBorderPaint = poiPinBorderPaint,
-                        poiGlyphPaint = poiGlyphPaint,
-                        poiLabelPaint = poiLabelPaint,
-                        poiCodePaint = poiCodePaint,
-                        poiTagBgPaint = poiTagBgPaint,
-                        poiTagBorderPaint = poiTagBorderPaint
-                    )
-                }
-            }
+        if (nearbyPois.isEmpty() || zoomLevel < 14.6) return@Canvas
+        placedBoxes.clear()
+        drawnNames.clear()
+        val w = size.width
+        val h = size.height
+        drawIntoCanvas { canvas ->
+            drawPoiOverlayPass(
+                nc = canvas.nativeCanvas,
+                nearbyPois = nearbyPois,
+                project = { la, ln -> bridge.toScreen(la, ln) ?: cameraState.flatToScreen(la, ln, w, h) },
+                isDarkTheme = isDarkTheme,
+                ringColorArgb = if (isDarkTheme) ringColor.toArgb() else android.graphics.Color.WHITE,
+                zoomLevel = zoomLevel - 1.0,
+                minX = 24f,
+                maxX = w - 24f,
+                minY = 78f,
+                maxY = h - 200f,
+                placedBoxes = placedBoxes,
+                drawnNames = drawnNames,
+                renderedPoiTargets = renderedPoiTargets,
+                poiDiamondPath = poiDiamondPath,
+                poiTagRectF = poiTagRectF,
+                poiShadowPaint = poiShadowPaint,
+                poiPinFillPaint = poiPinFillPaint,
+                poiPinBorderPaint = poiPinBorderPaint,
+                poiGlyphPaint = poiGlyphPaint,
+                poiLabelPaint = poiLabelPaint,
+                poiCodePaint = poiCodePaint,
+                poiTagBgPaint = poiTagBgPaint,
+                poiTagBorderPaint = poiTagBorderPaint
+            )
         }
     }
 }
@@ -721,6 +770,8 @@ private fun BaseMapCanvas(
 @Composable
 private fun LiveMapOverlayCanvas(
     cameraState: MapCameraState,
+    bridge: MapLibreCameraBridge,
+    tiltState: State<Float>,
     lineStyle: RouteLineStyle,
     lineColor: RouteLineColor,
     lineWidthDp: Float,
@@ -765,30 +816,64 @@ private fun LiveMapOverlayCanvas(
     Canvas(modifier = modifier) {
         // Read in the draw phase only: per-frame puck motion redraws this canvas without recomposing.
         val currentLocation = currentLocationState.value
-        val zoomLevel = cameraState.zoomLevel
-        val centerLat = cameraState.centerLat
-        val centerLng = cameraState.centerLng
-        val worldSize = TILE_SIZE_PX * 2.0.pow(zoomLevel)
-        val topLeftWorldX = lngToWorldX(centerLng, worldSize) - size.width / 2.0
-        val topLeftWorldY = latToWorldY(centerLat, worldSize) - size.height / 2.0
+        @Suppress("UNUSED_VARIABLE")
+        val camKey = cameraState.zoomLevel + cameraState.centerLat + cameraState.centerLng
+        bridge.tiltDeg = tiltState.value.toDouble()
+        bridge.sync(cameraState)
+        val w = size.width
+        val h = size.height
 
-        fun toScreenOffset(lat: Double, lng: Double): Offset {
-            val wx = lngToWorldX(lng, worldSize)
-            val wy = latToWorldY(lat, worldSize)
-            return Offset(
-                x = (wx - topLeftWorldX).toFloat(),
-                y = (wy - topLeftWorldY).toFloat()
-            )
+        // In the tilted view, ground points far south of the screen can sit behind the camera,
+        // where a perspective projection mirrors them back onto the screen. Lines are clipped
+        // and markers skipped below this latitude (north-up camera, so "behind" is south).
+        val minVisibleLat: Double = if (bridge.isTilted) {
+            val bottom = bridge.fromScreen(w / 2f, h)?.first
+            val mid = bridge.fromScreen(w / 2f, h / 2f)?.first
+            if (bottom != null && mid != null && mid > bottom) bottom - (mid - bottom) else -90.0
+        } else {
+            -90.0
+        }
+
+        fun toScreenOffset(lat: Double, lng: Double): Offset =
+            bridge.toScreen(lat, lng) ?: cameraState.flatToScreen(lat, lng, w, h)
+
+        fun projectRuns(points: List<GeoPointData>): List<List<Pair<Offset, Double>>> {
+            val runs = ArrayList<List<Pair<Offset, Double>>>(1)
+            var cur = ArrayList<Pair<Offset, Double>>(points.size)
+            var prev: GeoPointData? = null
+            for (pt in points) {
+                val p = prev
+                val ptIn = pt.lat >= minVisibleLat
+                if (p != null && (p.lat >= minVisibleLat) != ptIn && pt.lat != p.lat) {
+                    val t = (minVisibleLat - p.lat) / (pt.lat - p.lat)
+                    val cross = toScreenOffset(minVisibleLat, p.lng + (pt.lng - p.lng) * t) to
+                        (p.speedMph + (pt.speedMph - p.speedMph) * t)
+                    cur.add(cross)
+                    if (!ptIn) {
+                        if (cur.size >= 2) runs.add(cur)
+                        cur = ArrayList()
+                    }
+                }
+                if (ptIn) cur.add(toScreenOffset(pt.lat, pt.lng) to pt.speedMph)
+                prev = pt
+            }
+            if (cur.size >= 2) runs.add(cur)
+            return runs
+        }
+
+        fun fillPath(path: Path, runs: List<List<Pair<Offset, Double>>>) {
+            path.rewind()
+            runs.forEach { run ->
+                run.forEachIndexed { i, (off, _) ->
+                    if (i == 0) path.moveTo(off.x, off.y) else path.lineTo(off.x, off.y)
+                }
+            }
         }
 
         // 1. Real-Time Traffic Route Alternatives & Recommended Route
         routeOptions.forEachIndexed { idx, route ->
             if (route.points.size >= 2 && idx != selectedRouteIndex) {
-                reusableAltPath.rewind()
-                route.points.forEachIndexed { i, pt ->
-                    val off = toScreenOffset(pt.lat, pt.lng)
-                    if (i == 0) reusableAltPath.moveTo(off.x, off.y) else reusableAltPath.lineTo(off.x, off.y)
-                }
+                fillPath(reusableAltPath, projectRuns(route.points))
                 drawPath(
                     path = reusableAltPath,
                     color = Color(0xFF71717A).copy(alpha = 0.45f),
@@ -805,54 +890,51 @@ private fun LiveMapOverlayCanvas(
         val activeRoute = routeOptions.getOrNull(selectedRouteIndex)
         if (activeRoute != null && activeRoute.points.size >= 2) {
             val routeColor = when (activeRoute.congestionLevel) {
-                CongestionLevel.CLEAR -> HyperMint
+                CongestionLevel.CLEAR -> ElectricCyan
                 CongestionLevel.MODERATE -> SolarAmber
                 CongestionLevel.HEAVY -> SignalCrimson
             }
-            reusableRoutePath.rewind()
-            activeRoute.points.forEachIndexed { i, pt ->
-                val off = toScreenOffset(pt.lat, pt.lng)
-                if (i == 0) reusableRoutePath.moveTo(off.x, off.y) else reusableRoutePath.lineTo(off.x, off.y)
-            }
+            fillPath(reusableRoutePath, projectRuns(activeRoute.points))
             drawPath(
                 path = reusableRoutePath,
-                color = Color.White.copy(alpha = 0.9f),
-                style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                color = Color(0xFF0B0E14).copy(alpha = 0.75f),
+                style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             drawPath(
                 path = reusableRoutePath,
                 color = routeColor,
-                style = Stroke(width = 6.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         }
 
         // 2. Interchangeable Live Tracked GPS Route Line
         if (trackedPath.size >= 2) {
-            val screenPts = trackedPath.map { pt ->
-                toScreenOffset(pt.lat, pt.lng) to pt.speedMph
-            }.let { pts ->
-                // Keep the trail attached to the gliding puck between GPS fixes.
-                val puck = currentLocation
-                val last = trackedPath.last()
-                if (puck != null && GpsTelemetryManager.haversineMeters(last.lat, last.lng, puck.lat, puck.lng) in 0.5..80.0) {
-                    pts + (toScreenOffset(puck.lat, puck.lng) to puck.speedMph)
-                } else {
-                    pts
-                }
+            // Keep the trail attached to the gliding puck between GPS fixes.
+            val puck = currentLocation
+            val last = trackedPath.last()
+            val trail = if (puck != null &&
+                GpsTelemetryManager.haversineMeters(last.lat, last.lng, puck.lat, puck.lng) in 0.5..80.0
+            ) {
+                trackedPath + puck
+            } else {
+                trackedPath
             }
-            drawInterchangeableRouteLine(
-                points = screenPts,
-                lineStyle = lineStyle,
-                baseColor = lineColor.color,
-                strokeWidthPx = lineWidthDp.dp.toPx(),
-                speedLimitMph = activeSpeedLimitMph.toDouble(),
-                dashPhase = dashPhaseState.value,
-                reusablePath = reusableTrackPath
-            )
+            projectRuns(trail).forEach { run ->
+                drawInterchangeableRouteLine(
+                    points = run,
+                    lineStyle = lineStyle,
+                    baseColor = lineColor.color,
+                    strokeWidthPx = lineWidthDp.dp.toPx(),
+                    speedLimitMph = activeSpeedLimitMph.toDouble(),
+                    dashPhase = dashPhaseState.value,
+                    reusablePath = reusableTrackPath
+                )
+            }
         }
 
         // 3. Public Crowdsourced Markers & Shared Driver Road Reports
         osmMarkers.forEach { marker ->
+            if (marker.lat < minVisibleLat) return@forEach
             val off = toScreenOffset(marker.lat, marker.lng)
             if (off.x in -40f..(size.width + 40f) && off.y in -40f..(size.height + 40f)) {
                 drawCircle(color = Color.White, radius = 9.dp.toPx(), center = off)
@@ -862,6 +944,7 @@ private fun LiveMapOverlayCanvas(
         }
 
         roadReports.forEach { report ->
+            if (report.lat < minVisibleLat) return@forEach
             val off = toScreenOffset(report.lat, report.lng)
             if (off.x in -60f..(size.width + 60f) && off.y in -60f..(size.height + 60f)) {
                 val type = RoadReportType.fromKey(report.reportType)
@@ -873,7 +956,7 @@ private fun LiveMapOverlayCanvas(
         }
 
         // 4. Destination Pin
-        if (selectedDestination != null) {
+        if (selectedDestination != null && selectedDestination.lat >= minVisibleLat) {
             val destOff = toScreenOffset(selectedDestination.lat, selectedDestination.lng)
             drawCircle(color = SignalCrimson.copy(alpha = 0.22f), radius = 18.dp.toPx(), center = destOff)
             drawCircle(color = Color.White, radius = 9.5.dp.toPx(), center = destOff)
@@ -882,7 +965,7 @@ private fun LiveMapOverlayCanvas(
 
         // 4b. Custom stage start (green) and finish (chequered) markers
         val stagePulse = gpsPulseState.value
-        customStart?.let { pt ->
+        customStart?.takeIf { it.lat >= minVisibleLat }?.let { pt ->
             val off = toScreenOffset(pt.lat, pt.lng)
             // Pulsing highlight so a dropped pin is easy to spot
             drawCircle(
@@ -901,7 +984,7 @@ private fun LiveMapOverlayCanvas(
                 cap = StrokeCap.Round
             )
         }
-        customFinish?.let { pt ->
+        customFinish?.takeIf { it.lat >= minVisibleLat }?.let { pt ->
             val off = toScreenOffset(pt.lat, pt.lng)
             drawCircle(
                 color = SignalCrimson.copy(alpha = (1f - stagePulse) * 0.5f),
@@ -920,7 +1003,7 @@ private fun LiveMapOverlayCanvas(
         }
 
         // 5. Live GPS Position Puck with Heading Cone & Animated Pulse Ring
-        if (currentLocation != null) {
+        if (currentLocation != null && currentLocation.lat >= minVisibleLat) {
             val gpsOff = toScreenOffset(currentLocation.lat, currentLocation.lng)
             val gpsPulse = gpsPulseState.value
 
@@ -957,210 +1040,13 @@ private fun LiveMapOverlayCanvas(
     }
 }
 
-/**
- * Draws crisp screen-space street names, highway shields, rally stage diamond waypoints &
- * pace-note tags, and neighborhood names using pre-computed tile-local anchors and shared
- * collision avoidance (zero per-frame Path or Paint allocations).
- */
-private fun DrawScope.drawPreAnchoredVectorLabelsAndPois(
-    tiles: List<PositionedLabelTile>,
-    nearbyPois: List<MapPoiItem>,
-    theme: VectorMapTheme,
-    isDarkTheme: Boolean,
-    zoomLevel: Double,
-    worldSize: Double,
-    topLeftWorldX: Double,
-    topLeftWorldY: Double,
-    placedBoxes: ArrayList<RectF>,
-    drawnNames: HashSet<String>,
-    renderedPoiTargets: ArrayList<RenderedPoiTarget>,
-    shieldRectF: RectF,
-    labelTextPaint: Paint,
-    labelHaloPaint: Paint,
-    shieldFillPaint: Paint,
-    shieldStrokePaint: Paint,
-    poiDiamondPath: android.graphics.Path,
-    poiTagRectF: RectF,
-    poiShadowPaint: Paint,
-    poiPinFillPaint: Paint,
-    poiPinBorderPaint: Paint,
-    poiGlyphPaint: Paint,
-    poiLabelPaint: Paint,
-    poiCodePaint: Paint,
-    poiTagBgPaint: Paint,
-    poiTagBorderPaint: Paint
-) {
-    placedBoxes.clear()
-    drawnNames.clear()
-
-    val minX = 24f
-    val maxX = size.width - 24f
-    val minY = 78f
-    val maxY = size.height - 200f
-    val minSegPx = 28.dp.toPx()
-
-    fun tryReserveBox(cx: Float, cy: Float, halfW: Float, halfH: Float): Boolean {
-        if (cx < minX || cx > maxX || cy < minY || cy > maxY) return false
-        val l = cx - halfW
-        val t = cy - halfH
-        val r = cx + halfW
-        val b = cy + halfH
-        for (i in 0 until placedBoxes.size) {
-            val ex = placedBoxes[i]
-            if (l < ex.right && r > ex.left && t < ex.bottom && b > ex.top) return false
-        }
-        placedBoxes.add(RectF(l, t, r, b))
-        return true
-    }
-
-    drawIntoCanvas { canvas ->
-        val nc = canvas.nativeCanvas
-
-        val streetTextPx = 11.dp.toPx()
-        val padX = 7.dp.toPx()
-        val shieldHalfH = 9.5.dp.toPx()
-        val shieldCorner = 5.dp.toPx()
-        val boxPadX = 8.dp.toPx()
-        val boxPadY = 6.dp.toPx()
-        val streetHalfH = 10.dp.toPx()
-
-        labelTextPaint.textSize = streetTextPx
-        labelTextPaint.color = theme.labelText.toArgb()
-        labelHaloPaint.textSize = streetTextPx
-        labelHaloPaint.color = theme.labelHalo.toArgb()
-        labelHaloPaint.strokeWidth = 3.2.dp.toPx()
-
-        shieldFillPaint.color = theme.shieldBg.toArgb()
-        shieldStrokePaint.color = theme.shieldBorder.toArgb()
-        shieldStrokePaint.strokeWidth = 1.4.dp.toPx()
-
-        // 1. Highway shields & major road labels (already sorted high-to-low tier per tile)
-        val maxRoadLabels = if (zoomLevel >= 13.6) 15 else 20
-        for (tIdx in 0 until tiles.size) {
-            if (placedBoxes.size >= maxRoadLabels) break
-            val pt = tiles[tIdx]
-            val labels = pt.tile.roadLabels
-            for (lIdx in 0 until labels.size) {
-                if (placedBoxes.size >= maxRoadLabels) break
-                val lbl = labels[lIdx]
-                if (lbl.tier.drawOrder < VectorRoadTier.SECONDARY.drawOrder && zoomLevel < 13.2) continue
-                if (lbl.ref == null && lbl.bestSegNormLen * pt.tilePx < minSegPx) continue
-
-                val dedupKey = (lbl.ref ?: lbl.text).lowercase(Locale.US)
-                if (dedupKey.isBlank() || dedupKey in drawnNames) continue
-
-                val mx = pt.originX + lbl.anchorX * pt.tilePx
-                val my = pt.originY + lbl.anchorY * pt.tilePx
-                if (mx < minX || mx > maxX || my < minY || my > maxY) continue
-
-                if (lbl.ref != null && (
-                        lbl.tier == VectorRoadTier.MOTORWAY ||
-                            lbl.tier == VectorRoadTier.TRUNK ||
-                            lbl.tier == VectorRoadTier.PRIMARY
-                        )
-                ) {
-                    val refText = lbl.ref.trim()
-                    val textW = labelTextPaint.measureText(refText)
-                    val halfW = textW * 0.5f + padX
-                    if (tryReserveBox(mx, my, halfW + boxPadX, shieldHalfH + boxPadY)) {
-                        drawnNames.add(dedupKey)
-                        shieldRectF.set(mx - halfW, my - shieldHalfH, mx + halfW, my + shieldHalfH)
-                        nc.drawRoundRect(shieldRectF, shieldCorner, shieldCorner, shieldFillPaint)
-                        nc.drawRoundRect(shieldRectF, shieldCorner, shieldCorner, shieldStrokePaint)
-                        labelTextPaint.color = theme.shieldText.toArgb()
-                        nc.drawText(refText, mx, my + streetTextPx * 0.35f, labelTextPaint)
-                        labelTextPaint.color = theme.labelText.toArgb()
-                    }
-                } else if (lbl.text.isNotBlank()) {
-                    val textW = labelTextPaint.measureText(lbl.text)
-                    if (tryReserveBox(mx, my, textW * 0.5f + boxPadX, streetHalfH)) {
-                        drawnNames.add(dedupKey)
-                        nc.save()
-                        nc.rotate(lbl.angleDeg, mx, my)
-                        val baselineY = my + streetTextPx * 0.34f
-                        nc.drawText(lbl.text, mx, baselineY, labelHaloPaint)
-                        nc.drawText(lbl.text, mx, baselineY, labelTextPaint)
-                        nc.restore()
-                    }
-                }
-            }
-        }
-
-        // 2. Rally Checkpoint Diamond Waypoints & Motorsport Pace-Note Tags
-        if (zoomLevel >= 13.6) {
-            drawPoiOverlayPass(
-                nc = nc,
-                tiles = tiles,
-                nearbyPois = nearbyPois,
-                isDarkTheme = isDarkTheme,
-                ringColorArgb = if (isDarkTheme) theme.ground.toArgb() else android.graphics.Color.WHITE,
-                zoomLevel = zoomLevel,
-                worldSize = worldSize,
-                topLeftWorldX = topLeftWorldX,
-                topLeftWorldY = topLeftWorldY,
-                minX = minX,
-                maxX = maxX,
-                minY = minY,
-                maxY = maxY,
-                placedBoxes = placedBoxes,
-                drawnNames = drawnNames,
-                renderedPoiTargets = renderedPoiTargets,
-                poiDiamondPath = poiDiamondPath,
-                poiTagRectF = poiTagRectF,
-                poiShadowPaint = poiShadowPaint,
-                poiPinFillPaint = poiPinFillPaint,
-                poiPinBorderPaint = poiPinBorderPaint,
-                poiGlyphPaint = poiGlyphPaint,
-                poiLabelPaint = poiLabelPaint,
-                poiCodePaint = poiCodePaint,
-                poiTagBgPaint = poiTagBgPaint,
-                poiTagBorderPaint = poiTagBorderPaint
-            )
-        }
-
-        // 3. Neighborhood / City Place Labels
-        val placeTextPx = 12.5.dp.toPx()
-        val placePadX = 10.dp.toPx()
-        val placeHalfH = 11.dp.toPx()
-        labelTextPaint.textSize = placeTextPx
-        labelHaloPaint.textSize = placeTextPx
-        labelTextPaint.color = theme.labelText.copy(alpha = 0.85f).toArgb()
-        labelHaloPaint.strokeWidth = 3.8.dp.toPx()
-
-        val maxTotalWithPlaces = placedBoxes.size + 8
-        for (tIdx in 0 until tiles.size) {
-            if (placedBoxes.size >= maxTotalWithPlaces) break
-            val pt = tiles[tIdx]
-            val places = pt.tile.placeLabels
-            for (pIdx in 0 until places.size) {
-                if (placedBoxes.size >= maxTotalWithPlaces) break
-                val place = places[pIdx]
-                val key = place.text.lowercase(Locale.US)
-                if (key in drawnNames) continue
-                val sx = pt.originX + place.x * pt.tilePx
-                val sy = pt.originY + place.y * pt.tilePx
-                if (sx < minX || sx > maxX || sy < minY || sy > maxY) continue
-                val textW = labelTextPaint.measureText(place.text)
-                if (tryReserveBox(sx, sy, textW * 0.5f + placePadX, placeHalfH)) {
-                    drawnNames.add(key)
-                    nc.drawText(place.text, sx, sy, labelHaloPaint)
-                    nc.drawText(place.text, sx, sy, labelTextPaint)
-                }
-            }
-        }
-    }
-}
-
 private fun DrawScope.drawPoiOverlayPass(
     nc: android.graphics.Canvas,
-    tiles: List<PositionedLabelTile>,
     nearbyPois: List<MapPoiItem>,
+    project: (Double, Double) -> Offset,
     isDarkTheme: Boolean,
     ringColorArgb: Int,
     zoomLevel: Double,
-    worldSize: Double,
-    topLeftWorldX: Double,
-    topLeftWorldY: Double,
     minX: Float,
     maxX: Float,
     minY: Float,
@@ -1297,41 +1183,12 @@ private fun DrawScope.drawPoiOverlayPass(
         )
     }
 
-    // Source A: Live Overpass nearby POIs (food pit stops, auto parts/service, fuel, supply)
+    // Live Overpass nearby POIs (food pit stops, auto parts/service, fuel, supply)
     for (i in 0 until nearbyPois.size) {
         if (drawnPoiCount >= maxPois) break
         val poi = nearbyPois[i]
-        val sx = (lngToWorldX(poi.lng, worldSize) - topLeftWorldX).toFloat()
-        val sy = (latToWorldY(poi.lat, worldSize) - topLeftWorldY).toFloat()
-        tryDrawSinglePoi(sx, sy, poi)
-    }
-
-    // Source B: Worldwide OpenFreeMap MVT vector-tile POIs (for any panned stage area)
-    for (tIdx in 0 until tiles.size) {
-        if (drawnPoiCount >= maxPois) break
-        val pt = tiles[tIdx]
-        val tilePois = pt.tile.pois
-        for (pIdx in 0 until tilePois.size) {
-            if (drawnPoiCount >= maxPois) break
-            val feat = tilePois[pIdx]
-            val sx = pt.originX + feat.x * pt.tilePx
-            val sy = pt.originY + feat.y * pt.tilePx
-            if (sx < minX + diamondR || sx > maxX - 68f || sy < minY + diamondR || sy > maxY - diamondR) continue
-            val lat = worldYToLat(topLeftWorldY + sy, worldSize)
-            val lng = wrapLng(worldXToLng(topLeftWorldX + sx, worldSize))
-            tryDrawSinglePoi(
-                sx = sx,
-                sy = sy,
-                poi = MapPoiItem(
-                    id = "mvt_${pt.tile.z}_${pt.tile.x}_${pt.tile.y}_$pIdx",
-                    name = feat.name,
-                    category = feat.category,
-                    lat = lat,
-                    lng = lng,
-                    rank = feat.rank
-                )
-            )
-        }
+        val off = project(poi.lat, poi.lng)
+        tryDrawSinglePoi(off.x, off.y, poi)
     }
 }
 

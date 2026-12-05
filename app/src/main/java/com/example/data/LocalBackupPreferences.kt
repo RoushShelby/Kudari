@@ -76,9 +76,20 @@ class LocalBackupPreferencesStore(context: Context) {
         )
     }
 
-    private fun loadDriverPreferences(): DriverPreferences = DriverPreferences(
+    private fun loadDriverPreferences(): DriverPreferences {
+        // One-time switch to the remade navy map so existing installs get the new look.
+        if (!prefs.getBoolean(KEY_NAVY_MAP_APPLIED, false)) {
+            prefs.edit()
+                .putString(KEY_MAP_STYLE, MapStyle.NAVY.name)
+                .putBoolean(KEY_NAVY_MAP_APPLIED, true)
+                .apply()
+        }
+        return buildDriverPreferences()
+    }
+
+    private fun buildDriverPreferences(): DriverPreferences = DriverPreferences(
         userId = LOCAL_USER_ID,
-        mapStyle = MapStyle.fromKey(prefs.getString(KEY_MAP_STYLE, MapStyle.DAYLIGHT.name)).name,
+        mapStyle = MapStyle.fromKey(prefs.getString(KEY_MAP_STYLE, MapStyle.NAVY.name)).name,
         lineStyle = RouteLineStyle.fromKey(prefs.getString(KEY_LINE_STYLE, RouteLineStyle.NEON_SOLID.name)).name,
         lineColorKey = RouteLineColor.fromKey(prefs.getString(KEY_LINE_COLOR, RouteLineColor.AMBER.name)).name,
         lineWidthDp = prefs.getFloat(KEY_LINE_WIDTH, 5.5f).toDouble().coerceIn(2.0, 12.0),
@@ -221,6 +232,7 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_AVATAR_MODE = "profile_avatar_mode"
         private const val KEY_CUSTOM_AVATAR_PATH = "custom_avatar_path"
         private const val KEY_MAP_STYLE = "map_style"
+        private const val KEY_NAVY_MAP_APPLIED = "navy_map_look_applied"
         private const val KEY_LINE_STYLE = "line_style"
         private const val KEY_LINE_COLOR = "line_color"
         private const val KEY_LINE_WIDTH = "line_width_dp"
