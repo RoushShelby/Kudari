@@ -34,6 +34,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -129,6 +130,9 @@ class MapCameraState(
     var zoomLevel by mutableDoubleStateOf(initialZoom.coerceIn(MIN_ZOOM, MAX_ZOOM))
     var pixelScale by mutableDoubleStateOf(1.0)
 
+    /** Map rotation in degrees clockwise from north (the compass direction at the top of the screen). */
+    var bearingDeg by mutableDoubleStateOf(0.0)
+
     private fun worldSizeAt(zoom: Double): Double = TILE_SIZE_PX * pixelScale * 2.0.pow(zoom)
 
     fun snapTo(lat: Double, lng: Double) {
@@ -136,11 +140,31 @@ class MapCameraState(
         centerLng = wrapLng(lng)
     }
 
-    /** Map coordinate under a screen pixel inside a viewport of [viewportW] x [viewportH] (top-down). */
+    fun rotateBy(deltaDeg: Double) {
+        bearingDeg = normalizeBearing(bearingDeg + deltaDeg)
+    }
+
+    /** Screen-space offset (relative to the center) to world-pixel offset, undoing map rotation. */
+    private fun screenToWorldOffset(dx: Double, dy: Double): Pair<Double, Double> {
+        val b = Math.toRadians(bearingDeg)
+        val c = cos(b)
+        val s = sin(b)
+        return (dx * c - dy * s) to (dx * s + dy * c)
+    }
+
+    private fun worldToScreenOffset(wx: Double, wy: Double): Pair<Double, Double> {
+        val b = Math.toRadians(-bearingDeg)
+        val c = cos(b)
+        val s = sin(b)
+        return (wx * c - wy * s) to (wx * s + wy * c)
+    }
+
+    /** Map coordinate under a screen pixel inside a viewport of [viewportW] x [viewportH] (untilted). */
     fun screenToLatLng(x: Float, y: Float, viewportW: Float, viewportH: Float): Pair<Double, Double> {
         val worldSize = worldSizeAt(zoomLevel)
-        val wx = lngToWorldX(centerLng, worldSize) + (x - viewportW * 0.5)
-        val wy = latToWorldY(centerLat, worldSize) + (y - viewportH * 0.5)
+        val (ox, oy) = screenToWorldOffset(x - viewportW * 0.5, y - viewportH * 0.5)
+        val wx = lngToWorldX(centerLng, worldSize) + ox
+        val wy = latToWorldY(centerLat, worldSize) + oy
         return worldYToLat(wy, worldSize).coerceIn(-85.0, 85.0) to wrapLng(worldXToLng(wx, worldSize))
     }
 
@@ -150,61 +174,33 @@ class MapCameraState(
 
     fun panByPixels(dx: Float, dy: Float) {
         val worldSize = worldSizeAt(zoomLevel)
-        val cx = lngToWorldX(centerLng, worldSize) - dx
-        val cy = latToWorldY(centerLat, worldSize) - dy
+        val (ox, oy) = screenToWorldOffset(dx.toDouble(), dy.toDouble())
+        val cx = lngToWorldX(centerLng, worldSize) - ox
+        val cy = latToWorldY(centerLat, worldSize) - oy
         centerLng = wrapLng(worldXToLng(cx, worldSize))
         centerLat = worldYToLat(cy, worldSize).coerceIn(-85.0, 85.0)
-    }
-
-    /**
-     * Applies simultaneous pan and focal-point pinch zoom anchored at [centroid] inside a viewport
-     * of [viewportW] x [viewportH] pixels.
-     */
-    fun transformBy(
-        centroid: Offset,
-        pan: Offset,
-        zoomFactor: Float,
-        viewportW: Float,
-        viewportH: Float
-    ) {
-        val oldZoom = zoomLevel
-        val newZoom = if (zoomFactor != 1f && zoomFactor > 0.01f) {
-            (oldZoom + ln(zoomFactor.toDouble()) / ln(2.0)).coerceIn(MIN_ZOOM, MAX_ZOOM)
-        } else {
-            oldZoom
-        }
-
-        val oldWorldSize = worldSizeAt(oldZoom)
-        val newWorldSize = worldSizeAt(newZoom)
-        val scaleRatio = newWorldSize / oldWorldSize
-
-        val offsetX = if (centroid != Offset.Unspecified) centroid.x - viewportW * 0.5 else 0.0
-        val offsetY = if (centroid != Offset.Unspecified) centroid.y - viewportH * 0.5 else 0.0
-
-        val anchorWorldX = lngToWorldX(centerLng, oldWorldSize) + offsetX
-        val anchorWorldY = latToWorldY(centerLat, oldWorldSize) + offsetY
-
-        val newCenterWorldX = anchorWorldX * scaleRatio - (offsetX + pan.x)
-        val newCenterWorldY = anchorWorldY * scaleRatio - (offsetY + pan.y)
-
-        zoomLevel = newZoom
-        centerLng = wrapLng(worldXToLng(newCenterWorldX, newWorldSize))
-        centerLat = worldYToLat(newCenterWorldY, newWorldSize).coerceIn(-85.0, 85.0)
     }
 
     /** Top-down fallback projection, used until the GL map is ready. */
     internal fun flatToScreen(lat: Double, lng: Double, viewportW: Float, viewportH: Float): Offset {
         val worldSize = worldSizeAt(zoomLevel)
-        return Offset(
-            x = (lngToWorldX(lng, worldSize) - lngToWorldX(centerLng, worldSize) + viewportW * 0.5).toFloat(),
-            y = (latToWorldY(lat, worldSize) - latToWorldY(centerLat, worldSize) + viewportH * 0.5).toFloat()
+        val (sx, sy) = worldToScreenOffset(
+            lngToWorldX(lng, worldSize) - lngToWorldX(centerLng, worldSize),
+            latToWorldY(lat, worldSize) - latToWorldY(centerLat, worldSize)
         )
+        return Offset((sx + viewportW * 0.5).toFloat(), (sy + viewportH * 0.5).toFloat())
     }
+}
+
+private fun normalizeBearing(deg: Double): Double {
+    var b = deg % 360.0
+    if (b < 0) b += 360.0
+    return b
 }
 
 /**
  * Keeps the MapLibre GL camera in lockstep with [MapCameraState] and exposes its projection, so
- * the Compose overlays (route, puck, pins) land on the right spot in both the 2D and tilted views.
+ * the Compose overlays (route, puck, pins) land on the right spot in 2D, tilted and rotated views.
  * The camera is only ever pushed one way (state -> MapLibre); MapLibre's own gestures are off.
  */
 @Stable
@@ -215,8 +211,10 @@ class MapLibreCameraBridge {
     private var lastLng = Double.NaN
     private var lastZoom = Double.NaN
     private var lastTilt = Double.NaN
+    private var lastBearing = Double.NaN
     private val scratchPoint = PointF()
 
+    val isReady: Boolean get() = map != null
     val isTilted: Boolean get() = map != null && tiltDeg > 1.0
 
     fun sync(cam: MapCameraState) {
@@ -225,18 +223,20 @@ class MapLibreCameraBridge {
         val lng = cam.centerLng
         val zoom = cam.zoomLevel - 1.0
         val tilt = tiltDeg
-        if (lat == lastLat && lng == lastLng && zoom == lastZoom && tilt == lastTilt) return
+        val bearing = cam.bearingDeg
+        if (lat == lastLat && lng == lastLng && zoom == lastZoom && tilt == lastTilt && bearing == lastBearing) return
         lastLat = lat
         lastLng = lng
         lastZoom = zoom
         lastTilt = tilt
+        lastBearing = bearing
         m.moveCamera(
             CameraUpdateFactory.newCameraPosition(
                 CameraPosition.Builder()
                     .target(LatLng(lat, lng))
                     .zoom(zoom)
                     .tilt(tilt)
-                    .bearing(0.0)
+                    .bearing(bearing)
                     .build()
             )
         )
@@ -259,6 +259,45 @@ class MapLibreCameraBridge {
         if (ll.latitude.isNaN() || ll.longitude.isNaN()) return null
         return ll.latitude to ll.longitude
     }
+}
+
+/**
+ * One gesture step: the ground point that was under [from] ends up under [to], while zoom and
+ * rotation change by [zoomDelta] levels and [rotateDeg] degrees around that point. Goes through
+ * the GL projection when it is ready, so it is exact in tilted and rotated views.
+ */
+internal fun MapCameraState.applyGesture(
+    bridge: MapLibreCameraBridge,
+    from: Offset,
+    to: Offset,
+    zoomDelta: Double,
+    rotateDeg: Double,
+    viewportW: Float,
+    viewportH: Float
+) {
+    if (bridge.isReady) {
+        bridge.sync(this)
+        val anchor = bridge.fromScreen(from.x, from.y)
+        if (zoomDelta != 0.0) zoomBy(zoomDelta)
+        if (rotateDeg != 0.0) rotateBy(rotateDeg)
+        if (anchor != null) {
+            bridge.sync(this)
+            val now = bridge.fromScreen(to.x, to.y)
+            if (now != null) {
+                var dLng = anchor.second - now.second
+                if (dLng > 180.0) dLng -= 360.0 else if (dLng < -180.0) dLng += 360.0
+                snapTo(centerLat + (anchor.first - now.first), centerLng + dLng)
+                return
+            }
+        }
+        return
+    }
+    // Top-down fallback before the GL map exists.
+    val anchor = screenToLatLng(from.x, from.y, viewportW, viewportH)
+    if (zoomDelta != 0.0) zoomBy(zoomDelta)
+    if (rotateDeg != 0.0) rotateBy(rotateDeg)
+    val now = screenToLatLng(to.x, to.y, viewportW, viewportH)
+    snapTo(centerLat + (anchor.first - now.first), centerLng + (anchor.second - now.second))
 }
 
 private data class RenderedPoiTarget(
@@ -358,26 +397,6 @@ fun InteractiveRouteMap(
     // Track active fling inertia job so any new touch cancels inertia instantly
     var flingJob by remember { mutableStateOf<Job?>(null) }
 
-    /**
-     * Moves the map so the ground point at ([fromX], [fromY]) ends up under ([toX], [toY]).
-     * In the tilted view this goes through the GL projection, so drags follow the finger.
-     */
-    fun dragMap(fromX: Float, fromY: Float, toX: Float, toY: Float) {
-        if (bridge.isTilted) {
-            bridge.sync(cameraState)
-            val a = bridge.fromScreen(fromX, fromY)
-            val b = bridge.fromScreen(toX, toY)
-            if (a != null && b != null) {
-                cameraState.snapTo(
-                    cameraState.centerLat + (a.first - b.first),
-                    cameraState.centerLng + (a.second - b.second)
-                )
-                return
-            }
-        }
-        cameraState.panByPixels(toX - fromX, toY - fromY)
-    }
-
     Box(modifier = modifier.fillMaxSize()) {
         // Layer 1: GPU-rendered vector base map (MapLibre + OpenFreeMap) with 2D / tilted 3D views.
         MapLibreBaseMap(
@@ -422,8 +441,8 @@ fun InteractiveRouteMap(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Layer 4: Transparent gesture surface on top, so pans, pinches, taps and long presses
-        // always drive MapCameraState (the GL map never handles touches itself).
+        // Layer 4: Transparent gesture surface on top, so pans, pinches, rotations, taps and long
+        // presses always drive MapCameraState (the GL map never handles touches itself).
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -436,6 +455,9 @@ fun InteractiveRouteMap(
                         val downPos = down.position
                         flingJob?.cancel()
                         flingJob = null
+                        val w = size.width.toFloat()
+                        val h = size.height.toFloat()
+                        val screenCenter = Offset(w / 2f, h / 2f)
 
                         val velocityTracker = VelocityTracker()
                         var didMultiTouch = false
@@ -443,6 +465,17 @@ fun InteractiveRouteMap(
                         var totalPanPx = 0f
                         var longPressFired = false
                         val longPressMs = viewConfiguration.longPressTimeoutMillis
+
+                        // Two-finger rotation only kicks in after a deliberate twist, so pinching
+                        // to zoom doesn't spin the map by accident.
+                        var rotating = false
+                        var twistDeg = 0f
+
+                        // Pinch speed (zoom levels per second), smoothed, for the zoom fling.
+                        var zoomVelocity = 0.0
+                        var lastZoomMs = 0L
+                        var lastPinchCentroid = screenCenter
+                        var lastEventMs = down.uptimeMillis
 
                         while (true) {
                             // While the finger rests still, wait out the long-press timeout.
@@ -459,13 +492,12 @@ fun InteractiveRouteMap(
                                 longPressFired = true
                                 bridge.sync(cameraState)
                                 val (lat, lng) = bridge.fromScreen(downPos.x, downPos.y)
-                                    ?: cameraState.screenToLatLng(
-                                        downPos.x, downPos.y,
-                                        size.width.toFloat(), size.height.toFloat()
-                                    )
+                                    ?: cameraState.screenToLatLng(downPos.x, downPos.y, w, h)
                                 onLongPressState.value?.invoke(lat, lng)
                                 continue
                             }
+                            val nowMs = event.changes.firstOrNull()?.uptimeMillis ?: lastEventMs
+                            lastEventMs = nowMs
                             val pressedChanges = event.changes.filter { it.pressed }
                             val pressedCount = pressedChanges.size
                             if (pressedCount >= 2) {
@@ -474,29 +506,46 @@ fun InteractiveRouteMap(
 
                             val zoomChange = event.calculateZoom()
                             val panChange = event.calculatePan()
+                            val rotationChange = if (pressedCount >= 2) event.calculateRotation() else 0f
                             val centroid = event.calculateCentroid(useCurrent = true)
 
-                            if (panChange != Offset.Zero || zoomChange != 1f) {
+                            if (pressedCount >= 2 && !rotating) {
+                                twistDeg += rotationChange
+                                if (abs(twistDeg) > 14f) rotating = true
+                            }
+                            val rotateDeg = if (rotating) -rotationChange.toDouble() else 0.0
+
+                            if (panChange != Offset.Zero || zoomChange != 1f || rotateDeg != 0.0) {
                                 totalPanPx += hypot(panChange.x, panChange.y)
-                                if (totalPanPx > tapSlopPx || zoomChange != 1f) {
+                                if (totalPanPx > tapSlopPx || zoomChange != 1f || rotateDeg != 0.0) {
                                     didMove = true
                                     if (followGpsState.value) {
                                         onUserPanState.value()
                                     }
-                                    if (bridge.isTilted) {
-                                        val c = if (centroid != Offset.Unspecified) centroid else Offset(size.width / 2f, size.height / 2f)
-                                        dragMap(c.x - panChange.x, c.y - panChange.y, c.x, c.y)
-                                        if (zoomChange != 1f && zoomChange > 0.01f) {
-                                            cameraState.zoomBy(ln(zoomChange.toDouble()) / ln(2.0))
-                                        }
+                                    val c = if (centroid != Offset.Unspecified) centroid else screenCenter
+                                    val zoomDelta = if (zoomChange != 1f && zoomChange > 0.01f) {
+                                        ln(zoomChange.toDouble()) / ln(2.0)
                                     } else {
-                                        cameraState.transformBy(
-                                            centroid = centroid,
-                                            pan = panChange,
-                                            zoomFactor = zoomChange,
-                                            viewportW = size.width.toFloat(),
-                                            viewportH = size.height.toFloat()
-                                        )
+                                        0.0
+                                    }
+                                    cameraState.applyGesture(
+                                        bridge = bridge,
+                                        from = c - panChange,
+                                        to = c,
+                                        zoomDelta = zoomDelta,
+                                        rotateDeg = rotateDeg,
+                                        viewportW = w,
+                                        viewportH = h
+                                    )
+                                    if (pressedCount >= 2 && zoomDelta != 0.0) {
+                                        val dtSec = if (lastZoomMs == 0L) {
+                                            0.016
+                                        } else {
+                                            (nowMs - lastZoomMs).coerceIn(4L, 100L) / 1000.0
+                                        }
+                                        zoomVelocity = zoomVelocity * 0.5 + (zoomDelta / dtSec) * 0.5
+                                        lastZoomMs = nowMs
+                                        lastPinchCentroid = c
                                     }
                                 }
 
@@ -538,13 +587,36 @@ fun InteractiveRouteMap(
                             if (bestTarget != null) {
                                 onPoiTappedState.value(bestTarget.poi)
                             }
-                        } else if (didMove && !didMultiTouch) {
-                            // Launch smooth exponential deceleration fling after a single-finger swipe
+                        } else if (didMultiTouch) {
+                            // Velocity zoom: a quick spread or pinch keeps zooming after the fingers
+                            // lift, faster the quicker the flick, then eases out.
+                            val recentPinch = lastZoomMs != 0L && lastEventMs - lastZoomMs <= 90L
+                            if (recentPinch && abs(zoomVelocity) > 1.6) {
+                                val anchor = lastPinchCentroid
+                                flingJob = scope.launch {
+                                    var v = zoomVelocity.coerceIn(-9.0, 9.0)
+                                    var lastFrameNs = 0L
+                                    while (isActive && abs(v) > 0.25) {
+                                        withFrameNanos { frameNs ->
+                                            if (lastFrameNs != 0L) {
+                                                val dt = ((frameNs - lastFrameNs) / 1_000_000_000.0)
+                                                    .coerceIn(0.001, 0.05)
+                                                val before = cameraState.zoomLevel
+                                                cameraState.applyGesture(bridge, anchor, anchor, v * dt, 0.0, w, h)
+                                                // Stop at the zoom limits instead of pushing against them.
+                                                if (cameraState.zoomLevel == before) v = 0.0
+                                                v *= exp(-4.2 * dt)
+                                            }
+                                            lastFrameNs = frameNs
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (didMove) {
+                            // Smooth exponential deceleration fling after a single-finger swipe
                             val vel = velocityTracker.calculateVelocity()
                             val initialVx = vel.x.coerceIn(-4800f, 4800f)
                             val initialVy = vel.y.coerceIn(-4800f, 4800f)
-                            val cx = size.width / 2f
-                            val cy = size.height / 2f
                             if (hypot(initialVx, initialVy) > 140f) {
                                 flingJob = scope.launch {
                                     var vx = initialVx
@@ -555,7 +627,15 @@ fun InteractiveRouteMap(
                                             if (lastFrameNs != 0L) {
                                                 val dt = ((frameNs - lastFrameNs) / 1_000_000_000f)
                                                     .coerceIn(0.001f, 0.05f)
-                                                dragMap(cx, cy, cx + vx * dt, cy + vy * dt)
+                                                cameraState.applyGesture(
+                                                    bridge,
+                                                    screenCenter,
+                                                    Offset(screenCenter.x + vx * dt, screenCenter.y + vy * dt),
+                                                    0.0,
+                                                    0.0,
+                                                    w,
+                                                    h
+                                                )
                                                 val decay = exp(-5.2f * dt)
                                                 vx *= decay
                                                 vy *= decay
@@ -728,6 +808,8 @@ private fun PoiPinsCanvas(
         val lat = cameraState.centerLat
         @Suppress("UNUSED_VARIABLE")
         val lng = cameraState.centerLng
+        @Suppress("UNUSED_VARIABLE")
+        val brg = cameraState.bearingDeg
         bridge.tiltDeg = tiltState.value.toDouble()
         bridge.sync(cameraState)
 
@@ -818,21 +900,46 @@ private fun LiveMapOverlayCanvas(
         val currentLocation = currentLocationState.value
         @Suppress("UNUSED_VARIABLE")
         val camKey = cameraState.zoomLevel + cameraState.centerLat + cameraState.centerLng
+        val mapBearing = cameraState.bearingDeg
         bridge.tiltDeg = tiltState.value.toDouble()
         bridge.sync(cameraState)
         val w = size.width
         val h = size.height
 
-        // In the tilted view, ground points far south of the screen can sit behind the camera,
-        // where a perspective projection mirrors them back onto the screen. Lines are clipped
-        // and markers skipped below this latitude (north-up camera, so "behind" is south).
-        val minVisibleLat: Double = if (bridge.isTilted) {
-            val bottom = bridge.fromScreen(w / 2f, h)?.first
-            val mid = bridge.fromScreen(w / 2f, h / 2f)?.first
-            if (bottom != null && mid != null && mid > bottom) bottom - (mid - bottom) else -90.0
-        } else {
-            -90.0
+        // In the tilted view, ground points far behind the bottom of the screen can sit behind
+        // the camera, where a perspective projection mirrors them back onto the screen. Lines are
+        // clipped and markers skipped there. "Visible" is a half-plane on the ground: anything no
+        // more than one bottom-to-center distance behind the bottom edge (works for any bearing).
+        var clipLat0 = 0.0
+        var clipLng0 = 0.0
+        var clipDx = 0.0
+        var clipDy = 0.0
+        var clipLen2 = 0.0
+        var clipCos = 1.0
+        if (bridge.isTilted) {
+            val bottom = bridge.fromScreen(w / 2f, h)
+            val mid = bridge.fromScreen(w / 2f, h / 2f)
+            if (bottom != null && mid != null) {
+                clipCos = cos(Math.toRadians(bottom.first))
+                clipLat0 = bottom.first
+                clipLng0 = bottom.second
+                clipDy = mid.first - bottom.first
+                var dLng = mid.second - bottom.second
+                if (dLng > 180.0) dLng -= 360.0 else if (dLng < -180.0) dLng += 360.0
+                clipDx = dLng * clipCos
+                clipLen2 = clipDx * clipDx + clipDy * clipDy
+            }
         }
+
+        /** >= 0 when the ground point is safely in front of the camera. */
+        fun frontness(lat: Double, lng: Double): Double {
+            if (clipLen2 <= 0.0) return 1.0
+            var dLng = lng - clipLng0
+            if (dLng > 180.0) dLng -= 360.0 else if (dLng < -180.0) dLng += 360.0
+            return (dLng * clipCos) * clipDx + (lat - clipLat0) * clipDy + clipLen2
+        }
+
+        fun inFront(lat: Double, lng: Double): Boolean = frontness(lat, lng) >= 0.0
 
         fun toScreenOffset(lat: Double, lng: Double): Offset =
             bridge.toScreen(lat, lng) ?: cameraState.flatToScreen(lat, lng, w, h)
@@ -841,13 +948,17 @@ private fun LiveMapOverlayCanvas(
             val runs = ArrayList<List<Pair<Offset, Double>>>(1)
             var cur = ArrayList<Pair<Offset, Double>>(points.size)
             var prev: GeoPointData? = null
+            var prevF = 0.0
             for (pt in points) {
                 val p = prev
-                val ptIn = pt.lat >= minVisibleLat
-                if (p != null && (p.lat >= minVisibleLat) != ptIn && pt.lat != p.lat) {
-                    val t = (minVisibleLat - p.lat) / (pt.lat - p.lat)
-                    val cross = toScreenOffset(minVisibleLat, p.lng + (pt.lng - p.lng) * t) to
-                        (p.speedMph + (pt.speedMph - p.speedMph) * t)
+                val f = frontness(pt.lat, pt.lng)
+                val ptIn = f >= 0.0
+                if (p != null && (prevF >= 0.0) != ptIn && f != prevF) {
+                    val t = prevF / (prevF - f)
+                    val cross = toScreenOffset(
+                        p.lat + (pt.lat - p.lat) * t,
+                        p.lng + (pt.lng - p.lng) * t
+                    ) to (p.speedMph + (pt.speedMph - p.speedMph) * t)
                     cur.add(cross)
                     if (!ptIn) {
                         if (cur.size >= 2) runs.add(cur)
@@ -856,6 +967,7 @@ private fun LiveMapOverlayCanvas(
                 }
                 if (ptIn) cur.add(toScreenOffset(pt.lat, pt.lng) to pt.speedMph)
                 prev = pt
+                prevF = f
             }
             if (cur.size >= 2) runs.add(cur)
             return runs
@@ -934,7 +1046,7 @@ private fun LiveMapOverlayCanvas(
 
         // 3. Public Crowdsourced Markers & Shared Driver Road Reports
         osmMarkers.forEach { marker ->
-            if (marker.lat < minVisibleLat) return@forEach
+            if (!inFront(marker.lat, marker.lng)) return@forEach
             val off = toScreenOffset(marker.lat, marker.lng)
             if (off.x in -40f..(size.width + 40f) && off.y in -40f..(size.height + 40f)) {
                 drawCircle(color = Color.White, radius = 9.dp.toPx(), center = off)
@@ -944,7 +1056,7 @@ private fun LiveMapOverlayCanvas(
         }
 
         roadReports.forEach { report ->
-            if (report.lat < minVisibleLat) return@forEach
+            if (!inFront(report.lat, report.lng)) return@forEach
             val off = toScreenOffset(report.lat, report.lng)
             if (off.x in -60f..(size.width + 60f) && off.y in -60f..(size.height + 60f)) {
                 val type = RoadReportType.fromKey(report.reportType)
@@ -956,7 +1068,7 @@ private fun LiveMapOverlayCanvas(
         }
 
         // 4. Destination Pin
-        if (selectedDestination != null && selectedDestination.lat >= minVisibleLat) {
+        if (selectedDestination != null && inFront(selectedDestination.lat, selectedDestination.lng)) {
             val destOff = toScreenOffset(selectedDestination.lat, selectedDestination.lng)
             drawCircle(color = SignalCrimson.copy(alpha = 0.22f), radius = 18.dp.toPx(), center = destOff)
             drawCircle(color = Color.White, radius = 9.5.dp.toPx(), center = destOff)
@@ -965,7 +1077,7 @@ private fun LiveMapOverlayCanvas(
 
         // 4b. Custom stage start (green) and finish (chequered) markers
         val stagePulse = gpsPulseState.value
-        customStart?.takeIf { it.lat >= minVisibleLat }?.let { pt ->
+        customStart?.takeIf { inFront(it.lat, it.lng) }?.let { pt ->
             val off = toScreenOffset(pt.lat, pt.lng)
             // Pulsing highlight so a dropped pin is easy to spot
             drawCircle(
@@ -984,7 +1096,7 @@ private fun LiveMapOverlayCanvas(
                 cap = StrokeCap.Round
             )
         }
-        customFinish?.takeIf { it.lat >= minVisibleLat }?.let { pt ->
+        customFinish?.takeIf { inFront(it.lat, it.lng) }?.let { pt ->
             val off = toScreenOffset(pt.lat, pt.lng)
             drawCircle(
                 color = SignalCrimson.copy(alpha = (1f - stagePulse) * 0.5f),
@@ -1003,7 +1115,7 @@ private fun LiveMapOverlayCanvas(
         }
 
         // 5. Live GPS Position Puck with Heading Cone & Animated Pulse Ring
-        if (currentLocation != null && currentLocation.lat >= minVisibleLat) {
+        if (currentLocation != null && inFront(currentLocation.lat, currentLocation.lng)) {
             val gpsOff = toScreenOffset(currentLocation.lat, currentLocation.lng)
             val gpsPulse = gpsPulseState.value
 
@@ -1013,7 +1125,8 @@ private fun LiveMapOverlayCanvas(
                 center = gpsOff
             )
 
-            val bearingRad = Math.toRadians((currentLocation.bearing - 90f).toDouble())
+            // Heading is relative to north; subtract the map rotation so the cone points the right way on screen.
+            val bearingRad = Math.toRadians(currentLocation.bearing - 90.0 - mapBearing)
             val coneLen = 30.dp.toPx()
             val coneSpread = 0.42
             reusableConePath.rewind()

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocalHospital
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material.icons.rounded.Pause
@@ -89,6 +91,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -128,7 +131,8 @@ import com.example.model.RouteLineStyle
 import com.example.model.UnitFormatter
 import com.example.ui.components.InteractiveRouteMap
 import com.example.ui.components.MapCameraState
-import com.example.ui.components.MapStyleCustomizationSheet
+import com.example.ui.components.MapLayersPanel
+import com.example.ui.components.SpeedLimitAlertSheet
 import com.example.ui.components.PaceNoteBanner
 import com.example.ui.theme.HyperMint
 import com.example.ui.theme.InkPrimary
@@ -137,6 +141,7 @@ import com.example.ui.theme.SolarAmber
 import com.example.ui.theme.TelemetryNumberStyle
 import com.example.ui.viewmodel.DrivePulseViewModel
 import com.example.ui.viewmodel.DriveSessionUiState
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -172,7 +177,8 @@ fun DriveMapScreen(
         mapViewPrefs.edit().putBoolean("three_d", map3d).apply()
     }
     var recenterNonce by remember { mutableIntStateOf(0) }
-    var showCustomizeSheet by remember { mutableStateOf(false) }
+    var showLayersPanel by remember { mutableStateOf(false) }
+    var showSpeedLimitSheet by remember { mutableStateOf(false) }
     var showReportSheet by remember { mutableStateOf(false) }
     var reportNote by remember { mutableStateOf("") }
     var tappedPoi by remember { mutableStateOf<MapPoiItem?>(null) }
@@ -308,6 +314,7 @@ fun DriveMapScreen(
                     }
                 )
                 MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
+                MapCompassButton(cameraState = cameraState, size = 44.dp)
             }
 
             // Sleek Compact Speeding Alert Pill (Top-Center in landscape, below controls in portrait)
@@ -353,7 +360,7 @@ fun DriveMapScreen(
                 upcomingLimitMph = session.upcomingSpeedLimitMph,
                 isViolating = session.speedViolationActive,
                 useMetric = useMetric,
-                onTapSpeedLimit = { showCustomizeSheet = true },
+                onTapSpeedLimit = { showSpeedLimitSheet = true },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .zIndex(3f)
@@ -642,9 +649,10 @@ fun DriveMapScreen(
                         highlighted = true,
                         size = 42.dp,
                         testTag = "customize_map_line_button",
-                        onClick = { showCustomizeSheet = true }
+                        onClick = { showLayersPanel = !showLayersPanel }
                     )
                     MapViewModeButton(is3d = map3d, size = 42.dp, onClick = toggleMap3d)
+                    MapCompassButton(cameraState = cameraState, size = 42.dp)
                     ShadcnMapIconButton(
                         icon = Icons.Rounded.MyLocation,
                         contentDescription = stringResource(R.string.cd_recenter_gps),
@@ -703,9 +711,10 @@ fun DriveMapScreen(
                         highlighted = true,
                         size = 44.dp,
                         testTag = "customize_map_line_button",
-                        onClick = { showCustomizeSheet = true }
+                        onClick = { showLayersPanel = !showLayersPanel }
                     )
                     MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
+                    MapCompassButton(cameraState = cameraState, size = 44.dp)
                     ShadcnMapIconButton(
                         icon = Icons.Rounded.MyLocation,
                         contentDescription = stringResource(R.string.cd_recenter_gps),
@@ -787,7 +796,7 @@ fun DriveMapScreen(
                                     .height(44.dp)
                             )
                             OutlinedButton(
-                                onClick = { showCustomizeSheet = true },
+                                onClick = { showLayersPanel = !showLayersPanel },
                                 shape = RoundedCornerShape(8.dp),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 contentPadding = PaddingValues(horizontal = 12.dp),
@@ -820,7 +829,7 @@ fun DriveMapScreen(
                     speedLimitMph = session.activeSpeedLimitMph,
                     isViolating = session.speedViolationActive,
                     useMetric = useMetric,
-                    onTapSpeedLimit = { showCustomizeSheet = true },
+                    onTapSpeedLimit = { showSpeedLimitSheet = true },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .zIndex(2f)
@@ -848,7 +857,7 @@ fun DriveMapScreen(
                             speedLimitMph = session.activeSpeedLimitMph,
                             isViolating = session.speedViolationActive,
                             useMetric = useMetric,
-                            onClick = { showCustomizeSheet = true }
+                            onClick = { showSpeedLimitSheet = true }
                         )
                     }
 
@@ -970,7 +979,7 @@ fun DriveMapScreen(
                                         .height(46.dp)
                                 )
                                 OutlinedButton(
-                                    onClick = { showCustomizeSheet = true },
+                                    onClick = { showLayersPanel = !showLayersPanel },
                                     shape = RoundedCornerShape(8.dp),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier
@@ -1008,35 +1017,39 @@ fun DriveMapScreen(
             onDismiss = { showSavedPlaces = false },
             modifier = Modifier.zIndex(10f)
         )
+
+        // Compact Layers panel: floats over the bottom of the map (no scrim) so style and
+        // 2D/3D changes are visible the moment they're tapped.
+        AnimatedVisibility(
+            visible = showLayersPanel,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .zIndex(9f)
+                .navigationBarsPadding()
+                .widthIn(max = 560.dp)
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+        ) {
+            MapLayersPanel(
+                selectedMap = mapStyle,
+                lineColor = lineColor,
+                is3d = map3d,
+                onSelectMapStyle = { style ->
+                    viewModel.updatePreferences { it.copy(mapStyle = style.name) }
+                },
+                onSet3d = { want -> if (want != map3d) toggleMap3d() },
+                onDismiss = { showLayersPanel = false }
+            )
+        }
     }
 
-    if (showCustomizeSheet) {
-        MapStyleCustomizationSheet(
-            preferences = session.preferences,
+    if (showSpeedLimitSheet) {
+        SpeedLimitAlertSheet(
             manualSpeedLimitOverride = session.manualSpeedLimitOverride,
             activeSpeedLimitMph = session.activeSpeedLimitMph,
-            onDismiss = { showCustomizeSheet = false },
-            onSelectMapStyle = { style ->
-                viewModel.updatePreferences { it.copy(mapStyle = style.name) }
-            },
-            onSelectLineStyle = { style ->
-                viewModel.updatePreferences { it.copy(lineStyle = style.name) }
-            },
-            onSelectLineColor = { color ->
-                viewModel.updatePreferences { it.copy(lineColorKey = color.name) }
-            },
-            onLineWidthChanged = { width ->
-                viewModel.updatePreferences { it.copy(lineWidthDp = width) }
-            },
-            onUnitsChanged = { metric ->
-                viewModel.updatePreferences { it.copy(useMetricUnits = metric) }
-            },
-            onVibrationChanged = { vib ->
-                viewModel.updatePreferences { it.copy(vibrationAlertEnabled = vib) }
-            },
-            onSelectManualSpeedLimit = { limit ->
-                viewModel.setManualSpeedLimit(limit)
-            }
+            onSelectManualSpeedLimit = { limit -> viewModel.setManualSpeedLimit(limit) },
+            onDismiss = { showSpeedLimitSheet = false }
         )
     }
 
@@ -1817,6 +1830,55 @@ private fun TappedWaypointCard(
                     modifier = Modifier.size(16.dp)
                 )
             }
+        }
+    }
+}
+
+/**
+ * Compass shown only while the map is rotated. The needle points north; tapping it spins the
+ * map back to north-up.
+ */
+@Composable
+private fun MapCompassButton(
+    cameraState: MapCameraState,
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    val bearing = cameraState.bearingDeg
+    val rotated = bearing in 0.5..359.5
+    if (!rotated) return
+    val scope = rememberCoroutineScope()
+    Surface(
+        onClick = {
+            scope.launch {
+                val start = cameraState.bearingDeg
+                // Spin the short way round.
+                val target = if (start > 180.0) 360.0 else 0.0
+                val anim = Animatable(start.toFloat())
+                anim.animateTo(target.toFloat(), tween(durationMillis = 380)) {
+                    cameraState.bearingDeg = (value.toDouble() % 360.0 + 360.0) % 360.0
+                }
+                cameraState.bearingDeg = 0.0
+            }
+        },
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 3.dp,
+        modifier = modifier
+            .size(size)
+            .testTag("map_compass_button")
+            .semantics { contentDescription = "Reset map to north" }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Rounded.Navigation,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .size(22.dp)
+                    .rotate(-bearing.toFloat())
+            )
         }
     }
 }
