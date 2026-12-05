@@ -60,4 +60,8 @@
     <string name="avatar_option_choose_photo">Choose Photo from Device</string>
     <string name="avatar_option_use_google">Use Google Account Photo</string>
     <string name="avatar_option_use_rally_wheel">Use Default Rally Wheel</string>
+    <string name="drive_tracking_channel_name">Drive tracking</string>
+    <string name="drive_tracking_channel_description">Shown while a drive is being recorded</string>
+    <string name="drive_tracking_notification_title">Drive in progress</string>
+    <string name="drive_tracking_notification_text">Kudari is recording your drive</string>
 </resources>
