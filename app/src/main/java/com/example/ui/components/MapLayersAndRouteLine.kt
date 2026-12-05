@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.kudariShadow
 import com.example.ui.theme.kudariShape
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -80,7 +81,7 @@ fun MapLayersPanel(
         shape = kudariShape(18.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 8.dp,
+        shadowElevation = kudariShadow(8.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("map_layers_panel")

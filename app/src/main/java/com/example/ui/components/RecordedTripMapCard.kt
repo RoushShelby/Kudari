@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.kudariShadow
 import com.example.ui.theme.kudariShape
 import android.graphics.Paint
 import android.graphics.RectF
@@ -629,7 +630,7 @@ private fun MiniMapActionButton(
             1.dp,
             if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
         ),
-        shadowElevation = 3.dp,
+        shadowElevation = kudariShadow(3.dp),
         modifier = Modifier
             .size(36.dp)
             .testTag(testTag)

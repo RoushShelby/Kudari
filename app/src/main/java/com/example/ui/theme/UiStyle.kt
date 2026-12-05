@@ -39,13 +39,34 @@ fun rallyCutShape(size: Dp): CornerBasedShape {
 @Composable
 @ReadOnlyComposable
 fun kudariShape(size: Dp): CornerBasedShape =
-    if (isRallyUi) rallyCutShape(size) else RoundedCornerShape(size)
+    if (isRallyUi) rallyCutShape(size) else RoundedCornerShape(minimalRadius(size))
+
+/** shadcn/ui radius scale (6 / 8 / 10 / 12dp) so Minimal corners stay small and consistent. */
+private fun minimalRadius(size: Dp): Dp = when {
+    size.value <= 6f -> 6.dp
+    size.value <= 10f -> 8.dp
+    size.value <= 14f -> 10.dp
+    else -> 12.dp
+}
+
+/** Shadows: Rally keeps its depth; Minimal uses a restrained shadcn-style "shadow-sm". */
+@Composable
+@ReadOnlyComposable
+fun kudariShadow(elevation: Dp): Dp = if (isRallyUi) elevation else minOf(elevation, 1.5.dp)
 
 /** Small square map/icon buttons: an even chamfer on all four corners in Rally, rounded in Minimal. */
 @Composable
 @ReadOnlyComposable
 fun kudariIconShape(): CornerBasedShape =
-    if (isRallyUi) CutCornerShape(7.dp) else RoundedCornerShape(10.dp)
+    if (isRallyUi) CutCornerShape(7.dp) else RoundedCornerShape(8.dp)
+
+val MinimalShapes = Shapes(
+    extraSmall = RoundedCornerShape(4.dp),
+    small = RoundedCornerShape(6.dp),
+    medium = RoundedCornerShape(8.dp),
+    large = RoundedCornerShape(10.dp),
+    extraLarge = RoundedCornerShape(12.dp)
+)
 
 val RallyShapes = Shapes(
     extraSmall = rallyCutShape(4.dp),
