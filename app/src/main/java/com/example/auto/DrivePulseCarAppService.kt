@@ -2,7 +2,6 @@ package com.example.auto
 
 import android.Manifest
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.util.Log
@@ -54,7 +53,9 @@ import java.util.Locale
 class DrivePulseCarAppService : CarAppService() {
 
     override fun createHostValidator(): HostValidator {
-        return if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+        // Only local debug builds accept any host. The sideload APK is debuggable too (Android Auto
+        // needs that to list it), so the check uses the build type, not the debuggable flag.
+        return if (com.example.BuildConfig.BUILD_TYPE == "debug") {
             HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
         } else {
             HostValidator.Builder(applicationContext)
