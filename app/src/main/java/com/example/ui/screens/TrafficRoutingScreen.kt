@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,72 +21,95 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddAlert
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.MoneyOff
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material.icons.rounded.Traffic
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.R
-import com.example.data.GpsTelemetryManager
-import com.example.model.CongestionLevel
-import com.example.model.MinuteUpdateItem
-import com.example.model.OsmRoadMarker
-import com.example.model.RoadReport
+import com.example.model.NearbyAlert
+import com.example.model.NearbyAlerts
 import com.example.model.RoadReportType
-import com.example.model.RouteOption
 import com.example.model.UnitFormatter
+import com.example.ui.components.hint
+import com.example.ui.components.icon
 import com.example.ui.theme.HyperMint
 import com.example.ui.theme.SignalCrimson
-import com.example.ui.theme.SolarAmber
 import com.example.ui.theme.TelemetryNumberStyle
 import com.example.ui.viewmodel.DrivePulseViewModel
 import com.example.ui.viewmodel.DriveSessionUiState
 
+/**
+ * The Traffic tab: a live list of road alerts around the driver (driver reports plus mapped
+ * cameras and hazards from OpenStreetMap), nearest first, with one-tap reporting.
+ * Route planning lives on the map, so it is not repeated here.
+ */
 @Composable
 fun TrafficRoutingScreen(
     session: DriveSessionUiState,
     viewModel: DrivePulseViewModel,
-    onShowRouteOnMap: () -> Unit,
+    onOpenMap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val useMetric = session.preferences.useMetricUnits
+    val originLat = session.currentLocation?.lat
+    val originLng = session.currentLocation?.lng
+    val alerts = remember(session.roadReports, session.osmMarkers, originLat, originLng) {
+        NearbyAlerts.build(session.roadReports, session.osmMarkers, originLat, originLng)
+    }
+    val counts = remember(alerts) { NearbyAlerts.countsByType(alerts) }
+    var filterName by rememberSaveable { mutableStateOf<String?>(null) }
+    val filter = filterName?.let { name -> RoadReportType.entries.firstOrNull { it.name == name } }
+    val shown = if (filter == null) alerts else alerts.filter { it.type == filter }
+    val onToggleFilter: (RoadReportType) -> Unit = { type ->
+        filterName = if (filter == type) null else type.name
+    }
+
+    val alertList: LazyListScope.() -> Unit = {
+        item(key = "list_header") {
+            AlertListHeader(count = shown.size, filter = filter, onClearFilter = { filterName = null })
+        }
+        if (shown.isEmpty()) {
+            item(key = "empty") { NoAlertsCard(filtered = filter != null) }
+        } else {
+            items(shown, key = { it.key }) { alert ->
+                RoadAlertRow(
+                    alert = alert,
+                    useMetric = useMetric,
+                    isOwner = alert.report != null && alert.report.reporterId == session.currentUserId,
+                    onConfirm = { alert.report?.let { viewModel.confirmRoadReport(it.id) } },
+                    onClear = { alert.report?.let { viewModel.resolveRoadReport(it.id) } }
+                )
+            }
+        }
+        item(key = "sources") { SourcesFootnote() }
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -102,7 +126,6 @@ fun TrafficRoutingScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Left Pane: Search, Quick Reports, Live Sync
                 Column(
                     modifier = Modifier
                         .weight(0.45f)
@@ -110,224 +133,51 @@ fun TrafficRoutingScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "OPENSTREETMAP • LIVE CROWDSOURCED TRAFFIC",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Routes & Road Alerts",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    DestinationSearchCard(
+                    AlertsHeader(onOpenMap = onOpenMap)
+                    AlertSummaryCard(
                         session = session,
-                        viewModel = viewModel,
-                        useMetric = useMetric
+                        nearest = alerts.firstOrNull(),
+                        counts = counts,
+                        filter = filter,
+                        useMetric = useMetric,
+                        onToggleFilter = onToggleFilter
                     )
-
-                    RouteOptionsToggleCard(session = session, viewModel = viewModel)
-
-                    QuickRoadReportCard(viewModel = viewModel)
-
-                    LiveSyncStatusStrip(session = session)
-
-                    OpenMapFeedBanner()
-
+                    ReportGrid(tileHeight = 76.dp, onReport = { viewModel.submitRoadReport(it, "") })
                     Spacer(modifier = Modifier.height(6.dp))
                 }
-
-                // Right Pane: Route Options + Active Road Markers + Minute Updates
                 LazyColumn(
                     modifier = Modifier
                         .weight(0.55f)
                         .fillMaxHeight(),
                     contentPadding = PaddingValues(bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (session.trafficLoading) {
-                        item {
-                            TrafficLoadingRow()
-                        }
-                    } else if (session.routeOptions.isNotEmpty()) {
-                        item {
-                            RoutesHeaderRow(session = session)
-                        }
-                        itemsIndexed(session.routeOptions, key = { _, opt -> opt.id }) { index, route ->
-                            RouteOptionCard(
-                                route = route,
-                                selected = index == session.selectedRouteIndex,
-                                useMetric = useMetric,
-                                onSelect = { viewModel.selectRouteOption(index) },
-                                onShowOnMap = {
-                                    viewModel.selectRouteOption(index)
-                                    onShowRouteOnMap()
-                                }
-                            )
-                        }
-                    }
-
-                    if (session.roadReports.isNotEmpty() || session.osmMarkers.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "Active Road Markers (${session.roadReports.size + session.osmMarkers.size})",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        items(session.roadReports, key = { "rep_${it.id}" }) { report ->
-                            LiveRoadReportCard(
-                                report = report,
-                                isOwner = report.reporterId == session.currentUserId,
-                                originLat = session.currentLocation?.lat,
-                                originLng = session.currentLocation?.lng,
-                                useMetric = useMetric,
-                                onConfirm = { viewModel.confirmRoadReport(report.id) },
-                                onResolve = { viewModel.resolveRoadReport(report.id) }
-                            )
-                        }
-                        items(session.osmMarkers.take(10), key = { it.id }) { marker ->
-                            OsmMarkerCard(
-                                marker = marker,
-                                originLat = session.currentLocation?.lat,
-                                originLng = session.currentLocation?.lng,
-                                useMetric = useMetric
-                            )
-                        }
-                    }
-
-                    item {
-                        Text(
-                            text = "Every-Minute Live Updates",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-
-                    if (session.minuteUpdateHistory.isEmpty()) {
-                        item { EmptyMinuteUpdatesCard() }
-                    } else {
-                        items(session.minuteUpdateHistory, key = { it.id }) { update ->
-                            MinuteUpdateTimelineCard(update = update, useMetric = useMetric)
-                        }
-                    }
-                }
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    content = alertList
+                )
             }
         } else {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.TopCenter
-            ) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 640.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "OPENSTREETMAP • PUBLIC CROWDSOURCED TRAFFIC",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = "Best Route & Live Road Alerts",
-                                style = MaterialTheme.typography.headlineMedium
-                            )
-                        }
-                    }
-
-                    item {
-                        DestinationSearchCard(
+                    item(key = "header") { AlertsHeader(onOpenMap = onOpenMap) }
+                    item(key = "summary") {
+                        AlertSummaryCard(
                             session = session,
-                            viewModel = viewModel,
-                            useMetric = useMetric
+                            nearest = alerts.firstOrNull(),
+                            counts = counts,
+                            filter = filter,
+                            useMetric = useMetric,
+                            onToggleFilter = onToggleFilter
                         )
                     }
-
-                    item {
-                        RouteOptionsToggleCard(session = session, viewModel = viewModel)
+                    item(key = "report") {
+                        ReportGrid(tileHeight = 84.dp, onReport = { viewModel.submitRoadReport(it, "") })
                     }
-
-                    item {
-                        QuickRoadReportCard(viewModel = viewModel)
-                    }
-
-                    item {
-                        LiveSyncStatusStrip(session = session)
-                    }
-
-                    if (session.trafficLoading) {
-                        item { TrafficLoadingRow() }
-                    } else if (session.routeOptions.isNotEmpty()) {
-                        item { RoutesHeaderRow(session = session) }
-                        itemsIndexed(session.routeOptions, key = { _, opt -> opt.id }) { index, route ->
-                            RouteOptionCard(
-                                route = route,
-                                selected = index == session.selectedRouteIndex,
-                                useMetric = useMetric,
-                                onSelect = { viewModel.selectRouteOption(index) },
-                                onShowOnMap = {
-                                    viewModel.selectRouteOption(index)
-                                    onShowRouteOnMap()
-                                }
-                            )
-                        }
-                    }
-
-                    if (session.roadReports.isNotEmpty() || session.osmMarkers.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "Active Road Markers (${session.roadReports.size + session.osmMarkers.size})",
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                        }
-
-                        items(session.roadReports, key = { "rep_${it.id}" }) { report ->
-                            LiveRoadReportCard(
-                                report = report,
-                                isOwner = report.reporterId == session.currentUserId,
-                                originLat = session.currentLocation?.lat,
-                                originLng = session.currentLocation?.lng,
-                                useMetric = useMetric,
-                                onConfirm = { viewModel.confirmRoadReport(report.id) },
-                                onResolve = { viewModel.resolveRoadReport(report.id) }
-                            )
-                        }
-
-                        items(session.osmMarkers.take(10), key = { it.id }) { marker ->
-                            OsmMarkerCard(
-                                marker = marker,
-                                originLat = session.currentLocation?.lat,
-                                originLng = session.currentLocation?.lng,
-                                useMetric = useMetric
-                            )
-                        }
-                    }
-
-                    item {
-                        OpenMapFeedBanner()
-                    }
-
-                    item {
-                        Text(
-                            text = "Every-Minute Live Updates",
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                    }
-
-                    if (session.minuteUpdateHistory.isEmpty()) {
-                        item { EmptyMinuteUpdatesCard() }
-                    } else {
-                        items(session.minuteUpdateHistory, key = { it.id }) { update ->
-                            MinuteUpdateTimelineCard(update = update, useMetric = useMetric)
-                        }
-                    }
+                    alertList()
                 }
             }
         }
@@ -335,245 +185,115 @@ fun TrafficRoutingScreen(
 }
 
 @Composable
-private fun RouteOptionsToggleCard(
-    session: DriveSessionUiState,
-    viewModel: DrivePulseViewModel
-) {
-    val avoidTolls = session.preferences.avoidTolls
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+private fun AlertsHeader(onOpenMap: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "AROUND YOU, LIVE",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = "Road Alerts",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        OutlinedButton(
+            onClick = onOpenMap,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.testTag("traffic_open_map")
         ) {
-            Icon(
-                imageVector = Icons.Rounded.MoneyOff,
-                contentDescription = null,
-                tint = if (avoidTolls) HyperMint else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Avoid tolls",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                val activeRoute = session.routeOptions.getOrNull(session.selectedRouteIndex)
-                Text(
-                    text = if (avoidTolls && activeRoute?.tollAvoidanceUnavailable == true) {
-                        "No toll-free route found, so this route may use tolls."
-                    } else {
-                        "Route around toll roads, bridges and tunnels."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(
-                checked = avoidTolls,
-                onCheckedChange = { checked ->
-                    viewModel.updatePreferences { it.copy(avoidTolls = checked) }
-                },
-                modifier = Modifier.testTag("avoid_tolls_switch")
-            )
+            Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Map")
         }
     }
 }
 
+/** Nearest alert, per-type counts (tap one to filter the list) and the live refresh countdown. */
 @Composable
-private fun DestinationSearchCard(
+private fun AlertSummaryCard(
     session: DriveSessionUiState,
-    viewModel: DrivePulseViewModel,
-    useMetric: Boolean
+    nearest: NearbyAlert?,
+    counts: Map<RoadReportType, Int>,
+    filter: RoadReportType?,
+    useMetric: Boolean,
+    onToggleFilter: (RoadReportType) -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(1.dp, (nearest?.type?.color ?: HyperMint).copy(alpha = 0.45f))
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedTextField(
-                value = session.destinationQuery,
-                onValueChange = { viewModel.onDestinationQueryChanged(it) },
-                label = { Text("Enter destination address or landmark") },
-                singleLine = true,
-                leadingIcon = {
-                    Icon(
-                        Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                },
-                trailingIcon = {
-                    if (session.destinationQuery.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.clearDestinationRoute() }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear destination")
-                        }
-                    }
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { viewModel.searchDestinations() }),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("destination_search_input")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = { viewModel.searchDestinations() },
-                    enabled = !session.searchingDestinations && session.destinationQuery.trim().length >= 2,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(46.dp)
-                        .testTag("search_destination_button")
-                ) {
-                    if (session.searchingDestinations) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(Icons.Rounded.Traffic, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.action_find_route),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-                OutlinedButton(
-                    onClick = { viewModel.triggerMinuteUpdate() },
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .height(46.dp)
-                        .testTag("trigger_minute_update_now_button")
-                ) {
-                    Icon(
-                        Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Sync")
-                }
-            }
-
-            if (session.destinationSuggestions.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    session.destinationSuggestions.forEach { suggestion ->
-                        Surface(
-                            onClick = { viewModel.selectDestination(suggestion) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocationOn,
-                                    contentDescription = null,
-                                    tint = SignalCrimson,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = suggestion.shortName,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = suggestion.displayName,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                suggestion.distanceMeters?.let { dist ->
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                                    ) {
-                                        Text(
-                                            text = UnitFormatter.formatDistance(dist, useMetric),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (session.trafficError != null) {
-                Text(
-                    text = session.trafficError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = SolarAmber
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickRoadReportCard(viewModel: DrivePulseViewModel) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Rounded.AddAlert, contentDescription = null, tint = SolarAmber, modifier = Modifier.size(18.dp))
-                Column {
+                if (nearest != null) {
+                    AlertTypeBadge(type = nearest.type, size = 44.dp)
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(HyperMint.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = HyperMint,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Drop Live Road Report",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Pin a shared marker at your GPS position",
+                        text = if (nearest != null) "NEAREST ALERT" else "ALL CLEAR",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text(
+                        text = when {
+                            nearest == null -> "No alerts reported nearby"
+                            nearest.distanceMeters != null ->
+                                "${nearest.type.displayName} · ${UnitFormatter.formatDistance(nearest.distanceMeters, useMetric)}"
+                            else -> nearest.type.displayName
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Updated ${session.lastTrafficRefreshLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = "0:${session.secondsUntilNextUpdate.coerceIn(0, 59).toString().padStart(2, '0')}",
+                        style = TelemetryNumberStyle,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
             }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -581,20 +301,31 @@ private fun QuickRoadReportCard(viewModel: DrivePulseViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 RoadReportType.entries.forEach { type ->
+                    val count = counts[type] ?: 0
+                    val selected = filter == type
                     Surface(
-                        onClick = { viewModel.submitRoadReport(type, "") },
-                        shape = RoundedCornerShape(8.dp),
-                        color = type.color.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, type.color.copy(alpha = 0.55f)),
-                        modifier = Modifier.testTag("traffic_report_${type.name.lowercase()}")
+                        onClick = { onToggleFilter(type) },
+                        shape = RoundedCornerShape(50),
+                        color = if (selected) type.color.copy(alpha = 0.28f) else type.color.copy(alpha = if (count > 0) 0.12f else 0.05f),
+                        border = BorderStroke(
+                            if (selected) 2.dp else 1.dp,
+                            type.color.copy(alpha = if (selected) 1f else if (count > 0) 0.55f else 0.25f)
+                        ),
+                        modifier = Modifier.testTag("traffic_filter_${type.name.lowercase()}")
                     ) {
-                        Text(
-                            text = "+ ${type.displayName}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AlertTypeBadge(type = type, size = 22.dp, round = true, dimmed = count == 0)
+                            Text(
+                                text = count.toString(),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = if (count > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -602,159 +333,183 @@ private fun QuickRoadReportCard(viewModel: DrivePulseViewModel) {
     }
 }
 
+/** One-tap reporting: a two-column grid of the report types, each pinned at the driver's GPS spot. */
 @Composable
-private fun LiveSyncStatusStrip(session: DriveSessionUiState) {
+private fun ReportGrid(tileHeight: Dp, onReport: (RoadReportType) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Report something",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        RoadReportType.entries.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { type ->
+                    ReportTile(
+                        type = type,
+                        height = tileHeight,
+                        onClick = { onReport(type) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportTile(
+    type: RoadReportType,
+    height: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = type.color.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, type.color.copy(alpha = 0.45f)),
+        modifier = modifier
+            .height(height)
+            .testTag("traffic_report_${type.name.lowercase()}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AlertTypeBadge(type = type, size = 36.dp)
+            Column {
+                Text(
+                    text = type.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1
+                )
+                Text(
+                    text = type.hint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlertListHeader(count: Int, filter: RoadReportType?, onClearFilter: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = if (filter == null) "Nearby alerts ($count)" else "${filter.displayName} ($count)",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
+        if (filter != null) {
+            TextButton(onClick = onClearFilter) { Text("Show all") }
+        }
+    }
+}
+
+@Composable
+private fun RoadAlertRow(
+    alert: NearbyAlert,
+    useMetric: Boolean,
+    isOwner: Boolean,
+    onConfirm: () -> Unit,
+    onClear: () -> Unit
+) {
+    val report = alert.report
+    Surface(
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        border = BorderStroke(1.dp, alert.type.color.copy(alpha = if (report != null) 0.45f else 0.25f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.NotificationsActive,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Column {
-                    Text(
-                        text = "1-Minute Live Sync",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Last check: ${session.lastTrafficRefreshLabel}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
+            AlertTypeBadge(type = alert.type, size = 38.dp)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "0:${session.secondsUntilNextUpdate.toString().padStart(2, '0')}",
-                    style = TelemetryNumberStyle,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    text = alert.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (report != null) {
+                        val n = report.confirmations
+                        "Driver report · $n confirmation${if (n == 1L) "" else "s"}"
+                    } else {
+                        "Mapped on OpenStreetMap"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (report != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun OpenMapFeedBanner() {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        border = BorderStroke(1.dp, HyperMint.copy(alpha = 0.4f))
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
             Text(
-                text = "OpenStreetMap + Crowdsourced Feed Active",
+                text = alert.distanceMeters?.let { UnitFormatter.formatDistance(it, useMetric) } ?: "Nearby",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = HyperMint
+                color = MaterialTheme.colorScheme.onSurface
             )
-            Text(
-                text = "Powered by OpenStreetMap tiles, Nominatim search, OSRM routing, Overpass road alerts, and shared driver reports.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (report != null) {
+                if (isOwner) {
+                    TextButton(onClick = onClear) { Text("Clear", color = SignalCrimson) }
+                } else {
+                    IconButton(onClick = onConfirm) {
+                        Icon(
+                            Icons.Rounded.ThumbUp,
+                            contentDescription = "Still there",
+                            tint = HyperMint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.width(8.dp))
+            }
         }
     }
 }
 
 @Composable
-private fun TrafficLoadingRow() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 18.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "Evaluating live traffic routes & alerts...",
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-    }
-}
-
-@Composable
-private fun RoutesHeaderRow(session: DriveSessionUiState) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "Best Driving Routes (${session.routeOptions.size})",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = session.routeOptions.first().sourceLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = HyperMint
-        )
-    }
-}
-
-@Composable
-private fun EmptyMinuteUpdatesCard() {
+private fun NoAlertsCard(filtered: Boolean) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.DirectionsCar,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(28.dp)
-            )
+            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = HyperMint, modifier = Modifier.size(28.dp))
             Text(
-                text = "1-Minute Reports Appear Automatically",
+                text = if (filtered) "None of these nearby" else "Nothing reported nearby",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Start a live drive or select a destination. Kudari refreshes routes and road alerts every 60 seconds, or tap Sync.",
+                text = "Alerts from other drivers and mapped cameras show up here, nearest first. The list refreshes every minute.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -763,335 +518,34 @@ private fun EmptyMinuteUpdatesCard() {
 }
 
 @Composable
-private fun LiveRoadReportCard(
-    report: RoadReport,
-    isOwner: Boolean,
-    originLat: Double?,
-    originLng: Double?,
-    useMetric: Boolean,
-    onConfirm: () -> Unit,
-    onResolve: () -> Unit
-) {
-    val type = RoadReportType.fromKey(report.reportType)
-    val distLabel = if (originLat != null && originLng != null) {
-        val m = GpsTelemetryManager.haversineMeters(originLat, originLng, report.lat, report.lng)
-        "${UnitFormatter.formatDistance(m, useMetric)} away"
-    } else {
-        "Live GPS marker"
-    }
-
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, type.color.copy(alpha = 0.45f))
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = type.color
-                    ) {
-                        Text(
-                            text = type.shortBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                    Text(
-                        text = type.displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "• $distLabel",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (report.note.isNotBlank()) {
-                    Text(
-                        text = report.note,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Text(
-                    text = "${report.confirmations} driver confirmation${if (report.confirmations == 1L) "" else "s"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onConfirm) {
-                    Icon(
-                        imageVector = Icons.Rounded.ThumbUp,
-                        contentDescription = "Confirm report still there",
-                        tint = HyperMint,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                if (isOwner) {
-                    TextButton(onClick = onResolve) {
-                        Text("Clear", color = SignalCrimson)
-                    }
-                }
-            }
-        }
-    }
+private fun SourcesFootnote() {
+    Text(
+        text = "Alerts come from Kudari drivers and OpenStreetMap. Reports are pinned near your GPS position.",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp)
+    )
 }
 
 @Composable
-private fun OsmMarkerCard(
-    marker: OsmRoadMarker,
-    originLat: Double?,
-    originLng: Double?,
-    useMetric: Boolean
+private fun AlertTypeBadge(
+    type: RoadReportType,
+    size: Dp,
+    round: Boolean = false,
+    dimmed: Boolean = false
 ) {
-    val distLabel = if (originLat != null && originLng != null) {
-        val m = GpsTelemetryManager.haversineMeters(originLat, originLng, marker.lat, marker.lng)
-        UnitFormatter.formatDistance(m, useMetric)
-    } else {
-        "Nearby"
-    }
-
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Surface(shape = RoundedCornerShape(6.dp), color = marker.type.color) {
-                    Text(
-                        text = marker.type.shortBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                Text(
-                    text = marker.label,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Text(
-                text = distLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-    }
-}
-
-@Composable
-private fun RouteOptionCard(
-    route: RouteOption,
-    selected: Boolean,
-    useMetric: Boolean,
-    onSelect: () -> Unit,
-    onShowOnMap: () -> Unit
-) {
-    val flowColor = when (route.congestionLevel) {
-        CongestionLevel.CLEAR -> HyperMint
-        CongestionLevel.MODERATE -> SolarAmber
-        CongestionLevel.HEAVY -> SignalCrimson
-    }
-
-    Surface(
-        onClick = onSelect,
-        shape = RoundedCornerShape(12.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-        else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        ),
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("route_option_${route.id}")
+            .size(size)
+            .clip(if (round) CircleShape else RoundedCornerShape(size * 0.28f))
+            .background(if (dimmed) type.color.copy(alpha = 0.35f) else type.color),
+        contentAlignment = Alignment.Center
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (route.recommended) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = HyperMint.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = "BEST",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = HyperMint,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = route.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Selected route",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = UnitFormatter.formatEta(route.durationSeconds),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = flowColor
-                    )
-                    Text(
-                        text = "${UnitFormatter.formatDistance(route.distanceMeters, useMetric)} • ${route.congestionLevel.label}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (route.trafficDelaySeconds >= 60L) {
-                        Text(
-                            text = "+${route.trafficDelaySeconds / 60L} min estimated delay",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = flowColor
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = onShowOnMap,
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier.height(40.dp)
-                ) {
-                    Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("View Map", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MinuteUpdateTimelineCard(
-    update: MinuteUpdateItem,
-    useMetric: Boolean
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "MINUTE #${update.minuteMark} REPORT",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = update.timeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Text(
-                text = update.trafficStatus,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = update.bestRouteSummary,
-                style = MaterialTheme.typography.bodySmall,
-                color = HyperMint
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "+${UnitFormatter.formatDistance(update.distanceDeltaMeters, useMetric)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Avg ${UnitFormatter.formatSpeedDecimal(update.avgSpeedMph, useMetric)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "G ${UnitFormatter.formatGForce(update.avgAccelMs2)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SolarAmber
-                )
-                Text(
-                    text = "Alerts: ${update.violationsCount}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (update.violationsCount > 0) SignalCrimson else HyperMint
-                )
-            }
-        }
+        Icon(
+            imageVector = type.icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(size * 0.58f)
+        )
     }
 }

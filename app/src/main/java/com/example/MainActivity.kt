@@ -657,7 +657,7 @@ private fun DriveTabBody(
             DriveTab.TRAFFIC -> TrafficRoutingScreen(
                 session = session,
                 viewModel = viewModel,
-                onShowRouteOnMap = { onSwitchTab(DriveTab.DRIVE) }
+                onOpenMap = { onSwitchTab(DriveTab.DRIVE) }
             )
 
             DriveTab.STATS -> TripStatsScreen(
