@@ -207,6 +207,10 @@ private fun normalizeBearing(deg: Double): Double {
 class MapLibreCameraBridge {
     var map: MapLibreMap? = null
     var tiltDeg: Double = 0.0
+
+    /** Pixels of top camera padding; pushes the camera's focus (and a followed car) down the screen. */
+    var focusTopPx: Double = 0.0
+    private var lastFocusTop = Double.NaN
     private var lastLat = Double.NaN
     private var lastLng = Double.NaN
     private var lastZoom = Double.NaN
@@ -224,7 +228,11 @@ class MapLibreCameraBridge {
         val zoom = cam.zoomLevel - 1.0
         val tilt = tiltDeg
         val bearing = cam.bearingDeg
-        if (lat == lastLat && lng == lastLng && zoom == lastZoom && tilt == lastTilt && bearing == lastBearing) return
+        val focusTop = focusTopPx
+        if (lat == lastLat && lng == lastLng && zoom == lastZoom && tilt == lastTilt &&
+            bearing == lastBearing && focusTop == lastFocusTop
+        ) return
+        lastFocusTop = focusTop
         lastLat = lat
         lastLng = lng
         lastZoom = zoom
@@ -237,6 +245,7 @@ class MapLibreCameraBridge {
                     .zoom(zoom)
                     .tilt(tilt)
                     .bearing(bearing)
+                    .padding(0.0, focusTop, 0.0, 0.0)
                     .build()
             )
         )
@@ -333,6 +342,7 @@ fun InteractiveRouteMap(
     customFinish: GeoPointData? = null,
     onLongPress: ((Double, Double) -> Unit)? = null,
     threeD: Boolean = false,
+    headingUpFollow: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     @Suppress("UNUSED_VARIABLE")
@@ -350,6 +360,14 @@ fun InteractiveRouteMap(
     LaunchedEffect(density) { cameraState.pixelScale = density.toDouble() }
 
     val bridge = remember { MapLibreCameraBridge() }
+    // While following during a drive, the map turns so the car's heading points up and the car
+    // sits in the lower part of the screen, showing more road ahead (behind-the-car view).
+    val headingUpState = rememberUpdatedState(headingUpFollow)
+    val focusFractionState = animateFloatAsState(
+        targetValue = if (headingUpFollow) 0.30f else 0f,
+        animationSpec = tween(durationMillis = 650),
+        label = "followFocus"
+    )
     val tiltState = animateFloatAsState(
         targetValue = if (threeD) MAP_3D_TILT_DEG else 0f,
         animationSpec = tween(durationMillis = 650),
@@ -380,14 +398,27 @@ fun InteractiveRouteMap(
     }
 
     LaunchedEffect(motionSmoother) {
+        var lastFrameMs = 0L
         while (isActive) {
             withFrameMillis { frameMs ->
+                val dtSec = if (lastFrameMs == 0L) 0.016 else ((frameMs - lastFrameMs) / 1000.0).coerceIn(0.001, 0.1)
+                lastFrameMs = frameMs
                 if (motionSmoother.step(frameMs)) {
                     val pt = motionSmoother.currentPoint()
                     smoothedLocation.value = pt
                     if (pt != null && (followGpsState.value || !hasSnappedToGps)) {
                         cameraState.snapTo(pt.lat, pt.lng)
                         hasSnappedToGps = true
+                    }
+                }
+                // Heading-up: ease the map rotation toward the car's (already smoothed) heading.
+                // Only while moving, since GPS heading is noise when parked.
+                val pt = smoothedLocation.value
+                if (pt != null && followGpsState.value && headingUpState.value && pt.speedMph > 3.0) {
+                    var delta = (pt.bearing.toDouble() - cameraState.bearingDeg) % 360.0
+                    if (delta > 180.0) delta -= 360.0 else if (delta < -180.0) delta += 360.0
+                    if (abs(delta) > 0.05) {
+                        cameraState.rotateBy(delta * (1.0 - exp(-dtSec * 5.0)))
                     }
                 }
             }
@@ -413,6 +444,7 @@ fun InteractiveRouteMap(
             cameraState = cameraState,
             bridge = bridge,
             tiltState = tiltState,
+            focusFractionState = focusFractionState,
             isDarkTheme = isDarkTheme,
             ringColor = mapStyle.resolveVectorTheme(isDarkTheme)?.ground ?: Color(0xFF10141C),
             nearbyPois = nearbyPois,
@@ -425,6 +457,7 @@ fun InteractiveRouteMap(
             cameraState = cameraState,
             bridge = bridge,
             tiltState = tiltState,
+            focusFractionState = focusFractionState,
             lineStyle = lineStyle,
             lineColor = lineColor,
             lineWidthDp = lineWidthDp,
@@ -757,6 +790,7 @@ private fun PoiPinsCanvas(
     cameraState: MapCameraState,
     bridge: MapLibreCameraBridge,
     tiltState: State<Float>,
+    focusFractionState: State<Float>,
     isDarkTheme: Boolean,
     ringColor: Color,
     nearbyPois: List<MapPoiItem>,
@@ -811,6 +845,7 @@ private fun PoiPinsCanvas(
         @Suppress("UNUSED_VARIABLE")
         val brg = cameraState.bearingDeg
         bridge.tiltDeg = tiltState.value.toDouble()
+        bridge.focusTopPx = focusFractionState.value * size.height.toDouble()
         bridge.sync(cameraState)
 
         renderedPoiTargets.clear()
@@ -854,6 +889,7 @@ private fun LiveMapOverlayCanvas(
     cameraState: MapCameraState,
     bridge: MapLibreCameraBridge,
     tiltState: State<Float>,
+    focusFractionState: State<Float>,
     lineStyle: RouteLineStyle,
     lineColor: RouteLineColor,
     lineWidthDp: Float,
@@ -902,6 +938,7 @@ private fun LiveMapOverlayCanvas(
         val camKey = cameraState.zoomLevel + cameraState.centerLat + cameraState.centerLng
         val mapBearing = cameraState.bearingDeg
         bridge.tiltDeg = tiltState.value.toDouble()
+        bridge.focusTopPx = focusFractionState.value * size.height.toDouble()
         bridge.sync(cameraState)
         val w = size.width
         val h = size.height
