@@ -9,6 +9,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Geometry for the Rally map's 3D world: pine trees scattered over open ground, fences and
@@ -29,6 +30,9 @@ object RallyWorld {
 
     /** Something trees must not stand on, as an outline of (lat, lng). */
     data class Area(val ring: List<Pair<Double, Double>>)
+
+    /** A place (food, gas, ...) at (lat, lng); shown as a small hut when it isn't inside a building. */
+    data class Place(val lat: Double, val lng: Double, val category: PoiCategory)
 
     /** Full road width in meters per OpenMapTiles road class. The Rally style draws roads this wide. */
     fun roadWidthMeters(cls: String): Double = when (cls) {
@@ -149,7 +153,11 @@ object RallyWorld {
         treeRadiusM: Double = 420.0,
         fenceRadiusM: Double = 260.0,
         maxTrees: Int = 380,
-        maxFencePieces: Int = 1400
+        maxFencePieces: Int = 1200,
+        buildings: List<Area> = emptyList(),
+        places: List<Place> = emptyList(),
+        cabinRadiusM: Double = 380.0,
+        maxCabins: Int = 220
     ): List<Block> {
         // Anchor the frame to a rounded origin so tree spots don't shift while the camera moves.
         val f = Frame(floor(centerLat * 20.0) / 20.0, floor(centerLng * 20.0) / 20.0)
@@ -181,10 +189,231 @@ object RallyWorld {
             AreaXY(xs, ys, xs.minOrNull()!! - 2.5, xs.maxOrNull()!! + 2.5, ys.minOrNull()!! - 2.5, ys.maxOrNull()!! + 2.5)
         }
 
-        val out = ArrayList<Block>(maxTrees * 5 + maxFencePieces * 2)
+        val out = ArrayList<Block>(maxTrees * 5 + maxFencePieces * 2 + maxCabins * 6)
         addFences(out, segs, index, f, cx, cy, fenceRadiusM, maxFencePieces)
-        addTrees(out, index, areas, f, cx, cy, treeRadiusM, maxTrees)
+        val huts = addCabins(out, buildings, places, index, f, cx, cy, cabinRadiusM, maxCabins)
+        addTrees(out, index, areas + huts, f, cx, cy, treeRadiusM, maxTrees)
         return out
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Houses and cabins
+
+    private val WALL_COLORS = listOf(
+        "#7A5233", // dark log
+        "#8F633F", // light log
+        "#9E2B25", // red barn
+        "#E6DFD2", // white farmhouse
+        "#D6C39C", // cream
+        "#8B8782", // stone
+        "#56704A"  // green cabin
+    )
+    private val ROOF_COLORS = listOf("#3A2E29", "#5B2C21", "#2E3A41", "#4A5937", "#6A4A2D", "#7A7A78")
+
+    private fun categoryRoof(c: PoiCategory): String = when (c) {
+        PoiCategory.FOOD_DRINK -> "#E2702A"
+        PoiCategory.GAS -> "#2E9C59"
+        PoiCategory.AUTO_PARTS -> "#3A7BD5"
+        PoiCategory.SHOPPING -> "#E0B63A"
+        PoiCategory.HEALTH -> "#D23A3A"
+    }
+
+    /**
+     * Raises each building footprint into a little house: walls, then a roof built from stacked,
+     * shrinking slabs (a gable for boxy footprints, a hip for odd shapes), sometimes a chimney.
+     * Big footprints become low barns or lodges. A building holding a place gets that place's
+     * color on its roof; places outside buildings get their own small hut. Returns the hut
+     * outlines so trees keep clear of them.
+     */
+    private fun addCabins(
+        out: MutableList<Block>,
+        buildings: List<Area>,
+        places: List<Place>,
+        index: SegIndex,
+        f: Frame,
+        cx: Double,
+        cy: Double,
+        radius: Double,
+        maxCabins: Int
+    ): List<AreaXY> {
+        class Fp(val xs: DoubleArray, val ys: DoubleArray, val mx: Double, val my: Double, val d: Double)
+        val seen = HashSet<Long>()
+        val fps = ArrayList<Fp>()
+        for (b in buildings) {
+            val ring = if (b.ring.size > 1 && b.ring.first() == b.ring.last()) b.ring.dropLast(1) else b.ring
+            if (ring.size < 3) continue
+            val xs = DoubleArray(ring.size) { f.x(ring[it].second) }
+            val ys = DoubleArray(ring.size) { f.y(ring[it].first) }
+            val mx = xs.average()
+            val my = ys.average()
+            val d = hypot(mx - cx, my - cy)
+            if (d > radius) continue
+            // Neighbouring tiles repeat buildings; keep one.
+            if (!seen.add((Math.round(mx * 2) shl 32) xor (Math.round(my * 2) and 0xffffffffL))) continue
+            fps.add(Fp(xs, ys, mx, my, d))
+        }
+        fps.sortBy { it.d }
+        val kept = fps.take(maxCabins)
+
+        val placeXY = places.map { Triple(f.x(it.lng), f.y(it.lat), it.category) }
+        val housed = BooleanArray(placeXY.size)
+        for (fp in kept) {
+            var roofOverride: String? = null
+            val minX = fp.xs.minOrNull()!!
+            val maxX = fp.xs.maxOrNull()!!
+            val minY = fp.ys.minOrNull()!!
+            val maxY = fp.ys.maxOrNull()!!
+            for (i in placeXY.indices) {
+                val (px, py, cat) = placeXY[i]
+                if (px in minX..maxX && py in minY..maxY && pointInRing(px, py, fp.xs, fp.ys)) {
+                    housed[i] = true
+                    if (roofOverride == null) roofOverride = categoryRoof(cat)
+                }
+            }
+            addHouse(out, f, fp.xs, fp.ys, fp.mx, fp.my, roofOverride)
+        }
+
+        val huts = ArrayList<AreaXY>()
+        for (i in placeXY.indices) {
+            if (housed[i]) continue
+            val (px, py, cat) = placeXY[i]
+            if (hypot(px - cx, py - cy) > radius) continue
+            if (index.nearRoad(px, py, 3.0)) continue
+            if (huts.size >= 60) break
+            huts.add(addPlaceHut(out, f, index, px, py, cat))
+        }
+        return huts
+    }
+
+    private fun addHouse(out: MutableList<Block>, f: Frame, xs: DoubleArray, ys: DoubleArray, mx: Double, my: Double, roofOverride: String?) {
+        val n = xs.size
+        // Orientation from the longest edge.
+        var bestLen = -1.0
+        var ang = 0.0
+        for (i in 0 until n) {
+            val j = (i + 1) % n
+            val l = hypot(xs[j] - xs[i], ys[j] - ys[i])
+            if (l > bestLen) {
+                bestLen = l
+                ang = atan2(ys[j] - ys[i], xs[j] - xs[i])
+            }
+        }
+        val ux = cos(ang)
+        val uy = sin(ang)
+        var u0 = Double.MAX_VALUE; var u1 = -Double.MAX_VALUE
+        var v0 = Double.MAX_VALUE; var v1 = -Double.MAX_VALUE
+        for (i in 0 until n) {
+            val dx = xs[i] - mx
+            val dy = ys[i] - my
+            val u = dx * ux + dy * uy
+            val v = -dx * uy + dy * ux
+            u0 = min(u0, u); u1 = max(u1, u); v0 = min(v0, v); v1 = max(v1, v)
+        }
+        val boxArea = (u1 - u0) * (v1 - v0)
+        if (boxArea < 4.0) return
+        val area = abs(ringArea(xs, ys))
+        val boxy = area / boxArea > 0.78
+
+        val seed = hash01(Math.round(mx), Math.round(my), 21)
+        val wall = WALL_COLORS[(seed * WALL_COLORS.size).toInt().coerceIn(0, WALL_COLORS.size - 1)]
+        val roof = roofOverride
+            ?: ROOF_COLORS[(hash01(Math.round(mx), Math.round(my), 22) * ROOF_COLORS.size).toInt().coerceIn(0, ROOF_COLORS.size - 1)]
+        val ring = (0 until n).map { f.lng(xs[it]) to f.lat(ys[it]) } + listOf(f.lng(xs[0]) to f.lat(ys[0]))
+
+        fun rect(a0: Double, a1: Double, b0: Double, b1: Double): List<Pair<Double, Double>> {
+            fun pt(u: Double, v: Double) = f.lng(mx + u * ux - v * uy) to f.lat(my + u * uy + v * ux)
+            return listOf(pt(a0, b0), pt(a1, b0), pt(a1, b1), pt(a0, b1), pt(a0, b0))
+        }
+
+        if (area > 650.0) {
+            // Barn or lodge: taller walls, a low two-step roof.
+            val wallH = 5.5 + seed * 2.5
+            out.add(Block(ring, 0.0, wallH, if (seed < 0.5) "#8A3A2A" else "#7B5A3C"))
+            if (boxy) {
+                val half = (v1 - v0) / 2
+                val vc = (v0 + v1) / 2
+                out.add(Block(rect(u0, u1, vc - half, vc + half), wallH, wallH + 0.9, roof))
+                out.add(Block(rect(u0, u1, vc - half * 0.5, vc + half * 0.5), wallH + 0.9, wallH + 1.8, roof))
+            } else {
+                out.add(Block(ring, wallH, wallH + 0.5, roof))
+            }
+            return
+        }
+
+        val wallH = 2.8 + seed * 1.6
+        out.add(Block(ring, 0.0, wallH, wall))
+        val steps = 4
+        if (boxy) {
+            // Gable: slabs narrowing across the short side, running the full length (with overhang).
+            val shortSide = min(u1 - u0, v1 - v0)
+            val rise = (shortSide * 0.42).coerceIn(1.2, 4.0) / steps
+            val alongU = (u1 - u0) >= (v1 - v0)
+            val over = 0.35
+            for (k in 0 until steps) {
+                val shrink = 1.0 - k.toDouble() / steps
+                val b = wallH + k * rise
+                val r = if (alongU) {
+                    val half = (v1 - v0) / 2 * shrink + if (k == 0) over else 0.0
+                    val vc = (v0 + v1) / 2
+                    rect(u0 - over, u1 + over, vc - half, vc + half)
+                } else {
+                    val half = (u1 - u0) / 2 * shrink + if (k == 0) over else 0.0
+                    val uc = (u0 + u1) / 2
+                    rect(uc - half, uc + half, v0 - over, v1 + over)
+                }
+                out.add(Block(r, b, b + rise, roof))
+            }
+            if (hash01(Math.round(mx), Math.round(my), 23) < 0.45) {
+                // Chimney near one end.
+                val cu = u0 + (u1 - u0) * 0.25
+                val cv = (v0 + v1) / 2 + (v1 - v0) * 0.15
+                out.add(Block(rect(cu - 0.35, cu + 0.35, cv - 0.35, cv + 0.35), wallH, wallH + rise * steps + 0.9, "#6E625A"))
+            }
+        } else {
+            // Hip roof for odd shapes: the outline shrinks toward its middle step by step.
+            val rise = (sqrt(area) * 0.22).coerceIn(1.0, 3.5) / steps
+            for (k in 0 until steps) {
+                val sc = 1.0 - k * 0.22
+                val r = (0 until n).map { i -> f.lng(mx + (xs[i] - mx) * sc) to f.lat(my + (ys[i] - my) * sc) }
+                out.add(Block(r + listOf(r[0]), wallH + k * rise, wallH + (k + 1) * rise, roof))
+            }
+        }
+    }
+
+    /** A small hut for a place that has no building on the map, roof in the place's color. */
+    private fun addPlaceHut(out: MutableList<Block>, f: Frame, index: SegIndex, px: Double, py: Double, cat: PoiCategory): AreaXY {
+        val ang = hash01(Math.round(px), Math.round(py), 31) * PI
+        val ux = cos(ang)
+        val uy = sin(ang)
+        val hl = 3.6
+        val hw = 2.6
+        fun pt(u: Double, v: Double) = (px + u * ux - v * uy) to (py + u * uy + v * ux)
+        fun ringOf(a0: Double, a1: Double, b0: Double, b1: Double): List<Pair<Double, Double>> =
+            listOf(pt(a0, b0), pt(a1, b0), pt(a1, b1), pt(a0, b1), pt(a0, b0)).map { (x, y) -> f.lng(x) to f.lat(y) }
+        val roof = categoryRoof(cat)
+        out.add(Block(ringOf(-hl, hl, -hw, hw), 0.0, 3.0, "#7A5233"))
+        for (k in 0 until 3) {
+            val half = (hw + 0.3) * (1.0 - k / 3.0)
+            out.add(Block(ringOf(-hl - 0.3, hl + 0.3, -half, half), 3.0 + k * 0.6, 3.6 + k * 0.6, roof))
+        }
+        if (cat == PoiCategory.GAS) {
+            // Pump canopy on posts beside the hut.
+            out.add(Block(ringOf(hl + 1.0, hl + 6.0, -hw - 0.5, hw + 0.5), 3.6, 4.0, roof))
+            out.add(Block(ringOf(hl + 3.2, hl + 3.8, -0.3, 0.3), 0.0, 3.6, "#D8D8D8"))
+        }
+        val pts = listOf(pt(-hl - 2, -hw - 2), pt(hl + 7, -hw - 2), pt(hl + 7, hw + 2), pt(-hl - 2, hw + 2))
+        val xs = DoubleArray(4) { pts[it].first }
+        val ys = DoubleArray(4) { pts[it].second }
+        return AreaXY(xs, ys, xs.minOrNull()!!, xs.maxOrNull()!!, ys.minOrNull()!!, ys.maxOrNull()!!)
+    }
+
+    private fun ringArea(xs: DoubleArray, ys: DoubleArray): Double {
+        var a = 0.0
+        for (i in xs.indices) {
+            val j = (i + 1) % xs.size
+            a += xs[i] * ys[j] - xs[j] * ys[i]
+        }
+        return a / 2
     }
 
     private class AreaXY(val xs: DoubleArray, val ys: DoubleArray, val minX: Double, val maxX: Double, val minY: Double, val maxY: Double)

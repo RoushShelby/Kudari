@@ -6,8 +6,10 @@ import android.graphics.Paint
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameMillis
 import com.example.data.MapLibreStyleBuilder
+import com.example.model.MapPoiItem
 import com.example.model.RallyWorld
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -132,14 +134,17 @@ internal fun RallyMapSceneryEffects(
     cameraState: MapCameraState,
     active: Boolean,
     styleVersion: Int,
-    finish: RallyFinishTarget?
+    finish: RallyFinishTarget?,
+    places: List<MapPoiItem> = emptyList()
 ) {
+    val placesState = rememberUpdatedState(places)
     LaunchedEffect(active, styleVersion) {
         if (!active) return@LaunchedEffect
         var lastLat = Double.NaN
         var lastLng = Double.NaN
         var lastBuildMs = 0L
         var showing = false
+        var lastPlaces: List<MapPoiItem>? = null
         while (isActive) {
             delay(700L)
             val style = bridge.map?.style ?: continue
@@ -162,16 +167,24 @@ internal fun RallyMapSceneryEffects(
             )
             val now = System.currentTimeMillis()
             // Rebuild after a real move, and now and then while new tiles stream in.
-            if (movedM < 70.0 && now - lastBuildMs < 6_000L) continue
+            val currentPlaces = placesState.value
+            if (movedM < 70.0 && now - lastBuildMs < 6_000L && currentPlaces == lastPlaces) continue
             val tiles = style.getSourceAs<VectorSource>(MapLibreStyleBuilder.VECTOR_SOURCE_ID) ?: continue
-            val (roads, keepOut) = try {
+            val (roads, water, buildings) = try {
                 readTileGeometry(tiles, lat, lng)
             } catch (e: Exception) {
                 Log.d("RallyMap", "Scenery read skipped: ${e.message}")
                 continue
             }
             val blocks = withContext(Dispatchers.Default) {
-                RallyWorld.buildScenery(roads, keepOut, lat, lng)
+                RallyWorld.buildScenery(
+                    roads = roads,
+                    keepOut = water + buildings,
+                    centerLat = lat,
+                    centerLng = lng,
+                    buildings = buildings,
+                    places = currentPlaces.map { RallyWorld.Place(it.lat, it.lng, it.category) }
+                )
             }
             val collection = withContext(Dispatchers.Default) { blocksToCollection(blocks) }
             val current = bridge.map?.style ?: continue
@@ -181,6 +194,7 @@ internal fun RallyMapSceneryEffects(
             lastLat = lat
             lastLng = lng
             lastBuildMs = now
+            lastPlaces = currentPlaces
         }
     }
 
@@ -222,12 +236,12 @@ internal fun RallyMapSceneryEffects(
     }
 }
 
-/** Roads plus buildings and water near the camera, read from the loaded map tiles. */
+/** Roads, water and buildings near the camera, read from the loaded map tiles. */
 private fun readTileGeometry(
     tiles: VectorSource,
     lat: Double,
     lng: Double
-): Pair<List<RallyWorld.Road>, List<RallyWorld.Area>> {
+): Triple<List<RallyWorld.Road>, List<RallyWorld.Area>, List<RallyWorld.Area>> {
     val maxDegLat = 650.0 / 110_540.0
     val maxDegLng = 650.0 / (111_320.0 * cos(Math.toRadians(lat)))
     fun near(p: Point) = abs(p.latitude() - lat) < maxDegLat && abs(p.longitude() - lng) < maxDegLng
@@ -252,8 +266,10 @@ private fun readTileGeometry(
         }
     }
 
-    val areas = ArrayList<RallyWorld.Area>()
+    val water = ArrayList<RallyWorld.Area>()
+    val buildings = ArrayList<RallyWorld.Area>()
     for (layer in arrayOf("building", "water")) {
+        val areas = if (layer == "water") water else buildings
         for (f in tiles.querySourceFeatures(arrayOf(layer), null)) {
             val rings: List<List<Point>> = when (val g = f.geometry()) {
                 is Polygon -> g.coordinates().take(1)
@@ -277,5 +293,5 @@ private fun readTileGeometry(
             }
         }
     }
-    return roads to areas
+    return Triple(roads, water, buildings)
 }

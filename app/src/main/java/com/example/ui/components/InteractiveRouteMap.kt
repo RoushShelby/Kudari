@@ -515,7 +515,8 @@ fun InteractiveRouteMap(
             cameraState = cameraState,
             active = mapStyle == MapStyle.RALLY,
             styleVersion = bridge.styleVersion,
-            finish = finishTarget
+            finish = finishTarget,
+            places = shownPois
         )
 
         // Layer 2: Rally waypoint pins for nearby POIs, projected through the live camera.
