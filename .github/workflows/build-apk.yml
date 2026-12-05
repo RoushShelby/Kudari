@@ -45,10 +45,25 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      # Tests and lint run on every event, before the build, so a failure stops the release.
       - name: Run unit tests
         env:
           TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
         run: ./gradlew testDebugUnitTest
+
+      # lint-baseline.xml holds the issues that existed before lint was turned on; only new ones fail.
+      - name: Run lint
+        run: ./gradlew lintDebug -Dlint.baselines.continue=true
+
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: |
+            app/build/reports/
+            app/lint-baseline.xml
+          if-no-files-found: ignore
 
       # A release build is not debuggable, so the Android Auto host check is enforced.
       # The AAB is the file Google Play takes; the APK is what testers sideload.
@@ -60,6 +75,24 @@ jobs:
           STORE_PASSWORD: android
           KEY_PASSWORD: android
         run: ./gradlew assembleRelease bundleRelease
+
+      # Room writes the database schema during the build. A new or changed schema file must be committed,
+      # so a database change can never ship without its migration being reviewable.
+      - name: Check Room schema is committed
+        run: |
+          if [ -n "$(git status --porcelain app/schemas)" ]; then
+            git status --porcelain app/schemas
+            echo "::error::Room schema changed. Download the room-schema artifact and commit app/schemas."
+            exit 1
+          fi
+
+      - name: Upload Room schema
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-schema
+          path: app/schemas/
+          if-no-files-found: ignore
 
       - name: Name release files
         run: |
