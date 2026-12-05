@@ -29,7 +29,7 @@ data class AutoTelemetrySnapshot(
     val distanceMeters: Double = 0.0,
     val elapsedSeconds: Long = 0L,
     val useMetricUnits: Boolean = false,
-    val mapStyle: MapStyle = MapStyle.RALLY,
+    val mapStyle: MapStyle = MapStyle.MODERN,
     val lineStyle: RouteLineStyle = RouteLineStyle.NEON_SOLID,
     val lineColor: RouteLineColor = RouteLineColor.AMBER,
     val trackedPath: List<GeoPointData> = emptyList(),

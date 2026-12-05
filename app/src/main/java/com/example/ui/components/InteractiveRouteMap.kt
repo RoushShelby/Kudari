@@ -45,6 +45,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,6 +83,7 @@ import com.example.model.CongestionLevel
 import com.example.model.DestinationSuggestion
 import com.example.model.GeoPointData
 import com.example.model.MapPlaces
+import com.example.model.RallyWorld
 import com.example.model.MapPoiItem
 import com.example.model.MapStyle
 import com.example.model.OsmRoadMarker
@@ -217,6 +219,9 @@ private fun normalizeBearing(deg: Double): Double {
 @Stable
 class MapLibreCameraBridge {
     var map: MapLibreMap? = null
+
+    /** Goes up each time a new style finishes loading, so effects can re-attach to its sources. */
+    var styleVersion by mutableIntStateOf(0)
     var tiltDeg: Double = 0.0
 
     /** Pixels of top camera padding; pushes the camera's focus (and a followed car) down the screen. */
@@ -483,6 +488,34 @@ fun InteractiveRouteMap(
             isDarkTheme = isDarkTheme,
             threeD = threeD,
             modifier = Modifier.fillMaxSize()
+        )
+
+        // Rally map: 3D pines, fences and the finish arch, built from the tiles around the camera.
+        val finishTarget = remember(mapStyle, routeOptions, selectedRouteIndex, selectedDestination) {
+            if (mapStyle != MapStyle.RALLY || selectedDestination == null) {
+                null
+            } else {
+                val pts = routeOptions.getOrNull(selectedRouteIndex)?.points.orEmpty()
+                if (pts.size >= 2) {
+                    val end = pts.last()
+                    // Heading over the last stretch (~30 m) so a tiny final segment doesn't twist the arch.
+                    var from = pts[pts.size - 2]
+                    for (i in pts.size - 2 downTo 0) {
+                        from = pts[i]
+                        if (abs(from.lat - end.lat) * 110_540.0 + abs(from.lng - end.lng) * 90_000.0 > 30.0) break
+                    }
+                    RallyFinishTarget(end.lat, end.lng, RallyWorld.headingDeg(from.lat, from.lng, end.lat, end.lng))
+                } else {
+                    RallyFinishTarget(selectedDestination.lat, selectedDestination.lng, cameraState.bearingDeg)
+                }
+            }
+        }
+        RallyMapSceneryEffects(
+            bridge = bridge,
+            cameraState = cameraState,
+            active = mapStyle == MapStyle.RALLY,
+            styleVersion = bridge.styleVersion,
+            finish = finishTarget
         )
 
         // Layer 2: Rally waypoint pins for nearby POIs, projected through the live camera.
@@ -812,8 +845,15 @@ private fun MapLibreBaseMap(
         if (loadedStyleKey == styleKey) return@LaunchedEffect
         loadedStyleKey = styleKey
         val json = MapLibreStyleBuilder.build(mapStyle, isDarkTheme, threeDState.value, accent, surface)
-        map.setStyle(Style.Builder().fromJson(json)) { style ->
+        var builder = Style.Builder().fromJson(json)
+        if (mapStyle == MapStyle.RALLY) {
+            builder = builder
+                .withImage(MapLibreStyleBuilder.IMAGE_RALLY_DIRT, RallyTextures.dirt(isDarkTheme))
+                .withImage(MapLibreStyleBuilder.IMAGE_RALLY_GRASS, RallyTextures.grass(isDarkTheme))
+        }
+        map.setStyle(builder) { style ->
             applyBuildingMode(style, threeDState.value && mapStyle.buildings3d)
+            bridge.styleVersion += 1
         }
     }
 

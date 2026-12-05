@@ -61,10 +61,36 @@ class MapLibreStyleBuilderTest {
 
     @Test
     fun `only the modern style raises 3D buildings`() {
-        listOf(MapStyle.MINIMAL, MapStyle.RALLY).forEach { style ->
-            val l = layers(MapLibreStyleBuilder.build(style, true, buildings3d = true))
-            assertEquals("none", visibility(l[MapLibreStyleBuilder.LAYER_BUILDING_3D]))
-            assertEquals("visible", visibility(l[MapLibreStyleBuilder.LAYER_BUILDING_FLAT]))
+        val l = layers(MapLibreStyleBuilder.build(MapStyle.MINIMAL, true, buildings3d = true))
+        assertEquals("none", visibility(l[MapLibreStyleBuilder.LAYER_BUILDING_3D]))
+        assertEquals("visible", visibility(l[MapLibreStyleBuilder.LAYER_BUILDING_FLAT]))
+        val rally = layers(MapLibreStyleBuilder.build(MapStyle.RALLY, true, buildings3d = true))
+        assertEquals(null, rally[MapLibreStyleBuilder.LAYER_BUILDING_3D])
+        assertTrue(rally.containsKey(MapLibreStyleBuilder.LAYER_BUILDING_FLAT))
+    }
+
+    @Test
+    fun `rally style has dirt roads, grass ground and 3D scenery layers`() {
+        listOf(true, false).forEach { dark ->
+            val json = MapLibreStyleBuilder.build(MapStyle.RALLY, dark, buildings3d = true)
+            val root = JSONObject(json)
+            val sources = root.getJSONObject("sources")
+            assertTrue(sources.has(MapLibreStyleBuilder.SOURCE_RALLY_SCENERY))
+            assertTrue(sources.has(MapLibreStyleBuilder.SOURCE_RALLY_FINISH))
+            val l = layers(json)
+            assertEquals(
+                MapLibreStyleBuilder.IMAGE_RALLY_DIRT,
+                l["rally-road"]!!.getJSONObject("paint").getString("line-pattern")
+            )
+            assertEquals(
+                MapLibreStyleBuilder.IMAGE_RALLY_GRASS,
+                l["background"]!!.getJSONObject("paint").getString("background-pattern")
+            )
+            assertEquals("fill-extrusion", l["rally-scenery-3d"]!!.getString("type"))
+            assertEquals("fill-extrusion", l["rally-finish-3d"]!!.getString("type"))
+            // The road width is an interpolate on zoom with data-driven stops.
+            val width = l["rally-road"]!!.getJSONObject("paint").getJSONArray("line-width")
+            assertEquals("interpolate", width.getString(0))
         }
     }
 
