@@ -6,7 +6,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+// org.json is an Android class, so these tests need Robolectric's real implementation.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class TomTomIncidentParserTest {
 
     private val sample = """
