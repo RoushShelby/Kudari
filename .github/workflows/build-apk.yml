@@ -49,16 +49,30 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      # Tests and lint run on every event, before the build, so a failure stops the release.
+      - name: Run unit tests
+        env:
+          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
+        run: ./gradlew testDebugUnitTest
+
+      # lint-baseline.xml holds the issues that existed before lint was turned on; only new ones fail.
+      - name: Run lint
+        run: ./gradlew lintDebug -Dlint.baselines.continue=true
+
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: |
+            app/build/reports/
+            app/lint-baseline.xml
+          if-no-files-found: ignore
+
       - name: Build Debug APK
         env:
           TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
         run: ./gradlew assembleDebug
-
-      - name: Run unit tests
-        if: github.event_name == 'pull_request'
-        env:
-          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
-        run: ./gradlew testDebugUnitTest
 
       - name: Name APK Kudari-Ver.<version>
         if: github.event_name != 'pull_request'
