@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.kudariShadow
 import kotlin.math.roundToInt
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.foundation.layout.offset
@@ -629,7 +630,7 @@ fun DriveMapScreen(
                         shape = kudariShape(12.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
                         border = BorderStroke(1.dp, SolarAmber.copy(alpha = 0.7f)),
-                        shadowElevation = 3.dp,
+                        shadowElevation = kudariShadow(3.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -678,7 +679,7 @@ fun DriveMapScreen(
                             shape = kudariShape(12.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
                             border = BorderStroke(1.dp, HyperMint),
-                            shadowElevation = 3.dp,
+                            shadowElevation = kudariShadow(3.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -844,7 +845,7 @@ fun DriveMapScreen(
                         shape = if (isRallyUi) remember { ChamferedShape(cut = 12.dp, radius = 6.dp) } else RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shadowElevation = 4.dp
+                        shadowElevation = kudariShadow(4.dp)
                     ) {
                       Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         session.selectedDestination?.let { dest ->
@@ -891,7 +892,7 @@ fun DriveMapScreen(
                             } else {
                                 OutlinedButton(
                                     onClick = { showLayersPanel = !showLayersPanel },
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     contentPadding = PaddingValues(horizontal = 12.dp),
                                     modifier = Modifier
@@ -967,7 +968,7 @@ fun DriveMapScreen(
                                 width = 1.dp,
                                 color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.outlineVariant
                             ),
-                            shadowElevation = 6.dp,
+                            shadowElevation = kudariShadow(6.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -1092,13 +1093,13 @@ fun DriveMapScreen(
                     } else {
                         // Crisp shadcn/ui Pre-Drive Cockpit Dock
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
                             border = BorderStroke(
                                 width = 1.dp,
                                 color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.outlineVariant
                             ),
-                            shadowElevation = 4.dp,
+                            shadowElevation = kudariShadow(4.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -1134,8 +1135,8 @@ fun DriveMapScreen(
                                     ) {
                                         Column(horizontalAlignment = Alignment.End) {
                                             Text(
-                                                text = "LIVE G-FORCE",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                text = "G-force",
+                                                style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             Text(
@@ -1155,8 +1156,8 @@ fun DriveMapScreen(
                                                 modifier = Modifier.widthIn(max = 120.dp)
                                             ) {
                                                 Text(
-                                                    text = "ROAD",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                    text = "Road",
+                                                    style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                                 Text(
@@ -1209,7 +1210,7 @@ fun DriveMapScreen(
                                     )
                                     OutlinedButton(
                                         onClick = { showLayersPanel = !showLayersPanel },
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(6.dp),
                                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                         modifier = Modifier
                                             .height(46.dp)
@@ -1412,7 +1413,7 @@ private fun ActiveDriveControlCapsule(
         shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 4.dp,
+        shadowElevation = kudariShadow(4.dp),
         modifier = modifier.testTag("active_drive_control_capsule")
     ) {
         Row(
@@ -1504,7 +1505,7 @@ private fun SpeedAndLimitCornerCluster(
                     width = if (isViolating) 1.5.dp else 1.dp,
                     color = if (isViolating) SignalCrimson else MaterialTheme.colorScheme.outlineVariant
                 ),
-                shadowElevation = 4.dp,
+                shadowElevation = kudariShadow(4.dp),
                 modifier = Modifier.testTag("active_drive_speed_card")
             ) {
                 Column(
@@ -1542,7 +1543,7 @@ private fun SpeedAndLimitCornerCluster(
                     shape = kudariShape(8.dp),
                     color = if (next < speedLimitMph) SolarAmber else MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, InkPrimary.copy(alpha = 0.6f)),
-                    shadowElevation = 3.dp,
+                    shadowElevation = kudariShadow(3.dp),
                     modifier = Modifier.testTag("upcoming_speed_limit")
                 ) {
                     Text(
@@ -1587,7 +1588,7 @@ private fun StageTimerPill(
         shape = kudariShape(10.dp),
         color = Color(0xF20B0F17),
         border = BorderStroke(1.dp, if (running) HyperMint else Color(0xFF52525B)),
-        shadowElevation = 4.dp,
+        shadowElevation = kudariShadow(4.dp),
         modifier = modifier.testTag("stage_timer_pill")
     ) {
         Text(
@@ -1614,7 +1615,7 @@ private fun SpeedLimitRoadSign(
             width = 2.5.dp,
             color = if (isViolating) SignalCrimson else InkPrimary
         ),
-        shadowElevation = 4.dp,
+        shadowElevation = kudariShadow(4.dp),
         modifier = modifier
             .clickable(onClick = onClick)
             .testTag("speed_limit_sign")
@@ -1648,7 +1649,7 @@ private fun SpeedViolationPill(
         shape = kudariShape(10.dp),
         color = SignalCrimson,
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
-        shadowElevation = 6.dp,
+        shadowElevation = kudariShadow(6.dp),
         modifier = Modifier.testTag("speed_violation_warning_banner")
     ) {
         Row(
@@ -1684,7 +1685,7 @@ private fun StartDrivePrimaryButton(
         Button(
             onClick = onClick,
             enabled = !savingTrip,
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(6.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary
@@ -1768,7 +1769,7 @@ private fun ShadcnSearchBar(
                 MaterialTheme.colorScheme.outlineVariant
             }
         ),
-        shadowElevation = 3.dp,
+        shadowElevation = kudariShadow(3.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1882,7 +1883,7 @@ private fun ShadcnSuggestionsCard(
         shape = kudariShape(10.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 6.dp,
+        shadowElevation = kudariShadow(6.dp),
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = maxHeight)
@@ -2026,7 +2027,7 @@ private fun TappedWaypointCard(
         shape = kudariShape(10.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 4.dp,
+        shadowElevation = kudariShadow(4.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("tapped_poi_card")
@@ -2122,7 +2123,7 @@ private fun MapCompassButton(
         shape = kudariIconShape(),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 3.dp,
+        shadowElevation = kudariShadow(3.dp),
         modifier = modifier
             .size(size)
             .testTag("map_compass_button")
@@ -2154,7 +2155,7 @@ private fun MapViewModeButton(
         shape = kudariIconShape(),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 3.dp,
+        shadowElevation = kudariShadow(3.dp),
         modifier = modifier
             .size(size)
             .testTag("map_view_mode_button")
@@ -2200,7 +2201,7 @@ private fun ShadcnMapIconButton(
                 MaterialTheme.colorScheme.outlineVariant
             }
         ),
-        shadowElevation = 3.dp,
+        shadowElevation = kudariShadow(3.dp),
         modifier = modifier
             .size(size)
             .testTag(testTag)
