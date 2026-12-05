@@ -11,7 +11,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.drivepulse.vqtrkx"
+    applicationId = "com.kudari.app"
     minSdk = 24
     targetSdk = 36
     // CI numbers every build with its run number so each release installs over the last one.
