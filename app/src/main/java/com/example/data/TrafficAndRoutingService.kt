@@ -1454,7 +1454,9 @@ class TrafficAndRoutingService(
                 "primary" -> 50
                 "secondary" -> 45
                 "tertiary" -> 35
-                "residential", "unclassified" -> 30
+                "residential" -> 30
+                // In the US "unclassified" is mostly minor rural roads, which are rarely 30 mph.
+                "unclassified" -> fallbackMph
                 "living_street" -> 20
                 else -> fallbackMph
             }
@@ -1482,6 +1484,7 @@ class TrafficAndRoutingService(
 
             var bestScore = Double.MAX_VALUE
             var bestResult: SpeedLimitResult? = null
+            val inherited = inheritedSpeedsByName(ways)
 
             for (way in ways) {
                 val pts = way.points
@@ -1550,7 +1553,7 @@ class TrafficAndRoutingService(
                     way.forwardSpeedMph ?: way.maxSpeedMph ?: way.backwardSpeedMph
                 } else {
                     way.backwardSpeedMph ?: way.maxSpeedMph ?: way.forwardSpeedMph
-                }
+                } ?: inherited[way.wayId]
                 val hasExplicitTag = directionalSpeed != null
                 val resolvedSpeed = directionalSpeed ?: defaultMphForHighwayClass(way.highwayClass, fallbackMph)
 
@@ -1560,7 +1563,9 @@ class TrafficAndRoutingService(
                     closestHeadingDiff <= 60.0 -> 14.0
                     else -> 36.0
                 }
-                val tagBonus = if (hasExplicitTag) -6.0 else 4.0
+                // A posted limit makes a road a slightly better guess, but not by so much that a tagged
+                // side street next to the road being driven can take over its limit.
+                val tagBonus = if (hasExplicitTag) -3.0 else 2.0
                 val classBonus = roadClassBonusMeters(way.highwayClass)
                 val totalScore = closestDistMeters + headingPenalty + tagBonus + classBonus
 
@@ -1578,6 +1583,47 @@ class TrafficAndRoutingService(
             }
 
             return bestResult
+        }
+
+        /**
+         * Limits for untagged ways borrowed from the same named road. OSM often tags only some
+         * pieces of a road, so an untagged piece takes the limit of a tagged piece of the same
+         * name and class that it joins end to end (following the chain a few pieces deep).
+         */
+        internal fun inheritedSpeedsByName(ways: List<RoadWaySegment>): Map<Long, Int> {
+            val result = HashMap<Long, Int>()
+            val groups = ways.filter { it.name != null && it.points.size >= 2 }
+                .groupBy { it.name!!.trim().lowercase(Locale.US) + "|" + it.highwayClass }
+            for (group in groups.values) {
+                if (group.size < 2) continue
+                val known = HashMap<Long, Int>()
+                group.forEach { w -> ownSpeed(w)?.let { known[w.wayId] = it } }
+                if (known.isEmpty() || known.size == group.size) continue
+                for (round in 0 until 6) {
+                    var changed = false
+                    for (w in group) {
+                        if (known.containsKey(w.wayId)) continue
+                        val donor = group.firstOrNull { o ->
+                            o.wayId != w.wayId && known.containsKey(o.wayId) && waysTouch(w, o)
+                        } ?: continue
+                        known[w.wayId] = known.getValue(donor.wayId)
+                        result[w.wayId] = known.getValue(donor.wayId)
+                        changed = true
+                    }
+                    if (!changed) break
+                }
+            }
+            return result
+        }
+
+        private fun ownSpeed(w: RoadWaySegment): Int? =
+            w.maxSpeedMph ?: if (w.forwardSpeedMph != null && w.forwardSpeedMph == w.backwardSpeedMph) w.forwardSpeedMph else null
+
+        /** True when two ways share an end point (within about 25 m). */
+        private fun waysTouch(a: RoadWaySegment, b: RoadWaySegment): Boolean {
+            val ends = listOf(a.points.first(), a.points.last())
+            val other = listOf(b.points.first(), b.points.last())
+            return ends.any { e -> other.any { o -> GpsTelemetryManager.haversineMeters(e.first, e.second, o.first, o.second) < 25.0 } }
         }
 
         private fun angularDiffDeg(a: Double, b: Double): Double {

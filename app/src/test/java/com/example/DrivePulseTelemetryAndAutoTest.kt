@@ -205,6 +205,65 @@ class DrivePulseTelemetryAndAutoTest {
     }
 
     @Test
+    fun `untagged piece of a road takes the limit of the tagged piece it joins`() {
+        val ways = listOf(
+            TrafficAndRoutingService.RoadWaySegment(
+                wayId = 1L, name = "Ronald Reagan Blvd", highwayClass = "secondary", maxSpeedMph = 45,
+                forwardSpeedMph = null, backwardSpeedMph = null,
+                points = listOf(30.5100 to -97.8600, 30.5100 to -97.8500)
+            ),
+            // Bridge split off with no maxspeed tag.
+            TrafficAndRoutingService.RoadWaySegment(
+                wayId = 2L, name = "Ronald Reagan Blvd", highwayClass = "secondary", maxSpeedMph = null,
+                forwardSpeedMph = null, backwardSpeedMph = null,
+                points = listOf(30.5100 to -97.8500, 30.5100 to -97.8450)
+            ),
+            TrafficAndRoutingService.RoadWaySegment(
+                wayId = 3L, name = "Ronald Reagan Blvd", highwayClass = "secondary", maxSpeedMph = null,
+                forwardSpeedMph = null, backwardSpeedMph = null,
+                points = listOf(30.5100 to -97.8450, 30.5100 to -97.8400)
+            )
+        )
+        val onBridge = TrafficAndRoutingService.matchBestRoadSegment(30.5100, -97.8470, 90f, ways, 45)
+        val pastBridge = TrafficAndRoutingService.matchBestRoadSegment(30.5100, -97.8420, 90f, ways, 30)
+        assertEquals(45, onBridge?.speedLimitMph)
+        assertTrue(onBridge?.fromRoadTag == true)
+        assertEquals(45, pastBridge?.speedLimitMph)
+    }
+
+    @Test
+    fun `tagged side street next to an untagged main road does not steal its limit`() {
+        val ways = listOf(
+            TrafficAndRoutingService.RoadWaySegment(
+                wayId = 1L, name = "FM 620", highwayClass = "tertiary", maxSpeedMph = null,
+                forwardSpeedMph = null, backwardSpeedMph = null,
+                points = listOf(30.5100 to -97.8600, 30.5100 to -97.8400)
+            ),
+            // Parallel residential street about 11 m north, tagged 30 mph.
+            TrafficAndRoutingService.RoadWaySegment(
+                wayId = 2L, name = "Elm St", highwayClass = "residential", maxSpeedMph = 30,
+                forwardSpeedMph = null, backwardSpeedMph = null,
+                points = listOf(30.51010 to -97.8600, 30.51010 to -97.8400)
+            )
+        )
+        val res = TrafficAndRoutingService.matchBestRoadSegment(30.51002, -97.8500, 90f, ways, 45)
+        assertEquals(1L, res?.wayId)
+    }
+
+    @Test
+    fun `untagged unclassified road uses the default limit instead of 30`() {
+        val ways = listOf(
+            TrafficAndRoutingService.RoadWaySegment(
+                wayId = 1L, name = "County Road 12", highwayClass = "unclassified", maxSpeedMph = null,
+                forwardSpeedMph = null, backwardSpeedMph = null,
+                points = listOf(30.5100 to -97.8600, 30.5100 to -97.8400)
+            )
+        )
+        val res = TrafficAndRoutingService.matchBestRoadSegment(30.5100, -97.8500, 90f, ways, 45)
+        assertEquals(45, res?.speedLimitMph)
+    }
+
+    @Test
     fun `osm maxspeed parser handles mph and kmh cleanly`() {
         assertEquals(55, TrafficAndRoutingService.parseOsmMaxSpeedToMph("55 mph"))
         assertEquals(60, TrafficAndRoutingService.parseOsmMaxSpeedToMph("60 mph"))
