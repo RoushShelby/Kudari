@@ -199,10 +199,12 @@ class DriveBackupClient(context: Context) {
         const val BACKUP_FILE_NAME = "kudari_backup.json"
 
         /**
-         * Full Drive scope is needed so the driver can browse and pick any existing folder.
-         * (drive.file alone cannot list folders the app did not create.)
+         * drive.file only lets Kudari see files and folders it created itself. It is a
+         * non-sensitive scope, so the app can be published (no test-user list, no 7-day expiry)
+         * without Google verification. The driver names a backup folder in the app and can move
+         * it anywhere in Drive afterwards; Kudari keeps access to it by id.
          */
-        const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
+        const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 
         private const val API = "https://www.googleapis.com/drive/v3"
         private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3"

@@ -124,7 +124,7 @@ fun DriveFolderPickerDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Pick a folder in your Google Drive. Your drives and settings are saved there as kudari_backup.json.",
+                    text = "Name a backup folder, or pick one Kudari made before. Your drives and settings are saved there as kudari_backup.json. You can move the folder anywhere in Google Drive later and backups will follow it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -163,7 +163,7 @@ fun DriveFolderPickerDialog(
                             TextButton(onClick = { reloadTick += 1 }) { Text("Try again") }
                         }
                         folders.isEmpty() -> Text(
-                            text = "No folders here. Back up here, or create one below.",
+                            text = "No Kudari folders here yet. Create one below, e.g. Kudari Backups.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.align(Alignment.Center)
@@ -206,7 +206,7 @@ fun DriveFolderPickerDialog(
                         value = newFolderName,
                         onValueChange = { newFolderName = it.take(80) },
                         singleLine = true,
-                        placeholder = { Text("New folder, e.g. Kudari") },
+                        placeholder = { Text("New folder, e.g. Kudari Backups") },
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(
