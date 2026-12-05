@@ -556,9 +556,10 @@ fun DriveMapScreen(
                 val showPlacesPopup = searchFocused &&
                     session.destinationSuggestions.isEmpty() &&
                     (activeQuery.isBlank() || session.selectedDestination?.shortName == activeQuery) &&
-                    (session.recentPlaces.isNotEmpty() || session.favoritePlaces.isNotEmpty())
+                    (session.recentPlaces.isNotEmpty() || session.favoritePlaces.isNotEmpty() || session.homePlace != null)
                 if (showPlacesPopup) {
                     RecentPlacesPopup(
+                        home = session.homePlace,
                         recents = session.recentPlaces,
                         favorites = session.favoritePlaces,
                         isFavorite = { place -> session.favoritePlaces.any { SavedPlacesStore.samePlace(it, place) } },
@@ -852,6 +853,7 @@ fun DriveMapScreen(
                             RouteChoicesSection(
                                 destination = dest,
                                 isFavorite = session.favoritePlaces.any { SavedPlacesStore.samePlace(it, dest) },
+                                isHome = SavedPlacesStore.isHome(session.homePlace, dest),
                                 routes = session.routeOptions,
                                 selectedIndex = session.selectedRouteIndex,
                                 loading = session.trafficLoading,
@@ -859,6 +861,7 @@ fun DriveMapScreen(
                                 useMetric = useMetric,
                                 onSelectRoute = { viewModel.selectRouteOption(it) },
                                 onToggleFavorite = { viewModel.toggleFavorite(dest) },
+                                onToggleHome = { viewModel.toggleHome(dest) },
                                 onClear = {
                                     viewModel.clearDestinationRoute()
                                     if (session.routePlannerOpen) viewModel.closeRoutePlanner()
@@ -1048,6 +1051,7 @@ fun DriveMapScreen(
                                     RouteChoicesSection(
                                         destination = dest,
                                         isFavorite = session.favoritePlaces.any { SavedPlacesStore.samePlace(it, dest) },
+                                        isHome = SavedPlacesStore.isHome(session.homePlace, dest),
                                         routes = session.routeOptions,
                                         selectedIndex = session.selectedRouteIndex,
                                         loading = session.trafficLoading,
@@ -1055,6 +1059,7 @@ fun DriveMapScreen(
                                         useMetric = useMetric,
                                         onSelectRoute = { viewModel.selectRouteOption(it) },
                                         onToggleFavorite = { viewModel.toggleFavorite(dest) },
+                                        onToggleHome = { viewModel.toggleHome(dest) },
                                         onClear = {
                                             viewModel.clearDestinationRoute()
                                             if (session.routePlannerOpen) viewModel.closeRoutePlanner()
@@ -1177,6 +1182,7 @@ fun DriveMapScreen(
                                     RouteChoicesSection(
                                         destination = dest,
                                         isFavorite = session.favoritePlaces.any { SavedPlacesStore.samePlace(it, dest) },
+                                        isHome = SavedPlacesStore.isHome(session.homePlace, dest),
                                         routes = session.routeOptions,
                                         selectedIndex = session.selectedRouteIndex,
                                         loading = session.trafficLoading,
@@ -1184,6 +1190,7 @@ fun DriveMapScreen(
                                         useMetric = useMetric,
                                         onSelectRoute = { viewModel.selectRouteOption(it) },
                                         onToggleFavorite = { viewModel.toggleFavorite(dest) },
+                                        onToggleHome = { viewModel.toggleHome(dest) },
                                         onClear = {
                                             viewModel.clearDestinationRoute()
                                             if (session.routePlannerOpen) viewModel.closeRoutePlanner()
@@ -1239,12 +1246,14 @@ fun DriveMapScreen(
         // Saved places side bar (bookmark button)
         SavedPlacesSidebar(
             visible = showSavedPlaces && !isDriving,
+            home = session.homePlace,
             favorites = session.favoritePlaces,
             onSelect = { place ->
                 showSavedPlaces = false
                 viewModel.selectPlace(place)
             },
             onRemove = { viewModel.toggleFavorite(it) },
+            onRemoveHome = { viewModel.clearHome() },
             onDismiss = { showSavedPlaces = false },
             modifier = Modifier.zIndex(10f)
         )

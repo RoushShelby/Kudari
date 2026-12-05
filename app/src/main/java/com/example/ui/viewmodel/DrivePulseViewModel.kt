@@ -137,6 +137,7 @@ data class DriveSessionUiState(
     val startQuery: String = "",
     val recentPlaces: List<DestinationSuggestion> = emptyList(),
     val favoritePlaces: List<DestinationSuggestion> = emptyList(),
+    val homePlace: DestinationSuggestion? = null,
     /** Set when Google needs the driver to re-approve Drive access (e.g. after 7-day test expiry). */
     val driveConsentIntent: android.app.PendingIntent? = null
 )
@@ -262,6 +263,31 @@ class DrivePulseViewModel(
         viewModelScope.launch {
             store.favorites.collect { list -> _session.update { it.copy(favoritePlaces = list) } }
         }
+        viewModelScope.launch {
+            store.home.collect { home -> _session.update { it.copy(homePlace = home) } }
+        }
+    }
+
+    /** Saves [place] as Home, or clears Home when [place] already is it. */
+    fun toggleHome(place: DestinationSuggestion) {
+        val store = savedPlacesStore ?: return
+        if (SavedPlacesStore.isHome(store.home.value, place)) {
+            store.clearHome()
+            _session.update { it.copy(statusMessage = "Home removed") }
+        } else {
+            // Keep the real name so the saved home still says where it is.
+            val base = if (place.category == SavedPlacesStore.HOME_CATEGORY) {
+                place.copy(shortName = place.displayName.substringBefore(',').ifBlank { place.shortName }, category = null)
+            } else {
+                place
+            }
+            store.setHome(base)
+            _session.update { it.copy(statusMessage = "Saved ${base.shortName} as Home. Type \"home\" to route there.") }
+        }
+    }
+
+    fun clearHome() {
+        savedPlacesStore?.clearHome()
     }
 
     fun toggleFavorite(place: DestinationSuggestion) {
@@ -1436,11 +1462,19 @@ class DrivePulseViewModel(
         fallbackLng: Double?,
         showEmptyError: Boolean
     ) {
-        _session.update { it.copy(searchingDestinations = true, trafficError = null) }
+        val home = _session.value.homePlace
+        val homeFirst = SavedPlacesStore.withHome(query, home, emptyList())
+        _session.update {
+            it.copy(
+                searchingDestinations = true,
+                trafficError = null,
+                destinationSuggestions = if (homeFirst.isNotEmpty()) homeFirst else it.destinationSuggestions
+            )
+        }
         val loc = _session.value.currentLocation
         val nearLat = loc?.lat ?: fallbackLat
         val nearLng = loc?.lng ?: fallbackLng
-        var latest: List<DestinationSuggestion> = emptyList()
+        var latest: List<DestinationSuggestion> = homeFirst
         try {
             // Suggestions appear as each source answers instead of after the slowest one.
             trafficService.searchDestinationsProgressive(
@@ -1448,7 +1482,8 @@ class DrivePulseViewModel(
                 nearLat = nearLat,
                 nearLng = nearLng,
                 fullSearch = showEmptyError
-            ).collect { suggestions ->
+            ).collect { found ->
+                val suggestions = SavedPlacesStore.withHome(query, home, found)
                 latest = suggestions
                 if (suggestions.isNotEmpty()) {
                     _session.update { it.copy(destinationSuggestions = suggestions) }
