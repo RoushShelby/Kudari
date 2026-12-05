@@ -51,7 +51,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -228,9 +234,17 @@ private fun PlannerInputField(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                var fieldValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+                LaunchedEffect(value) {
+                    if (value != fieldValue.text) fieldValue = TextFieldValue(value, TextRange(value.length))
+                }
                 BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
+                    value = fieldValue,
+                    onValueChange = { updated ->
+                        val changed = updated.text != fieldValue.text
+                        fieldValue = updated
+                        if (changed) onValueChange(updated.text)
+                    },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),

@@ -16,6 +16,8 @@ import com.example.model.RoadReportType
 import com.example.model.RouteOption
 import com.example.navigation.RouteManeuver
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -63,6 +65,111 @@ class TrafficAndRoutingService(
     private val nearbyPoisCache = ConcurrentHashMap<String, List<MapPoiItem>>()
     private val localityCache = ConcurrentHashMap<String, String>()
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Search runs on its own client with a hard per-call cap, so one slow server can never hold
+    // up the suggestions list, and stale requests are abandoned as soon as the driver types on.
+    private val searchClient: OkHttpClient = client.newBuilder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(4, TimeUnit.SECONDS)
+        .callTimeout(4500, TimeUnit.MILLISECONDS)
+        .build()
+    private val searchIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val searchCache = object : LinkedHashMap<String, List<DestinationSuggestion>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<DestinationSuggestion>>?): Boolean =
+            size > 60
+    }
+
+    /**
+     * Runs a blocking lookup off the caller's coroutine and waits at most [timeoutMs] for it.
+     * withTimeoutOrNull around a blocking HTTP call cannot interrupt it; awaiting a separate job can.
+     */
+    private suspend fun <T> boundedLookup(timeoutMs: Long, block: suspend () -> List<T>): List<T> {
+        val job = searchIoScope.async { runCatching { block() }.getOrDefault(emptyList()) }
+        return withTimeoutOrNull(timeoutMs) { job.await() } ?: emptyList()
+    }
+
+    /**
+     * Type-ahead search that emits suggestions as soon as each source answers (Photon and the
+     * phone's geocoder usually reply in well under a second) instead of waiting for the slowest.
+     * Nominatim and Overpass are only used when the driver presses search ([fullSearch]),
+     * as Nominatim's usage policy forbids autocomplete and Overpass is slow.
+     */
+    fun searchDestinationsProgressive(
+        query: String,
+        nearLat: Double?,
+        nearLng: Double?,
+        fullSearch: Boolean
+    ): Flow<List<DestinationSuggestion>> = channelFlow {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            send(emptyList())
+            return@channelFlow
+        }
+        val cellKey = if (nearLat != null && nearLng != null) {
+            String.format(Locale.US, "%.2f_%.2f", nearLat, nearLng)
+        } else {
+            "none"
+        }
+        val cacheKey = "${trimmed.lowercase(Locale.US)}|$cellKey|$fullSearch"
+        synchronized(searchCache) { searchCache[cacheKey] }?.let {
+            send(it)
+            return@channelFlow
+        }
+
+        val collected = java.util.Collections.synchronizedList(mutableListOf<DestinationSuggestion>())
+        val emitLock = kotlinx.coroutines.sync.Mutex()
+        suspend fun publish(batch: List<DestinationSuggestion>) {
+            if (batch.isEmpty()) return
+            emitLock.lock()
+            try {
+                collected.addAll(batch)
+                val snapshot = synchronized(collected) { collected.toList() }
+                send(deduplicateAndSortByDistance(snapshot, nearLat, nearLng).take(8))
+            } finally {
+                emitLock.unlock()
+            }
+        }
+
+        coroutineScope {
+            if (nearLat != null && nearLng != null) {
+                launch {
+                    publish(boundedLookup(2500L) {
+                        queryAndroidGeocoder(
+                            query = trimmed,
+                            nearLat = nearLat,
+                            nearLng = nearLng,
+                            localCity = localityCache[cellKey]?.ifBlank { null },
+                            bounded = true
+                        )
+                    })
+                }
+                // Warm the locality cache for later searches without delaying this one.
+                if (!localityCache.containsKey(cellKey)) {
+                    searchIoScope.launch { resolveLocalLocality(nearLat, nearLng) }
+                }
+            }
+            launch {
+                val local = boundedLookup(3000L) { queryPhoton(trimmed, nearLat, nearLng, bounded = nearLat != null) }
+                publish(local)
+                // Few nearby hits: widen Photon right away (still fast) rather than at the end.
+                if (nearLat != null && local.size < 3) {
+                    publish(boundedLookup(3000L) { queryPhoton(trimmed, nearLat, nearLng, bounded = false) })
+                }
+            }
+            if (fullSearch) {
+                launch {
+                    publish(boundedLookup(4000L) { queryNominatim(trimmed, nearLat, nearLng, bounded = nearLat != null) })
+                }
+                if (nearLat != null && nearLng != null && trimmed.length >= 3) {
+                    launch { publish(boundedLookup(4500L) { queryOverpassNearbyPlaces(trimmed, nearLat, nearLng) }) }
+                }
+            }
+        }
+
+        val final = deduplicateAndSortByDistance(synchronized(collected) { collected.toList() }, nearLat, nearLng).take(8)
+        if (final.isNotEmpty()) synchronized(searchCache) { searchCache[cacheKey] = final }
+        send(final)
+    }
     @Volatile
     private var prefetchInFlight = false
 
@@ -423,7 +530,7 @@ class TrafficAndRoutingService(
                 .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            searchClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return emptyList()
                 val root = JSONObject(response.body?.string().orEmpty())
                 val elements = root.optJSONArray("elements") ?: return emptyList()
@@ -517,7 +624,7 @@ class TrafficAndRoutingService(
                 .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            searchClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return emptyList()
                 val root = JSONObject(response.body?.string().orEmpty())
                 val features = root.optJSONArray("features") ?: return emptyList()
@@ -615,7 +722,7 @@ class TrafficAndRoutingService(
                 .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
                 .build()
 
-            client.newCall(request).execute().use { response ->
+            searchClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return emptyList()
                 val body = response.body?.string().orEmpty()
                 val arr = JSONArray(body)
