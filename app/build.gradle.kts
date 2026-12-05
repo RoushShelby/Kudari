@@ -3,6 +3,7 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
+  alias(libs.plugins.androidx.room)
 }
 
 android {
@@ -70,6 +71,11 @@ android {
     includeInApk = false
     includeInBundle = true
   }
+}
+
+// Room writes each database version's schema here; CI fails if a change is not committed.
+room {
+  schemaDirectory("$projectDir/schemas")
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
