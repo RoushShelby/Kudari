@@ -1,6 +1,14 @@
 package com.example.ui.screens
 
+import kotlin.math.roundToInt
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import com.example.ui.theme.kudariShape
+import com.example.ui.theme.kudariIconShape
 import com.example.ui.theme.isRallyUi
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -214,6 +222,11 @@ fun DriveMapScreen(
     }
     var recenterNonce by remember { mutableIntStateOf(0) }
     var showLayersPanel by remember { mutableStateOf(false) }
+    // Portrait layout guard: the right-edge map buttons slide up so they never sit under the
+    // bottom dock (whose height changes with route choices, road name and UI style).
+    var dockTopPx by remember { mutableFloatStateOf(Float.MAX_VALUE) }
+    var controlsNaturalTopPx by remember { mutableFloatStateOf(0f) }
+    var controlsNaturalBottomPx by remember { mutableFloatStateOf(0f) }
     var showSpeedLimitSheet by remember { mutableStateOf(false) }
     var showReportSheet by remember { mutableStateOf(false) }
     var reportNote by remember { mutableStateOf("") }
@@ -754,11 +767,25 @@ fun DriveMapScreen(
                     )
                 }
             } else {
+                val density = LocalDensity.current
+                val controlsGapPx = with(density) { 10.dp.toPx() }
+                val controlsMinTopPx = with(density) { 120.dp.toPx() }
+                val controlsShiftPx = run {
+                    val overlap = controlsNaturalBottomPx + controlsGapPx - dockTopPx
+                    if (overlap <= 0f || dockTopPx == Float.MAX_VALUE) 0f
+                    else -overlap.coerceAtMost((controlsNaturalTopPx - controlsMinTopPx).coerceAtLeast(0f))
+                }
                 Column(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .zIndex(2f)
-                        .padding(end = 12.dp),
+                        .padding(end = 12.dp)
+                        .onGloballyPositioned { coords ->
+                            val top = coords.positionInRoot().y
+                            controlsNaturalTopPx = top
+                            controlsNaturalBottomPx = top + coords.size.height
+                        }
+                        .offset { IntOffset(0, controlsShiftPx.roundToInt()) },
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ShadcnMapIconButton(
@@ -911,7 +938,8 @@ fun DriveMapScreen(
                         .zIndex(2f)
                         .fillMaxWidth()
                         .widthIn(max = 580.dp)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .onGloballyPositioned { dockTopPx = it.positionInRoot().y },
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     // Attribution on left + Speed Limit Sign cleanly floated on bottom-right above dock
@@ -2091,7 +2119,7 @@ private fun MapCompassButton(
                 cameraState.bearingDeg = 0.0
             }
         },
-        shape = kudariShape(10.dp),
+        shape = kudariIconShape(),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 3.dp,
@@ -2123,7 +2151,7 @@ private fun MapViewModeButton(
 ) {
     Surface(
         onClick = onClick,
-        shape = kudariShape(10.dp),
+        shape = kudariIconShape(),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         shadowElevation = 3.dp,
@@ -2158,7 +2186,7 @@ private fun ShadcnMapIconButton(
 ) {
     Surface(
         onClick = onClick,
-        shape = kudariShape(10.dp),
+        shape = kudariIconShape(),
         color = if (highlighted) {
             MaterialTheme.colorScheme.primary
         } else {
