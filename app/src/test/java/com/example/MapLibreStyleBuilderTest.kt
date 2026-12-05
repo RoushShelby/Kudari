@@ -41,22 +41,46 @@ class MapLibreStyleBuilderTest {
 
     @Test
     fun `3D mode shows extruded buildings and hides flat footprints`() {
-        val l3 = layers(MapLibreStyleBuilder.build(MapStyle.NAVY, true, buildings3d = true))
+        val l3 = layers(MapLibreStyleBuilder.build(MapStyle.MODERN, true, buildings3d = true))
         assertEquals("fill-extrusion", l3[MapLibreStyleBuilder.LAYER_BUILDING_3D]?.getString("type"))
         assertEquals("visible", visibility(l3[MapLibreStyleBuilder.LAYER_BUILDING_3D]))
         assertEquals("none", visibility(l3[MapLibreStyleBuilder.LAYER_BUILDING_FLAT]))
         assertEquals("none", visibility(l3[MapLibreStyleBuilder.LAYER_BUILDING_OUTLINE]))
 
-        val l2 = layers(MapLibreStyleBuilder.build(MapStyle.NAVY, true, buildings3d = false))
+        val l2 = layers(MapLibreStyleBuilder.build(MapStyle.MODERN, true, buildings3d = false))
         assertEquals("none", visibility(l2[MapLibreStyleBuilder.LAYER_BUILDING_3D]))
         assertEquals("visible", visibility(l2[MapLibreStyleBuilder.LAYER_BUILDING_FLAT]))
         assertEquals("visible", visibility(l2[MapLibreStyleBuilder.LAYER_BUILDING_OUTLINE]))
     }
 
     @Test
-    fun `navy style uses the dark navy ground`() {
-        val bg = layers(MapLibreStyleBuilder.build(MapStyle.NAVY, false, buildings3d = false))["background"]!!
+    fun `modern style at night uses the dark navy ground when not tinted`() {
+        val bg = layers(MapLibreStyleBuilder.build(MapStyle.MODERN, true, buildings3d = false))["background"]!!
         assertEquals("#0B0E14", bg.getJSONObject("paint").getString("background-color"))
+    }
+
+    @Test
+    fun `only the modern style raises 3D buildings`() {
+        listOf(MapStyle.MINIMAL, MapStyle.RALLY).forEach { style ->
+            val l = layers(MapLibreStyleBuilder.build(style, true, buildings3d = true))
+            assertEquals("none", visibility(l[MapLibreStyleBuilder.LAYER_BUILDING_3D]))
+            assertEquals("visible", visibility(l[MapLibreStyleBuilder.LAYER_BUILDING_FLAT]))
+        }
+    }
+
+    @Test
+    fun `theme colors tint the map`() {
+        val accent = androidx.compose.ui.graphics.Color(0xFF22C55E)
+        val surface = androidx.compose.ui.graphics.Color(0xFF101418)
+        val plain = MapLibreStyleBuilder.resolveTheme(MapStyle.MODERN, true, null, null)!!
+        val tinted = MapLibreStyleBuilder.resolveTheme(MapStyle.MODERN, true, accent, surface)!!
+        assertTrue(tinted.motorwayCasing.green > plain.motorwayCasing.green)
+        assertTrue(tinted.ground != plain.ground)
+        // Minimal keeps its neutral ground and only picks up the accent on highways.
+        val minimalPlain = MapLibreStyleBuilder.resolveTheme(MapStyle.MINIMAL, false, null, null)!!
+        val minimalTinted = MapLibreStyleBuilder.resolveTheme(MapStyle.MINIMAL, false, accent, surface)!!
+        assertEquals(minimalPlain.ground, minimalTinted.ground)
+        assertTrue(minimalTinted.motorwayCasing != minimalPlain.motorwayCasing)
     }
 
     @Test
@@ -66,8 +90,19 @@ class MapLibreStyleBuilderTest {
     }
 
     @Test
-    fun `unknown or missing map style falls back to navy`() {
-        assertEquals(MapStyle.NAVY, MapStyle.fromKey(null))
-        assertEquals(MapStyle.NAVY, MapStyle.fromKey("NOPE"))
+    fun `unknown or missing map style falls back to modern`() {
+        assertEquals(MapStyle.MODERN, MapStyle.fromKey(null))
+        assertEquals(MapStyle.MODERN, MapStyle.fromKey("NOPE"))
+    }
+
+    @Test
+    fun `old saved map styles map onto the four new ones`() {
+        assertEquals(MapStyle.MODERN, MapStyle.fromKey("NAVY"))
+        assertEquals(MapStyle.MODERN, MapStyle.fromKey("STREET"))
+        assertEquals(MapStyle.MINIMAL, MapStyle.fromKey("SILVER"))
+        assertEquals(MapStyle.MINIMAL, MapStyle.fromKey("MIDNIGHT"))
+        assertEquals(MapStyle.RALLY, MapStyle.fromKey("DAYLIGHT"))
+        assertEquals(MapStyle.SATELLITE, MapStyle.fromKey("SATELLITE"))
+        assertEquals(4, MapStyle.entries.size)
     }
 }

@@ -75,29 +75,6 @@ private val DayVectorTheme = VectorMapTheme(
     shieldText = Color(0xFF18181B)
 )
 
-private val RallyVectorTheme = VectorMapTheme(
-    ground = Color(0xFFF6F3EC),
-    grid = Color(0xFFE6E0D4),
-    water = Color(0xFF93C5FD),
-    waterRim = Color(0xFF60A5FA),
-    park = Color(0xFFBBF7D0),
-    parkRim = Color(0xFF86EFAC),
-    buildingFill = Color(0xFFE7E2D8),
-    buildingRim = Color(0xFFD4CEC2),
-    roadCasing = Color(0xFFC4BDB0),
-    roadMinor = Color(0xFFFFFFFF),
-    roadSecondary = Color(0xFFFEF3C7),
-    roadPrimary = Color(0xFFFCD34D),
-    roadPrimaryCasing = Color(0xFFB45309),
-    motorwayFill = Color(0xFFFB923C),
-    motorwayCasing = Color(0xFFC2410C),
-    railColor = Color(0xFFA8A29E),
-    labelText = Color(0xFF1C1917),
-    labelHalo = Color(0xFFFAF8F5),
-    shieldBg = Color(0xFFFFF7ED),
-    shieldBorder = Color(0xFFEA580C),
-    shieldText = Color(0xFF9A3412)
-)
 
 private val LightVectorTheme = VectorMapTheme(
     ground = Color(0xFFFAFAFA),
@@ -123,53 +100,7 @@ private val LightVectorTheme = VectorMapTheme(
     shieldText = Color(0xFF18181B)
 )
 
-private val NightVectorTheme = VectorMapTheme(
-    ground = Color(0xFF0E131F),
-    grid = Color(0xFF172033),
-    water = Color(0xFF132642),
-    waterRim = Color(0xFF1F3B63),
-    park = Color(0xFF122620),
-    parkRim = Color(0xFF1B3A30),
-    buildingFill = Color(0xFF161E2E),
-    buildingRim = Color(0xFF232F46),
-    roadCasing = Color(0xFF090D16),
-    roadMinor = Color(0xFF1D2536),
-    roadSecondary = Color(0xFF253046),
-    roadPrimary = Color(0xFF2E3B54),
-    roadPrimaryCasing = Color(0xFF475569),
-    motorwayFill = Color(0xFF34415A),
-    motorwayCasing = Color(0xFF64748B),
-    railColor = Color(0xFF334155),
-    labelText = Color(0xFFE2E8F0),
-    labelHalo = Color(0xFF0B101A),
-    shieldBg = Color(0xFF182235),
-    shieldBorder = Color(0xFF64748B),
-    shieldText = Color(0xFFF8FAFC)
-)
 
-private val RallyDarkVectorTheme = VectorMapTheme(
-    ground = Color(0xFF0F1115),
-    grid = Color(0xFF191D24),
-    water = Color(0xFF132438),
-    waterRim = Color(0xFF1D3552),
-    park = Color(0xFF14241D),
-    parkRim = Color(0xFF1E362B),
-    buildingFill = Color(0xFF181C24),
-    buildingRim = Color(0xFF252B37),
-    roadCasing = Color(0xFF090A0D),
-    roadMinor = Color(0xFF1E222B),
-    roadSecondary = Color(0xFF262B36),
-    roadPrimary = Color(0xFF313642),
-    roadPrimaryCasing = Color(0xFF574028),
-    motorwayFill = Color(0xFF3A3430),
-    motorwayCasing = Color(0xFF9A4A1C),
-    railColor = Color(0xFF383E4A),
-    labelText = Color(0xFFE4E4E7),
-    labelHalo = Color(0xFF0A0C10),
-    shieldBg = Color(0xFF1C1F26),
-    shieldBorder = Color(0xFFEA580C),
-    shieldText = Color(0xFFFED7AA)
-)
 
 private val MinimalDarkVectorTheme = VectorMapTheme(
     ground = Color(0xFF0E0E11),
@@ -193,6 +124,56 @@ private val MinimalDarkVectorTheme = VectorMapTheme(
     shieldBg = Color(0xFF18181B),
     shieldBorder = Color(0xFF52525B),
     shieldText = Color(0xFFFAFAFA)
+)
+
+/** Rally map, day: sand ground, packed-dirt roads, olive scrub and rust-brown highways. */
+private val RallyDirtVectorTheme = VectorMapTheme(
+    ground = Color(0xFFE9DCC3),
+    grid = Color(0xFFDDCDB0),
+    water = Color(0xFF8DB8C9),
+    waterRim = Color(0xFF6E9FB3),
+    park = Color(0xFFC9CB9C),
+    parkRim = Color(0xFFB1B585),
+    buildingFill = Color(0xFFDCCBAA),
+    buildingRim = Color(0xFFC6B08A),
+    roadCasing = Color(0xFFB09068),
+    roadMinor = Color(0xFFF3EAD8),
+    roadSecondary = Color(0xFFEBD5AB),
+    roadPrimary = Color(0xFFDDB97F),
+    roadPrimaryCasing = Color(0xFF8C6A3F),
+    motorwayFill = Color(0xFFC98A4B),
+    motorwayCasing = Color(0xFF7A4A1E),
+    railColor = Color(0xFFA3927A),
+    labelText = Color(0xFF3B2A18),
+    labelHalo = Color(0xFFF3EAD8),
+    shieldBg = Color(0xFFFFF5E4),
+    shieldBorder = Color(0xFFB4642A),
+    shieldText = Color(0xFF5A3415)
+)
+
+/** Rally map, night: dark earth ground, dusty brown roads, ember highways. */
+private val RallyDirtDarkVectorTheme = VectorMapTheme(
+    ground = Color(0xFF1A1510),
+    grid = Color(0xFF241D16),
+    water = Color(0xFF142630),
+    waterRim = Color(0xFF1E3846),
+    park = Color(0xFF1F2216),
+    parkRim = Color(0xFF2B2F1F),
+    buildingFill = Color(0xFF2A2219),
+    buildingRim = Color(0xFF3A2F22),
+    roadCasing = Color(0xFF0F0C09),
+    roadMinor = Color(0xFF2E261C),
+    roadSecondary = Color(0xFF3A3022),
+    roadPrimary = Color(0xFF4A3B28),
+    roadPrimaryCasing = Color(0xFF6B4E2C),
+    motorwayFill = Color(0xFF5A4129),
+    motorwayCasing = Color(0xFFB0602A),
+    railColor = Color(0xFF3D342A),
+    labelText = Color(0xFFE8DCC8),
+    labelHalo = Color(0xFF120E0A),
+    shieldBg = Color(0xFF2A2219),
+    shieldBorder = Color(0xFFD07A35),
+    shieldText = Color(0xFFF5E6CF)
 )
 
 /**
@@ -223,6 +204,10 @@ private val NavyVectorTheme = VectorMapTheme(
     shieldText = Color(0xFFE2E8F0)
 )
 
+/**
+ * The four map looks. Old saved keys (from when there were more color-only variants) map onto the
+ * closest of these in [fromKey].
+ */
 enum class MapStyle(
     val displayName: String,
     val subtitle: String,
@@ -232,61 +217,49 @@ enum class MapStyle(
     val fallbackGridColor: Color,
     val tileColorFilter: ColorFilter? = null,
     val vectorTheme: VectorMapTheme? = null,
-    val darkVectorTheme: VectorMapTheme? = null
+    val darkVectorTheme: VectorMapTheme? = null,
+    /** Whether the tilted view raises buildings into 3D blocks (otherwise they stay flat). */
+    val buildings3d: Boolean = false,
+    /** How strongly the app's theme colors tint this map (0 = keep its own colors). */
+    val themeTint: Float = 0f
 ) {
-    NAVY(
-        displayName = "Kudari Navy",
-        subtitle = "Dark Navy with 2D & 3D Buildings",
+    MODERN(
+        displayName = "Modern",
+        subtitle = "Theme colors, 3D buildings",
         tileUrlTemplate = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
         isDarkCanvas = true,
         fallbackBgColor = Color(0xFF0B0E14),
         fallbackGridColor = Color(0xFF141A24),
-        vectorTheme = NavyVectorTheme,
-        darkVectorTheme = NavyVectorTheme
-    ),
-    MIDNIGHT(
-        displayName = "Daylight Vector",
-        subtitle = "Clean Vector Roads & Labels",
-        tileUrlTemplate = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-        isDarkCanvas = false,
-        fallbackBgColor = Color(0xFFF1F3F4),
-        fallbackGridColor = Color(0xFFE2E5E9),
         vectorTheme = DayVectorTheme,
-        darkVectorTheme = NightVectorTheme
+        darkVectorTheme = NavyVectorTheme,
+        buildings3d = true,
+        themeTint = 1f
     ),
-    DAYLIGHT(
-        displayName = "Rally Stage",
-        subtitle = "Warm Stage Vector Style",
-        tileUrlTemplate = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-        isDarkCanvas = false,
-        fallbackBgColor = Color(0xFFF6F3EC),
-        fallbackGridColor = Color(0xFFE6E0D4),
-        vectorTheme = RallyVectorTheme,
-        darkVectorTheme = RallyDarkVectorTheme
-    ),
-    SILVER(
-        displayName = "Minimal Light",
-        subtitle = "Crisp Minimal Vector",
+    MINIMAL(
+        displayName = "Minimal",
+        subtitle = "Quiet neutral greys",
         tileUrlTemplate = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
         isDarkCanvas = false,
         fallbackBgColor = Color(0xFFFAFAFA),
         fallbackGridColor = Color(0xFFE4E4E7),
         vectorTheme = LightVectorTheme,
-        darkVectorTheme = MinimalDarkVectorTheme
+        darkVectorTheme = MinimalDarkVectorTheme,
+        themeTint = 0.35f
     ),
-    STREET(
-        displayName = "Night Stage",
-        subtitle = "Dark Navigation Vector",
+    RALLY(
+        displayName = "Rally",
+        subtitle = "Dirt and gravel stage",
         tileUrlTemplate = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-        isDarkCanvas = true,
-        fallbackBgColor = Color(0xFF0E131F),
-        fallbackGridColor = Color(0xFF172033),
-        vectorTheme = NightVectorTheme,
-        darkVectorTheme = NightVectorTheme
+        isDarkCanvas = false,
+        fallbackBgColor = Color(0xFFE9DCC3),
+        fallbackGridColor = Color(0xFFDDCDB0),
+        vectorTheme = RallyDirtVectorTheme,
+        darkVectorTheme = RallyDirtDarkVectorTheme,
+        themeTint = 0.35f
     ),
     SATELLITE(
         displayName = "Satellite",
-        subtitle = "Aerial Terrain Imagery",
+        subtitle = "Aerial imagery",
         tileUrlTemplate = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
         isDarkCanvas = true,
         fallbackBgColor = Color(0xFF0E1B1A),
@@ -299,9 +272,50 @@ enum class MapStyle(
         if (isDarkTheme) darkVectorTheme ?: vectorTheme else vectorTheme
 
     companion object {
-        fun fromKey(raw: String?): MapStyle =
-            entries.firstOrNull { it.name == raw } ?: NAVY
+        fun fromKey(raw: String?): MapStyle = when (raw) {
+            "NAVY", "STREET" -> MODERN
+            "MIDNIGHT", "SILVER" -> MINIMAL
+            "DAYLIGHT" -> RALLY
+            else -> entries.firstOrNull { it.name == raw } ?: MODERN
+        }
     }
+}
+
+/**
+ * Blends a map's own colors with the app's theme, so the map matches the chosen palette
+ * (Kudari, Material You, wallpaper or custom). [accent] is the theme's primary color and
+ * [surface] its background. [strength] 1 = full Modern tint (ground, buildings, roads and
+ * highways), lower values only touch the highway and shield accents.
+ */
+fun VectorMapTheme.tintedWith(accent: Color, surface: Color, strength: Float): VectorMapTheme {
+    if (strength <= 0f) return this
+    val s = strength.coerceIn(0f, 1f)
+    fun mix(a: Color, b: Color, t: Float): Color {
+        val k = (t * s).coerceIn(0f, 1f)
+        return Color(
+            red = a.red + (b.red - a.red) * k,
+            green = a.green + (b.green - a.green) * k,
+            blue = a.blue + (b.blue - a.blue) * k,
+            alpha = 1f
+        )
+    }
+    val full = s >= 0.99f
+    val tintedSurface = mix(surface, accent, 0.10f)
+    return copy(
+        ground = if (full) mix(ground, surface, 0.65f) else ground,
+        grid = if (full) mix(grid, tintedSurface, 0.5f) else grid,
+        park = if (full) mix(park, tintedSurface, 0.25f) else park,
+        parkRim = if (full) mix(parkRim, tintedSurface, 0.25f) else parkRim,
+        buildingFill = if (full) mix(buildingFill, tintedSurface, 0.45f) else buildingFill,
+        buildingRim = if (full) mix(buildingRim, accent, 0.18f) else buildingRim,
+        roadMinor = if (full) mix(roadMinor, tintedSurface, 0.25f) else roadMinor,
+        roadSecondary = if (full) mix(roadSecondary, tintedSurface, 0.2f) else roadSecondary,
+        roadPrimaryCasing = mix(roadPrimaryCasing, accent, 0.35f),
+        motorwayFill = mix(motorwayFill, accent, 0.45f),
+        motorwayCasing = mix(motorwayCasing, accent, 0.7f),
+        labelHalo = if (full) mix(labelHalo, surface, 0.65f) else labelHalo,
+        shieldBorder = mix(shieldBorder, accent, 0.9f)
+    )
 }
 
 enum class RouteLineStyle(
@@ -457,7 +471,7 @@ data class DriveTrip(
     val speedLimitViolations: Long = 0L,
     val maxExcessSpeedMph: Double = 0.0,
     val speedingDurationSeconds: Long = 0L,
-    val mapStyle: String = MapStyle.NAVY.name,
+    val mapStyle: String = MapStyle.MODERN.name,
     val lineStyle: String = RouteLineStyle.NEON_SOLID.name,
     val lineColorKey: String = RouteLineColor.AMBER.name,
     val trafficSummary: String = "",
@@ -613,7 +627,7 @@ data class MapPoiItem(
 @Keep
 data class DriverPreferences(
     val userId: String = "",
-    val mapStyle: String = MapStyle.NAVY.name,
+    val mapStyle: String = MapStyle.MODERN.name,
     val lineStyle: String = RouteLineStyle.NEON_SOLID.name,
     val lineColorKey: String = RouteLineColor.AMBER.name,
     val lineWidthDp: Double = 5.5,

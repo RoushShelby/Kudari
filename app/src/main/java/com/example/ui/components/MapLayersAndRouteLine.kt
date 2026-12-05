@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.MapLibreStyleBuilder
 import com.example.model.DriverPreferences
 import com.example.model.MapStyle
 import com.example.model.PoiCategory
@@ -118,6 +119,7 @@ fun MapLayersPanel(
                         style = style,
                         isSelected = style == selectedMap,
                         selectedColor = lineColor,
+                        isDarkTheme = isDarkTheme,
                         onClick = { onSelectMapStyle(style) }
                     )
                 }
@@ -199,8 +201,16 @@ private fun MapStyleTile(
     style: MapStyle,
     isSelected: Boolean,
     selectedColor: RouteLineColor,
+    isDarkTheme: Boolean,
     onClick: () -> Unit
 ) {
+    // Preview in the same theme-tinted colors the map will use.
+    val vt = MapLibreStyleBuilder.resolveTheme(
+        style,
+        isDarkTheme,
+        MaterialTheme.colorScheme.primary,
+        MaterialTheme.colorScheme.background
+    )
     Surface(
         onClick = onClick,
         shape = kudariShape(16.dp),
@@ -227,7 +237,6 @@ private fun MapStyleTile(
                     .background(style.fallbackBgColor)
             ) {
                 Canvas(modifier = Modifier.fillMaxWidth().height(44.dp)) {
-                    val vt = style.vectorTheme
                     if (vt != null) {
                         drawRect(vt.ground)
                         // Mini water corner + park patch + crisp highway/street lines

@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.example.model.MapStyle
 import com.example.model.VectorMapTheme
+import com.example.model.tintedWith
 
 /**
  * Builds MapLibre style JSON for the phone map from the app's [VectorMapTheme] colors.
@@ -27,13 +28,29 @@ object MapLibreStyleBuilder {
     /** Layers shown only in 2D. */
     val flatBuildingLayers = listOf(LAYER_BUILDING_FLAT, LAYER_BUILDING_OUTLINE)
 
-    fun build(mapStyle: MapStyle, isDarkTheme: Boolean, buildings3d: Boolean): String {
-        val theme = mapStyle.resolveVectorTheme(isDarkTheme)
+    /**
+     * [accent] and [surface] are the app theme's primary and background colors; when given, the
+     * map is tinted to match them (see [tintedWith]). 3D buildings only appear on styles that
+     * have them ([MapStyle.buildings3d]).
+     */
+    fun build(
+        mapStyle: MapStyle,
+        isDarkTheme: Boolean,
+        buildings3d: Boolean,
+        accent: Color? = null,
+        surface: Color? = null
+    ): String {
+        val theme = resolveTheme(mapStyle, isDarkTheme, accent, surface)
         return if (theme == null) {
             satelliteStyle(mapStyle.tileUrlTemplate)
         } else {
-            vectorStyle(theme, buildings3d)
+            vectorStyle(theme, buildings3d && mapStyle.buildings3d)
         }
+    }
+
+    fun resolveTheme(mapStyle: MapStyle, isDarkTheme: Boolean, accent: Color?, surface: Color?): VectorMapTheme? {
+        val base = mapStyle.resolveVectorTheme(isDarkTheme) ?: return null
+        return if (accent != null && surface != null) base.tintedWith(accent, surface, mapStyle.themeTint) else base
     }
 
     private fun hex(c: Color): String = String.format("#%06X", c.toArgb() and 0xFFFFFF)

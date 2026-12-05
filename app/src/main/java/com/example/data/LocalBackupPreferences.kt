@@ -80,7 +80,7 @@ class LocalBackupPreferencesStore(context: Context) {
         // One-time switch to the remade navy map so existing installs get the new look.
         if (!prefs.getBoolean(KEY_NAVY_MAP_APPLIED, false)) {
             prefs.edit()
-                .putString(KEY_MAP_STYLE, MapStyle.NAVY.name)
+                .putString(KEY_MAP_STYLE, MapStyle.MODERN.name)
                 .putBoolean(KEY_NAVY_MAP_APPLIED, true)
                 .apply()
         }
@@ -89,7 +89,7 @@ class LocalBackupPreferencesStore(context: Context) {
 
     private fun buildDriverPreferences(): DriverPreferences = DriverPreferences(
         userId = LOCAL_USER_ID,
-        mapStyle = MapStyle.fromKey(prefs.getString(KEY_MAP_STYLE, MapStyle.NAVY.name)).name,
+        mapStyle = MapStyle.fromKey(prefs.getString(KEY_MAP_STYLE, MapStyle.MODERN.name)).name,
         lineStyle = RouteLineStyle.fromKey(prefs.getString(KEY_LINE_STYLE, RouteLineStyle.NEON_SOLID.name)).name,
         lineColorKey = RouteLineColor.fromKey(prefs.getString(KEY_LINE_COLOR, RouteLineColor.AMBER.name)).name,
         lineWidthDp = prefs.getFloat(KEY_LINE_WIDTH, 5.5f).toDouble().coerceIn(2.0, 12.0),
