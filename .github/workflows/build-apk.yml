@@ -50,10 +50,14 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build Debug APK
+        env:
+          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
         run: ./gradlew assembleDebug
 
       - name: Run unit tests
         if: github.event_name == 'pull_request'
+        env:
+          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
         run: ./gradlew testDebugUnitTest
 
       - name: Name APK Kudari-Ver.<version>

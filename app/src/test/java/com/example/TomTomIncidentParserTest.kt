@@ -1,0 +1,59 @@
+package com.example
+
+import com.example.data.TomTomIncidentParser
+import com.example.model.RoadReportType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TomTomIncidentParserTest {
+
+    private val sample = """
+        {"incidents":[
+          {"type":"Feature","geometry":{"type":"Point","coordinates":[-97.7431,30.2672]},
+           "properties":{"id":"a1","iconCategory":1,"magnitudeOfDelay":3,
+             "events":[{"description":"Accident"}],"from":"6th St","to":"7th St","roadNumbers":["I-35"]}},
+          {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-95.36,29.76],[-95.35,29.77]]},
+           "properties":{"id":"j1","iconCategory":6,"magnitudeOfDelay":3,
+             "events":[{"description":"Stationary traffic"}],"roadNumbers":["I-10"]}},
+          {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-96.8,32.78],[-96.79,32.79]]},
+           "properties":{"id":"j2","iconCategory":6,"magnitudeOfDelay":1,"events":[]}},
+          {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-98.49,29.42],[-98.48,29.43]]},
+           "properties":{"id":"c1","iconCategory":8,"magnitudeOfDelay":4,"from":"Loop 410"}}
+        ]}
+    """.trimIndent()
+
+    @Test
+    fun mapsIncidentsToExistingBadges() {
+        val markers = TomTomIncidentParser.parse(sample)
+        // The minor jam (magnitude 1) is left off the map.
+        assertEquals(3, markers.size)
+
+        val crash = markers[0]
+        assertEquals("tomtom_a1", crash.id)
+        assertEquals(RoadReportType.ACCIDENT, crash.type)
+        assertEquals(30.2672, crash.lat, 1e-6)
+        assertEquals(-97.7431, crash.lng, 1e-6)
+        assertTrue(crash.label.startsWith("Crash • I-35"))
+        assertTrue(crash.label.endsWith("(TomTom)"))
+
+        val jam = markers[1]
+        assertEquals(RoadReportType.TRAFFIC_JAM, jam.type)
+        // Line incidents are pinned where they begin.
+        assertEquals(29.76, jam.lat, 1e-6)
+        assertEquals(-95.36, jam.lng, 1e-6)
+
+        val closure = markers[2]
+        assertEquals(RoadReportType.HAZARD, closure.type)
+        assertTrue(closure.label.startsWith("Road Closed • Loop 410"))
+    }
+
+    @Test
+    fun handlesEmptyOrUnknownInput() {
+        assertTrue(TomTomIncidentParser.parse("").isEmpty())
+        assertTrue(TomTomIncidentParser.parse("{}").isEmpty())
+        assertNull(TomTomIncidentParser.typeFor(0, 0))
+        assertEquals(RoadReportType.HAZARD, TomTomIncidentParser.typeFor(14, 0))
+    }
+}
