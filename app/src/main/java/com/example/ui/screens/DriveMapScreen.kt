@@ -101,6 +101,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,6 +151,7 @@ fun DriveMapScreen(
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
     var followGps by remember { mutableStateOf(true) }
@@ -155,8 +159,17 @@ fun DriveMapScreen(
         MapCameraState(
             initialLat = session.currentLocation?.lat ?: 37.7749,
             initialLng = session.currentLocation?.lng ?: -122.4194,
-            initialZoom = 15.5
+            initialZoom = 16.6
         )
+    }
+    // 2D top-down vs tilted 3D view with extruded buildings, remembered across launches.
+    val mapViewPrefs = remember {
+        context.getSharedPreferences("kudari_map_view", android.content.Context.MODE_PRIVATE)
+    }
+    var map3d by remember { mutableStateOf(mapViewPrefs.getBoolean("three_d", true)) }
+    val toggleMap3d: () -> Unit = {
+        map3d = !map3d
+        mapViewPrefs.edit().putBoolean("three_d", map3d).apply()
     }
     var recenterNonce by remember { mutableIntStateOf(0) }
     var showCustomizeSheet by remember { mutableStateOf(false) }
@@ -211,6 +224,7 @@ fun DriveMapScreen(
                 focusManager.clearFocus()
                 keyboardController?.hide()
             },
+            threeD = map3d,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -273,23 +287,28 @@ fun DriveMapScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             )
 
-            // Top-Right: Single Unobtrusive Recenter GPS Control
-            ShadcnMapIconButton(
-                icon = Icons.Rounded.MyLocation,
-                contentDescription = stringResource(R.string.cd_recenter_gps),
-                highlighted = followGps,
-                size = 44.dp,
-                testTag = "recenter_gps_button",
-                onClick = {
-                    followGps = true
-                    recenterNonce += 1
-                },
+            // Top-Right: Recenter GPS + 2D/3D view toggle
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .zIndex(3f)
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-            )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ShadcnMapIconButton(
+                    icon = Icons.Rounded.MyLocation,
+                    contentDescription = stringResource(R.string.cd_recenter_gps),
+                    highlighted = followGps,
+                    size = 44.dp,
+                    testTag = "recenter_gps_button",
+                    onClick = {
+                        followGps = true
+                        recenterNonce += 1
+                    }
+                )
+                MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
+            }
 
             // Sleek Compact Speeding Alert Pill (Top-Center in landscape, below controls in portrait)
             AnimatedVisibility(
@@ -625,6 +644,7 @@ fun DriveMapScreen(
                         testTag = "customize_map_line_button",
                         onClick = { showCustomizeSheet = true }
                     )
+                    MapViewModeButton(is3d = map3d, size = 42.dp, onClick = toggleMap3d)
                     ShadcnMapIconButton(
                         icon = Icons.Rounded.MyLocation,
                         contentDescription = stringResource(R.string.cd_recenter_gps),
@@ -685,6 +705,7 @@ fun DriveMapScreen(
                         testTag = "customize_map_line_button",
                         onClick = { showCustomizeSheet = true }
                     )
+                    MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
                     ShadcnMapIconButton(
                         icon = Icons.Rounded.MyLocation,
                         contentDescription = stringResource(R.string.cd_recenter_gps),
@@ -1796,6 +1817,39 @@ private fun TappedWaypointCard(
                     modifier = Modifier.size(16.dp)
                 )
             }
+        }
+    }
+}
+
+/** "3D" / "2D" switch for the map camera, styled like the other map tool buttons. */
+@Composable
+private fun MapViewModeButton(
+    is3d: Boolean,
+    size: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 3.dp,
+        modifier = modifier
+            .size(size)
+            .testTag("map_view_mode_button")
+            .semantics {
+                contentDescription = if (is3d) "Switch to 2D map" else "Switch to 3D map"
+            }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                // Shows the view you switch to, like most map apps.
+                text = if (is3d) "2D" else "3D",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
