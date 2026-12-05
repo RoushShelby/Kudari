@@ -124,4 +124,27 @@ class RallyWorldTest {
         assertTrue("gas roof on the building", blocks.any { it.color == "#2E9C59" })
         assertTrue("food hut for the outside place", blocks.any { it.color == "#E2702A" })
     }
+
+    @Test
+    fun longRowsSplitIntoSeparateHousesWithGaps() {
+        // ~46 m east-west by ~9 m north-south row, 60 m north of the road.
+        val eastDeg = 46.0 / (111_320.0 * cos(Math.toRadians(lat)))
+        val northDeg = 9.0 / 110_540.0
+        val row = RallyWorld.Area(
+            listOf(
+                lat + 0.00055 to lng, lat + 0.00055 to lng + eastDeg,
+                lat + 0.00055 + northDeg to lng + eastDeg, lat + 0.00055 + northDeg to lng,
+                lat + 0.00055 to lng
+            )
+        )
+        val blocks = RallyWorld.buildScenery(
+            roads = listOf(road), keepOut = listOf(row), centerLat = lat, centerLng = lng,
+            treeRadiusM = 0.0, fenceRadiusM = 0.0, buildings = listOf(row)
+        )
+        val walls = blocks.filter { it.base == 0.0 }
+        assertTrue("expected the row split into houses, got ${walls.size}", walls.size in 4..6)
+        // Houses don't touch: sorted by west edge, each starts east of the previous one's east edge.
+        val spans = walls.map { w -> w.ring.minOf { it.first } to w.ring.maxOf { it.first } }.sortedBy { it.first }
+        spans.zipWithNext().forEach { (a, b) -> assertTrue(b.first > a.second) }
+    }
 }

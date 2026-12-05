@@ -82,6 +82,7 @@ import com.example.data.MapTileCache
 import com.example.model.CongestionLevel
 import com.example.model.DestinationSuggestion
 import com.example.model.GeoPointData
+import com.example.data.LocalPlaceIndex
 import com.example.model.MapPlaces
 import com.example.model.RallyWorld
 import com.example.model.MapPoiItem
@@ -402,6 +403,8 @@ fun InteractiveRouteMap(
                 continue
             }
             tilePois = queryTilePois(bridge)
+            // Let search find places the map shows (see LocalPlaceIndex).
+            LocalPlaceIndex.remember(tilePois)
         }
     }
     val shownPois = remember(nearbyPois, tilePois, hiddenPoiCategories, showPois) {

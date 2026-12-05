@@ -80,6 +80,7 @@ import com.example.model.RouteLineStyle
 import com.example.model.RoutePointSample
 import com.example.model.SpeedSample
 import com.example.model.UnitFormatter
+import com.example.ui.components.LatestDriveCard
 import com.example.ui.components.RecordedTripMapCanvas
 import com.example.ui.components.RoutePreviewCanvas
 import com.example.ui.components.SpeedComplianceDistribution
@@ -231,6 +232,18 @@ fun TripStatsScreen(
                                         style = MaterialTheme.typography.headlineMedium
                                     )
                                 }
+                            }
+                        }
+
+                        // Big card for the most recent drive, with a map picture of its route.
+                        trips.firstOrNull()?.let { latest ->
+                            item(key = "latest_drive") {
+                                LatestDriveCard(
+                                    trip = latest,
+                                    useMetric = useMetric,
+                                    isDarkTheme = isDarkThemeActive,
+                                    onOpen = { onSelectTrip(latest) }
+                                )
                             }
                         }
 

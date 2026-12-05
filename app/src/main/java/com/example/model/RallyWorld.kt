@@ -9,7 +9,6 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Geometry for the Rally map's 3D world: pine trees scattered over open ground, fences and
@@ -285,6 +284,13 @@ object RallyWorld {
         return huts
     }
 
+    /** Gap left on each side of a footprint, so neighbouring buildings read as separate houses. */
+    private const val HOUSE_INSET_M = 0.55
+
+    /** Rows longer than this (and long and thin) are split into separate houses. */
+    private const val ROW_MIN_LENGTH_M = 16.0
+    private const val ROW_UNIT_M = 9.0
+
     private fun addHouse(out: MutableList<Block>, f: Frame, xs: DoubleArray, ys: DoubleArray, mx: Double, my: Double, roofOverride: String?) {
         val n = xs.size
         // Orientation from the longest edge.
@@ -309,76 +315,110 @@ object RallyWorld {
             val v = -dx * uy + dy * ux
             u0 = min(u0, u); u1 = max(u1, u); v0 = min(v0, v); v1 = max(v1, v)
         }
+        // Make u the long side.
+        var flip = false
+        if (v1 - v0 > u1 - u0) flip = true
         val boxArea = (u1 - u0) * (v1 - v0)
         if (boxArea < 4.0) return
         val area = abs(ringArea(xs, ys))
         val boxy = area / boxArea > 0.78
 
-        val seed = hash01(Math.round(mx), Math.round(my), 21)
-        val wall = WALL_COLORS[(seed * WALL_COLORS.size).toInt().coerceIn(0, WALL_COLORS.size - 1)]
-        val roof = roofOverride
-            ?: ROOF_COLORS[(hash01(Math.round(mx), Math.round(my), 22) * ROOF_COLORS.size).toInt().coerceIn(0, ROOF_COLORS.size - 1)]
-        val ring = (0 until n).map { f.lng(xs[it]) to f.lat(ys[it]) } + listOf(f.lng(xs[0]) to f.lat(ys[0]))
-
+        /** A ring in footprint coordinates (a along the long side, b across it). */
         fun rect(a0: Double, a1: Double, b0: Double, b1: Double): List<Pair<Double, Double>> {
-            fun pt(u: Double, v: Double) = f.lng(mx + u * ux - v * uy) to f.lat(my + u * uy + v * ux)
+            fun pt(a: Double, b: Double): Pair<Double, Double> {
+                val u = if (flip) b else a
+                val v = if (flip) a else b
+                return f.lng(mx + u * ux - v * uy) to f.lat(my + u * uy + v * ux)
+            }
             return listOf(pt(a0, b0), pt(a1, b0), pt(a1, b1), pt(a0, b1), pt(a0, b0))
         }
+        val a0 = if (flip) v0 else u0
+        val a1 = if (flip) v1 else u1
+        val b0 = if (flip) u0 else v0
+        val b1 = if (flip) u1 else v1
+        val length = a1 - a0
+        val depth = b1 - b0
+        val ix = Math.round(mx)
+        val iy = Math.round(my)
 
-        if (area > 650.0) {
-            // Barn or lodge: taller walls, a low two-step roof.
-            val wallH = 5.5 + seed * 2.5
-            out.add(Block(ring, 0.0, wallH, if (seed < 0.5) "#8A3A2A" else "#7B5A3C"))
-            if (boxy) {
-                val half = (v1 - v0) / 2
-                val vc = (v0 + v1) / 2
-                out.add(Block(rect(u0, u1, vc - half, vc + half), wallH, wallH + 0.9, roof))
-                out.add(Block(rect(u0, u1, vc - half * 0.5, vc + half * 0.5), wallH + 0.9, wallH + 1.8, roof))
-            } else {
-                out.add(Block(ring, wallH, wallH + 0.5, roof))
-            }
+        if (!boxy) {
+            // Odd shapes: the real outline pulled in a little, with a flat roof and a small
+            // rooftop box (stepped hips on concave shapes looked broken).
+            val minSide = max(2.0, min(length, depth))
+            val sc = (1.0 - 2 * HOUSE_INSET_M / minSide).coerceIn(0.6, 1.0)
+            val ring = (0 until n).map { i -> f.lng(mx + (xs[i] - mx) * sc) to f.lat(my + (ys[i] - my) * sc) }
+            val seed = hash01(ix, iy, 21)
+            val wallH = if (area > 650.0) 5.5 + seed * 3.0 else 3.0 + seed * 2.0
+            out.add(Block(ring + listOf(ring[0]), 0.0, wallH, pick(WALL_COLORS, seed)))
+            val roof = roofOverride ?: pick(ROOF_COLORS, hash01(ix, iy, 22))
+            out.add(Block(ring + listOf(ring[0]), wallH, wallH + 0.45, roof))
+            val ac = (a0 + a1) / 2
+            val bc = (b0 + b1) / 2
+            val box = min(length, depth) * 0.18
+            if (box > 0.8) out.add(Block(rect(ac - box, ac + box, bc - box, bc + box), wallH + 0.45, wallH + 1.6, roof))
             return
         }
 
-        val wallH = 2.8 + seed * 1.6
-        out.add(Block(ring, 0.0, wallH, wall))
-        val steps = 4
-        if (boxy) {
-            // Gable: slabs narrowing across the short side, running the full length (with overhang).
-            val shortSide = min(u1 - u0, v1 - v0)
-            val rise = (shortSide * 0.42).coerceIn(1.2, 4.0) / steps
-            val alongU = (u1 - u0) >= (v1 - v0)
-            val over = 0.35
-            for (k in 0 until steps) {
-                val shrink = 1.0 - k.toDouble() / steps
-                val b = wallH + k * rise
-                val r = if (alongU) {
-                    val half = (v1 - v0) / 2 * shrink + if (k == 0) over else 0.0
-                    val vc = (v0 + v1) / 2
-                    rect(u0 - over, u1 + over, vc - half, vc + half)
-                } else {
-                    val half = (u1 - u0) / 2 * shrink + if (k == 0) over else 0.0
-                    val uc = (u0 + u1) / 2
-                    rect(uc - half, uc + half, v0 - over, v1 + over)
-                }
-                out.add(Block(r, b, b + rise, roof))
-            }
-            if (hash01(Math.round(mx), Math.round(my), 23) < 0.45) {
-                // Chimney near one end.
-                val cu = u0 + (u1 - u0) * 0.25
-                val cv = (v0 + v1) / 2 + (v1 - v0) * 0.15
-                out.add(Block(rect(cu - 0.35, cu + 0.35, cv - 0.35, cv + 0.35), wallH, wallH + rise * steps + 0.9, "#6E625A"))
-            }
+        // Long thin rows (townhouses, strip buildings) become a row of separate houses.
+        val units = if (length >= ROW_MIN_LENGTH_M && length / depth >= 1.9) {
+            (length / ROW_UNIT_M).roundToIntSafe().coerceIn(2, 14)
         } else {
-            // Hip roof for odd shapes: the outline shrinks toward its middle step by step.
-            val rise = (sqrt(area) * 0.22).coerceIn(1.0, 3.5) / steps
-            for (k in 0 until steps) {
-                val sc = 1.0 - k * 0.22
-                val r = (0 until n).map { i -> f.lng(mx + (xs[i] - mx) * sc) to f.lat(my + (ys[i] - my) * sc) }
-                out.add(Block(r + listOf(r[0]), wallH + k * rise, wallH + (k + 1) * rise, roof))
+            1
+        }
+        val unitLen = length / units
+        for (k in 0 until units) {
+            val seed = hash01(ix * 31 + k, iy, 21)
+            val ua = a0 + k * unitLen + HOUSE_INSET_M
+            val ub = a0 + (k + 1) * unitLen - HOUSE_INSET_M
+            val va = b0 + HOUSE_INSET_M
+            val vb = b1 - HOUSE_INSET_M
+            if (ub - ua < 1.5 || vb - va < 1.5) continue
+            val big = (ub - ua) * (vb - va) > 650.0
+            val wallH = if (big) 5.5 + seed * 2.5 else 2.8 + seed * 1.8
+            val wall = if (big) (if (seed < 0.5) "#8A3A2A" else "#7B5A3C") else pick(WALL_COLORS, seed)
+            val roof = roofOverride ?: pick(ROOF_COLORS, hash01(ix * 31 + k, iy, 22))
+            out.add(Block(rect(ua, ub, va, vb), 0.0, wallH, wall))
+            // Ridge runs along the unit's longer side.
+            val ridgeAlongA = (ub - ua) >= (vb - va)
+            addGable(out, ::rect, ua, ub, va, vb, wallH, roof, ridgeAlongA, steps = if (big) 3 else 4, low = big)
+            if (!big && hash01(ix * 31 + k, iy, 23) < 0.4) {
+                val cu = ua + (ub - ua) * 0.25
+                val cv = va + (vb - va) * 0.3
+                val top = wallH + min(ub - ua, vb - va) * 0.42 + 0.6
+                out.add(Block(rect(cu - 0.35, cu + 0.35, cv - 0.35, cv + 0.35), wallH, top, "#6E625A"))
             }
         }
     }
+
+    /** A stepped gable: slabs narrowing toward the ridge, with a small overhang on the bottom one. */
+    private fun addGable(
+        out: MutableList<Block>,
+        rect: (Double, Double, Double, Double) -> List<Pair<Double, Double>>,
+        a0: Double, a1: Double, b0: Double, b1: Double,
+        wallH: Double, roof: String, ridgeAlongA: Boolean, steps: Int, low: Boolean
+    ) {
+        val span = if (ridgeAlongA) b1 - b0 else a1 - a0
+        val rise = (span * (if (low) 0.18 else 0.42)).coerceIn(0.8, 4.0) / steps
+        val over = 0.3
+        for (k in 0 until steps) {
+            val shrink = 1.0 - k.toDouble() / steps
+            val base = wallH + k * rise
+            val r = if (ridgeAlongA) {
+                val half = (b1 - b0) / 2 * shrink + if (k == 0) over else 0.0
+                val c = (b0 + b1) / 2
+                rect(a0 - over, a1 + over, c - half, c + half)
+            } else {
+                val half = (a1 - a0) / 2 * shrink + if (k == 0) over else 0.0
+                val c = (a0 + a1) / 2
+                rect(c - half, c + half, b0 - over, b1 + over)
+            }
+            out.add(Block(r, base, base + rise, roof))
+        }
+    }
+
+    private fun pick(list: List<String>, t: Double): String = list[(t * list.size).toInt().coerceIn(0, list.size - 1)]
+
+    private fun Double.roundToIntSafe(): Int = Math.round(this).toInt()
 
     /** A small hut for a place that has no building on the map, roof in the place's color. */
     private fun addPlaceHut(out: MutableList<Block>, f: Frame, index: SegIndex, px: Double, py: Double, cat: PoiCategory): AreaXY {
