@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.model.PoiCategory
 import com.example.model.RallyWorld
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -83,5 +84,44 @@ class RallyWorldTest {
         assertEquals(1.0, RallyWorld.popCurve(1.0), 1e-9)
         assertEquals(0.0, RallyWorld.popCurve(0.0), 1e-9)
         assertTrue(RallyWorld.popCurve(0.8) > 1.0)
+    }
+
+    private fun square(n: Double, e: Double, sizeDeg: Double) = RallyWorld.Area(
+        listOf(
+            lat + n to lng + e, lat + n to lng + e + sizeDeg,
+            lat + n + sizeDeg to lng + e + sizeDeg, lat + n + sizeDeg to lng + e,
+            lat + n to lng + e
+        )
+    )
+
+    @Test
+    fun buildingsBecomeHousesWithWallsAndSteppedRoofs() {
+        // ~11 m square house 60 m north of the road.
+        val house = square(0.00055, 0.0, 0.0001)
+        val blocks = RallyWorld.buildScenery(
+            roads = listOf(road), keepOut = listOf(house), centerLat = lat, centerLng = lng,
+            treeRadiusM = 0.0, fenceRadiusM = 0.0, buildings = listOf(house)
+        )
+        val walls = blocks.filter { it.base == 0.0 }
+        assertEquals(1, walls.size)
+        val roofs = blocks.filter { it.base > 0.0 && it.color != "#6E625A" }
+        assertTrue("expected stepped roof, got ${roofs.size}", roofs.size >= 4)
+        // Roof slabs stack upward.
+        val bases = roofs.map { it.base }.sorted()
+        assertTrue(bases.zipWithNext().all { (a, b) -> b >= a })
+        assertTrue(roofs.maxOf { it.height } > walls.first().height + 1.0)
+    }
+
+    @Test
+    fun placesColorTheirBuildingOrGetAHut() {
+        val house = square(0.00055, 0.0, 0.0001)
+        val inside = RallyWorld.Place(lat + 0.0006, lng + 0.00005, PoiCategory.GAS)
+        val outside = RallyWorld.Place(lat - 0.0008, lng + 0.001, PoiCategory.FOOD_DRINK)
+        val blocks = RallyWorld.buildScenery(
+            roads = listOf(road), keepOut = listOf(house), centerLat = lat, centerLng = lng,
+            treeRadiusM = 0.0, fenceRadiusM = 0.0, buildings = listOf(house), places = listOf(inside, outside)
+        )
+        assertTrue("gas roof on the building", blocks.any { it.color == "#2E9C59" })
+        assertTrue("food hut for the outside place", blocks.any { it.color == "#E2702A" })
     }
 }
