@@ -41,6 +41,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -49,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.DriverPreferences
 import com.example.model.MapStyle
+import com.example.model.PoiCategory
 import com.example.model.RouteLineColor
 import com.example.model.RouteLineStyle
 import kotlin.math.roundToInt
@@ -66,6 +68,9 @@ fun MapLayersPanel(
     onSelectMapStyle: (MapStyle) -> Unit,
     onSet3d: (Boolean) -> Unit,
     onDismiss: () -> Unit,
+    isDarkTheme: Boolean = true,
+    hiddenPoiCategories: Set<PoiCategory> = emptySet(),
+    onTogglePoiCategory: (PoiCategory) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -111,6 +116,36 @@ fun MapLayersPanel(
                         isSelected = style == selectedMap,
                         selectedColor = lineColor,
                         onClick = { onSelectMapStyle(style) }
+                    )
+                }
+            }
+            Text(
+                text = "Places",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PoiCategory.entries.forEach { category ->
+                    val shown = category !in hiddenPoiCategories
+                    FilterChip(
+                        selected = shown,
+                        onClick = { onTogglePoiCategory(category) },
+                        label = { Text(category.displayName) },
+                        leadingIcon = {
+                            PoiCategoryBadge(
+                                category = category,
+                                isDarkTheme = isDarkTheme,
+                                size = 20.dp,
+                                modifier = Modifier.alpha(if (shown) 1f else 0.4f)
+                            )
+                        },
+                        modifier = Modifier.testTag("poi_filter_${category.name.lowercase()}")
                     )
                 }
             }
