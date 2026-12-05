@@ -193,6 +193,22 @@ fun DriveMapScreen(
     val useMetric = session.preferences.useMetricUnits
     val isDriving = session.recordingState != RecordingState.IDLE
 
+    // Drives follow behind the car (heading-up). When the drive ends, turn the map back to north
+    // and pick the car back up.
+    LaunchedEffect(isDriving) {
+        if (isDriving) {
+            followGps = true
+            recenterNonce += 1
+        } else if (cameraState.bearingDeg != 0.0) {
+            val start = cameraState.bearingDeg
+            val anim = Animatable(start.toFloat())
+            anim.animateTo(if (start > 180.0) 360f else 0f, tween(durationMillis = 500)) {
+                cameraState.bearingDeg = (value.toDouble() % 360.0 + 360.0) % 360.0
+            }
+            cameraState.bearingDeg = 0.0
+        }
+    }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 500.dp)
 
@@ -233,6 +249,7 @@ fun DriveMapScreen(
                 keyboardController?.hide()
             },
             threeD = map3d,
+            headingUpFollow = isDriving,
             modifier = Modifier.fillMaxSize()
         )
 
