@@ -20,6 +20,7 @@ import com.example.model.MapPoiItem
 import com.example.model.MapStyle
 import com.example.model.MinuteUpdateItem
 import com.example.model.OsmRoadMarker
+import com.example.data.LiveTrafficIncidentService
 import com.example.model.RecordingState
 import com.example.model.RoadReport
 import com.example.model.RoadReportType
@@ -147,7 +148,8 @@ class DrivePulseViewModel(
     private val trafficService: TrafficAndRoutingService,
     private val gpsManager: GpsTelemetryManager,
     private val currentUserId: String?,
-    private val savedPlacesStore: SavedPlacesStore? = null
+    private val savedPlacesStore: SavedPlacesStore? = null,
+    private val liveIncidentService: LiveTrafficIncidentService = LiveTrafficIncidentService()
 ) : ViewModel() {
 
     private val _session = MutableStateFlow(
@@ -182,6 +184,12 @@ class DrivePulseViewModel(
     private var timerJob: Job? = null
     private var speedLimitLookupJob: Job? = null
     private var osmMarkersLookupJob: Job? = null
+    private var liveIncidentsLookupJob: Job? = null
+    private var lastLiveIncidentsFetchMs = 0L
+    // Map markers come from two places: OpenStreetMap (cameras, roadwork) and live
+    // TomTom incidents (crashes, jams, closures). Both feed session.osmMarkers.
+    private var osmOnlyMarkers: List<OsmRoadMarker> = emptyList()
+    private var liveIncidentMarkers: List<OsmRoadMarker> = emptyList()
     private var nearbyPoisLookupJob: Job? = null
     private var destinationSearchJob: Job? = null
 
@@ -650,7 +658,24 @@ class DrivePulseViewModel(
             osmMarkersLookupJob = viewModelScope.launch {
                 val res = trafficService.fetchNearbyOsmMarkers(enrichedPoint.lat, enrichedPoint.lng)
                 res.getOrNull()?.let { markers ->
-                    _session.update { it.copy(osmMarkers = markers) }
+                    osmOnlyMarkers = markers
+                    publishRoadMarkers()
+                }
+            }
+        }
+
+        // Fetch live licensed traffic incidents (crashes, jams, closures, hazards) nearby
+        val nowMs = System.currentTimeMillis()
+        if (liveIncidentService.isEnabled &&
+            liveIncidentsLookupJob?.isActive != true &&
+            nowMs - lastLiveIncidentsFetchMs >= LiveTrafficIncidentService.CACHE_TTL_MS
+        ) {
+            lastLiveIncidentsFetchMs = nowMs
+            liveIncidentsLookupJob = viewModelScope.launch {
+                val res = liveIncidentService.fetchNearby(enrichedPoint.lat, enrichedPoint.lng)
+                res.getOrNull()?.let { markers ->
+                    liveIncidentMarkers = markers
+                    publishRoadMarkers()
                 }
             }
         }
@@ -1741,8 +1766,14 @@ class DrivePulseViewModel(
         timerJob?.cancel()
         speedLimitLookupJob?.cancel()
         osmMarkersLookupJob?.cancel()
+        liveIncidentsLookupJob?.cancel()
         nearbyPoisLookupJob?.cancel()
         destinationSearchJob?.cancel()
+    }
+
+    private fun publishRoadMarkers() {
+        val combined = osmOnlyMarkers + liveIncidentMarkers
+        _session.update { it.copy(osmMarkers = combined) }
     }
 
     private companion object {

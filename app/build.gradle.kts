@@ -17,6 +17,11 @@ android {
     versionName = "6.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Free TomTom Traffic API key for live crash/jam/closure reports. CI passes it from the
+    // TOMTOM_API_KEY repository secret. Left empty, live incidents are simply turned off.
+    val tomtomKey = (System.getenv("TOMTOM_API_KEY") ?: "").replace("\"", "")
+    buildConfigField("String", "TOMTOM_API_KEY", "\"$tomtomKey\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
