@@ -65,8 +65,8 @@ jobs:
             app/lint-baseline.xml
           if-no-files-found: ignore
 
-      # A release build is not debuggable, so the Android Auto host check is enforced.
-      # The AAB is the file Google Play takes; the APK is what testers sideload.
+      # The AAB is the file Google Play takes: not debuggable, so the Android Auto host check is enforced.
+      # The APK is what testers sideload; it must be debuggable or Android Auto hides it.
       - name: Build release APK and AAB
         env:
           TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
@@ -74,7 +74,7 @@ jobs:
           KEY_ALIAS: androiddebugkey
           STORE_PASSWORD: android
           KEY_PASSWORD: android
-        run: ./gradlew assembleRelease bundleRelease
+        run: ./gradlew assembleSideload bundleRelease
 
       # Room writes the database schema during the build. A new or changed schema file must be committed,
       # so a database change can never ship without its migration being reviewable.
@@ -97,7 +97,7 @@ jobs:
       - name: Name release files
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/Kudari-Ver.1.0.${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/sideload/app-sideload.apk "dist/Kudari-Ver.1.0.${{ github.run_number }}.apk"
           cp app/build/outputs/bundle/release/app-release.aab "dist/Kudari-1.0.${{ github.run_number }}-play-upload.aab"
 
       - name: Upload build files
