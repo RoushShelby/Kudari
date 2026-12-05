@@ -41,6 +41,12 @@ fun rallyCutShape(size: Dp): CornerBasedShape {
 fun kudariShape(size: Dp): CornerBasedShape =
     if (isRallyUi) rallyCutShape(size) else RoundedCornerShape(size)
 
+/** Small square map/icon buttons: an even chamfer on all four corners in Rally, rounded in Minimal. */
+@Composable
+@ReadOnlyComposable
+fun kudariIconShape(): CornerBasedShape =
+    if (isRallyUi) CutCornerShape(7.dp) else RoundedCornerShape(10.dp)
+
 val RallyShapes = Shapes(
     extraSmall = rallyCutShape(4.dp),
     small = rallyCutShape(6.dp),
