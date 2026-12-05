@@ -677,6 +677,15 @@ private fun DriveTabBody(
                 onSelectMapStyle = { style ->
                     viewModel.updatePreferences { it.copy(mapStyle = style.name) }
                 },
+                onSelectLineStyle = { style ->
+                    viewModel.updatePreferences { it.copy(lineStyle = style.name) }
+                },
+                onSelectLineColor = { color ->
+                    viewModel.updatePreferences { it.copy(lineColorKey = color.name) }
+                },
+                onLineWidthChanged = { width ->
+                    viewModel.updatePreferences { it.copy(lineWidthDp = width) }
+                },
                 onUnitsChanged = { metric ->
                     viewModel.updatePreferences { it.copy(useMetricUnits = metric) }
                 },

@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
@@ -91,7 +92,9 @@ import com.example.auth.rememberGoogleSignIn
 import com.example.data.ProfileAvatarMode
 import com.example.model.DriverPreferences
 import com.example.model.MapStyle
+import com.example.model.RouteLineColor
 import com.example.model.RouteLineStyle
+import com.example.ui.components.RouteLineCustomizationSection
 import com.example.ui.components.DriverProfileAvatar
 import com.example.ui.components.ThemeColorSourceSection
 import com.example.ui.theme.AppThemeMode
@@ -131,6 +134,9 @@ fun SettingsScreen(
     onBackupLocalDrivesNow: () -> Unit,
     onGoogleSignInSuccess: () -> Unit,
     onSelectMapStyle: (MapStyle) -> Unit,
+    onSelectLineStyle: (RouteLineStyle) -> Unit,
+    onSelectLineColor: (RouteLineColor) -> Unit,
+    onLineWidthChanged: (Double) -> Unit,
     onUnitsChanged: (Boolean) -> Unit,
     onVibrationChanged: (Boolean) -> Unit,
     onSignOut: () -> Unit,
@@ -266,6 +272,12 @@ fun SettingsScreen(
                             onUnitsChanged = onUnitsChanged,
                             onVibrationChanged = onVibrationChanged
                         )
+                        RouteLineSettingsCard(
+                            driverPreferences = driverPreferences,
+                            onSelectLineStyle = onSelectLineStyle,
+                            onSelectLineColor = onSelectLineColor,
+                            onLineWidthChanged = onLineWidthChanged
+                        )
                         ThemeSectionCard(
                             themeSettings = themeSettings,
                             isDarkThemeActive = isDarkThemeActive,
@@ -361,6 +373,15 @@ fun SettingsScreen(
                             onToggleShowCurrentSpeedWhileDriving = onToggleShowCurrentSpeedWhileDriving,
                             onUnitsChanged = onUnitsChanged,
                             onVibrationChanged = onVibrationChanged
+                        )
+                    }
+
+                    item {
+                        RouteLineSettingsCard(
+                            driverPreferences = driverPreferences,
+                            onSelectLineStyle = onSelectLineStyle,
+                            onSelectLineColor = onSelectLineColor,
+                            onLineWidthChanged = onLineWidthChanged
                         )
                     }
 
@@ -586,6 +607,42 @@ private fun DrivingTelemetryCard(
                 checked = driverPreferences.vibrationAlertEnabled,
                 onCheckedChange = onVibrationChanged,
                 testTag = "settings_haptic_switch"
+            )
+        }
+    }
+}
+
+/** Route line look (style, color, thickness), moved here from the map's Layers button. */
+@Composable
+private fun RouteLineSettingsCard(
+    driverPreferences: DriverPreferences,
+    onSelectLineStyle: (RouteLineStyle) -> Unit,
+    onSelectLineColor: (RouteLineColor) -> Unit,
+    onLineWidthChanged: (Double) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.testTag("route_line_settings_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            SectionHeader(
+                icon = Icons.Rounded.Timeline,
+                title = "Route Line",
+                subtitle = "${RouteLineStyle.fromKey(driverPreferences.lineStyle).displayName} • " +
+                    RouteLineColor.fromKey(driverPreferences.lineColorKey).displayName
+            )
+            RouteLineCustomizationSection(
+                preferences = driverPreferences,
+                onSelectLineStyle = onSelectLineStyle,
+                onSelectLineColor = onSelectLineColor,
+                onLineWidthChanged = onLineWidthChanged
             )
         }
     }
