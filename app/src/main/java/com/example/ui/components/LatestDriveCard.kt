@@ -64,7 +64,7 @@ import com.example.model.UnitFormatter
 import com.example.ui.theme.RallyLabelStyle
 import com.example.ui.theme.isRallyUi
 import com.example.ui.theme.rallyCutShape
-import com.google.firebase.Timestamp
+import com.example.model.Timestamp
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.geometry.LatLng
