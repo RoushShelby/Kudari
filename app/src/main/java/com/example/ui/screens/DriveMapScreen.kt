@@ -106,6 +106,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -1509,9 +1511,19 @@ private fun ShadcnSearchBar(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                // Text lives in local state so every keystroke shows instantly; the view model
+                // only hears about it (and searches) in the background.
+                var fieldValue by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
+                LaunchedEffect(query) {
+                    if (query != fieldValue.text) fieldValue = TextFieldValue(query, TextRange(query.length))
+                }
                 BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
+                    value = fieldValue,
+                    onValueChange = { updated ->
+                        val changed = updated.text != fieldValue.text
+                        fieldValue = updated
+                        if (changed) onQueryChange(updated.text)
+                    },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         color = MaterialTheme.colorScheme.onSurface

@@ -322,7 +322,7 @@ class DrivePulseViewModel(
             return
         }
         destinationSearchJob = viewModelScope.launch {
-            delay(300L)
+            delay(180L)
             executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false)
         }
     }
@@ -1362,7 +1362,7 @@ class DrivePulseViewModel(
             return
         }
         destinationSearchJob = viewModelScope.launch {
-            delay(300L)
+            delay(180L)
             executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false)
         }
     }
@@ -1393,38 +1393,45 @@ class DrivePulseViewModel(
         val loc = _session.value.currentLocation
         val nearLat = loc?.lat ?: fallbackLat
         val nearLng = loc?.lng ?: fallbackLng
-        val result = trafficService.searchDestinations(
-            query = query,
-            nearLat = nearLat,
-            nearLng = nearLng
-        )
-        result.fold(
-            onSuccess = { suggestions ->
-                _session.update {
-                    it.copy(
-                        searchingDestinations = false,
-                        destinationSuggestions = suggestions,
-                        trafficError = if (showEmptyError && suggestions.isEmpty()) {
-                            "No nearby places found for \"$query\""
-                        } else {
-                            null
-                        }
-                    )
-                }
-            },
-            onFailure = { err ->
-                _session.update {
-                    it.copy(
-                        searchingDestinations = false,
-                        trafficError = if (showEmptyError) {
-                            "Search failed: ${err.localizedMessage ?: "Check network"}"
-                        } else {
-                            null
-                        }
-                    )
+        var latest: List<DestinationSuggestion> = emptyList()
+        try {
+            // Suggestions appear as each source answers instead of after the slowest one.
+            trafficService.searchDestinationsProgressive(
+                query = query,
+                nearLat = nearLat,
+                nearLng = nearLng,
+                fullSearch = showEmptyError
+            ).collect { suggestions ->
+                latest = suggestions
+                if (suggestions.isNotEmpty()) {
+                    _session.update { it.copy(destinationSuggestions = suggestions) }
                 }
             }
-        )
+            _session.update {
+                it.copy(
+                    searchingDestinations = false,
+                    destinationSuggestions = latest,
+                    trafficError = if (showEmptyError && latest.isEmpty()) {
+                        "No nearby places found for \"$query\""
+                    } else {
+                        null
+                    }
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _session.update {
+                it.copy(
+                    searchingDestinations = false,
+                    trafficError = if (showEmptyError) {
+                        "Search failed: ${e.localizedMessage ?: "Check network"}"
+                    } else {
+                        null
+                    }
+                )
+            }
+        }
     }
 
     fun selectDestination(destination: DestinationSuggestion) {
