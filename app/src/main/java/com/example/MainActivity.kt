@@ -106,6 +106,8 @@ import com.example.data.ProfileAvatarMode
 import com.example.data.TrafficAndRoutingService
 import com.example.data.TripRepository
 import com.example.model.DriveTrip
+import com.example.ui.components.SwipeRightToDismiss
+import androidx.compose.material3.Snackbar
 import com.example.model.RecordingState
 import com.example.tracking.DriveTrackingService
 import com.example.ui.screens.DriveMapScreen
@@ -445,7 +447,7 @@ private fun DrivePulseShell(
                 )
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.background,
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    snackbarHost = { SwipeableSnackbarHost(snackbarHostState) },
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     modifier = Modifier.weight(1f)
                 ) { innerPadding ->
@@ -509,7 +511,7 @@ private fun DrivePulseShell(
         } else {
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
-                snackbarHost = { SnackbarHost(snackbarHostState) },
+                snackbarHost = { SwipeableSnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     Column {
@@ -748,5 +750,15 @@ private fun triggerSafetyVibration(context: Context) {
             }
         }
     } catch (_: Exception) {
+    }
+}
+
+/** Snackbar host whose messages (e.g. "Trip saved") can be swiped right to dismiss. */
+@Composable
+private fun SwipeableSnackbarHost(hostState: SnackbarHostState) {
+    SnackbarHost(hostState) { data ->
+        SwipeRightToDismiss(resetKey = data, onDismissed = { data.dismiss() }) {
+            Snackbar(data)
+        }
     }
 }
