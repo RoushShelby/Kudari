@@ -71,6 +71,8 @@ fun MapLayersPanel(
     isDarkTheme: Boolean = true,
     hiddenPoiCategories: Set<PoiCategory> = emptySet(),
     onTogglePoiCategory: (PoiCategory) -> Unit = {},
+    showPlaces: Boolean = true,
+    onSetShowPlaces: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -119,12 +121,31 @@ fun MapLayersPanel(
                     )
                 }
             }
-            Text(
-                text = "Places",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Places",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (showPlaces) "Food, gas and shops on the map" else "Hidden",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = showPlaces,
+                    onCheckedChange = onSetShowPlaces,
+                    modifier = Modifier.testTag("layers_show_places")
+                )
+            }
+            if (showPlaces) Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
