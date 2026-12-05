@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.kudariShadow
 import com.example.ui.theme.kudariShape
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -109,7 +110,7 @@ fun RoutePlannerBox(
         shape = kudariShape(14.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 4.dp,
+        shadowElevation = kudariShadow(4.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("route_planner_box")
@@ -294,7 +295,7 @@ fun RecentPlacesPopup(
         shape = kudariShape(10.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 6.dp,
+        shadowElevation = kudariShadow(6.dp),
         modifier = modifier
             .fillMaxWidth()
             .heightIn(max = maxHeight)
@@ -481,7 +482,7 @@ fun SavedPlacesSidebar(
         ) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 12.dp,
+                shadowElevation = kudariShadow(12.dp),
                 shape = RoundedCornerShape(topEnd = 18.dp, bottomEnd = 18.dp),
                 modifier = Modifier
                     .fillMaxHeight()

@@ -541,12 +541,14 @@ private fun DrivePulseShell(
                                             )
                                         },
                                         label = { Text(stringResource(tab.labelRes)) },
+                                        // shadcn-style: active tab in foreground ink on a quiet muted
+                                        // pill, inactive tabs in muted ink.
                                         colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                            indicatorColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
                                         ),
                                         modifier = Modifier.testTag(tab.testTag)
                                     )

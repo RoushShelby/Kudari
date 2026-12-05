@@ -174,8 +174,8 @@ fun DrivePulseTheme(
     CompositionLocalProvider(LocalUiStyle provides uiStyle) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = if (rally) RallyTypography else Typography,
-            shapes = if (rally) RallyShapes else DrivePulseShapes,
+            typography = if (rally) RallyTypography else MinimalTypography,
+            shapes = if (rally) RallyShapes else MinimalShapes,
             content = content
         )
     }

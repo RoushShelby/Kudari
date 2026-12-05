@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.kudariShadow
 import com.example.ui.theme.kudariShape
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -540,7 +541,7 @@ fun TractionCircleGraph(
         shape = kudariShape(12.dp),
         color = Color(0xFF101318),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-        shadowElevation = 2.dp,
+        shadowElevation = kudariShadow(2.dp),
         modifier = modifier
             .fillMaxWidth()
             .testTag("traction_circle_card")

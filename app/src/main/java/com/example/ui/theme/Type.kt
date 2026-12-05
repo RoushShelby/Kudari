@@ -61,10 +61,53 @@ val RallyLabelStyle = TextStyle(
     letterSpacing = 1.2.sp
 )
 
+/** Geist and Geist Mono (Vercel, SIL OFL 1.1, see licenses/Geist-OFL.txt): the Minimal UI face. */
+val GeistFontFamily = FontFamily(
+    Font(R.font.geist_regular, FontWeight.Normal),
+    Font(R.font.geist_medium, FontWeight.Medium),
+    Font(R.font.geist_semibold, FontWeight.SemiBold),
+    Font(R.font.geist_bold, FontWeight.Bold)
+)
+
+val GeistMonoFontFamily = FontFamily(
+    Font(R.font.geist_mono_medium, FontWeight.Medium),
+    Font(R.font.geist_mono_semibold, FontWeight.SemiBold),
+    Font(R.font.geist_mono_semibold, FontWeight.Bold)
+)
+
 private val MinimalTelemetryNumberStyle = TextStyle(
-    fontFamily = JetBrainsMonoFontFamily,
-    fontWeight = FontWeight.Bold,
-    fontFeatureSettings = "tnum"
+    fontFamily = GeistMonoFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontFeatureSettings = "tnum",
+    letterSpacing = (-0.3).sp
+)
+
+private fun geist(weight: FontWeight, size: Double, line: Int, tracking: Double) = TextStyle(
+    fontFamily = GeistFontFamily,
+    fontWeight = weight,
+    fontSize = size.sp,
+    lineHeight = line.sp,
+    letterSpacing = tracking.sp
+)
+
+/**
+ * Minimal UI typography in the shadcn/ui spirit: one neutral sans (Geist) with tight tracking on
+ * headings, medium-weight labels and quiet body text.
+ */
+val MinimalTypography = Typography(
+    displayLarge = geist(FontWeight.SemiBold, 46.0, 50, -1.4),
+    displaySmall = geist(FontWeight.SemiBold, 30.0, 36, -0.8),
+    headlineMedium = geist(FontWeight.SemiBold, 24.0, 30, -0.6),
+    headlineSmall = geist(FontWeight.SemiBold, 20.0, 26, -0.4),
+    titleLarge = geist(FontWeight.SemiBold, 18.0, 24, -0.3),
+    titleMedium = geist(FontWeight.Medium, 15.0, 21, -0.15),
+    titleSmall = geist(FontWeight.Medium, 14.0, 20, -0.1),
+    bodyLarge = geist(FontWeight.Normal, 15.0, 22, -0.1),
+    bodyMedium = geist(FontWeight.Normal, 13.5, 20, -0.05),
+    bodySmall = geist(FontWeight.Normal, 12.0, 17, 0.0),
+    labelLarge = geist(FontWeight.Medium, 13.5, 18, -0.05),
+    labelMedium = geist(FontWeight.Medium, 12.0, 16, 0.0),
+    labelSmall = geist(FontWeight.Medium, 11.0, 14, 0.1)
 )
 
 /** Telemetry numerals: slanted Saira in the Rally UI, JetBrains Mono in the Minimal UI. */
