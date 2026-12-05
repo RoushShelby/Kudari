@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Spring
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.BorderStroke
@@ -482,7 +485,7 @@ fun SpeedProfileGraph(
  * Motorsport Traction Circle G-Force Graph modeled after telemetry cockpit circles:
  * - Dark glass telemetry card (no title text over the ring)
  * - Concentric crisp white 0.5G & 1.0G (auto-scaled) circles + full vertical & horizontal crosshairs
- * - White-and-green trailing G-force trace over a configurable Time Span (s) (- 3 +)
+ * - No trail or time span: the dot glides smoothly to the G-force at the current time
  * - Bright glowing lime-green dot (#22FF44) with white border indicating current Lat/Lon G
  * - Live Lat G (Left/Right), Lon G (Accel/Brake), Total G, and Peak G readouts synchronized
  *   with the Speeding Profile Graph and Drive Replay.
@@ -495,10 +498,21 @@ fun TractionCircleGraph(
     selectedIndex: Int,
     modifier: Modifier = Modifier
 ) {
-    var timeSpanSeconds by remember { mutableIntStateOf(3) }
     val safeIndex = if (gForceTimeline.isEmpty()) 0 else selectedIndex.coerceIn(0, gForceTimeline.lastIndex)
     val currentPoint = gForceTimeline.getOrNull(safeIndex)
         ?: GForceVectorPoint(0L, 0.0, 0.0, 0.0)
+
+    // Spring-follow the selected sample so the dot glides between 1 Hz samples instead of jumping.
+    val animatedLatG by animateFloatAsState(
+        targetValue = currentPoint.lateralG.toFloat(),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
+        label = "tractionLatG"
+    )
+    val animatedLonG by animateFloatAsState(
+        targetValue = currentPoint.longitudinalG.toFloat(),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
+        label = "tractionLonG"
+    )
 
     val peakG = remember(gForceTimeline, maxAccelMs2) {
         val fromTimeline = gForceTimeline.maxOfOrNull { it.totalG } ?: 0.0
@@ -637,56 +651,9 @@ fun TractionCircleGraph(
                             )
                         }
 
-                        // Trailing G-force path over the configured Time Span (seconds)
                         if (gForceTimeline.isNotEmpty()) {
-                            val currentT = currentPoint.elapsedSeconds
-                            val startT = (currentT - timeSpanSeconds.toLong()).coerceAtLeast(0L)
-                            val trailPoints = gForceTimeline
-                                .take(safeIndex + 1)
-                                .filter { it.elapsedSeconds >= startT }
-                                .ifEmpty { listOf(currentPoint) }
-
-                            if (trailPoints.size >= 2) {
-                                val trailPath = Path()
-                                trailPoints.forEachIndexed { idx, pt ->
-                                    val off = gToOffset(pt.lateralG, pt.longitudinalG)
-                                    if (idx == 0) trailPath.moveTo(off.x, off.y) else trailPath.lineTo(off.x, off.y)
-                                }
-
-                                // Soft green aura + crisp white-and-green spline trail (matching screenshot!)
-                                drawPath(
-                                    path = trailPath,
-                                    color = Color(0xFF16A34A).copy(alpha = 0.55f),
-                                    style = Stroke(
-                                        width = 4.dp.toPx(),
-                                        cap = StrokeCap.Round,
-                                        join = StrokeJoin.Round
-                                    )
-                                )
-                                drawPath(
-                                    path = trailPath,
-                                    color = Color.White.copy(alpha = 0.90f),
-                                    style = Stroke(
-                                        width = 1.6.dp.toPx(),
-                                        cap = StrokeCap.Round,
-                                        join = StrokeJoin.Round
-                                    )
-                                )
-
-                                // Green telemetry breadcrumbs along the active trail
-                                trailPoints.forEachIndexed { idx, pt ->
-                                    val alpha = ((idx + 1).toFloat() / trailPoints.size).coerceIn(0.25f, 0.95f)
-                                    val off = gToOffset(pt.lateralG, pt.longitudinalG)
-                                    drawCircle(
-                                        color = Color(0xFF22C55E).copy(alpha = alpha),
-                                        radius = 2.4.dp.toPx(),
-                                        center = off
-                                    )
-                                }
-                            }
-
-                            // Glowing lime-green live G-force dot with crisp white border
-                            val activeOff = gToOffset(currentPoint.lateralG, currentPoint.longitudinalG)
+                            // Glowing lime-green live G-force dot, gliding to the current sample
+                            val activeOff = gToOffset(animatedLatG.toDouble(), animatedLonG.toDouble())
                             drawCircle(
                                 color = Color(0xFF22FF44).copy(alpha = 0.30f),
                                 radius = 12.dp.toPx(),
@@ -703,68 +670,6 @@ fun TractionCircleGraph(
                                 center = activeOff
                             )
                         }
-                    }
-                }
-
-                // Bottom-left "Time Span(s)" stepper matching the Assetto Corsa HUD control
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "Time Span(s)",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = Color.White.copy(alpha = 0.92f)
-                    )
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFF3E444E))
-                            .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(4.dp)),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clickable { timeSpanSeconds = (timeSpanSeconds - 1).coerceAtLeast(1) }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                                .testTag("traction_span_minus"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("-", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        }
-                        Text(
-                            text = "$timeSpanSeconds",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.width(34.dp)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clickable { timeSpanSeconds = (timeSpanSeconds + 1).coerceAtMost(15) }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                                .testTag("traction_span_plus"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("+", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        }
-                    }
-                    // Signature red progress bar beneath the Time Span box
-                    Box(
-                        modifier = Modifier
-                            .width(90.dp)
-                            .height(4.dp)
-                            .background(Color(0xFF2B3038))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth((timeSpanSeconds / 15f).coerceIn(0.08f, 1f))
-                                .height(4.dp)
-                                .background(Color(0xFFE11D48))
-                        )
                     }
                 }
 
