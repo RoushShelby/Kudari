@@ -38,6 +38,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import com.example.ui.components.ChamferedShape
+import com.example.ui.components.RallyCaption
+import com.example.ui.components.RallyGMeter
+import com.example.ui.components.RallyLiveryStripes
+import com.example.ui.components.RallyPrimaryButton
+import com.example.ui.components.RallySecondaryButton
+import com.example.ui.theme.RallyLabelStyle
+import com.example.ui.theme.RallyNumberStyle
 import com.example.ui.viewmodel.PlannerField
 import com.example.ui.components.SavedPlacesSidebar
 import com.example.ui.components.SwipeRightToDismiss
@@ -804,7 +812,7 @@ fun DriveMapScreen(
                 ) {
                     OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = remember { ChamferedShape(cut = 12.dp, radius = 6.dp) },
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         shadowElevation = 4.dp
@@ -841,28 +849,15 @@ fun DriveMapScreen(
                                     .weight(1f)
                                     .height(44.dp)
                             )
-                            OutlinedButton(
+                            RallySecondaryButton(
+                                text = "Style",
+                                icon = Icons.Rounded.Layers,
                                 onClick = { showLayersPanel = !showLayersPanel },
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp),
                                 modifier = Modifier
                                     .height(44.dp)
                                     .testTag("open_style_studio_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Layers,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "Style",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
+                            )
                         }
                       }
                     }
@@ -907,83 +902,86 @@ fun DriveMapScreen(
                         )
                     }
 
-                    // Crisp shadcn/ui Pre-Drive Cockpit Dock
+                    // Rally cockpit dock: chamfered timing-board card with livery stripes
+                    val dockShape = remember { ChamferedShape(cut = 16.dp, radius = 8.dp) }
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+                        shape = dockShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
                         border = BorderStroke(
                             width = 1.dp,
                             color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.outlineVariant
                         ),
-                        shadowElevation = 4.dp,
+                        shadowElevation = 6.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 0.dp, bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            RallyLiveryStripes(
+                                color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .width(150.dp)
+                                    .height(4.dp)
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalAlignment = Alignment.Bottom,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                // Left: Crisp Tabular Speedometer
-                                Row(verticalAlignment = Alignment.Bottom) {
-                                    Text(
-                                        text = UnitFormatter.formatSpeedInt(rememberSmoothedTelemetry(session.currentSpeedMph), useMetric),
-                                        style = TelemetryNumberStyle.copy(fontSize = 36.sp, lineHeight = 36.sp),
-                                        color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.testTag("live_speed_readout")
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = UnitFormatter.speedUnit(useMetric).uppercase(),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(bottom = 5.dp)
-                                    )
+                                // Left: slanted rally speedometer
+                                Column {
+                                    RallyCaption("Speed")
+                                    Row(verticalAlignment = Alignment.Bottom) {
+                                        Text(
+                                            text = UnitFormatter.formatSpeedInt(rememberSmoothedTelemetry(session.currentSpeedMph), useMetric),
+                                            style = RallyNumberStyle.copy(fontSize = 54.sp, lineHeight = 50.sp),
+                                            color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.testTag("live_speed_readout")
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = UnitFormatter.speedUnit(useMetric).uppercase(),
+                                            style = RallyLabelStyle.copy(fontSize = 14.sp),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(bottom = 6.dp)
+                                        )
+                                    }
                                 }
 
-                                // Right: Compact G-Force & Road Context Badge
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                // Right: G meter (rev-light segments) + road context
+                                val smoothedG = rememberSmoothedTelemetry(session.currentGForce, durationMs = 220)
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    modifier = Modifier.padding(bottom = 4.dp)
                                 ) {
-                                    Column(horizontalAlignment = Alignment.End) {
+                                    Row(verticalAlignment = Alignment.Bottom) {
+                                        RallyCaption("G-Meter", modifier = Modifier.padding(bottom = 3.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
                                         Text(
-                                            text = "LIVE G-FORCE",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = UnitFormatter.formatGValue(rememberSmoothedTelemetry(session.currentGForce, durationMs = 220)),
-                                            style = TelemetryNumberStyle.copy(fontSize = 15.sp),
+                                            text = UnitFormatter.formatGValue(smoothedG),
+                                            style = RallyNumberStyle.copy(fontSize = 22.sp, lineHeight = 22.sp),
                                             color = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.testTag("avg_accel_readout")
                                         )
                                     }
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    RallyGMeter(
+                                        gValue = smoothedG,
+                                        modifier = Modifier
+                                            .width(128.dp)
+                                            .height(7.dp)
+                                    )
                                     if (!session.activeRoadName.isNullOrBlank()) {
-                                        VerticalDivider(
-                                            modifier = Modifier.height(26.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant
+                                        Spacer(modifier = Modifier.height(5.dp))
+                                        Text(
+                                            text = session.activeRoadName.uppercase(),
+                                            style = RallyLabelStyle.copy(fontSize = 11.sp, lineHeight = 13.sp, letterSpacing = 0.8.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 150.dp)
                                         )
-                                        Column(
-                                            horizontalAlignment = Alignment.End,
-                                            modifier = Modifier.widthIn(max = 120.dp)
-                                        ) {
-                                            Text(
-                                                text = "ROAD",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                text = session.activeRoadName,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -1022,29 +1020,16 @@ fun DriveMapScreen(
                                     },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp)
+                                        .height(48.dp)
                                 )
-                                OutlinedButton(
+                                RallySecondaryButton(
+                                    text = "Style",
+                                    icon = Icons.Rounded.Layers,
                                     onClick = { showLayersPanel = !showLayersPanel },
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                     modifier = Modifier
-                                        .height(46.dp)
+                                        .height(48.dp)
                                         .testTag("open_style_studio_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Layers,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Style",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
+                                )
                             }
                         }
                     }
@@ -1496,34 +1481,14 @@ private fun StartDrivePrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Button(
+    RallyPrimaryButton(
+        text = if (savingTrip) "Saving..." else stringResource(R.string.action_start_drive),
+        icon = Icons.Rounded.PlayArrow,
         onClick = onClick,
         enabled = !savingTrip,
-        shape = RoundedCornerShape(8.dp),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary
-        ),
+        loading = savingTrip,
         modifier = modifier.testTag("start_drive_button")
-    ) {
-        if (savingTrip) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(18.dp),
-                color = MaterialTheme.colorScheme.onPrimary,
-                strokeWidth = 2.dp
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Saving...", fontWeight = FontWeight.SemiBold)
-        } else {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.action_start_drive),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
+    )
 }
 
 @Composable
