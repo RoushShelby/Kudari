@@ -264,6 +264,48 @@ class DrivePulseTelemetryAndAutoTest {
     }
 
     @Test
+    fun `a nearby highway does not take over the road being driven`() {
+        val ways = listOf(
+            // Hero Way, no limit tagged, running east.
+            TrafficAndRoutingService.RoadWaySegment(
+                wayId = 1L, name = "Hero Way", highwayClass = "tertiary", maxSpeedMph = null,
+                forwardSpeedMph = null, backwardSpeedMph = null,
+                points = listOf(30.5800 to -97.8600, 30.5800 to -97.8400)
+            ),
+            // Tollway crossing north-south, tagged 65.
+            TrafficAndRoutingService.RoadWaySegment(
+                wayId = 2L, name = "183A Toll", highwayClass = "motorway", maxSpeedMph = 65,
+                forwardSpeedMph = null, backwardSpeedMph = null,
+                points = listOf(30.5700 to -97.85008, 30.5900 to -97.85008)
+            )
+        )
+        // Stopped near the crossing (no heading), coming from Hero Way.
+        val stopped = TrafficAndRoutingService.matchBestRoadSegment(
+            30.58002, -97.85000, null, ways, 45, previousWayId = 1L, previousRoadName = "Hero Way"
+        )
+        assertEquals(1L, stopped?.wayId)
+        // Driving east under the tollway.
+        val crossing = TrafficAndRoutingService.matchBestRoadSegment(30.58000, -97.85004, 90f, ways, 45)
+        assertEquals(1L, crossing?.wayId)
+    }
+
+    @Test
+    fun `tomtom speed limits parse and round to posted values`() {
+        assertEquals(45, TrafficAndRoutingService.parseTomTomSpeedLimit("45.00MPH"))
+        assertEquals(30, TrafficAndRoutingService.parseTomTomSpeedLimit("30.00MPH"))
+        assertEquals(45, TrafficAndRoutingService.parseTomTomSpeedLimit("70.00KPH"))
+        assertEquals(null, TrafficAndRoutingService.parseTomTomSpeedLimit(""))
+        assertEquals(null, TrafficAndRoutingService.parseTomTomSpeedLimit("fast"))
+    }
+
+    @Test
+    fun `tomtom street must match the matched road`() {
+        assertTrue(TrafficAndRoutingService.sameStreet("W Hero Way", "Hero Way"))
+        assertTrue(TrafficAndRoutingService.sameStreet("Hero Way", null))
+        assertTrue(!TrafficAndRoutingService.sameStreet("183A Toll", "Hero Way"))
+    }
+
+    @Test
     fun `osm maxspeed parser handles mph and kmh cleanly`() {
         assertEquals(55, TrafficAndRoutingService.parseOsmMaxSpeedToMph("55 mph"))
         assertEquals(60, TrafficAndRoutingService.parseOsmMaxSpeedToMph("60 mph"))
