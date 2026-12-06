@@ -136,12 +136,25 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
     private fun startBridgeSync() {
         bridgeObserverJob?.cancel()
         var lastRecordingState: RecordingState = DriveAutoBridge.snapshot.value.recordingState
+        var lastTurnKey: String? = null
+        var lastTurnRefreshMs = 0L
         bridgeObserverJob = sessionScope.launch {
             DriveAutoBridge.snapshot.collect { snap ->
                 if (::surfaceRenderer.isInitialized) {
                     surfaceRenderer.updateSnapshot(snap)
                 }
-                if (snap.recordingState != lastRecordingState) {
+                // Refresh the turn-by-turn card when the next turn changes or gets ~25 m closer,
+                // at most once a second so the host is not flooded with templates.
+                val turnKey = snap.paceNote?.let {
+                    "${it.note.callout}|${it.roadName}|${(it.distanceToTurnMeters / 25).toInt()}|${it.offRoute}|${snap.rerouting}"
+                }
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                val turnChanged = turnKey != lastTurnKey && nowMs - lastTurnRefreshMs >= 1000L
+                if (turnChanged) {
+                    lastTurnKey = turnKey
+                    lastTurnRefreshMs = nowMs
+                }
+                if (snap.recordingState != lastRecordingState || turnChanged) {
                     lastRecordingState = snap.recordingState
                     if (::mainScreen.isInitialized &&
                         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
@@ -459,6 +472,16 @@ class DrivePulseCarScreen(
 
         val builder = NavigationTemplate.Builder()
             .setActionStrip(actionStrip)
+
+        // Turn-by-turn card from the live pace note, shown natively by Android Auto.
+        val snap = DriveAutoBridge.snapshot.value
+        snap.paceNote?.let { guidance ->
+            runCatching {
+                builder.setNavigationInfo(
+                    CarRoutingInfo.build(carContext, guidance, snap.useMetricUnits, snap.rerouting)
+                )
+            }.onFailure { e -> Log.w("DrivePulseCarScreen", "Turn-by-turn card skipped: ${e.message}") }
+        }
 
         if (carContext.carAppApiLevel >= 2) {
             runCatching {
