@@ -434,6 +434,7 @@ fun DriveMapScreen(
                 showCurrentSpeed = session.showCurrentSpeedWhileDriving,
                 currentSpeedMph = session.currentSpeedMph,
                 speedLimitMph = session.activeSpeedLimitMph,
+                estimatedLimit = !session.speedLimitFromRoadTag && session.manualSpeedLimitOverride == null,
                 upcomingLimitMph = session.upcomingSpeedLimitMph,
                 isViolating = session.speedViolationActive,
                 useMetric = useMetric,
@@ -891,6 +892,7 @@ fun DriveMapScreen(
                     showCurrentSpeed = session.showCurrentSpeedWhileDriving,
                     currentSpeedMph = session.currentSpeedMph,
                     speedLimitMph = session.activeSpeedLimitMph,
+                    estimatedLimit = !session.speedLimitFromRoadTag && session.manualSpeedLimitOverride == null,
                     isViolating = session.speedViolationActive,
                     useMetric = useMetric,
                     onTapSpeedLimit = { showSpeedLimitSheet = true },
@@ -920,6 +922,7 @@ fun DriveMapScreen(
                         OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
                         SpeedLimitRoadSign(
                             speedLimitMph = session.activeSpeedLimitMph,
+                            estimatedLimit = !session.speedLimitFromRoadTag && session.manualSpeedLimitOverride == null,
                             isViolating = session.speedViolationActive,
                             useMetric = useMetric,
                             onClick = { showSpeedLimitSheet = true }
@@ -1438,6 +1441,7 @@ private fun SpeedAndLimitCornerCluster(
     showCurrentSpeed: Boolean,
     currentSpeedMph: Double,
     speedLimitMph: Int,
+    estimatedLimit: Boolean = false,
     upcomingLimitMph: Int? = null,
     isViolating: Boolean,
     useMetric: Boolean,
@@ -1509,6 +1513,7 @@ private fun SpeedAndLimitCornerCluster(
             }
             SpeedLimitRoadSign(
                 speedLimitMph = speedLimitMph,
+                estimatedLimit = estimatedLimit,
                 isViolating = isViolating,
                 useMetric = useMetric,
                 onClick = onTapSpeedLimit
@@ -1555,6 +1560,8 @@ private fun StageTimerPill(
 @Composable
 private fun SpeedLimitRoadSign(
     speedLimitMph: Int,
+    /** True when no posted limit is known and the number is a guess from the road type. */
+    estimatedLimit: Boolean = false,
     isViolating: Boolean,
     useMetric: Boolean,
     onClick: () -> Unit,
@@ -1565,7 +1572,7 @@ private fun SpeedLimitRoadSign(
         color = Color.White,
         border = BorderStroke(
             width = 2.5.dp,
-            color = if (isViolating) SignalCrimson else InkPrimary
+            color = if (isViolating) SignalCrimson else if (estimatedLimit) InkPrimary.copy(alpha = 0.35f) else InkPrimary
         ),
         shadowElevation = kudariShadow(4.dp),
         modifier = modifier
@@ -1577,15 +1584,15 @@ private fun SpeedLimitRoadSign(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "LIMIT",
+                text = if (estimatedLimit) "EST." else "LIMIT",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
-                color = InkPrimary,
+                color = if (estimatedLimit) InkPrimary.copy(alpha = 0.55f) else InkPrimary,
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
                 text = UnitFormatter.formatSpeedInt(speedLimitMph.toDouble(), useMetric),
                 style = TelemetryNumberStyle.copy(fontSize = 24.sp, lineHeight = 25.sp),
-                color = if (isViolating) SignalCrimson else InkPrimary
+                color = if (isViolating) SignalCrimson else if (estimatedLimit) InkPrimary.copy(alpha = 0.55f) else InkPrimary
             )
         }
     }
@@ -1687,7 +1694,7 @@ private fun OsmAttributionPill(
     ) {
         Text(
             text = if (isSatellite) {
-                "Imagery © Esri • © OpenStreetMap"
+                "Esri, Maxar, Earthstar Geographics • © OpenStreetMap"
             } else {
                 "© OpenStreetMap contributors"
             },
