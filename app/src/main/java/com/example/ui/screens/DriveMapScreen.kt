@@ -1015,23 +1015,26 @@ fun DriveMapScreen(
                                         horizontalAlignment = Alignment.End,
                                         modifier = Modifier.padding(bottom = 4.dp)
                                     ) {
-                                        Row(verticalAlignment = Alignment.Bottom) {
-                                            RallyCaption("G-Meter", modifier = Modifier.padding(bottom = 3.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = UnitFormatter.formatGValue(smoothedG),
-                                                style = RallyNumberStyle.copy(fontSize = 22.sp, lineHeight = 22.sp),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.testTag("avg_accel_readout")
+                                        // The G meter only appears once a drive has started.
+                                        if (isDriving) {
+                                            Row(verticalAlignment = Alignment.Bottom) {
+                                                RallyCaption("G-Meter", modifier = Modifier.padding(bottom = 3.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = UnitFormatter.formatGValue(smoothedG),
+                                                    style = RallyNumberStyle.copy(fontSize = 22.sp, lineHeight = 22.sp),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.testTag("avg_accel_readout")
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(5.dp))
+                                            RallyGMeter(
+                                                gValue = smoothedG,
+                                                modifier = Modifier
+                                                    .width(128.dp)
+                                                    .height(7.dp)
                                             )
                                         }
-                                        Spacer(modifier = Modifier.height(5.dp))
-                                        RallyGMeter(
-                                            gValue = smoothedG,
-                                            modifier = Modifier
-                                                .width(128.dp)
-                                                .height(7.dp)
-                                        )
                                         if (!session.activeRoadName.isNullOrBlank()) {
                                             Spacer(modifier = Modifier.height(5.dp))
                                             Text(
@@ -1138,24 +1141,28 @@ fun DriveMapScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Column(horizontalAlignment = Alignment.End) {
-                                            Text(
-                                                text = "G-force",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                text = UnitFormatter.formatGValue(rememberSmoothedTelemetry(session.currentGForce, durationMs = 220)),
-                                                style = TelemetryNumberStyle.copy(fontSize = 15.sp),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.testTag("avg_accel_readout")
-                                            )
+                                        if (isDriving) {
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    text = "G-force",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = UnitFormatter.formatGValue(rememberSmoothedTelemetry(session.currentGForce, durationMs = 220)),
+                                                    style = TelemetryNumberStyle.copy(fontSize = 15.sp),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.testTag("avg_accel_readout")
+                                                )
+                                            }
                                         }
                                         if (!session.activeRoadName.isNullOrBlank()) {
-                                            VerticalDivider(
-                                                modifier = Modifier.height(26.dp),
-                                                color = MaterialTheme.colorScheme.outlineVariant
-                                            )
+                                            if (isDriving) {
+                                                VerticalDivider(
+                                                    modifier = Modifier.height(26.dp),
+                                                    color = MaterialTheme.colorScheme.outlineVariant
+                                                )
+                                            }
                                             Column(
                                                 horizontalAlignment = Alignment.End,
                                                 modifier = Modifier.widthIn(max = 120.dp)
