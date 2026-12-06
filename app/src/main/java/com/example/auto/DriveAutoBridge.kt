@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -56,7 +57,18 @@ object DriveAutoBridge {
 
     private val activeCommandHandler = AtomicReference<AutoDriveCommandHandler?>(null)
 
+    // True while Android Auto is recording a drive it started on its own. The phone app must not
+    // overwrite or stop that drive if it opens mid-drive; the car keeps it until the driver stops.
+    private val standaloneDriveActive = AtomicBoolean(false)
+
     fun hasPhoneSession(): Boolean = activeCommandHandler.get() != null
+
+    fun setStandaloneDriveActive(active: Boolean) = standaloneDriveActive.set(active)
+
+    fun isStandaloneDriveActive(): Boolean = standaloneDriveActive.get()
+
+    /** True when the phone ViewModel feeds the car; false while the car runs its own drive. */
+    fun phoneDrivesCar(): Boolean = hasPhoneSession() && !standaloneDriveActive.get()
 
     fun attachPhoneHandler(handler: AutoDriveCommandHandler) {
         activeCommandHandler.set(handler)
@@ -67,6 +79,7 @@ object DriveAutoBridge {
     }
 
     fun publishFromPhoneSession(state: DriveSessionUiState) {
+        if (standaloneDriveActive.get()) return
         val activeRoute = state.routeOptions.getOrNull(state.selectedRouteIndex)
             ?: state.routeOptions.firstOrNull()
         _snapshot.value = AutoTelemetrySnapshot(
@@ -100,6 +113,7 @@ object DriveAutoBridge {
      * Returns true if handled by the phone ViewModel, false if CarSession should handle standalone.
      */
     fun dispatchToggleDrive(): Boolean {
+        if (standaloneDriveActive.get()) return false
         val handler = activeCommandHandler.get() ?: return false
         val recording = _snapshot.value.recordingState
         if (recording == RecordingState.IDLE) {
