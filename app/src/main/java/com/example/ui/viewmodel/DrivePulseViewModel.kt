@@ -50,6 +50,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -159,6 +161,9 @@ class DrivePulseViewModel(
     // A finished drive whose save failed. Kept so the drive is retried, never wiped by the next start.
     private var pendingSave: (suspend () -> Result<DriveTrip>)? = null
     private var pendingSaveBackupActive = false
+    // Trip row of the drive being recorded; checkpoints and the final save all write to it.
+    @Volatile private var activeDriveId: String? = null
+    private val saveMutex = Mutex()
 
     private val _session = MutableStateFlow(
         DriveSessionUiState(
@@ -1077,6 +1082,7 @@ class DrivePulseViewModel(
                             speedSamples = (it.speedSamples + sample).takeLast(3600)
                         )
                     }
+                    if (nextElapsed % CHECKPOINT_EVERY_SECONDS == 0L) checkpointDrive()
                 }
 
                 if (recording || hasRoute) {
@@ -1182,6 +1188,7 @@ class DrivePulseViewModel(
             retryPendingSave()
             return
         }
+        activeDriveId = TripRepository.newTripId()
         speedSum = 0.0
         speedCount = 0L
         accelSum = 0.0
@@ -1237,65 +1244,94 @@ class DrivePulseViewModel(
     fun stopAndSaveDrive() {
         val state = _session.value
         if (state.recordingState == RecordingState.IDLE) return
+        val driveId = activeDriveId
 
         (saveScope ?: viewModelScope).launch {
             _session.update { it.copy(savingTrip = true, recordingState = RecordingState.IDLE) }
 
-            val timeStampLabel = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date())
-            val title = if (state.selectedDestination != null) {
-                "Drive to ${state.selectedDestination.shortName}".take(100)
-            } else {
-                "Drive — $timeStampLabel"
+            val (save, backupActive) = driveSave(state, driveId, checkpoint = false)
+            saveMutex.withLock {
+                finishSave(retryOnce { save() }, save, backupActive)
+                if (activeDriveId == driveId) activeDriveId = null
             }
-            val bestRoute = state.routeOptions.getOrNull(state.selectedRouteIndex)
-                ?: state.routeOptions.firstOrNull()
-            val trafficSummary = if (bestRoute != null) {
-                val delayMin = bestRoute.trafficDelaySeconds / 60L
-                "${bestRoute.congestionLevel.label} • ${delayMin}m delay (${bestRoute.sourceLabel})"
-            } else {
-                "Live GPS Free Drive"
-            }
+        }
+    }
 
-            val routeSamples = state.trackedPath.map {
-                RoutePointSample(lat = it.lat, lng = it.lng, speedMph = it.speedMph)
-            }
-            val finalSamples = state.speedSamples.ifEmpty {
-                listOf(
-                    SpeedSample(
-                        elapsedSeconds = state.elapsedSeconds.coerceAtLeast(1L),
-                        speedMph = state.currentSpeedMph,
-                        speedLimitMph = state.activeSpeedLimitMph.toDouble(),
-                        accelerationMs2 = state.currentAccelMs2,
-                        lateralG = state.currentLateralG,
-                        longitudinalG = state.currentLongitudinalG
-                    )
+    /** Builds the save for [state]. Same [tripId] = same trip row, so checkpoints and the final save overwrite each other. */
+    private fun driveSave(
+        state: DriveSessionUiState,
+        tripId: String?,
+        checkpoint: Boolean
+    ): Pair<suspend () -> Result<DriveTrip>, Boolean> {
+        val timeStampLabel = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date())
+        val baseTitle = if (state.selectedDestination != null) {
+            "Drive to ${state.selectedDestination.shortName}".take(90)
+        } else {
+            "Drive — $timeStampLabel"
+        }
+        // A checkpoint is replaced by the final save; it only survives if the app dies mid-drive.
+        val title = if (checkpoint) "$baseTitle (unfinished)" else baseTitle
+        val bestRoute = state.routeOptions.getOrNull(state.selectedRouteIndex)
+            ?: state.routeOptions.firstOrNull()
+        val trafficSummary = if (bestRoute != null) {
+            val delayMin = bestRoute.trafficDelaySeconds / 60L
+            "${bestRoute.congestionLevel.label} • ${delayMin}m delay (${bestRoute.sourceLabel})"
+        } else {
+            "Live GPS Free Drive"
+        }
+
+        val routeSamples = state.trackedPath.map {
+            RoutePointSample(lat = it.lat, lng = it.lng, speedMph = it.speedMph)
+        }
+        val finalSamples = state.speedSamples.ifEmpty {
+            listOf(
+                SpeedSample(
+                    elapsedSeconds = state.elapsedSeconds.coerceAtLeast(1L),
+                    speedMph = state.currentSpeedMph,
+                    speedLimitMph = state.activeSpeedLimitMph.toDouble(),
+                    accelerationMs2 = state.currentAccelMs2,
+                    lateralG = state.currentLateralG,
+                    longitudinalG = state.currentLongitudinalG
                 )
+            )
+        }
+
+        val backupActive = !checkpoint && !currentUserId.isNullOrBlank() &&
+            localPrefsStore.backupSettings.value.cloudBackupEnabled
+        val save: suspend () -> Result<DriveTrip> = { tripRepository.saveTrip(
+            userId = currentUserId,
+            cloudBackupEnabled = backupActive,
+            title = title,
+            destinationLabel = state.selectedDestination?.shortName.orEmpty(),
+            distanceMeters = state.distanceMeters,
+            durationSeconds = state.elapsedSeconds,
+            maxSpeedMph = state.maxSpeedMph,
+            avgSpeedMph = state.avgSpeedMph,
+            avgAccelerationMs2 = state.avgAccelMs2,
+            maxAccelerationMs2 = state.maxAccelMs2,
+            speedLimitViolations = state.violationCount,
+            maxExcessSpeedMph = state.maxExcessSpeedMph,
+            speedingDurationSeconds = state.speedingDurationSeconds,
+            mapStyle = MapStyle.fromKey(state.preferences.mapStyle),
+            lineStyle = RouteLineStyle.fromKey(state.preferences.lineStyle),
+            lineColor = RouteLineColor.fromKey(state.preferences.lineColorKey),
+            trafficSummary = trafficSummary,
+            speedSamples = finalSamples,
+            routePoints = routeSamples,
+            tripId = tripId
+        ) }
+        return save to backupActive
+    }
+
+    /** Saves the drive so far, so a crash or a swipe-away loses at most the last few seconds. */
+    private fun checkpointDrive() {
+        val id = activeDriveId ?: return
+        (saveScope ?: viewModelScope).launch {
+            saveMutex.withLock {
+                val state = _session.value
+                if (state.recordingState == RecordingState.IDLE || activeDriveId != id) return@withLock
+                driveSave(state, id, checkpoint = true).first()
             }
-
-            val backupActive = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
-            val save: suspend () -> Result<DriveTrip> = { tripRepository.saveTrip(
-                userId = currentUserId,
-                cloudBackupEnabled = backupActive,
-                title = title,
-                destinationLabel = state.selectedDestination?.shortName.orEmpty(),
-                distanceMeters = state.distanceMeters,
-                durationSeconds = state.elapsedSeconds,
-                maxSpeedMph = state.maxSpeedMph,
-                avgSpeedMph = state.avgSpeedMph,
-                avgAccelerationMs2 = state.avgAccelMs2,
-                maxAccelerationMs2 = state.maxAccelMs2,
-                speedLimitViolations = state.violationCount,
-                maxExcessSpeedMph = state.maxExcessSpeedMph,
-                speedingDurationSeconds = state.speedingDurationSeconds,
-                mapStyle = MapStyle.fromKey(state.preferences.mapStyle),
-                lineStyle = RouteLineStyle.fromKey(state.preferences.lineStyle),
-                lineColor = RouteLineColor.fromKey(state.preferences.lineColorKey),
-                trafficSummary = trafficSummary,
-                speedSamples = finalSamples,
-                routePoints = routeSamples
-            ) }
-
-            finishSave(retryOnce { save() }, save, backupActive)
         }
     }
 
@@ -1871,6 +1907,8 @@ internal const val G_FORCE_MIN_SPEED_MPH = 2.0
 
 /** True when the car is stopped, so a G-force reading is the phone moving, not the car. */
 internal fun isStoppedForGForce(speedMph: Double): Boolean = !(speedMph >= G_FORCE_MIN_SPEED_MPH)
+
+private const val CHECKPOINT_EVERY_SECONDS = 15L
 
 /** Runs [block]; if it fails (not cancelled), waits [delayMs] and runs it once more. */
 internal suspend fun <T> retryOnce(delayMs: Long = 2_000L, block: suspend () -> Result<T>): Result<T> {
