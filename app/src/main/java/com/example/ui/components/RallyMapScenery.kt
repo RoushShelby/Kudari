@@ -145,6 +145,7 @@ internal fun RallyMapSceneryEffects(
         var lastBuildMs = 0L
         var showing = false
         var lastPlaces: List<MapPoiItem>? = null
+        var rebuildsHere = 0
         while (isActive) {
             delay(700L)
             val style = bridge.map?.style ?: continue
@@ -168,7 +169,12 @@ internal fun RallyMapSceneryEffects(
             val now = System.currentTimeMillis()
             // Rebuild after a real move, and now and then while new tiles stream in.
             val currentPlaces = placesState.value
-            if (movedM < 70.0 && now - lastBuildMs < 6_000L && currentPlaces == lastPlaces) continue
+            // Rebuild after a real move. When parked, rebuild a few more times while new tiles stream
+            // in, then stop: rebuilding the same scenery forever only heats the phone.
+            if (movedM < 70.0 && currentPlaces == lastPlaces &&
+                (now - lastBuildMs < 6_000L || rebuildsHere >= 3)
+            ) continue
+            rebuildsHere = if (movedM < 70.0) rebuildsHere + 1 else 0
             val tiles = style.getSourceAs<VectorSource>(MapLibreStyleBuilder.VECTOR_SOURCE_ID) ?: continue
             val (roads, water, buildings) = try {
                 readTileGeometry(tiles, lat, lng)
