@@ -13,6 +13,7 @@
   <a href="../../releases/latest"><img src="https://img.shields.io/badge/download-latest%20APK-ff7a3d?style=for-the-badge&logo=android&logoColor=white" alt="Download the latest APK"></a>
   <img src="https://img.shields.io/badge/Android-7.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 7.0 or newer">
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=for-the-badge" alt="MIT License"></a>
 </p>
 
 ---
@@ -117,8 +118,8 @@ Read the full [privacy policy](PRIVACY.md).
 ## Credits
 
 - Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, available under the [ODbL](https://opendatacommons.org/licenses/odbl/)
-- Vector tiles by [OpenFreeMap](https://openfreemap.org/), rendered with [MapLibre](https://maplibre.org/)
-- Satellite imagery © [Esri](https://www.esri.com/)
+- Vector tiles by [OpenFreeMap](https://openfreemap.org/) © [OpenMapTiles](https://openmaptiles.org/), rendered with [MapLibre](https://maplibre.org/)
+- Satellite imagery: Source: [Esri](https://www.esri.com/), Maxar, Earthstar Geographics, and the GIS User Community
 - Routing by [OSRM](https://project-osrm.org/)
 - Place search by [Nominatim](https://nominatim.org/) and [Photon](https://photon.komoot.io/) (Komoot)
 - Speed limits and road data from the [Overpass API](https://overpass-api.de/)
@@ -126,10 +127,14 @@ Read the full [privacy policy](PRIVACY.md).
 - Fonts: [Geist](https://vercel.com/font) and [Saira Condensed](https://fonts.google.com/specimen/Saira+Condensed), both under the SIL Open Font License (see [`licenses/`](licenses))
 - UI design inspired by [shadcn/ui](https://ui.shadcn.com/) (MIT)
 
+Full details of every library, font and service and its license are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
 ## Safety
 
 Map data, routes, traffic and speed limits may be inaccurate or out of date. Always obey posted signs, traffic laws and real road conditions, and never interact with your phone while driving. Kudari is for logging and enjoying your drives, not for racing on public roads.
 
 ## License
 
-This repository does not include a license yet, so all rights are reserved by the author. The bundled fonts keep their own open licenses in [`licenses/`](licenses).
+Kudari is released under the [MIT License](LICENSE).
+
+The MIT License covers Kudari's own code. Bundled libraries and fonts keep their own licenses, and map data and services have their own terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
