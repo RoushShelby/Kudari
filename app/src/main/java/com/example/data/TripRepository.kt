@@ -92,13 +92,14 @@ class TripRepository(
         lineColor: RouteLineColor,
         trafficSummary: String,
         speedSamples: List<SpeedSample>,
-        routePoints: List<RoutePointSample>
+        routePoints: List<RoutePointSample>,
+        tripId: String? = null
     ): Result<DriveTrip> {
         return try {
             val nowMs = System.currentTimeMillis()
             val nowTs = Timestamp.fromEpochMillis(nowMs)
             val trip = DriveTrip(
-                id = "$TRIP_ID_PREFIX${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                id = tripId ?: newTripId(),
                 userId = userId ?: LocalBackupPreferencesStore.LOCAL_USER_ID,
                 title = sanitizePlainText(title, 100).ifBlank { "Recorded Drive" },
                 destinationLabel = sanitizePlainText(destinationLabel, 140),
@@ -350,6 +351,8 @@ class TripRepository(
         private const val TAG = "TripRepository"
         const val LOCAL_ID_PREFIX = "local_"
         const val TRIP_ID_PREFIX = "trip_"
+
+        fun newTripId(): String = "$TRIP_ID_PREFIX${UUID.randomUUID().toString().replace("-", "").take(16)}"
         private const val SNAPSHOT_VERSION = 1
 
         private val syncMutex = Mutex()
