@@ -44,7 +44,9 @@ data class AppThemeSettings(
     val photoColors: List<Int> = emptyList(),
     val customSeeds: SeedPalette = SeedPalette.KudariDefault,
     /** Rally (default) or the original Minimal look. */
-    val uiStyle: AppUiStyle = AppUiStyle.RALLY
+    val uiStyle: AppUiStyle = AppUiStyle.RALLY,
+    /** False until the first-launch setup (look and colors) has been finished. */
+    val setupDone: Boolean = true
 ) {
     val useDynamicColor: Boolean get() = colorSource == ThemeColorSource.MATERIAL_YOU
 
@@ -58,7 +60,8 @@ data class AppThemeSettings(
 }
 
 class ThemePreferencesStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences(
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(
         PREFS_NAME,
         Context.MODE_PRIVATE
     )
@@ -90,8 +93,35 @@ class ThemePreferencesStore(context: Context) {
             photoSeeds = photoSeeds,
             photoColors = photoColors,
             customSeeds = customSeeds,
-            uiStyle = AppUiStyle.fromKey(prefs.getString(KEY_UI_STYLE, null))
+            uiStyle = AppUiStyle.fromKey(prefs.getString(KEY_UI_STYLE, null)),
+            setupDone = prefs.getBoolean(KEY_SETUP_DONE, false) || !isFreshInstall()
         )
+    }
+
+    /**
+     * Only a fresh install gets the first-launch setup. An update keeps whatever the user already
+     * chose: either they've changed a theme setting before, or the app has been updated since it
+     * was installed.
+     */
+    private fun isFreshInstall(): Boolean {
+        if (prefs.contains(KEY_UI_STYLE) || prefs.contains(KEY_COLOR_SOURCE) || prefs.contains(KEY_THEME_MODE)) {
+            return false
+        }
+        return try {
+            @Suppress("DEPRECATION")
+            val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            info.firstInstallTime == info.lastUpdateTime
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Saves the first-launch choices and marks setup as done. */
+    fun completeSetup(uiStyle: AppUiStyle, colorSource: ThemeColorSource) {
+        setUiStyle(uiStyle)
+        setColorSource(colorSource)
+        prefs.edit().putBoolean(KEY_SETUP_DONE, true).apply()
+        _settings.update { it.copy(setupDone = true) }
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -162,6 +192,7 @@ class ThemePreferencesStore(context: Context) {
         private const val KEY_PHOTO_COLORS = "photo_colors"
         private const val KEY_CUSTOM_SEEDS = "custom_seeds"
         private const val KEY_UI_STYLE = "ui_style"
+        private const val KEY_SETUP_DONE = "first_run_setup_done"
     }
 }
 
