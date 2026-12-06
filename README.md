@@ -23,30 +23,30 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 
 ## Screenshots
 
-_Screenshots coming soon._
+<p align="center">
+  <img src="docs/screenshots/welcome.png" alt="Welcome screen with Google sign-in or local-only storage" width="230">
+  <img src="docs/screenshots/pick-your-look.png" alt="First-launch setup: pick Minimal, Rally or Modern" width="230">
+  <img src="docs/screenshots/theme.png" alt="Theme settings with UI style, dark mode and color palettes" width="230">
+</p>
+<p align="center">
+  <img src="docs/screenshots/route-lines.png" alt="Interchangeable route line styles and colors" width="230">
+  <img src="docs/screenshots/settings.png" alt="Driving and HUD telemetry settings" width="230">
+</p>
 
 <!--
-To show screenshots, add PNGs to docs/screenshots/ with these names and remove this comment wrapper.
-
-<p align="center">
-  <img src="docs/screenshots/live-drive.png" alt="Live Drive in the Rally style" width="230">
-  <img src="docs/screenshots/map-styles.png" alt="Map styles" width="230">
-  <img src="docs/screenshots/pace-notes.png" alt="Rally pace notes" width="230">
-</p>
-<p align="center">
-  <img src="docs/screenshots/trip-stats.png" alt="Trip stats and speeding graph" width="230">
-  <img src="docs/screenshots/replay.png" alt="Trip replay" width="230">
-  <img src="docs/screenshots/settings.png" alt="Settings and theme setup" width="230">
-</p>
+More screenshots to add to docs/screenshots/ when available:
+live-drive.png, pace-notes.png, trip-stats.png, replay.png
 -->
 
 ## Features
 
 ### On the road
 - **Live tracking** with a smoothed position marker, live speedometer and a running route trail.
-- **Four map styles**: 2D, Minimal, Rally (a dirt-road stage world) and Modern 3D, plus satellite imagery, with interchangeable route line styles.
+- **Map looks**: Minimal (clean screens and a neutral grey map), Rally (stage styling with a dirt-road 3D world map) and Modern (a themed map with 3D buildings), plus satellite imagery.
+- **Interchangeable route lines**: Neon Glow, Speed Heat (green to red by speed), Tactical Dash, Pulse Dots and Twin Rail, in your choice of color and thickness.
 - **Rally pace notes** that turn your route into stage-style callouts for the corners ahead.
-- **Speed limits** shown as a road sign, with a warning when you go over.
+- **Speed limits** shown as a road sign next to your speed, with a warning and an optional haptic buzz when you go over.
+- **Imperial or metric** units (mph or km/h).
 - **G meter** showing lateral and longitudinal g-force in real time.
 - **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark.
 - **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute.
@@ -59,7 +59,7 @@ To show screenshots, add PNGs to docs/screenshots/ with these names and remove t
 
 ### Make it yours
 - **First-launch setup** to pick your theme before your first drive.
-- **Themes**: dark mode, Material You colors from your wallpaper (Android 12+), and custom palettes including Rally Gold.
+- **Themes**: Rally or Minimal UI style; light, dark or system mode; and the Kudari palette, Material You colors from your wallpaper (Android 12+), a palette pulled from a photo, or a fully custom one.
 - **Google Drive backup** (optional) to a folder you pick. Use the app without signing in to keep everything local.
 - **Android Auto support** in the code. Android Auto only lists apps installed from Google Play by default, so a sideloaded APK may not appear there.
 
