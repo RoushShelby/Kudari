@@ -53,8 +53,7 @@ import java.util.Locale
 class DrivePulseCarAppService : CarAppService() {
 
     override fun createHostValidator(): HostValidator {
-        // Only local debug builds accept any host. The sideload APK is debuggable too (Android Auto
-        // needs that to list it), so the check uses the build type, not the debuggable flag.
+        // Only local debug builds accept any host; every shipped build checks Google's host allowlist.
         return if (com.example.BuildConfig.BUILD_TYPE == "debug") {
             HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
         } else {
