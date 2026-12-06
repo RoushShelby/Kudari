@@ -5,6 +5,7 @@ import android.location.Address
 import android.location.Geocoder
 import android.os.Build
 import android.util.Log
+import com.example.BuildConfig
 import com.example.model.CongestionLevel
 import com.example.model.DestinationSuggestion
 import com.example.model.GeoPointData
@@ -74,6 +75,13 @@ class TrafficAndRoutingService(
     @Volatile private var poiRetryAfterMs = 0L
     private val localityCache = ConcurrentHashMap<String, String>()
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Posted limits from TomTom for road pieces OpenStreetMap has no limit for, keyed by way id and
+    // direction. A value of 0 means TomTom had none either, so it isn't asked again.
+    private val tomTomLimits = ConcurrentHashMap<String, Int>()
+    @Volatile private var tomTomInFlight = false
+    @Volatile private var lastTomTomRequestMs = 0L
+    private val tomTomKey: String = try { BuildConfig.TOMTOM_API_KEY } catch (e: Throwable) { "" }
 
     // Search runs on its own client with a hard per-call cap, so one slow server can never hold
     // up the suggestions list, and stale requests are abandoned as soon as the driver types on.
@@ -1171,7 +1179,9 @@ class TrafficAndRoutingService(
         fallbackMph: Int,
         bearingDeg: Float? = null,
         prefetchLat: Double? = null,
-        prefetchLng: Double? = null
+        prefetchLng: Double? = null,
+        previousWayId: Long? = null,
+        previousRoadName: String? = null
     ): SpeedLimitResult = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         corridorTiles.removeAll { now - it.fetchedAtMs > 15 * 60_000L }
@@ -1206,24 +1216,83 @@ class TrafficAndRoutingService(
             }
         }
 
-        matchFromTiles(lat, lng, bearingDeg, fallbackMph, tile)
-            ?: SpeedLimitResult(fallbackMph, null, false)
+        val matched = matchFromTiles(lat, lng, bearingDeg, fallbackMph, tile, previousWayId, previousRoadName)
+            ?: return@withContext SpeedLimitResult(fallbackMph, null, false)
+        withTomTomLimit(matched, lat, lng, bearingDeg, fetchIfMissing = true)
+    }
+
+    /**
+     * OpenStreetMap has no limit for many US roads, so the match falls back to a guess from the
+     * road type. For those, use TomTom's posted limit for the same spot when there's a key: cached
+     * per road piece, fetched in the background at most every few seconds.
+     */
+    private fun withTomTomLimit(
+        matched: SpeedLimitResult,
+        lat: Double,
+        lng: Double,
+        bearingDeg: Float?,
+        fetchIfMissing: Boolean
+    ): SpeedLimitResult {
+        val wayId = matched.wayId ?: return matched
+        if (matched.fromRoadTag || tomTomKey.isBlank()) return matched
+        val key = tomTomCacheKey(wayId, bearingDeg)
+        val cached = tomTomLimits[key]
+        if (cached != null) {
+            return if (cached > 0) matched.copy(speedLimitMph = cached, fromRoadTag = true) else matched
+        }
+        val now = System.currentTimeMillis()
+        if (fetchIfMissing && !tomTomInFlight && now - lastTomTomRequestMs >= TOMTOM_MIN_INTERVAL_MS) {
+            tomTomInFlight = true
+            lastTomTomRequestMs = now
+            prefetchScope.launch {
+                try {
+                    tomTomLimits[key] = fetchTomTomSpeedLimit(lat, lng, bearingDeg, matched.roadName) ?: 0
+                } catch (e: Exception) {
+                    Log.d("TrafficRouting", "TomTom speed limit failed: ${e.message}")
+                } finally {
+                    tomTomInFlight = false
+                }
+            }
+        }
+        return matched
+    }
+
+    private fun fetchTomTomSpeedLimit(lat: Double, lng: Double, bearingDeg: Float?, roadName: String?): Int? {
+        val heading = bearingDeg?.let { "&heading=" + String.format(Locale.US, "%.1f", it) } ?: ""
+        val url = String.format(
+            Locale.US,
+            "https://api.tomtom.com/search/2/reverseGeocode/%.6f,%.6f.json?key=%s&returnSpeedLimit=true&radius=25%s",
+            lat, lng, tomTomKey, heading
+        )
+        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+            if (!response.isSuccessful) return null
+            val address = JSONObject(response.body?.string().orEmpty())
+                .optJSONArray("addresses")?.optJSONObject(0)
+                ?.optJSONObject("address") ?: return null
+            // Only trust it for the road we matched, so it can't hand us a nearby highway's limit.
+            val street = address.optString("streetName").ifBlank { address.optString("street") }
+            if (!sameStreet(street, roadName)) return null
+            return parseTomTomSpeedLimit(address.optString("speedLimit"))
+        }
     }
 
     /** Cached-only lookup (never touches the network), used to preview the limit just ahead. */
     fun peekCachedSpeedLimit(lat: Double, lng: Double, bearingDeg: Float?, fallbackMph: Int): SpeedLimitResult? =
         matchFromTiles(lat, lng, bearingDeg, fallbackMph, nearestTile(lat, lng, 1450.0))
+            ?.let { withTomTomLimit(it, lat, lng, bearingDeg, fetchIfMissing = false) }
 
     private fun matchFromTiles(
         lat: Double,
         lng: Double,
         bearingDeg: Float?,
         fallbackMph: Int,
-        primary: RoadCorridorTile?
+        primary: RoadCorridorTile?,
+        previousWayId: Long? = null,
+        previousRoadName: String? = null
     ): SpeedLimitResult? {
         val ways = primary?.ways.orEmpty()
         if (ways.isEmpty()) return null
-        return matchBestRoadSegment(lat, lng, bearingDeg, ways, fallbackMph)
+        return matchBestRoadSegment(lat, lng, bearingDeg, ways, fallbackMph, previousWayId, previousRoadName)
     }
 
     private fun nearestTile(lat: Double, lng: Double, maxMeters: Double): RoadCorridorTile? =
@@ -1377,6 +1446,35 @@ class TrafficAndRoutingService(
 
     companion object {
         private const val POI_RETRY_DELAY_MS = 90_000L
+        private const val TOMTOM_MIN_INTERVAL_MS = 4_000L
+
+        /** Way id plus a rough direction, since a road can have a different limit each way. */
+        internal fun tomTomCacheKey(wayId: Long, bearingDeg: Float?): String {
+            val dir = if (bearingDeg == null) "x" else ((((bearingDeg % 360f) + 360f) % 360f) / 90f).toInt().toString()
+            return "$wayId:$dir"
+        }
+
+        /** Reads TomTom's "45.00MPH" or "70.00KPH" into mph. */
+        internal fun parseTomTomSpeedLimit(raw: String): Int? {
+            val m = Regex("""^\s*(\d+(?:\.\d+)?)\s*(MPH|KPH|KMH)\s*$""", RegexOption.IGNORE_CASE).find(raw) ?: return null
+            val value = m.groupValues[1].toDoubleOrNull() ?: return null
+            if (value <= 0.0) return null
+            val mph = if (m.groupValues[2].equals("MPH", ignoreCase = true)) value else value * 0.621371
+            return (Math.round(mph / 5.0) * 5).toInt().coerceIn(5, 85)
+        }
+
+        /** Street names match loosely ("W Hero Way" vs "Hero Way"); a missing name on either side passes. */
+        internal fun sameStreet(a: String?, b: String?): Boolean {
+            if (a.isNullOrBlank() || b.isNullOrBlank()) return true
+            fun norm(x: String) = x.lowercase(Locale.US)
+                .replace(Regex("[^a-z0-9 ]"), " ")
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() && it !in setOf("n", "s", "e", "w", "north", "south", "east", "west") }
+                .joinToString(" ")
+            val na = norm(a)
+            val nb = norm(b)
+            return na == nb || na.contains(nb) || nb.contains(na)
+        }
         internal fun parseOsmMaxSpeedToMph(raw: String): Int? {
             if (raw.isBlank()) return null
             val lower = raw.lowercase(Locale.US).trim()
@@ -1453,7 +1551,7 @@ class TrafficAndRoutingService(
                 "trunk" -> 55
                 "primary" -> 50
                 "secondary" -> 45
-                "tertiary" -> 35
+                "tertiary" -> 40
                 "residential" -> 30
                 // In the US "unclassified" is mostly minor rural roads, which are rarely 30 mph.
                 "unclassified" -> fallbackMph
@@ -1476,7 +1574,9 @@ class TrafficAndRoutingService(
             lng: Double,
             bearingDeg: Float?,
             ways: List<RoadWaySegment>,
-            fallbackMph: Int
+            fallbackMph: Int,
+            previousWayId: Long? = null,
+            previousRoadName: String? = null
         ): SpeedLimitResult? {
             val metersPerDegLat = 111_320.0
             val metersPerDegLng = (111_320.0 * kotlin.math.cos(Math.toRadians(lat))).coerceAtLeast(1.0)
@@ -1566,8 +1666,22 @@ class TrafficAndRoutingService(
                 // A posted limit makes a road a slightly better guess, but not by so much that a tagged
                 // side street next to the road being driven can take over its limit.
                 val tagBonus = if (hasExplicitTag) -3.0 else 2.0
-                val classBonus = roadClassBonusMeters(way.highwayClass)
-                val totalScore = closestDistMeters + headingPenalty + tagBonus + classBonus
+                // Bigger roads only get their edge when the driver is clearly heading along them.
+                // Stopped (no heading) or crossing over/under, a nearby highway must not win.
+                val classBonus = if (validBearing && closestHeadingDiff <= 32.0) {
+                    roadClassBonusMeters(way.highwayClass)
+                } else {
+                    0.0
+                }
+                // Stay on the road we were already on unless another one is clearly better, so GPS
+                // drift near a highway or frontage road doesn't flip the limit.
+                val continuityBonus = when {
+                    previousWayId != null && way.wayId == previousWayId -> -6.0
+                    previousRoadName != null && way.name != null &&
+                        way.name.equals(previousRoadName, ignoreCase = true) -> -4.0
+                    else -> 0.0
+                }
+                val totalScore = closestDistMeters + headingPenalty + tagBonus + classBonus + continuityBonus
 
                 if (totalScore < bestScore) {
                     bestScore = totalScore
