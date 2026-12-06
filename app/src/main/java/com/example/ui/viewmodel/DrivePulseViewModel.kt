@@ -35,6 +35,7 @@ import com.example.navigation.RouteProgressTracker
 import com.example.navigation.formatStageTime
 import com.example.model.Timestamp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -150,8 +151,14 @@ class DrivePulseViewModel(
     private val gpsManager: GpsTelemetryManager,
     private val currentUserId: String?,
     private val savedPlacesStore: SavedPlacesStore? = null,
-    private val liveIncidentService: LiveTrafficIncidentService = LiveTrafficIncidentService()
+    private val liveIncidentService: LiveTrafficIncidentService = LiveTrafficIncidentService(),
+    // App-lifetime scope for saving a finished drive, so closing the screen cannot cancel the save.
+    private val saveScope: CoroutineScope? = null
 ) : ViewModel() {
+
+    // A finished drive whose save failed. Kept so the drive is retried, never wiped by the next start.
+    private var pendingSave: (suspend () -> Result<DriveTrip>)? = null
+    private var pendingSaveBackupActive = false
 
     private val _session = MutableStateFlow(
         DriveSessionUiState(
@@ -1160,6 +1167,10 @@ class DrivePulseViewModel(
     }
 
     fun startDrive() {
+        if (pendingSave != null) {
+            retryPendingSave()
+            return
+        }
         speedSum = 0.0
         speedCount = 0L
         accelSum = 0.0
@@ -1216,7 +1227,7 @@ class DrivePulseViewModel(
         val state = _session.value
         if (state.recordingState == RecordingState.IDLE) return
 
-        viewModelScope.launch {
+        (saveScope ?: viewModelScope).launch {
             _session.update { it.copy(savingTrip = true, recordingState = RecordingState.IDLE) }
 
             val timeStampLabel = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date())
@@ -1251,7 +1262,7 @@ class DrivePulseViewModel(
             }
 
             val backupActive = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
-            val result = tripRepository.saveTrip(
+            val save: suspend () -> Result<DriveTrip> = { tripRepository.saveTrip(
                 userId = currentUserId,
                 cloudBackupEnabled = backupActive,
                 title = title,
@@ -1271,35 +1282,57 @@ class DrivePulseViewModel(
                 trafficSummary = trafficSummary,
                 speedSamples = finalSamples,
                 routePoints = routeSamples
-            )
+            ) }
 
-            result.fold(
-                onSuccess = { saved ->
-                    val savedWhere = if (backupActive && tripRepository.isTripBackedUp(saved.id)) {
-                        "Trip saved & backed up to Google Drive!"
-                    } else if (backupActive) {
-                        "Trip saved on this device. Google Drive backup will retry later."
-                    } else {
-                        "Trip saved locally on this device!"
-                    }
-                    _session.update {
-                        it.copy(
-                            savingTrip = false,
-                            lastSavedTrip = saved,
-                            statusMessage = savedWhere
-                        )
-                    }
-                },
-                onFailure = { error ->
-                    _session.update {
-                        it.copy(
-                            savingTrip = false,
-                            statusMessage = "Could not save trip: ${error.localizedMessage ?: "Try again"}"
-                        )
-                    }
-                }
-            )
+            finishSave(retryOnce { save() }, save, backupActive)
         }
+    }
+
+    /** Retries a drive whose save failed earlier. On success the next Start begins a new drive. */
+    fun retryPendingSave() {
+        val save = pendingSave ?: return
+        if (_session.value.savingTrip) return
+        (saveScope ?: viewModelScope).launch {
+            _session.update { it.copy(savingTrip = true) }
+            finishSave(save(), save, pendingSaveBackupActive)
+        }
+    }
+
+    private suspend fun finishSave(
+        result: Result<DriveTrip>,
+        save: suspend () -> Result<DriveTrip>,
+        backupActive: Boolean
+    ) {
+        result.fold(
+            onSuccess = { saved ->
+                pendingSave = null
+                val savedWhere = if (backupActive && tripRepository.isTripBackedUp(saved.id)) {
+                    "Trip saved & backed up to Google Drive!"
+                } else if (backupActive) {
+                    "Trip saved on this device. Google Drive backup will retry later."
+                } else {
+                    "Trip saved locally on this device!"
+                }
+                _session.update {
+                    it.copy(
+                        savingTrip = false,
+                        lastSavedTrip = saved,
+                        statusMessage = savedWhere
+                    )
+                }
+            },
+            onFailure = { error ->
+                pendingSave = save
+                pendingSaveBackupActive = backupActive
+                _session.update {
+                    it.copy(
+                        savingTrip = false,
+                        statusMessage = "Could not save trip (${error.localizedMessage ?: "unknown error"}). " +
+                            "Your drive is kept: tap Start to try saving again."
+                    )
+                }
+            }
+        )
     }
 
     fun backupLocalDrivesNow() {
@@ -1827,3 +1860,11 @@ internal const val G_FORCE_MIN_SPEED_MPH = 2.0
 
 /** True when the car is stopped, so a G-force reading is the phone moving, not the car. */
 internal fun isStoppedForGForce(speedMph: Double): Boolean = !(speedMph >= G_FORCE_MIN_SPEED_MPH)
+
+/** Runs [block]; if it fails (not cancelled), waits [delayMs] and runs it once more. */
+internal suspend fun <T> retryOnce(delayMs: Long = 2_000L, block: suspend () -> Result<T>): Result<T> {
+    val first = block()
+    if (first.isSuccess || first.exceptionOrNull() is CancellationException) return first
+    delay(delayMs)
+    return block()
+}
