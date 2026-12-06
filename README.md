@@ -33,10 +33,13 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
   <img src="docs/screenshots/route-lines.png" alt="Interchangeable route line styles and colors" width="230">
   <img src="docs/screenshots/settings.png" alt="Driving and HUD telemetry settings" width="230">
 </p>
+<p align="center">
+  <img src="docs/screenshots/trip-stats.jpg" alt="Trip stats for a finished drive: route, distance, time, top speed and penalties" width="420">
+</p>
 
 <!--
 More screenshots to add to docs/screenshots/ when available:
-live-drive.png, pace-notes.png, trip-stats.png, replay.png
+live-drive.png, pace-notes.png, replay.png
 -->
 
 ## Features
