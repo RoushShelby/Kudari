@@ -121,6 +121,8 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
+        // Car unplugged mid-drive: save what was recorded instead of dropping it.
+        if (DriveAutoBridge.isStandaloneDriveActive()) stopStandaloneDrive()
         bridgeObserverJob?.cancel()
         standaloneGpsJob?.cancel()
         standaloneTimerJob?.cancel()
@@ -170,7 +172,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
         standaloneGpsJob = sessionScope.launch {
             gpsManager.observeLocationFixes().collect { fix ->
                 // If the phone ViewModel is actively feeding the bridge, defer to it
-                if (DriveAutoBridge.hasPhoneSession()) return@collect
+                if (DriveAutoBridge.phoneDrivesCar()) return@collect
 
                 val prev = prevStandaloneFix
                 var speedMph = fix.point.speedMph
@@ -199,7 +201,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                             fallbackMph = DriveAutoBridge.snapshot.value.activeSpeedLimitMph,
                             bearingDeg = enriched.bearing
                         )
-                        if (!DriveAutoBridge.hasPhoneSession() && res.fromRoadTag) {
+                        if (!DriveAutoBridge.phoneDrivesCar() && res.fromRoadTag) {
                             DriveAutoBridge.updateStandalone { it.copy(activeSpeedLimitMph = res.speedLimitMph) }
                         }
                     }
@@ -208,7 +210,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                     standalonePoiJob = launch {
                         val res = trafficService.fetchNearbyMapPois(enriched.lat, enriched.lng)
                         res.getOrNull()?.let { pois ->
-                            if (!DriveAutoBridge.hasPhoneSession()) {
+                            if (!DriveAutoBridge.phoneDrivesCar()) {
                                 DriveAutoBridge.updateStandalone { it.copy(nearbyPois = pois) }
                             }
                         }
@@ -258,7 +260,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                 if (android.os.SystemClock.elapsedRealtime() - nextTickMs > 5_000L) {
                     nextTickMs = android.os.SystemClock.elapsedRealtime() + 1000L
                 }
-                if (DriveAutoBridge.hasPhoneSession()) continue
+                if (DriveAutoBridge.phoneDrivesCar()) continue
                 val snap = DriveAutoBridge.snapshot.value
                 if (snap.recordingState == RecordingState.RECORDING) {
                     val nextElapsed = snap.elapsedSeconds + 1L
@@ -303,6 +305,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
             standaloneSpeedingSecs = 0L
             standaloneWasViolating = false
             standaloneSamples.clear()
+            DriveAutoBridge.setStandaloneDriveActive(true)
             DriveAutoBridge.updateStandalone {
                 it.copy(
                     recordingState = RecordingState.RECORDING,
@@ -315,14 +318,20 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                 CarToast.makeText(carContext, "Drive recording started", CarToast.LENGTH_SHORT).show()
             }
         } else {
-            val finishedSnap = DriveAutoBridge.snapshot.value
-            val capturedSamples = standaloneSamples.toList()
-            DriveAutoBridge.updateStandalone { it.copy(recordingState = RecordingState.IDLE) }
-            saveStandaloneTrip(finishedSnap, capturedSamples)
+            stopStandaloneDrive()
             runCatching {
                 CarToast.makeText(carContext, "Drive stopped & saved", CarToast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    /** Ends the car's own drive and saves it (app-scoped, so it survives the session closing). */
+    private fun stopStandaloneDrive() {
+        val finishedSnap = DriveAutoBridge.snapshot.value
+        val capturedSamples = standaloneSamples.toList()
+        DriveAutoBridge.setStandaloneDriveActive(false)
+        DriveAutoBridge.updateStandalone { it.copy(recordingState = RecordingState.IDLE) }
+        saveStandaloneTrip(finishedSnap, capturedSamples)
     }
 
     private fun saveStandaloneTrip(
