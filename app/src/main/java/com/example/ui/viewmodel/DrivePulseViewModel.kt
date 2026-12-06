@@ -1319,7 +1319,7 @@ class DrivePulseViewModel(
             saveMutex.withLock {
                 val state = _session.value
                 if (state.recordingState == RecordingState.IDLE || activeDriveId != id) return@withLock
-                driveSave(state, id, checkpoint = true).first().invoke()
+                driveSave(state, id, checkpoint = true).first()
             }
         }
     }
