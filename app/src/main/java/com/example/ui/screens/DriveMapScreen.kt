@@ -54,7 +54,6 @@ import com.example.ui.components.RallyCaption
 import com.example.ui.components.RallyGMeter
 import com.example.ui.components.RallyLiveryStripes
 import com.example.ui.components.RallyPrimaryButton
-import com.example.ui.components.RallySecondaryButton
 import com.example.ui.theme.RallyLabelStyle
 import com.example.ui.theme.RallyNumberStyle
 import com.example.ui.viewmodel.PlannerField
@@ -882,40 +881,6 @@ fun DriveMapScreen(
                                     .weight(1f)
                                     .height(44.dp)
                             )
-                            if (isRallyUi) {
-                                RallySecondaryButton(
-                                    text = "Style",
-                                    icon = Icons.Rounded.Layers,
-                                    onClick = { showLayersPanel = !showLayersPanel },
-                                    contentPadding = PaddingValues(horizontal = 14.dp),
-                                    modifier = Modifier
-                                        .height(44.dp)
-                                        .testTag("open_style_studio_button")
-                                )
-                            } else {
-                                OutlinedButton(
-                                    onClick = { showLayersPanel = !showLayersPanel },
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    contentPadding = PaddingValues(horizontal = 12.dp),
-                                    modifier = Modifier
-                                        .height(44.dp)
-                                        .testTag("open_style_studio_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Layers,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Style",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
                         }
                       }
                     }
@@ -1071,7 +1036,7 @@ fun DriveMapScreen(
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
 
-                                // Primary Action Row: Start Drive + Style
+                                // Primary Action Row: Start Drive (map style lives in the Layers panel)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1086,14 +1051,6 @@ fun DriveMapScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(48.dp)
-                                    )
-                                    RallySecondaryButton(
-                                        text = "Style",
-                                        icon = Icons.Rounded.Layers,
-                                        onClick = { showLayersPanel = !showLayersPanel },
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("open_style_studio_button")
                                     )
                                 }
                             }
@@ -1206,7 +1163,7 @@ fun DriveMapScreen(
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
 
-                                // Primary Action Row: Start Drive + Style
+                                // Primary Action Row: Start Drive (map style lives in the Layers panel)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1222,27 +1179,6 @@ fun DriveMapScreen(
                                             .weight(1f)
                                             .height(46.dp)
                                     )
-                                    OutlinedButton(
-                                        onClick = { showLayersPanel = !showLayersPanel },
-                                        shape = RoundedCornerShape(6.dp),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier
-                                            .height(46.dp)
-                                            .testTag("open_style_studio_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Layers,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Style",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
                                 }
                             }
                         }

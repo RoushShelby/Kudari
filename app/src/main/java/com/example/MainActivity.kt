@@ -111,6 +111,7 @@ import androidx.compose.material3.Snackbar
 import com.example.model.RecordingState
 import com.example.tracking.DriveTrackingService
 import com.example.ui.screens.DriveMapScreen
+import com.example.ui.screens.FirstRunSetupScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TrafficRoutingScreen
 import com.example.ui.screens.TripStatsScreen
@@ -404,6 +405,19 @@ private fun DrivePulseShell(
                 androidx.activity.result.IntentSenderRequest.Builder(pending.intentSender).build()
             )
         }
+    }
+
+    // First launch after a fresh install: pick a look and colors before the app opens.
+    if (!themeSettings.setupDone) {
+        val themeStore = LocalThemePreferencesStore.current
+        FirstRunSetupScreen(
+            materialColorsSupported = ThemePreferencesStore.dynamicColorSupported,
+            onFinish = { look, colors ->
+                viewModel.updatePreferences { it.copy(mapStyle = look.mapStyle.name) }
+                themeStore?.completeSetup(look.uiStyle, colors)
+            }
+        )
+        return
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
