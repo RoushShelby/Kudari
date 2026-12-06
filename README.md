@@ -1,0 +1,135 @@
+<p align="center">
+  <img src="docs/images/kudari-logo.png" alt="Kudari logo" width="160">
+</p>
+
+<h1 align="center">Kudari</h1>
+
+<p align="center">
+  <b>A touge-themed drive tracker for Android.</b><br>
+  Live GPS tracking, rally pace notes, speed and g-force telemetry, and trip replays.
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><img src="https://img.shields.io/badge/download-latest%20APK-ff7a3d?style=for-the-badge&logo=android&logoColor=white" alt="Download the latest APK"></a>
+  <img src="https://img.shields.io/badge/Android-7.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 7.0 or newer">
+  <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose">
+</p>
+
+---
+
+Kudari records your drives with live speed, g-force and route telemetry, calls out the road ahead with rally-style pace notes, and lets you relive every run afterwards with stats, speeding graphs and replays. Your drives stay on your phone unless you choose to back them up to your own Google Drive.
+
+> Kudari is in private testing and is shared directly with testers as an APK. It is not listed on the Google Play Store.
+
+## Screenshots
+
+_Screenshots coming soon._
+
+<!--
+To show screenshots, add PNGs to docs/screenshots/ with these names and remove this comment wrapper.
+
+<p align="center">
+  <img src="docs/screenshots/live-drive.png" alt="Live Drive in the Rally style" width="230">
+  <img src="docs/screenshots/map-styles.png" alt="Map styles" width="230">
+  <img src="docs/screenshots/pace-notes.png" alt="Rally pace notes" width="230">
+</p>
+<p align="center">
+  <img src="docs/screenshots/trip-stats.png" alt="Trip stats and speeding graph" width="230">
+  <img src="docs/screenshots/replay.png" alt="Trip replay" width="230">
+  <img src="docs/screenshots/settings.png" alt="Settings and theme setup" width="230">
+</p>
+-->
+
+## Features
+
+### On the road
+- **Live tracking** with a smoothed position marker, live speedometer and a running route trail.
+- **Four map styles**: 2D, Minimal, Rally (a dirt-road stage world) and Modern 3D, plus satellite imagery, with interchangeable route line styles.
+- **Rally pace notes** that turn your route into stage-style callouts for the corners ahead.
+- **Speed limits** shown as a road sign, with a warning when you go over.
+- **G meter** showing lateral and longitudinal g-force in real time.
+- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark.
+- **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute.
+- **Background recording** that keeps tracking with the screen off.
+
+### After the drive
+- **Trip stats**: distance, elapsed time, max and average speed, and speeding graphs.
+- **Replays** that redraw a trip on the map, with a scrubber you can drag to any point.
+- **Rename and delete** any trip.
+
+### Make it yours
+- **First-launch setup** to pick your theme before your first drive.
+- **Themes**: dark mode, Material You colors from your wallpaper (Android 12+), and custom palettes including Rally Gold.
+- **Google Drive backup** (optional) to a folder you pick. Use the app without signing in to keep everything local.
+- **Android Auto support** in the code. Android Auto only lists apps installed from Google Play by default, so a sideloaded APK may not appear there.
+
+## Install
+
+1. On your Android phone, open the [**latest release**](../../releases/latest).
+2. Under **Assets**, download the file ending in **`.apk`** (named like `Kudari-Ver.1.0.123.apk`).
+   Do not download the `.aab` file; that one is only for uploading to Google Play and cannot be installed directly.
+3. Open the downloaded APK. If Android asks, allow your browser or file manager to **install unknown apps**.
+4. Launch Kudari, choose your theme, and grant **precise location** so it can track your drive.
+
+**Updating:** download and install the newer APK the same way. It installs over the old version and keeps your drives.
+
+Requires Android 7.0 (API 24) or newer.
+
+## Building from source
+
+**Requirements:** JDK 21 and the Android SDK (API 36). Android Studio works, or use the Gradle wrapper from the command line.
+
+```bash
+git clone https://github.com/RoushShelby/Kudari.git
+cd Kudari
+
+# Debug build (needs a debug.keystore in the project root, see below)
+./gradlew assembleDebug
+
+# Run the unit tests and lint
+./gradlew testDebugUnitTest
+./gradlew lintDebug
+```
+
+The debug build is signed with `debug.keystore` in the project root (store and key password `android`, alias `androiddebugkey`). You can generate one with:
+
+```bash
+keytool -genkey -keystore debug.keystore -storepass android -alias androiddebugkey \
+  -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+```
+
+Google sign-in and Drive backup are tied to the signing key's SHA-1, so they only work on builds signed with the project's own key.
+
+### Optional API key
+
+No API keys are needed for maps, search or routing. Live traffic incidents use TomTom's Traffic API: set `TOMTOM_API_KEY` as an environment variable before building to turn them on. Without it, the app simply skips live incidents.
+
+### Releases
+
+GitHub Actions ([`build-apk.yml`](.github/workflows/build-apk.yml)) runs the tests and lint on every pull request and push. Each push to `main` builds the sideload APK and the Play AAB and publishes them as a new GitHub release, versioned `1.0.<run number>`.
+
+## Privacy
+
+Kudari has no servers and no accounts of its own. Recorded drives, settings and saved places stay in the app's private storage on your phone. Map, search and routing requests send only the coordinates or search text those services need, never your name or Google account. If you turn on Google Drive backup, Kudari uses the limited `drive.file` permission and writes a single backup file to the folder you choose.
+
+Read the full [privacy policy](PRIVACY.md).
+
+## Credits
+
+- Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, available under the [ODbL](https://opendatacommons.org/licenses/odbl/)
+- Vector tiles by [OpenFreeMap](https://openfreemap.org/), rendered with [MapLibre](https://maplibre.org/)
+- Satellite imagery © [Esri](https://www.esri.com/)
+- Routing by [OSRM](https://project-osrm.org/)
+- Place search by [Nominatim](https://nominatim.org/) and [Photon](https://photon.komoot.io/) (Komoot)
+- Speed limits and road data from the [Overpass API](https://overpass-api.de/)
+- Live traffic incidents by [TomTom](https://developer.tomtom.com/traffic-api) (optional)
+- Fonts: [Geist](https://vercel.com/font) and [Saira Condensed](https://fonts.google.com/specimen/Saira+Condensed), both under the SIL Open Font License (see [`licenses/`](licenses))
+- UI design inspired by [shadcn/ui](https://ui.shadcn.com/) (MIT)
+
+## Safety
+
+Map data, routes, traffic and speed limits may be inaccurate or out of date. Always obey posted signs, traffic laws and real road conditions, and never interact with your phone while driving. Kudari is for logging and enjoying your drives, not for racing on public roads.
+
+## License
+
+This repository does not include a license yet, so all rights are reserved by the author. The bundled fonts keep their own open licenses in [`licenses/`](licenses).
