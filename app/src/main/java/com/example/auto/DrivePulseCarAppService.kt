@@ -25,13 +25,10 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.example.R
-import com.example.data.DrivePulseDatabase
 import com.example.data.GoogleAccountStore
 import com.example.data.GpsTelemetryManager
-import com.example.data.LocalBackupPreferencesStore
 import com.example.data.RawGpsFix
 import com.example.data.TrafficAndRoutingService
-import com.example.data.TripRepository
 import com.example.model.MapStyle
 import com.example.model.RecordingState
 import com.example.model.RouteLineColor
@@ -331,12 +328,13 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
         snap: AutoTelemetrySnapshot,
         samples: List<SpeedSample>
     ) {
-        sessionScope.launch {
+        val appCtx = carContext.applicationContext
+        val container = com.example.AppContainer.get(appCtx)
+        // App scope, not sessionScope: unplugging the car ends the session and must not cancel the save.
+        container.appScope.launch {
             try {
-                val appCtx = carContext.applicationContext
-                val localPrefsStore = LocalBackupPreferencesStore(appCtx)
-                val localDao = DrivePulseDatabase.getInstance(appCtx).localTripDao()
-                val repo = TripRepository(appCtx, localDao, localPrefsStore)
+                val localPrefsStore = container.backupPrefsStore
+                val repo = container.tripRepository
 
                 val userId = GoogleAccountStore.current(appCtx)?.id
                 val backupActive = !userId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
