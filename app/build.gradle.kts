@@ -55,6 +55,14 @@ android {
     debug {
       signingConfig = signingConfigs.getByName("debugConfig")
     }
+    // The APK testers sideload. Android Auto hides Car App Library apps that weren't installed from
+    // Google Play unless they are debuggable, so this is the release build with debuggable on.
+    // Google Play gets the plain release AAB, where the Android Auto host allowlist is enforced.
+    create("sideload") {
+      initWith(getByName("release"))
+      isDebuggable = true
+      matchingFallbacks += listOf("release")
+    }
   }
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
