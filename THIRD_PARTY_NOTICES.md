@@ -40,6 +40,10 @@ Kudari does not bundle map data. It requests it at runtime from these services, 
 | [TomTom Traffic API](https://developer.tomtom.com/traffic-api) (optional) | Live traffic incidents | © TomTom, [TomTom terms](https://www.tomtom.com/legal/) |
 | [Google Drive API](https://developers.google.com/drive) (optional) | Trip backup | [Google APIs Terms of Service](https://developers.google.com/terms) |
 
+## Images
+
+The rally banner images in the app (`img_racetrack_banner_*.jpg`, `img_rally_track_banner_*.jpg`) were generated with Google Gemini for this project.
+
 ## Design
 
 The UI design system is inspired by [shadcn/ui](https://ui.shadcn.com/) ([MIT License](https://github.com/shadcn-ui/ui/blob/main/LICENSE.md)). No shadcn/ui code is bundled.

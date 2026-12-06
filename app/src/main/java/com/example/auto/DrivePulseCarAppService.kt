@@ -25,13 +25,10 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.example.R
-import com.example.data.DrivePulseDatabase
 import com.example.data.GoogleAccountStore
 import com.example.data.GpsTelemetryManager
-import com.example.data.LocalBackupPreferencesStore
 import com.example.data.RawGpsFix
 import com.example.data.TrafficAndRoutingService
-import com.example.data.TripRepository
 import com.example.model.MapStyle
 import com.example.model.RecordingState
 import com.example.model.RouteLineColor
@@ -53,8 +50,7 @@ import java.util.Locale
 class DrivePulseCarAppService : CarAppService() {
 
     override fun createHostValidator(): HostValidator {
-        // Only local debug builds accept any host. The sideload APK is debuggable too (Android Auto
-        // needs that to list it), so the check uses the build type, not the debuggable flag.
+        // Only local debug builds accept any host; every shipped build checks Google's host allowlist.
         return if (com.example.BuildConfig.BUILD_TYPE == "debug") {
             HostValidator.ALLOW_ALL_HOSTS_VALIDATOR
         } else {
@@ -124,6 +120,8 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
+        // Car unplugged mid-drive: save what was recorded instead of dropping it.
+        if (DriveAutoBridge.isStandaloneDriveActive()) stopStandaloneDrive()
         bridgeObserverJob?.cancel()
         standaloneGpsJob?.cancel()
         standaloneTimerJob?.cancel()
@@ -186,7 +184,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
         standaloneGpsJob = sessionScope.launch {
             gpsManager.observeLocationFixes().collect { fix ->
                 // If the phone ViewModel is actively feeding the bridge, defer to it
-                if (DriveAutoBridge.hasPhoneSession()) return@collect
+                if (DriveAutoBridge.phoneDrivesCar()) return@collect
 
                 val prev = prevStandaloneFix
                 var speedMph = fix.point.speedMph
@@ -215,7 +213,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                             fallbackMph = DriveAutoBridge.snapshot.value.activeSpeedLimitMph,
                             bearingDeg = enriched.bearing
                         )
-                        if (!DriveAutoBridge.hasPhoneSession() && res.fromRoadTag) {
+                        if (!DriveAutoBridge.phoneDrivesCar() && res.fromRoadTag) {
                             DriveAutoBridge.updateStandalone { it.copy(activeSpeedLimitMph = res.speedLimitMph) }
                         }
                     }
@@ -224,7 +222,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                     standalonePoiJob = launch {
                         val res = trafficService.fetchNearbyMapPois(enriched.lat, enriched.lng)
                         res.getOrNull()?.let { pois ->
-                            if (!DriveAutoBridge.hasPhoneSession()) {
+                            if (!DriveAutoBridge.phoneDrivesCar()) {
                                 DriveAutoBridge.updateStandalone { it.copy(nearbyPois = pois) }
                             }
                         }
@@ -274,7 +272,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                 if (android.os.SystemClock.elapsedRealtime() - nextTickMs > 5_000L) {
                     nextTickMs = android.os.SystemClock.elapsedRealtime() + 1000L
                 }
-                if (DriveAutoBridge.hasPhoneSession()) continue
+                if (DriveAutoBridge.phoneDrivesCar()) continue
                 val snap = DriveAutoBridge.snapshot.value
                 if (snap.recordingState == RecordingState.RECORDING) {
                     val nextElapsed = snap.elapsedSeconds + 1L
@@ -319,6 +317,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
             standaloneSpeedingSecs = 0L
             standaloneWasViolating = false
             standaloneSamples.clear()
+            DriveAutoBridge.setStandaloneDriveActive(true)
             DriveAutoBridge.updateStandalone {
                 it.copy(
                     recordingState = RecordingState.RECORDING,
@@ -331,26 +330,33 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                 CarToast.makeText(carContext, "Drive recording started", CarToast.LENGTH_SHORT).show()
             }
         } else {
-            val finishedSnap = DriveAutoBridge.snapshot.value
-            val capturedSamples = standaloneSamples.toList()
-            DriveAutoBridge.updateStandalone { it.copy(recordingState = RecordingState.IDLE) }
-            saveStandaloneTrip(finishedSnap, capturedSamples)
+            stopStandaloneDrive()
             runCatching {
                 CarToast.makeText(carContext, "Drive stopped & saved", CarToast.LENGTH_SHORT).show()
             }
         }
     }
 
+    /** Ends the car's own drive and saves it (app-scoped, so it survives the session closing). */
+    private fun stopStandaloneDrive() {
+        val finishedSnap = DriveAutoBridge.snapshot.value
+        val capturedSamples = standaloneSamples.toList()
+        DriveAutoBridge.setStandaloneDriveActive(false)
+        DriveAutoBridge.updateStandalone { it.copy(recordingState = RecordingState.IDLE) }
+        saveStandaloneTrip(finishedSnap, capturedSamples)
+    }
+
     private fun saveStandaloneTrip(
         snap: AutoTelemetrySnapshot,
         samples: List<SpeedSample>
     ) {
-        sessionScope.launch {
+        val appCtx = carContext.applicationContext
+        val container = com.example.AppContainer.get(appCtx)
+        // App scope, not sessionScope: unplugging the car ends the session and must not cancel the save.
+        container.appScope.launch {
             try {
-                val appCtx = carContext.applicationContext
-                val localPrefsStore = LocalBackupPreferencesStore(appCtx)
-                val localDao = DrivePulseDatabase.getInstance(appCtx).localTripDao()
-                val repo = TripRepository(appCtx, localDao, localPrefsStore)
+                val localPrefsStore = container.backupPrefsStore
+                val repo = container.tripRepository
 
                 val userId = GoogleAccountStore.current(appCtx)?.id
                 val backupActive = !userId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled

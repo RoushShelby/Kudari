@@ -97,14 +97,12 @@ import com.example.auth.signOutUser
 import com.example.data.GoogleAccountStore
 import com.example.ui.components.DriveFolderPickerDialog
 import com.example.data.BackupStorageSettings
-import com.example.data.DrivePulseDatabase
 import com.example.data.GpsTelemetryManager
 import com.example.data.LocalBackupPreferencesStore
 import com.example.data.SavedPlacesStore
 import com.example.data.MapTileCache
 import com.example.data.ProfileAvatarMode
 import com.example.data.TrafficAndRoutingService
-import com.example.data.TripRepository
 import com.example.model.DriveTrip
 import com.example.ui.components.SwipeRightToDismiss
 import androidx.compose.material3.Snackbar
@@ -129,7 +127,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val themeStore = ThemePreferencesStore(applicationContext)
-        val backupPrefsStore = LocalBackupPreferencesStore(applicationContext)
+        val backupPrefsStore = AppContainer.get(this).backupPrefsStore
 
         setContent {
             val themeSettings by themeStore.settings.collectAsStateWithLifecycle()
@@ -268,18 +266,14 @@ private fun DrivePulseShell(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val localDao = DrivePulseDatabase.getInstance(app).localTripDao()
                 DrivePulseViewModel(
-                    tripRepository = TripRepository(
-                        context = app,
-                        localTripDao = localDao,
-                        localPrefsStore = backupPrefsStore
-                    ),
+                    tripRepository = AppContainer.get(app).tripRepository,
                     localPrefsStore = backupPrefsStore,
                     trafficService = TrafficAndRoutingService(app),
                     gpsManager = GpsTelemetryManager(app),
                     currentUserId = currentUserId,
-                    savedPlacesStore = SavedPlacesStore(app)
+                    savedPlacesStore = SavedPlacesStore(app),
+                    saveScope = AppContainer.get(app).appScope
                 )
             }
         }
