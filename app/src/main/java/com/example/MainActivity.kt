@@ -272,7 +272,8 @@ private fun DrivePulseShell(
                     trafficService = TrafficAndRoutingService(app),
                     gpsManager = GpsTelemetryManager(app),
                     currentUserId = currentUserId,
-                    savedPlacesStore = SavedPlacesStore(app)
+                    savedPlacesStore = SavedPlacesStore(app),
+                    saveScope = AppContainer.get(app).appScope
                 )
             }
         }
