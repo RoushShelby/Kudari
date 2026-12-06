@@ -54,7 +54,6 @@ import com.example.ui.components.RallyCaption
 import com.example.ui.components.RallyGMeter
 import com.example.ui.components.RallyLiveryStripes
 import com.example.ui.components.RallyPrimaryButton
-import com.example.ui.components.RallySecondaryButton
 import com.example.ui.theme.RallyLabelStyle
 import com.example.ui.theme.RallyNumberStyle
 import com.example.ui.viewmodel.PlannerField
@@ -882,40 +881,6 @@ fun DriveMapScreen(
                                     .weight(1f)
                                     .height(44.dp)
                             )
-                            if (isRallyUi) {
-                                RallySecondaryButton(
-                                    text = "Style",
-                                    icon = Icons.Rounded.Layers,
-                                    onClick = { showLayersPanel = !showLayersPanel },
-                                    contentPadding = PaddingValues(horizontal = 14.dp),
-                                    modifier = Modifier
-                                        .height(44.dp)
-                                        .testTag("open_style_studio_button")
-                                )
-                            } else {
-                                OutlinedButton(
-                                    onClick = { showLayersPanel = !showLayersPanel },
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    contentPadding = PaddingValues(horizontal = 12.dp),
-                                    modifier = Modifier
-                                        .height(44.dp)
-                                        .testTag("open_style_studio_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Layers,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Style",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
                         }
                       }
                     }
@@ -1015,23 +980,26 @@ fun DriveMapScreen(
                                         horizontalAlignment = Alignment.End,
                                         modifier = Modifier.padding(bottom = 4.dp)
                                     ) {
-                                        Row(verticalAlignment = Alignment.Bottom) {
-                                            RallyCaption("G-Meter", modifier = Modifier.padding(bottom = 3.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = UnitFormatter.formatGValue(smoothedG),
-                                                style = RallyNumberStyle.copy(fontSize = 22.sp, lineHeight = 22.sp),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.testTag("avg_accel_readout")
+                                        // The G meter only appears once a drive has started.
+                                        if (isDriving) {
+                                            Row(verticalAlignment = Alignment.Bottom) {
+                                                RallyCaption("G-Meter", modifier = Modifier.padding(bottom = 3.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = UnitFormatter.formatGValue(smoothedG),
+                                                    style = RallyNumberStyle.copy(fontSize = 22.sp, lineHeight = 22.sp),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.testTag("avg_accel_readout")
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(5.dp))
+                                            RallyGMeter(
+                                                gValue = smoothedG,
+                                                modifier = Modifier
+                                                    .width(128.dp)
+                                                    .height(7.dp)
                                             )
                                         }
-                                        Spacer(modifier = Modifier.height(5.dp))
-                                        RallyGMeter(
-                                            gValue = smoothedG,
-                                            modifier = Modifier
-                                                .width(128.dp)
-                                                .height(7.dp)
-                                        )
                                         if (!session.activeRoadName.isNullOrBlank()) {
                                             Spacer(modifier = Modifier.height(5.dp))
                                             Text(
@@ -1068,7 +1036,7 @@ fun DriveMapScreen(
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
 
-                                // Primary Action Row: Start Drive + Style
+                                // Primary Action Row: Start Drive (map style lives in the Layers panel)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1083,14 +1051,6 @@ fun DriveMapScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .height(48.dp)
-                                    )
-                                    RallySecondaryButton(
-                                        text = "Style",
-                                        icon = Icons.Rounded.Layers,
-                                        onClick = { showLayersPanel = !showLayersPanel },
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("open_style_studio_button")
                                     )
                                 }
                             }
@@ -1138,24 +1098,28 @@ fun DriveMapScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Column(horizontalAlignment = Alignment.End) {
-                                            Text(
-                                                text = "G-force",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                text = UnitFormatter.formatGValue(rememberSmoothedTelemetry(session.currentGForce, durationMs = 220)),
-                                                style = TelemetryNumberStyle.copy(fontSize = 15.sp),
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.testTag("avg_accel_readout")
-                                            )
+                                        if (isDriving) {
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    text = "G-force",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = UnitFormatter.formatGValue(rememberSmoothedTelemetry(session.currentGForce, durationMs = 220)),
+                                                    style = TelemetryNumberStyle.copy(fontSize = 15.sp),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.testTag("avg_accel_readout")
+                                                )
+                                            }
                                         }
                                         if (!session.activeRoadName.isNullOrBlank()) {
-                                            VerticalDivider(
-                                                modifier = Modifier.height(26.dp),
-                                                color = MaterialTheme.colorScheme.outlineVariant
-                                            )
+                                            if (isDriving) {
+                                                VerticalDivider(
+                                                    modifier = Modifier.height(26.dp),
+                                                    color = MaterialTheme.colorScheme.outlineVariant
+                                                )
+                                            }
                                             Column(
                                                 horizontalAlignment = Alignment.End,
                                                 modifier = Modifier.widthIn(max = 120.dp)
@@ -1199,7 +1163,7 @@ fun DriveMapScreen(
                                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 }
 
-                                // Primary Action Row: Start Drive + Style
+                                // Primary Action Row: Start Drive (map style lives in the Layers panel)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1215,27 +1179,6 @@ fun DriveMapScreen(
                                             .weight(1f)
                                             .height(46.dp)
                                     )
-                                    OutlinedButton(
-                                        onClick = { showLayersPanel = !showLayersPanel },
-                                        shape = RoundedCornerShape(6.dp),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                        modifier = Modifier
-                                            .height(46.dp)
-                                            .testTag("open_style_studio_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Layers,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(17.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Style",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
                                 }
                             }
                         }

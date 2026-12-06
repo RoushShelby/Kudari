@@ -531,16 +531,21 @@ class DrivePulseViewModel(
         lateralG: Double,
         longitudinalG: Double
     ) {
-        val clampedMs2 = accelMs2.coerceIn(0.0, 25.0)
-        val clampedLatG = lateralG.coerceIn(-2.5, 2.5)
-        val clampedLonG = longitudinalG.coerceIn(-2.5, 2.5)
+        // Stopped: any G reading is the phone being picked up, flipped or set down, not the car.
+        // Show zero and keep it out of the trip's average and peak.
+        // Not driving: G-force isn't tracked or shown until a drive starts.
+        val notDriving = _session.value.recordingState != RecordingState.RECORDING
+        val stopped = notDriving || isStoppedForGForce(_session.value.currentSpeedMph)
+        val clampedMs2 = if (stopped) 0.0 else accelMs2.coerceIn(0.0, 25.0)
+        val clampedLatG = if (stopped) 0.0 else lateralG.coerceIn(-2.5, 2.5)
+        val clampedLonG = if (stopped) 0.0 else longitudinalG.coerceIn(-2.5, 2.5)
         val totalG = kotlin.math.hypot(clampedLatG, clampedLonG)
             .coerceAtLeast(UnitFormatter.ms2ToG(clampedMs2))
             .coerceIn(0.0, 2.5)
         val effectiveMs2 = maxOf(clampedMs2, totalG * UnitFormatter.GRAVITY_MS2).coerceIn(0.0, 25.0)
 
         val state = _session.value
-        if (state.recordingState == RecordingState.RECORDING) {
+        if (state.recordingState == RecordingState.RECORDING && !stopped) {
             accelSum += effectiveMs2
             accelCount += 1L
             minuteWindowAccelSum += effectiveMs2
@@ -1816,3 +1821,9 @@ class DrivePulseViewModel(
         const val TAG = "DrivePulseVM"
     }
 }
+
+/** Below this speed the car counts as stopped and G-force readings are ignored. */
+internal const val G_FORCE_MIN_SPEED_MPH = 2.0
+
+/** True when the car is stopped, so a G-force reading is the phone moving, not the car. */
+internal fun isStoppedForGForce(speedMph: Double): Boolean = !(speedMph >= G_FORCE_MIN_SPEED_MPH)

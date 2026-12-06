@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.GpsNotFixed
 import androidx.compose.material.icons.rounded.LightMode
@@ -88,6 +89,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.auth.rememberGoogleSignIn
 import com.example.data.ProfileAvatarMode
@@ -324,6 +326,7 @@ fun SettingsScreen(
                             onSignOut = onSignOut
                         )
                         SafetyPrivacyCreditsCard()
+                        AppVersionCard()
                         Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
@@ -428,6 +431,10 @@ fun SettingsScreen(
 
                     item {
                         SafetyPrivacyCreditsCard()
+                    }
+
+                    item {
+                        AppVersionCard()
                     }
                 }
             }
@@ -1150,6 +1157,44 @@ private fun StorageAndCloudCard(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Shows the installed version, so testers can tell which release they're on. */
+@Composable
+private fun AppVersionCard() {
+    Surface(
+        shape = kudariShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().testTag("settings_version_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = "Version",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "Kudari ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("settings_version_text")
+            )
         }
     }
 }
