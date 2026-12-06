@@ -1694,7 +1694,7 @@ private fun OsmAttributionPill(
     ) {
         Text(
             text = if (isSatellite) {
-                "Imagery © Esri • © OpenStreetMap"
+                "Esri, Maxar, Earthstar Geographics • © OpenStreetMap"
             } else {
                 "© OpenStreetMap contributors"
             },

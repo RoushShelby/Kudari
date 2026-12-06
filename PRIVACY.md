@@ -1,0 +1,39 @@
+# Kudari Privacy Policy
+
+_Last updated: December 4, 2026_
+
+## Summary
+
+Kudari has no servers and no accounts of its own. Your drives are stored on your phone. Nothing is sold, shared for advertising, or sent to the developer.
+
+## Data stored on your device
+
+Kudari saves the drives you record (route, speed, acceleration, g-force, speed-limit events, trip names), your settings, saved and recent places, and any profile photo you choose. This data stays in the app's private storage on your phone until you delete it or uninstall the app.
+
+## Location
+
+Kudari uses your device's location while you drive to show your position, record your route, look up speed limits and give directions. Location is processed on your device.
+
+## Map, search and routing services
+
+To draw maps, search for places and calculate routes, Kudari sends the needed coordinates or search text to public mapping services: OpenStreetMap tiles and Nominatim, OpenFreeMap, Esri ArcGIS map tiles, Photon (Komoot), OSRM routing, and the Overpass API. These requests do not include your name or Google account. Each service has its own privacy policy.
+
+## Google sign-in and Google Drive backup (optional)
+
+You can use Kudari without signing in. If you sign in with Google, Kudari asks for the `drive.file` permission, which only lets the app see and edit files and folders it creates. It cannot see the rest of your Google Drive.
+
+With backup turned on, Kudari writes one file, `kudari_backup.json`, containing your drives and settings, into the Drive folder you choose. It reads your Google account name, email address and profile photo to show who is signed in. This information goes only between your phone and Google. The developer never receives it.
+
+Kudari's use of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
+
+## Deleting your data
+
+You can delete any drive in the app. Uninstalling Kudari removes everything stored on your phone. To remove your backup, delete the Kudari folder or `kudari_backup.json` from Google Drive. You can revoke Kudari's access at any time at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+
+## Children
+
+Kudari is not directed at children under 13.
+
+## Contact
+
+Questions: drbatman24@gmail.com
