@@ -23,11 +23,7 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import android.graphics.RectF
 import android.graphics.Typeface
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -51,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -124,6 +121,12 @@ private const val MAX_ZOOM = 19.5
 
 /** Camera pitch used by the tilted 3D view, in degrees. */
 const val MAP_3D_TILT_DEG = 58f
+
+/** Frame rate for the follow camera and map rendering. Kept low to save battery and heat. */
+private const val MAP_FPS = 30
+
+/** Frame rate for the GPS pulse and moving route dashes drawn over the map. */
+private const val OVERLAY_FPS = 20
 
 /**
  * Draw-phase camera state for InteractiveRouteMap.
@@ -390,12 +393,14 @@ fun InteractiveRouteMap(
         }
         var lastKey = ""
         var lastQueryMs = 0L
+        var readsHere = 0
         while (isActive) {
             delay(800L)
             val now = System.currentTimeMillis()
             val key = "${(cameraState.centerLat * 2000).toLong()}_${(cameraState.centerLng * 2000).toLong()}_${(cameraState.zoomLevel * 4).toInt()}"
-            // Re-read when the camera moved, and every few seconds anyway while tiles finish loading.
-            if (key == lastKey && now - lastQueryMs < 4000L) continue
+            // Re-read when the camera moved, and a few more times while tiles finish loading.
+            if (key == lastKey && (now - lastQueryMs < 4000L || readsHere >= 3)) continue
+            readsHere = if (key == lastKey) readsHere + 1 else 0
             lastKey = key
             lastQueryMs = now
             if (cameraState.zoomLevel - 1.0 < POI_MIN_GL_ZOOM) {
@@ -453,11 +458,18 @@ fun InteractiveRouteMap(
 
     LaunchedEffect(motionSmoother) {
         var lastFrameMs = 0L
+        var idle = false
         while (isActive) {
+            // Move the camera at MAP_FPS rather than every display frame: each camera move makes
+            // MapLibre redraw the tilted 3D map, and 30 fps still looks smooth for a car on a map.
+            // With nothing moving, check far less often.
+            delay(if (idle) 150L else 1000L / MAP_FPS)
             withFrameMillis { frameMs ->
                 val dtSec = if (lastFrameMs == 0L) 0.016 else ((frameMs - lastFrameMs) / 1000.0).coerceIn(0.001, 0.1)
                 lastFrameMs = frameMs
-                if (motionSmoother.step(frameMs)) {
+                val moved = motionSmoother.step(frameMs)
+                var rotated = false
+                if (moved) {
                     val pt = motionSmoother.currentPoint()
                     smoothedLocation.value = pt
                     if (pt != null && (followGpsState.value || !hasSnappedToGps)) {
@@ -473,8 +485,10 @@ fun InteractiveRouteMap(
                     if (delta > 180.0) delta -= 360.0 else if (delta < -180.0) delta += 360.0
                     if (abs(delta) > 0.05) {
                         cameraState.rotateBy(delta * (1.0 - exp(-dtSec * 5.0)))
+                        rotated = true
                     }
                 }
+                idle = !moved && !rotated
             }
         }
     }
@@ -795,7 +809,11 @@ private fun MapLibreBaseMap(
             .attributionEnabled(false)
             .logoEnabled(false)
             .compassEnabled(false)
-        MapView(context, options).apply { onCreate(null) }
+        MapView(context, options).apply {
+            onCreate(null)
+            // The camera only moves at MAP_FPS, so rendering faster just burns battery and heat.
+            setMaximumFps(MAP_FPS)
+        }
     }
 
     DisposableEffect(lifecycleOwner, mapView) {
@@ -1033,25 +1051,20 @@ private fun LiveMapOverlayCanvas(
     customFinish: GeoPointData? = null,
     modifier: Modifier = Modifier
 ) {
-    val pulseTransition = rememberInfiniteTransition(label = "gpsPulse")
-    val gpsPulseState = pulseTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "gpsPulseRadius"
-    )
-    val dashPhaseState = pulseTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 64f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "dashPhase"
-    )
+    // The GPS pulse and the moving route dashes tick at OVERLAY_FPS instead of the display's full
+    // refresh rate (often 90-120 Hz). An infinite transition would redraw this whole overlay, route
+    // and all, every frame for as long as the map is open, which is a big part of the phone heating up.
+    val gpsPulseState = remember { mutableFloatStateOf(0.35f) }
+    val dashPhaseState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = System.nanoTime()
+        while (isActive) {
+            val ms = (System.nanoTime() - start) / 1_000_000L
+            gpsPulseState.floatValue = 0.35f + 0.65f * ((ms % 1500L) / 1500f)
+            dashPhaseState.floatValue = 64f * ((ms % 1600L) / 1600f)
+            delay(1000L / OVERLAY_FPS)
+        }
+    }
 
     // Pre-allocated Path objects reused via rewind() to keep overlay draws GC-free
     val reusableAltPath = remember { Path() }
