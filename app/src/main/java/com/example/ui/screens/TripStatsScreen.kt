@@ -557,8 +557,23 @@ private fun TripDetailScreen(
         }
     }
 
-    fun jumpToSampleIndex(idx: Int) {
+    // Scrubbing pauses a playing replay; letting go resumes it from the new spot.
+    var resumeAfterScrub by remember(trip.id) { mutableStateOf(false) }
+
+    fun beginScrub() {
+        if (isReplaying) resumeAfterScrub = true
         isReplaying = false
+    }
+
+    fun endScrub() {
+        if (resumeAfterScrub) {
+            resumeAfterScrub = false
+            if (replayProgress < 0.995f) isReplaying = true
+        }
+    }
+
+    fun jumpToSampleIndex(idx: Int) {
+        beginScrub()
         if (samples.isNotEmpty()) {
             val safe = idx.coerceIn(0, samples.lastIndex)
             selectedSampleIndex = safe
@@ -567,7 +582,7 @@ private fun TripDetailScreen(
     }
 
     fun jumpToProgress(fraction: Float) {
-        isReplaying = false
+        beginScrub()
         val clamped = fraction.coerceIn(0f, 1f)
         replayProgress = clamped
         if (samples.size >= 2) {
@@ -636,6 +651,7 @@ private fun TripDetailScreen(
                         },
                         onSelectSpeed = { playbackSpeed = it },
                         onScrubProgress = { jumpToProgress(it) },
+                        onScrubFinished = { endScrub() },
                         onSelectLineStyle = { previewLineStyle = it },
                         modifier = Modifier
                             .weight(0.50f)
@@ -660,6 +676,7 @@ private fun TripDetailScreen(
                             gForceTimeline = gForceTimeline,
                             selectedIndex = selectedSampleIndex,
                             onSelectIndex = { jumpToSampleIndex(it) },
+                            onScrubEnd = { endScrub() },
                             useMetric = useMetric
                         )
 
@@ -733,6 +750,7 @@ private fun TripDetailScreen(
                         },
                         onSelectSpeed = { playbackSpeed = it },
                         onScrubProgress = { jumpToProgress(it) },
+                        onScrubFinished = { endScrub() },
                         onSelectLineStyle = { previewLineStyle = it }
                     )
 
@@ -741,6 +759,7 @@ private fun TripDetailScreen(
                         gForceTimeline = gForceTimeline,
                         selectedIndex = selectedSampleIndex,
                         onSelectIndex = { jumpToSampleIndex(it) },
+                        onScrubEnd = { endScrub() },
                         useMetric = useMetric
                     )
 
@@ -1002,6 +1021,7 @@ private fun RecordedRouteReplayCard(
     onRestartReplay: () -> Unit,
     onSelectSpeed: (Int) -> Unit,
     onScrubProgress: (Float) -> Unit,
+    onScrubFinished: () -> Unit,
     onSelectLineStyle: (RouteLineStyle) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1149,6 +1169,7 @@ private fun RecordedRouteReplayCard(
                     Slider(
                         value = replayProgress,
                         onValueChange = onScrubProgress,
+                        onValueChangeFinished = onScrubFinished,
                         colors = SliderDefaults.colors(
                             thumbColor = Color(0xFF22C55E),
                             activeTrackColor = MaterialTheme.colorScheme.primary
