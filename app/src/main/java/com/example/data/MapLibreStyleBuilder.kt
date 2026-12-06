@@ -177,12 +177,12 @@ object MapLibreStyleBuilder {
     { "id": "$LAYER_BUILDING_OUTLINE", "type": "line", "source": "openmaptiles", "source-layer": "building", "minzoom": 14,
       "layout": { "visibility": "${vis(!buildings3d)}" },
       "paint": { "line-color": "$bRim", "line-width": ["interpolate", ["linear"], ["zoom"], 14, 0.4, 18, 1.4] } },
-    { "id": "$LAYER_BUILDING_3D", "type": "fill-extrusion", "source": "openmaptiles", "source-layer": "building", "minzoom": 13,
+    { "id": "$LAYER_BUILDING_3D", "type": "fill-extrusion", "source": "openmaptiles", "source-layer": "building", "minzoom": 14,
       "filter": ["!=", ["get", "hide_3d"], true],
       "layout": { "visibility": "${vis(buildings3d)}" },
       "paint": {
         "fill-extrusion-color": "$bExtrude",
-        "fill-extrusion-height": ["interpolate", ["linear"], ["zoom"], 13, 0, 14.5, ["coalesce", ["get", "render_height"], 6]],
+        "fill-extrusion-height": ["interpolate", ["linear"], ["zoom"], 14, 0, 15, ["coalesce", ["get", "render_height"], 6]],
         "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
         "fill-extrusion-opacity": 0.92,
         "fill-extrusion-vertical-gradient": true
