@@ -161,7 +161,9 @@ fun SpeedProfileGraph(
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
     useMetric: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Called when a tap or drag on the graph is released. */
+    onScrubEnd: () -> Unit = {}
 ) {
     val primaryAccent = MaterialTheme.colorScheme.primary
     val scrubberColor = MaterialTheme.colorScheme.onSurface
@@ -308,10 +310,14 @@ fun SpeedProfileGraph(
                             .pointerInput(samples) {
                                 detectTapGestures { offset ->
                                     updateIndexFromX(offset.x, size.width)
+                                    onScrubEnd()
                                 }
                             }
                             .pointerInput(samples) {
-                                detectHorizontalDragGestures { change, _ ->
+                                detectHorizontalDragGestures(
+                                    onDragEnd = { onScrubEnd() },
+                                    onDragCancel = { onScrubEnd() }
+                                ) { change, _ ->
                                     change.consume()
                                     updateIndexFromX(change.position.x, size.width)
                                 }
