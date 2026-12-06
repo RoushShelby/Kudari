@@ -226,6 +226,8 @@ class DrivePulseViewModel(
     private var pendingLimitMph: Int? = null
     private var pendingLimitHits = 0
     private var activeZoneKey: String? = null
+    /** OSM way the limit currently comes from, so the next match prefers staying on it. */
+    private var activeWayId: Long? = null
     private var activeHighwayClass: String? = null
     private var limitDropGraceUntilMs = 0L
 
@@ -674,7 +676,9 @@ class DrivePulseViewModel(
                     fallbackMph = fallback,
                     bearingDeg = bearingForMatch,
                     prefetchLat = prefetchPoint.lat,
-                    prefetchLng = prefetchPoint.lng
+                    prefetchLng = prefetchPoint.lng,
+                    previousWayId = activeWayId,
+                    previousRoadName = _session.value.activeRoadName
                 )
                 // Preview the limit a few seconds ahead (cache only, no network).
                 val upcoming = if (moving) {
@@ -685,7 +689,10 @@ class DrivePulseViewModel(
                 } else {
                     null
                 }
-                if (_session.value.manualSpeedLimitOverride == null) {
+                // Parked or stopped at a light, there's no heading to tell roads apart, so keep the
+                // road we were on instead of snapping to whatever is closest (often a highway).
+                val holdWhileStopped = !moving && activeWayId != null
+                if (_session.value.manualSpeedLimitOverride == null && !holdWhileStopped) {
                     _session.update { st -> applySpeedLimitResult(st, limitRes, upcoming) }
                 }
             }
@@ -735,7 +742,10 @@ class DrivePulseViewModel(
             // Require 1.5 mph grace tolerance & 2 consecutive GPS ticks to prevent false alarms at zone transitions.
             // Right after the limit drops, give the driver a few seconds to slow down before flagging.
             val inDropGrace = System.currentTimeMillis() < limitDropGraceUntilMs
-            val rawExceeding = computedSpeedMph > limit + 1.5 && !inDropGrace
+            // Only a posted limit (from map data, TomTom or the driver) counts as speeding. A limit
+            // guessed from the road type is shown as an estimate and never flags the driver.
+            val postedLimit = state.speedLimitFromRoadTag || state.manualSpeedLimitOverride != null
+            val rawExceeding = postedLimit && computedSpeedMph > limit + 1.5 && !inDropGrace
             if (rawExceeding) {
                 consecutiveViolationTicks += 1
             } else {
@@ -837,6 +847,7 @@ class DrivePulseViewModel(
             !limitRes.roadName.equals(st.activeRoadName, ignoreCase = true)
         val zoneChanged = limitRes.zoneKey != null && limitRes.zoneKey != activeZoneKey
         if (limitRes.wayId != null) {
+            activeWayId = limitRes.wayId
             activeZoneKey = limitRes.zoneKey
             activeHighwayClass = limitRes.highwayClass
         }
@@ -863,7 +874,7 @@ class DrivePulseViewModel(
 
         // Re-evaluate speeding instantly so stepping from 45 -> 50 -> 55 -> 60 mph clears alerts immediately
         val nextExcess = (st.currentSpeedMph - nextLimit.toDouble()).coerceAtLeast(0.0)
-        val stillExceeding = st.currentSpeedMph > nextLimit.toDouble() + 1.5
+        val stillExceeding = nextFromTag && st.currentSpeedMph > nextLimit.toDouble() + 1.5
         if (!stillExceeding) {
             consecutiveViolationTicks = 0
         }
