@@ -576,7 +576,7 @@ fun RecordedTripMapCanvas(
                 .padding(8.dp)
         ) {
             Text(
-                text = if (useSatellite) "Imagery © Esri" else "© OpenStreetMap contributors",
+                text = if (useSatellite) "Esri, Maxar, Earthstar Geographics" else "© OpenStreetMap contributors",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
