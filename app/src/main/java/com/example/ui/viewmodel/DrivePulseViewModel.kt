@@ -533,7 +533,9 @@ class DrivePulseViewModel(
     ) {
         // Stopped: any G reading is the phone being picked up, flipped or set down, not the car.
         // Show zero and keep it out of the trip's average and peak.
-        val stopped = isStoppedForGForce(_session.value.currentSpeedMph)
+        // Not driving: G-force isn't tracked or shown until a drive starts.
+        val notDriving = _session.value.recordingState != RecordingState.RECORDING
+        val stopped = notDriving || isStoppedForGForce(_session.value.currentSpeedMph)
         val clampedMs2 = if (stopped) 0.0 else accelMs2.coerceIn(0.0, 25.0)
         val clampedLatG = if (stopped) 0.0 else lateralG.coerceIn(-2.5, 2.5)
         val clampedLonG = if (stopped) 0.0 else longitudinalG.coerceIn(-2.5, 2.5)
