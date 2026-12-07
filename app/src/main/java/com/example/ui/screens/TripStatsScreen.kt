@@ -3,7 +3,6 @@ package com.example.ui.screens
 import com.example.ui.theme.kudariShape
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,8 +41,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -504,12 +501,10 @@ private fun TripDetailScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var renameText by remember(trip.title) { mutableStateOf(trip.title) }
-    var previewLineStyle by remember(trip.lineStyle) {
-        mutableStateOf(
-            RouteLineStyle.fromKey(trip.lineStyle).let { saved ->
-                if (saved == RouteLineStyle.NEON_SOLID) RouteLineStyle.SPEED_HEATMAP else saved
-            }
-        )
+    val previewLineStyle = remember(trip.lineStyle) {
+        RouteLineStyle.fromKey(trip.lineStyle).let { saved ->
+            if (saved == RouteLineStyle.NEON_SOLID) RouteLineStyle.SPEED_HEATMAP else saved
+        }
     }
 
     val samples = remember(trip.speedSamples) { trip.parsedSpeedSamples() }
@@ -652,7 +647,6 @@ private fun TripDetailScreen(
                         onSelectSpeed = { playbackSpeed = it },
                         onScrubProgress = { jumpToProgress(it) },
                         onScrubFinished = { endScrub() },
-                        onSelectLineStyle = { previewLineStyle = it },
                         modifier = Modifier
                             .weight(0.50f)
                             .fillMaxHeight()
@@ -750,8 +744,7 @@ private fun TripDetailScreen(
                         },
                         onSelectSpeed = { playbackSpeed = it },
                         onScrubProgress = { jumpToProgress(it) },
-                        onScrubFinished = { endScrub() },
-                        onSelectLineStyle = { previewLineStyle = it }
+                        onScrubFinished = { endScrub() }
                     )
 
                     SpeedProfileGraph(
@@ -1022,7 +1015,6 @@ private fun RecordedRouteReplayCard(
     onSelectSpeed: (Int) -> Unit,
     onScrubProgress: (Float) -> Unit,
     onScrubFinished: () -> Unit,
-    onSelectLineStyle: (RouteLineStyle) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -1205,32 +1197,6 @@ private fun RecordedRouteReplayCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-            }
-
-            // Line style selector chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                RouteLineStyle.entries.forEach { style ->
-                    FilterChip(
-                        selected = previewLineStyle == style,
-                        onClick = { onSelectLineStyle(style) },
-                        shape = kudariShape(8.dp),
-                        label = {
-                            Text(
-                                text = style.displayName,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                            selectedLabelColor = MaterialTheme.colorScheme.primary
-                        )
-                    )
                 }
             }
         }
