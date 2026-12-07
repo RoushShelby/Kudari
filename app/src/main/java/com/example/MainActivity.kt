@@ -1,5 +1,8 @@
 package com.example
 
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.Close
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -799,7 +802,20 @@ private fun triggerSafetyVibration(context: Context) {
 private fun SwipeableSnackbarHost(hostState: SnackbarHostState) {
     SnackbarHost(hostState) { data ->
         SwipeRightToDismiss(resetKey = data, onDismissed = { data.dismiss() }) {
-            Snackbar(data)
+            // A close button as well as the swipe, for drivers who can't swipe.
+            Snackbar(
+                modifier = Modifier.padding(12.dp),
+                action = data.visuals.actionLabel?.let { label ->
+                    { TextButton(onClick = { data.performAction() }) { Text(label) } }
+                },
+                dismissAction = {
+                    IconButton(onClick = { data.dismiss() }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close")
+                    }
+                }
+            ) {
+                Text(data.visuals.message)
+            }
         }
     }
 }

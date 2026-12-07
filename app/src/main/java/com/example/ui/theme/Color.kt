@@ -28,7 +28,7 @@ val SolarAmber = Color(0xFFD97706)           // amber-600
 val SolarAmberContainer = Color(0xFFFFFBEB)  // amber-50
 
 // Tertiary: Stage Split Green
-val HyperMint = Color(0xFF16A34A)            // green-600
+val HyperMint = Color(0xFF15803D)            // green-700: 5:1 on white, readable as text
 val HyperMintContainer = Color(0xFFF0FDF4)   // green-50
 
 // FIA Red Flag / Speed Violation Crimson

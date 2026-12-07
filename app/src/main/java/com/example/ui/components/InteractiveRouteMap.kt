@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import android.graphics.Paint
 import android.graphics.PointF
 import androidx.compose.animation.core.Animatable
@@ -541,7 +545,30 @@ fun InteractiveRouteMap(
     // Track active fling inertia job so any new touch cancels inertia instantly
     var flingJob by remember { mutableStateOf<Job?>(null) }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .semantics {
+                contentDescription = "Map"
+                // TalkBack can't pinch or drag, so zoom and pan are offered as actions.
+                customActions = listOf(
+                    CustomAccessibilityAction("Zoom in") { cameraState.zoomBy(1.0); true },
+                    CustomAccessibilityAction("Zoom out") { cameraState.zoomBy(-1.0); true },
+                    CustomAccessibilityAction("Move map up") {
+                        onUserPanState.value(); cameraState.panByPixels(0f, 400f); true
+                    },
+                    CustomAccessibilityAction("Move map down") {
+                        onUserPanState.value(); cameraState.panByPixels(0f, -400f); true
+                    },
+                    CustomAccessibilityAction("Move map left") {
+                        onUserPanState.value(); cameraState.panByPixels(400f, 0f); true
+                    },
+                    CustomAccessibilityAction("Move map right") {
+                        onUserPanState.value(); cameraState.panByPixels(-400f, 0f); true
+                    }
+                )
+            }
+    ) {
         // Layer 1: GPU-rendered vector base map (MapLibre + OpenFreeMap) with 2D / tilted 3D views.
         MapLibreBaseMap(
             bridge = bridge,
@@ -1101,7 +1128,10 @@ private fun LiveMapOverlayCanvas(
     // and all, every frame for as long as the map is open, which is a big part of the phone heating up.
     val gpsPulseState = remember { mutableFloatStateOf(0.35f) }
     val dashPhaseState = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    // "Remove animations" in Android settings: the pulse and dashes stay still.
+    val reduceMotion = rememberReduceMotion()
+    LaunchedEffect(reduceMotion) {
+        if (reduceMotion) return@LaunchedEffect
         val start = System.nanoTime()
         while (isActive) {
             val ms = (System.nanoTime() - start) / 1_000_000L
