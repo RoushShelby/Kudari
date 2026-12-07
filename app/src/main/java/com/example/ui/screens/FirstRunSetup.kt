@@ -229,5 +229,5 @@ private val PRIVACY_POINTS = listOf(
     "• Kudari uses your precise location to show the map, speed and speed limits, and to record drives. While a drive is recording it keeps using location with the screen off, shown by a notification.",
     "• Your trips, road reports and places are stored on this phone. If you sign in with Google, trips are also backed up to your own Google Drive. Kudari has no servers of its own.",
     "• To draw the map, search places, find speed limits and route you, the app sends nearby coordinates or your search text to OpenStreetMap services, Photon, OSRM and TomTom.",
-    "• No ads, no tracking, and nothing is sold. Settings → About → Delete all my data erases everything at any time."
+    "• No ads, no tracking, and nothing is sold. Settings → About → Delete all my data erases everything on this phone at any time (backups in your Google Drive stay until you delete them there)."
 )
