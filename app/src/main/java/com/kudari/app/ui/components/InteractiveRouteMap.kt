@@ -474,6 +474,8 @@ fun InteractiveRouteMap(
     // glide at display refresh rate using dead-reckoning between fixes (see LiveMotionSmoother).
     val motionSmoother = remember { LiveMotionSmoother() }
     val smoothedLocation = remember { mutableStateOf<GeoPointData?>(null) }
+    // Phone compass, for the puck heading cone while parked or slow (spinning the phone turns it).
+    val compassHeading = rememberDeviceHeading { smoothedLocation.value?.let { it.lat to it.lng } }
 
     LaunchedEffect(currentLocation) {
         if (currentLocation == null) {
@@ -668,6 +670,7 @@ fun InteractiveRouteMap(
             lineColor = lineColor,
             lineWidthDp = lineWidthDp,
             currentLocationState = smoothedLocation,
+            compassHeadingState = compassHeading,
             trackedPath = trackedPath,
             activeSpeedLimitMph = activeSpeedLimitMph,
             routeOptions = routeOptions,
@@ -1154,6 +1157,7 @@ private fun LiveMapOverlayCanvas(
     lineColor: RouteLineColor,
     lineWidthDp: Float,
     currentLocationState: State<GeoPointData?>,
+    compassHeadingState: State<Float?>,
     trackedPath: List<GeoPointData>,
     activeSpeedLimitMph: Int,
     routeOptions: List<RouteOption>,
@@ -1488,8 +1492,16 @@ private fun LiveMapOverlayCanvas(
                 center = gpsOff
             )
 
+            // Moving: GPS course. Slow or parked: the phone's compass, so the cone turns with the
+            // phone. The compass is only read when slow, so it doesn't redraw the overlay while driving.
+            val slow = currentLocation.speedMph < PUCK_GPS_HEADING_MPH
+            val heading = puckHeadingDeg(
+                currentLocation.speedMph,
+                currentLocation.bearing,
+                if (slow) compassHeadingState.value else null
+            )
             // Heading is relative to north; subtract the map rotation so the cone points the right way on screen.
-            val bearingRad = Math.toRadians(currentLocation.bearing - 90.0 - mapBearing)
+            val bearingRad = Math.toRadians(heading - 90.0 - mapBearing)
             val coneLen = 30.dp.toPx()
             val coneSpread = 0.42
             reusableConePath.rewind()
