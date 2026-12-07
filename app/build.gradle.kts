@@ -118,6 +118,8 @@ dependencies {
   implementation(libs.coil.compose)
   // Open-source GL map renderer (2D + tilted 3D with extruded buildings), fed by keyless OpenFreeMap tiles.
   implementation(libs.maplibre.android)
+  // Daily background check for a new Kudari release (built-in updater notification).
+  implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.converter.moshi)
   // Google sign-in + Drive authorization (Google Identity Services). Firebase was removed.
   implementation(libs.play.services.auth)

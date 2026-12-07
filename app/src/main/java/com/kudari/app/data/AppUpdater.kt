@@ -143,6 +143,13 @@ class AppUpdater(context: Context) {
 
     fun wasPromptDismissed(versionCode: Int): Boolean = prefs().getInt(KEY_DISMISSED, 0) >= versionCode
 
+    /** The last version the daily check posted a notification for. */
+    fun lastNotifiedVersion(): Int = prefs().getInt(KEY_NOTIFIED, 0)
+
+    fun markNotified(versionCode: Int) {
+        prefs().edit().putInt(KEY_NOTIFIED, versionCode).apply()
+    }
+
     private fun prefs() = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     companion object {
@@ -152,6 +159,7 @@ class AppUpdater(context: Context) {
         private const val APK_MIME = "application/vnd.android.package-archive"
         private const val PREFS = "kudari_updates"
         private const val KEY_DISMISSED = "dismissed_version_code"
+        private const val KEY_NOTIFIED = "notified_version_code"
         private const val PLAY_STORE = "com.android.vending"
 
         /** Release tags are v1.0.<CI run number>; the run number is the app's versionCode. */

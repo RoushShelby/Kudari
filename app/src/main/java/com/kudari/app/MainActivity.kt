@@ -1,5 +1,6 @@
 package com.kudari.app
 
+import com.kudari.app.data.UpdateCheckWorker
 import com.kudari.app.ui.components.AppUpdatePrompt
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
@@ -132,6 +133,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val themeStore = ThemePreferencesStore(applicationContext)
         val backupPrefsStore = AppContainer.get(this).backupPrefsStore
+        // Sideloaded installs: check once a day for a new release and notify.
+        UpdateCheckWorker.schedule(applicationContext)
 
         setContent {
             val themeSettings by themeStore.settings.collectAsStateWithLifecycle()
