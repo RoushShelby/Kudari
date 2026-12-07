@@ -45,7 +45,13 @@ data class SpeedLimitResult(
     val wayId: Long? = null,
     /** Point index of the last speed-limit sign passed on that way, or null if none. */
     val signIndex: Int? = null,
-    val highwayClass: String? = null
+    val highwayClass: String? = null,
+    /** True when travelling along the OSM way's direction, false against it, null when unknown. */
+    val forward: Boolean? = null,
+    /** The road's route number from OSM (for example "FM 1460" or "CR 111"), if any. */
+    val roadRef: String? = null,
+    /** True when the limit came from TomTom rather than OpenStreetMap. */
+    val fromTomTom: Boolean = false
 ) {
     /** Changes the moment the driver enters a new road piece or passes a speed-limit sign. */
     val zoneKey: String? get() = wayId?.let { "$it:${signIndex ?: -1}" }
@@ -76,9 +82,14 @@ class TrafficAndRoutingService(
     private val localityCache = ConcurrentHashMap<String, String>()
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Posted limits from TomTom for road pieces OpenStreetMap has no limit for, keyed by way id and
-    // direction. A value of 0 means TomTom had none either, so it isn't asked again.
+    // Posted limits from TomTom, keyed by way id and direction of travel along it. A value of 0 means
+    // TomTom had none for that road, so it isn't asked again. TomTom wins over OpenStreetMap's
+    // maxspeed tag: OSM tags in fast-growing areas are often out of date (a road rebuilt and
+    // re-signed 45 still tagged 35), while TomTom tracks posted signs.
     private val tomTomLimits = ConcurrentHashMap<String, Int>()
+    // The last TomTom limit seen on each named road, so a new piece of the same road keeps it while
+    // its own TomTom answer is on the way instead of flashing back to the OSM number.
+    private val tomTomRoadHints = ConcurrentHashMap<String, TomTomRoadHint>()
     @Volatile private var tomTomInFlight = false
     @Volatile private var lastTomTomRequestMs = 0L
     private val tomTomKey: String = try { BuildConfig.TOMTOM_API_KEY } catch (e: Throwable) { "" }
@@ -1222,9 +1233,11 @@ class TrafficAndRoutingService(
     }
 
     /**
-     * OpenStreetMap has no limit for many US roads, so the match falls back to a guess from the
-     * road type. For those, use TomTom's posted limit for the same spot when there's a key: cached
-     * per road piece, fetched in the background at most every few seconds.
+     * Uses TomTom's posted limit for the matched road piece when there's a key. OpenStreetMap often
+     * has no limit for US roads, and where it has one it can be years out of date, so TomTom wins
+     * whenever it answers for the same road. Only a speed-limit sign mapped on the way itself
+     * (which marks exactly where the limit changes) keeps the OSM value. Answers are cached per road
+     * piece and direction, and fetched in the background at most every few seconds.
      */
     private fun withTomTomLimit(
         matched: SpeedLimitResult,
@@ -1234,11 +1247,15 @@ class TrafficAndRoutingService(
         fetchIfMissing: Boolean
     ): SpeedLimitResult {
         val wayId = matched.wayId ?: return matched
-        if (matched.fromRoadTag || tomTomKey.isBlank()) return matched
-        val key = tomTomCacheKey(wayId, bearingDeg)
+        if (tomTomKey.isBlank() || matched.signIndex != null) return matched
+        val key = tomTomCacheKey(wayId, matched.forward)
         val cached = tomTomLimits[key]
         if (cached != null) {
-            return if (cached > 0) matched.copy(speedLimitMph = cached, fromRoadTag = true) else matched
+            if (cached > 0) {
+                rememberRoadHint(matched, lat, lng, bearingDeg, cached)
+                return matched.copy(speedLimitMph = cached, fromRoadTag = true, fromTomTom = true)
+            }
+            return matched
         }
         val now = System.currentTimeMillis()
         if (fetchIfMissing && !tomTomInFlight && now - lastTomTomRequestMs >= TOMTOM_MIN_INTERVAL_MS) {
@@ -1246,7 +1263,7 @@ class TrafficAndRoutingService(
             lastTomTomRequestMs = now
             prefetchScope.launch {
                 try {
-                    tomTomLimits[key] = fetchTomTomSpeedLimit(lat, lng, bearingDeg, matched.roadName) ?: 0
+                    tomTomLimits[key] = fetchTomTomSpeedLimit(lat, lng, bearingDeg, matched.roadName, matched.roadRef) ?: 0
                 } catch (e: Exception) {
                     Log.d("TrafficRouting", "TomTom speed limit failed: ${e.message}")
                 } finally {
@@ -1254,10 +1271,41 @@ class TrafficAndRoutingService(
                 }
             }
         }
+        // Still waiting on TomTom for this piece: keep the limit TomTom gave for the piece of the
+        // same road just behind us, heading the same way.
+        val hint = roadHintFor(matched, lat, lng, bearingDeg, now)
+        if (hint != null) return matched.copy(speedLimitMph = hint, fromRoadTag = true, fromTomTom = true)
         return matched
     }
 
-    private fun fetchTomTomSpeedLimit(lat: Double, lng: Double, bearingDeg: Float?, roadName: String?): Int? {
+    private fun roadHintKey(matched: SpeedLimitResult): String? =
+        (matched.roadRef ?: matched.roadName)?.let { normalizeStreet(it) }?.takeIf { it.isNotBlank() }
+
+    private fun rememberRoadHint(matched: SpeedLimitResult, lat: Double, lng: Double, bearingDeg: Float?, mph: Int) {
+        if (bearingDeg == null) return
+        val key = roadHintKey(matched) ?: return
+        tomTomRoadHints[key] = TomTomRoadHint(mph, lat, lng, bearingDeg.toDouble(), System.currentTimeMillis())
+    }
+
+    private fun roadHintFor(matched: SpeedLimitResult, lat: Double, lng: Double, bearingDeg: Float?, now: Long): Int? {
+        if (bearingDeg == null) return null
+        val key = roadHintKey(matched) ?: return null
+        val hint = tomTomRoadHints[key] ?: return null
+        if (now - hint.atMs > 5 * 60_000L) return null
+        if (angularDiffDeg(hint.bearingDeg, bearingDeg.toDouble()) > 60.0) return null
+        if (GpsTelemetryManager.haversineMeters(lat, lng, hint.lat, hint.lng) > 1_500.0) return null
+        return hint.mph
+    }
+
+    private data class TomTomRoadHint(
+        val mph: Int,
+        val lat: Double,
+        val lng: Double,
+        val bearingDeg: Double,
+        val atMs: Long
+    )
+
+    private fun fetchTomTomSpeedLimit(lat: Double, lng: Double, bearingDeg: Float?, roadName: String?, roadRef: String?): Int? {
         val heading = bearingDeg?.let { "&heading=" + String.format(Locale.US, "%.1f", it) } ?: ""
         val url = String.format(
             Locale.US,
@@ -1271,7 +1319,10 @@ class TrafficAndRoutingService(
                 ?.optJSONObject("address") ?: return null
             // Only trust it for the road we matched, so it can't hand us a nearby highway's limit.
             val street = address.optString("streetName").ifBlank { address.optString("street") }
-            if (!sameStreet(street, roadName)) return null
+            val routes = address.optJSONArray("routeNumbers")
+                ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } }
+                .orEmpty()
+            if (!tomTomMatchesRoad(street, routes, roadName, roadRef)) return null
             return parseTomTomSpeedLimit(address.optString("speedLimit"))
         }
     }
@@ -1403,7 +1454,8 @@ class TrafficAndRoutingService(
                                 forwardSpeedMph = fwdSpeed,
                                 backwardSpeedMph = bwdSpeed,
                                 points = points,
-                                signs = signs
+                                signs = signs,
+                                ref = tags.optString("ref").takeIf { it.isNotBlank() }
                             )
                         )
                     }
@@ -1424,7 +1476,8 @@ class TrafficAndRoutingService(
         val forwardSpeedMph: Int?,
         val backwardSpeedMph: Int?,
         val points: List<Pair<Double, Double>>,
-        val signs: List<SpeedSign> = emptyList()
+        val signs: List<SpeedSign> = emptyList(),
+        val ref: String? = null
     )
 
     /**
@@ -1446,13 +1499,15 @@ class TrafficAndRoutingService(
 
     companion object {
         private const val POI_RETRY_DELAY_MS = 90_000L
-        private const val TOMTOM_MIN_INTERVAL_MS = 4_000L
+        private const val TOMTOM_MIN_INTERVAL_MS = 3_000L
 
-        /** Way id plus a rough direction, since a road can have a different limit each way. */
-        internal fun tomTomCacheKey(wayId: Long, bearingDeg: Float?): String {
-            val dir = if (bearingDeg == null) "x" else ((((bearingDeg % 360f) + 360f) % 360f) / 90f).toInt().toString()
-            return "$wayId:$dir"
-        }
+        /** Way id plus the direction of travel along it, since a road can have a different limit each way. */
+        internal fun tomTomCacheKey(wayId: Long, forward: Boolean?): String =
+            "$wayId:" + when (forward) {
+                true -> "f"
+                false -> "b"
+                null -> "x"
+            }
 
         /** Reads TomTom's "45.00MPH" or "70.00KPH" into mph. */
         internal fun parseTomTomSpeedLimit(raw: String): Int? {
@@ -1463,18 +1518,56 @@ class TrafficAndRoutingService(
             return (Math.round(mph / 5.0) * 5).toInt().coerceIn(5, 85)
         }
 
-        /** Street names match loosely ("W Hero Way" vs "Hero Way"); a missing name on either side passes. */
+        private val STREET_WORDS = mapOf(
+            "road" to "rd", "street" to "st", "drive" to "dr", "boulevard" to "blvd", "avenue" to "ave",
+            "lane" to "ln", "highway" to "hwy", "parkway" to "pkwy", "trail" to "trl", "court" to "ct",
+            "circle" to "cir", "place" to "pl", "terrace" to "ter", "expressway" to "expy",
+            "freeway" to "fwy", "loop" to "lp", "route" to "rte"
+        )
+        private val DIRECTION_WORDS = setOf("n", "s", "e", "w", "north", "south", "east", "west", "ne", "nw", "se", "sw")
+
+        /** Lowercase words with suffixes and route prefixes abbreviated, so "Westinghouse Road" == "Westinghouse Rd". */
+        internal fun normalizeStreet(x: String): String {
+            val text = x.lowercase(Locale.US)
+                .replace(Regex("farm[ -]to[ -]market( road)?"), "fm")
+                .replace(Regex("ranch[ -]to[ -]market( road)?"), "rm")
+                .replace(Regex("county road"), "cr")
+                .replace(Regex("state highway"), "sh")
+                // "FM-1460" / "FM1460" -> "fm 1460"
+                .replace(Regex("([a-z])-?(\\d)"), "$1 $2")
+            return text.replace(Regex("[^a-z0-9 ]"), " ")
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() && it !in DIRECTION_WORDS }
+                .map { STREET_WORDS[it] ?: it }
+                .joinToString(" ")
+        }
+
+        /** Street names match loosely ("W Hero Way" vs "Hero Way", "Westinghouse Road" vs "Westinghouse Rd"); a missing name on either side passes. */
         internal fun sameStreet(a: String?, b: String?): Boolean {
             if (a.isNullOrBlank() || b.isNullOrBlank()) return true
-            fun norm(x: String) = x.lowercase(Locale.US)
-                .replace(Regex("[^a-z0-9 ]"), " ")
-                .split(Regex("\\s+"))
-                .filter { it.isNotBlank() && it !in setOf("n", "s", "e", "w", "north", "south", "east", "west") }
-                .joinToString(" ")
-            val na = norm(a)
-            val nb = norm(b)
+            val na = normalizeStreet(a)
+            val nb = normalizeStreet(b)
+            if (na.isBlank() || nb.isBlank()) return true
             return na == nb || na.contains(nb) || nb.contains(na)
         }
+
+        /**
+         * True when TomTom's answer is about the road we matched in OSM: by name, or by route number
+         * (TomTom may call FM 1460 "N A.W. Grimes Blvd" but still list "FM-1460" as its route).
+         */
+        internal fun tomTomMatchesRoad(street: String?, routeNumbers: List<String>, osmName: String?, osmRef: String?): Boolean {
+            val osmNames = listOfNotNull(osmName, osmRef).filter { it.isNotBlank() }
+            if (osmNames.isEmpty() || street.isNullOrBlank() && routeNumbers.isEmpty()) return true
+            val tomTomNames = (listOfNotNull(street) + routeNumbers).filter { it.isNotBlank() }
+            return osmNames.any { o -> tomTomNames.any { t -> sameStreet(t, o) } } ||
+                osmNames.flatMap { o -> routeKeys(o) }.toSet()
+                    .intersect(tomTomNames.flatMap { routeKeys(it) }.toSet()).isNotEmpty()
+        }
+
+        /** "FM 1460;CR 111" -> {"fm 1460", "cr 111"}: route-style names only (a prefix plus a number). */
+        private fun routeKeys(x: String): List<String> =
+            x.split(';', '/', ',').map { normalizeStreet(it) }
+                .filter { Regex("^[a-z]{1,4} \\d+[a-z]?$").matches(it) }
         internal fun parseOsmMaxSpeedToMph(raw: String): Int? {
             if (raw.isBlank()) return null
             val lower = raw.lowercase(Locale.US).trim()
@@ -1691,7 +1784,9 @@ class TrafficAndRoutingService(
                         fromRoadTag = hasExplicitTag,
                         wayId = way.wayId,
                         signIndex = passedSign?.pointIndex,
-                        highwayClass = way.highwayClass
+                        highwayClass = way.highwayClass,
+                        forward = if (validBearing) closestMovingForward else null,
+                        roadRef = way.ref
                     )
                 }
             }
