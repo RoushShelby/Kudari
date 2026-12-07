@@ -62,8 +62,7 @@ class MapTileCache {
     private fun downloadTile(url: String): ImageBitmap? {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "DrivePulseAndroid/1.0 (+https://drivepulse.app)")
-            .header("Referer", "https://drivepulse.app/")
+            .header("User-Agent", AppIdentity.USER_AGENT)
             .build()
 
         client.newCall(request).execute().use { response ->
