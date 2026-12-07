@@ -714,6 +714,18 @@ fun DriveMapScreen(
                                 ) {
                                     Text("Replay & Stats", color = HyperMint, fontWeight = FontWeight.Bold)
                                 }
+                                // A visible way to close it, for drivers who can't swipe.
+                                IconButton(
+                                    onClick = { viewModel.clearLastSavedTripNotice() },
+                                    modifier = Modifier.testTag("saved_trip_banner_close")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -965,7 +977,11 @@ fun DriveMapScreen(
                                                 text = UnitFormatter.formatSpeedInt(rememberSmoothedTelemetry(session.currentSpeedMph), useMetric),
                                                 style = RallyNumberStyle.copy(fontSize = 54.sp, lineHeight = 50.sp),
                                                 color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.testTag("live_speed_readout")
+                                                modifier = Modifier
+                                                    .semantics {
+                                                        contentDescription = liveSpeedSpoken(session.currentSpeedMph, session.speedViolationActive, useMetric)
+                                                    }
+                                                    .testTag("live_speed_readout")
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
@@ -1085,7 +1101,11 @@ fun DriveMapScreen(
                                             text = UnitFormatter.formatSpeedInt(rememberSmoothedTelemetry(session.currentSpeedMph), useMetric),
                                             style = TelemetryNumberStyle.copy(fontSize = 36.sp, lineHeight = 36.sp),
                                             color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.testTag("live_speed_readout")
+                                            modifier = Modifier
+                                                .semantics {
+                                                    contentDescription = liveSpeedSpoken(session.currentSpeedMph, session.speedViolationActive, useMetric)
+                                                }
+                                                .testTag("live_speed_readout")
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
@@ -1472,7 +1492,9 @@ private fun SpeedAndLimitCornerCluster(
                         text = UnitFormatter.formatSpeedInt(rememberSmoothedTelemetry(currentSpeedMph), useMetric),
                         style = TelemetryNumberStyle.copy(fontSize = 30.sp, lineHeight = 30.sp),
                         color = if (isViolating) SignalCrimson else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.testTag("live_speed_readout")
+                        modifier = Modifier
+                            .semantics { contentDescription = liveSpeedSpoken(currentSpeedMph, isViolating, useMetric) }
+                            .testTag("live_speed_readout")
                     )
                     Text(
                         text = UnitFormatter.speedUnit(useMetric).uppercase(),
@@ -1557,6 +1579,19 @@ private fun StageTimerPill(
     }
 }
 
+/** What TalkBack reads for the speed limit sign, e.g. "Speed limit 45 mph, over the limit". */
+internal fun speedLimitSpoken(speedLimitMph: Int, estimated: Boolean, over: Boolean, useMetric: Boolean): String {
+    val value = "${UnitFormatter.formatSpeedInt(speedLimitMph.toDouble(), useMetric)} ${UnitFormatter.speedUnit(useMetric)}"
+    val base = if (estimated) "Estimated speed limit $value" else "Speed limit $value"
+    return if (over) "$base, over the limit" else base
+}
+
+/** What TalkBack reads for the live speed, which the screen shows as a bare number. */
+internal fun liveSpeedSpoken(speedMph: Double, over: Boolean, useMetric: Boolean): String {
+    val value = "${UnitFormatter.formatSpeedInt(speedMph, useMetric)} ${UnitFormatter.speedUnit(useMetric)}"
+    return if (over) "Speed $value, over the limit" else "Speed $value"
+}
+
 @Composable
 private fun SpeedLimitRoadSign(
     speedLimitMph: Int,
@@ -1577,16 +1612,28 @@ private fun SpeedLimitRoadSign(
         shadowElevation = kudariShadow(4.dp),
         modifier = modifier
             .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = speedLimitSpoken(speedLimitMph, estimatedLimit, isViolating, useMetric)
+            }
             .testTag("speed_limit_sign")
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Speeding is shown in words as well as red, for drivers who can't tell the colours apart.
             Text(
-                text = if (estimatedLimit) "EST." else "LIMIT",
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
-                color = if (estimatedLimit) InkPrimary.copy(alpha = 0.55f) else InkPrimary,
+                text = when {
+                    isViolating -> "OVER"
+                    estimatedLimit -> "EST."
+                    else -> "LIMIT"
+                },
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 13.sp),
+                color = when {
+                    isViolating -> SignalCrimson
+                    estimatedLimit -> InkPrimary.copy(alpha = 0.55f)
+                    else -> InkPrimary
+                },
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
