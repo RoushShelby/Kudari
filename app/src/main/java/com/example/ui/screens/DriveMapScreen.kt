@@ -1264,7 +1264,7 @@ fun DriveMapScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Pinned at your current location for other drivers",
+                        text = "Pinned at your current location. Saved on this phone only; other drivers don't see it.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1280,7 +1280,7 @@ fun DriveMapScreen(
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    RoadReportType.entries.chunked(2).forEach { rowTypes ->
+                    com.example.model.EnforcementAlerts.visibleTypes().chunked(2).forEach { rowTypes ->
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             rowTypes.forEach { type ->
                                 RoadAlertReportTile(

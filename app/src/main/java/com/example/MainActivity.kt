@@ -674,6 +674,8 @@ private fun DriveTabBody(
     onClearSelectedTrip: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val prefsStore = AppContainer.get(LocalContext.current).backupPrefsStore
+    val backupSettings by prefsStore.backupSettings.collectAsStateWithLifecycle()
     Box(modifier = modifier.fillMaxSize()) {
         when (activeTab) {
             DriveTab.DRIVE -> DriveMapScreen(
@@ -759,6 +761,8 @@ private fun DriveTabBody(
                 onAvoidTollsChanged = { avoid ->
                     viewModel.updatePreferences { it.copy(avoidTolls = avoid) }
                 },
+                timeStagesOverLimit = backupSettings.timeStagesOverLimit,
+                onTimeStagesOverLimitChanged = { on -> prefsStore.setTimeStagesOverLimit(on) },
                 onSignOut = onSignOut
             )
         }
