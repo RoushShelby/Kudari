@@ -13,7 +13,7 @@
   <a href="../../releases/latest"><img src="https://img.shields.io/badge/download-latest%20APK-ff7a3d?style=for-the-badge&logo=android&logoColor=white" alt="Download the latest APK"></a>
   <img src="https://img.shields.io/badge/Android-7.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 7.0 or newer">
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=for-the-badge" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey?style=for-the-badge" alt="All rights reserved"></a>
 </p>
 
 ---
@@ -118,6 +118,6 @@ Map data, routes, traffic and speed limits may be inaccurate or out of date. Alw
 
 ## License
 
-Kudari is released under the [MIT License](LICENSE).
+Kudari's source code is shared for viewing only. All rights are reserved: you may not copy, modify, redistribute or reuse it without written permission. See [LICENSE](LICENSE).
 
-The MIT License covers Kudari's own code. Bundled libraries and fonts keep their own licenses, and map data and services have their own terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+That license covers Kudari's own code. Bundled libraries and fonts keep their own licenses, and map data and services have their own terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
