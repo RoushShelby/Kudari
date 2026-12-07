@@ -36,4 +36,4 @@ Kudari is not directed at children under 13.
 
 ## Contact
 
-Questions: drbatman24@gmail.com
+Questions: kudariapp.dev@gmail.com

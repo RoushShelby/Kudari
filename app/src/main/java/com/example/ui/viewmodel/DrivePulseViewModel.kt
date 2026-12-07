@@ -23,6 +23,7 @@ import com.example.model.OsmRoadMarker
 import com.example.data.LiveTrafficIncidentService
 import com.example.model.RecordingState
 import com.example.model.RoadReport
+import com.example.model.EnforcementAlerts
 import com.example.model.RoadReportType
 import com.example.model.RouteLineColor
 import com.example.model.RouteLineStyle
@@ -132,6 +133,8 @@ data class DriveSessionUiState(
     val customFinish: GeoPointData? = null,
     val stageStartedAtMs: Long? = null,
     val lastStageTimeMs: Long? = null,
+    /** The running stage went over a posted limit, so it won't be timed unless the driver opted in. */
+    val stageOverLimit: Boolean = false,
     /** Readable label for the custom start ("Dropped pin", a searched place...). */
     val customStartLabel: String? = null,
     /** Two-field start/destination planner is showing in place of the single search bar. */
@@ -461,7 +464,9 @@ class DrivePulseViewModel(
                     Log.w(TAG, "Road reports stream warning: ${error.message}")
                 }
                 .collect { reports ->
-                    val sorted = reports.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    val sorted = EnforcementAlerts.visible(reports.sortedByDescending { it.createdAt?.seconds ?: 0L }) {
+                        RoadReportType.fromKey(it.reportType)
+                    }
                     _session.update { it.copy(roadReports = sorted) }
                 }
         }
@@ -814,7 +819,8 @@ class DrivePulseViewModel(
                 violationCount = newViolationCount,
                 maxExcessSpeedMph = newMaxExcess,
                 trackedPath = newPath,
-                vibrationPulseId = newVibId
+                vibrationPulseId = newVibId,
+                stageOverLimit = state.stageOverLimit || (isViolating && state.stageStartedAtMs != null)
             )
         }
     }
@@ -967,7 +973,7 @@ class DrivePulseViewModel(
         val dStart = GpsTelemetryManager.haversineMeters(point.lat, point.lng, start.lat, start.lng)
         if (state.stageStartedAtMs == null) {
             if (dStart <= 30.0 && point.speedMph >= 2.0) {
-                _session.update { it.copy(stageStartedAtMs = now) }
+                _session.update { it.copy(stageStartedAtMs = now, stageOverLimit = false) }
                 // Past the start line: route straight to the finish from here.
                 if (state.customFinish != null) {
                     viewModelScope.launch { refreshTrafficRoutesInternal(silent = true, isReroute = true) }
@@ -978,12 +984,17 @@ class DrivePulseViewModel(
         val finish = state.customFinish ?: return
         val dFinish = GpsTelemetryManager.haversineMeters(point.lat, point.lng, finish.lat, finish.lng)
         if (dFinish <= 30.0 && now - state.stageStartedAtMs > 5_000L) {
-            val stageMs = now - state.stageStartedAtMs
+            val (timeMs, message) = stageFinish(
+                stageMs = now - state.stageStartedAtMs,
+                overLimit = state.stageOverLimit,
+                timeOverLimit = localPrefsStore.backupSettings.value.timeStagesOverLimit
+            )
             _session.update {
                 it.copy(
                     stageStartedAtMs = null,
-                    lastStageTimeMs = stageMs,
-                    statusMessage = "Stage complete: ${formatStageTime(stageMs)}"
+                    lastStageTimeMs = timeMs,
+                    stageOverLimit = false,
+                    statusMessage = message
                 )
             }
         }
@@ -1752,9 +1763,14 @@ class DrivePulseViewModel(
     // --- Live Community Road Reports (Police, Accidents, Hazards, Jams, Speed Cams) ---
 
     fun submitRoadReport(type: RoadReportType, note: String) {
+        // Never pin a report at a made-up spot: without a GPS fix there is nowhere true to put it.
         val loc = _session.value.currentLocation
-        val lat = TripRepository.fuzzCoordinate(loc?.lat ?: 37.7749, -90.0, 90.0)
-        val lng = TripRepository.fuzzCoordinate(loc?.lng ?: -122.4194, -180.0, 180.0)
+        if (loc == null) {
+            _session.update { it.copy(statusMessage = "Waiting for GPS. Reports need your location to be pinned.") }
+            return
+        }
+        val lat = TripRepository.fuzzCoordinate(loc.lat, -90.0, 90.0)
+        val lng = TripRepository.fuzzCoordinate(loc.lng, -180.0, 180.0)
         val sanitizedNote = TripRepository.sanitizePlainText(note, 140)
         val uid = currentUserId
         if (uid.isNullOrBlank()) {
@@ -1764,7 +1780,7 @@ class DrivePulseViewModel(
                 reportType = type.name,
                 lat = lat,
                 lng = lng,
-                note = sanitizedNote.ifBlank { "${type.displayName} pinned locally" },
+                note = sanitizedNote.ifBlank { "${type.displayName} reported on this phone" },
                 confirmations = 1L,
                 active = true,
                 createdAt = Timestamp.now(),
@@ -1773,7 +1789,7 @@ class DrivePulseViewModel(
             _session.update {
                 it.copy(
                     roadReports = listOf(localReport) + it.roadReports,
-                    statusMessage = "${type.displayName} pinned on this device"
+                    statusMessage = "${type.displayName} saved on this phone"
                 )
             }
             return
@@ -1784,12 +1800,12 @@ class DrivePulseViewModel(
                 type = type,
                 lat = lat,
                 lng = lng,
-                note = sanitizedNote.ifBlank { "${type.displayName} reported by driver" }
+                note = sanitizedNote.ifBlank { "${type.displayName} reported on this phone" }
             )
             res.fold(
                 onSuccess = {
                     _session.update {
-                        it.copy(statusMessage = "${type.displayName} pinned on the map")
+                        it.copy(statusMessage = "${type.displayName} saved on this phone")
                     }
                     if (_session.value.selectedDestination != null) {
                         refreshTrafficRoutesInternal(silent = true)
@@ -1893,7 +1909,7 @@ class DrivePulseViewModel(
     }
 
     private fun publishRoadMarkers() {
-        val combined = osmOnlyMarkers + liveIncidentMarkers
+        val combined = EnforcementAlerts.visible(osmOnlyMarkers + liveIncidentMarkers) { it.type }
         _session.update { it.copy(osmMarkers = combined) }
     }
 
@@ -1916,4 +1932,14 @@ internal suspend fun <T> retryOnce(delayMs: Long = 2_000L, block: suspend () -> 
     if (first.isSuccess || first.exceptionOrNull() is CancellationException) return first
     delay(delayMs)
     return block()
+}
+
+/**
+ * Result of crossing the stage finish: the time to show (null = not timed) and the status message.
+ * Only a posted limit sets [overLimit]; going over an estimated limit never voids a run.
+ */
+internal fun stageFinish(stageMs: Long, overLimit: Boolean, timeOverLimit: Boolean): Pair<Long?, String> = when {
+    !overLimit -> stageMs to "Stage complete: ${formatStageTime(stageMs)}"
+    timeOverLimit -> stageMs to "Stage complete: ${formatStageTime(stageMs)} (went over the posted limit)"
+    else -> null to "Stage finished but not timed: you went over the posted limit."
 }
