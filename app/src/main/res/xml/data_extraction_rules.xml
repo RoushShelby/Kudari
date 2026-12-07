@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 12 and newer. Same exclusions as backup_rules.xml for cloud backup. A cable or
-     phone-to-phone transfer, which the owner starts in person, still moves everything. -->
+     phone-to-phone transfer, which the owner starts in person, still moves everything.
+     The drivepulse_ database names are the app's pre-rename file names, kept so saved trips survive. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="database" path="drivepulse_local_trips.db" />

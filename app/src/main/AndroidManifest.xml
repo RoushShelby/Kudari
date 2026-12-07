@@ -24,12 +24,12 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MyApplication">
+        android:theme="@style/Theme.Kudari">
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.MyApplication" />
+            android:theme="@style/Theme.Kudari" />
         <!-- The launcher entry keeps the activity's old class name so home-screen icons that
              testers already placed keep working after the code moved to com.kudari.app.
              Launchers drop shortcuts whose component name disappears. -->
