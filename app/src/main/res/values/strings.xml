@@ -55,7 +55,6 @@
     <string name="settings_show_speed_desc">Display live speedometer next to the speed limit sign during an active drive</string>
     <string name="auth_safety_caption">Switch storage anytime in Settings • Always obey posted road signs &amp; traffic laws • © OpenStreetMap contributors</string>
     <string name="cd_profile_avatar">Driver profile picture</string>
-    <string name="action_change_avatar">Change Photo</string>
     <string name="avatar_dialog_title">Profile Picture</string>
     <string name="avatar_option_choose_photo">Choose Photo from Device</string>
     <string name="avatar_option_use_google">Use Google Account Photo</string>

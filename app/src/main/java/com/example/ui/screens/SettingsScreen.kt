@@ -425,7 +425,6 @@ private fun DriverStatusCard(
                 avatarMode = avatarMode,
                 customAvatarPath = customAvatarPath,
                 size = 52.dp,
-                showEditBadge = true,
                 onClick = onChangeAvatarClick,
                 testTagName = "settings_driver_avatar"
             )
@@ -1017,7 +1016,6 @@ private fun StorageAndCloudCard(
                         avatarMode = avatarMode,
                         customAvatarPath = customAvatarPath,
                         size = 42.dp,
-                        showEditBadge = true,
                         onClick = onChangeAvatarClick,
                         testTagName = "settings_account_avatar"
                     )
