@@ -386,14 +386,17 @@ fun SpeedProfileGraph(
                                 )
                             )
 
-                            // Violation spans shaded in crimson
+                            // Violation spans shaded in crimson, built into one reused path
+                            // instead of a new path per span.
+                            val vPath = Path()
                             for (i in 1 until samples.size) {
                                 val prev = samples[i - 1]
                                 val curr = samples[i]
                                 if (prev.speedMph > prev.speedLimitMph || curr.speedMph > curr.speedLimitMph) {
                                     val x1 = xFor(i - 1)
                                     val x2 = xFor(i)
-                                    val vPath = Path().apply {
+                                    vPath.apply {
+                                        reset()
                                         moveTo(x1, yFor(prev.speedLimitMph))
                                         lineTo(x1, yFor(max(prev.speedMph, prev.speedLimitMph)))
                                         lineTo(x2, yFor(max(curr.speedMph, curr.speedLimitMph)))
