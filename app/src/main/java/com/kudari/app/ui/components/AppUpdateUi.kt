@@ -18,7 +18,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +30,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -111,27 +114,26 @@ fun AppUpdateCard(modifier: Modifier = Modifier) {
                     )
                 }
             }
-            // Off: no start-up prompt and no daily notification, so a driver can stay on a
+            // Unchecked: no start-up prompt and no daily notification, so a driver can stay on a
             // version that works if a new one breaks something. "Check for updates" still works.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Check automatically", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        text = if (autoChecks) "Tells you when a new version is out" else "Stays on this version until you check",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                modifier = Modifier
+                    .toggleable(
+                        value = autoChecks,
+                        role = Role.Checkbox,
+                        onValueChange = { on ->
+                            autoChecks = on
+                            updater.setAutoChecksEnabled(on)
+                        }
                     )
-                }
-                Switch(
-                    checked = autoChecks,
-                    onCheckedChange = { on ->
-                        autoChecks = on
-                        updater.setAutoChecksEnabled(on)
-                    },
-                    modifier = Modifier.testTag("settings_update_auto_toggle")
+                    .testTag("settings_update_auto_toggle")
+            ) {
+                Checkbox(checked = autoChecks, onCheckedChange = null, modifier = Modifier.scale(0.8f))
+                Text(
+                    "Auto-update",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             when (val s = state) {
