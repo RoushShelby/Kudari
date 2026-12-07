@@ -38,7 +38,9 @@ data class BackupStorageSettings(
     val driveFolderId: String? = null,
     /** Human readable path of the picked folder, e.g. "My Drive / Kudari". */
     val driveFolderName: String? = null,
-    val lastDriveBackupAtMs: Long = 0L
+    val lastDriveBackupAtMs: Long = 0L,
+    /** Opt-in: time custom stages even after going over a posted limit. Off by default. */
+    val timeStagesOverLimit: Boolean = false
 )
 
 class LocalBackupPreferencesStore(context: Context) {
@@ -72,7 +74,8 @@ class LocalBackupPreferencesStore(context: Context) {
             customAvatarPath = rawPath,
             driveFolderId = prefs.getString(KEY_DRIVE_FOLDER_ID, null)?.takeIf { it.isNotBlank() },
             driveFolderName = prefs.getString(KEY_DRIVE_FOLDER_NAME, null)?.takeIf { it.isNotBlank() },
-            lastDriveBackupAtMs = prefs.getLong(KEY_LAST_DRIVE_BACKUP, 0L)
+            lastDriveBackupAtMs = prefs.getLong(KEY_LAST_DRIVE_BACKUP, 0L),
+            timeStagesOverLimit = prefs.getBoolean(KEY_TIME_STAGES_OVER_LIMIT, false)
         )
     }
 
@@ -125,6 +128,11 @@ class LocalBackupPreferencesStore(context: Context) {
     fun setContinueWithoutSignIn(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_CONTINUE_LOCAL, enabled).apply()
         _backupSettings.update { it.copy(continueWithoutSignIn = enabled) }
+    }
+
+    fun setTimeStagesOverLimit(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TIME_STAGES_OVER_LIMIT, enabled).apply()
+        _backupSettings.update { it.copy(timeStagesOverLimit = enabled) }
     }
 
     fun setShowCurrentSpeedWhileDriving(enabled: Boolean) {
@@ -243,5 +251,6 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_DRIVE_FOLDER_ID = "drive_backup_folder_id"
         private const val KEY_DRIVE_FOLDER_NAME = "drive_backup_folder_name"
         private const val KEY_LAST_DRIVE_BACKUP = "drive_last_backup_at_ms"
+        private const val KEY_TIME_STAGES_OVER_LIMIT = "time_stages_over_limit"
     }
 }
