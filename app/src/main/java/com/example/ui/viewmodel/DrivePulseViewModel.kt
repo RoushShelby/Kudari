@@ -132,6 +132,8 @@ data class DriveSessionUiState(
     val customFinish: GeoPointData? = null,
     val stageStartedAtMs: Long? = null,
     val lastStageTimeMs: Long? = null,
+    /** The running stage went over a posted limit, so it won't be timed unless the driver opted in. */
+    val stageOverLimit: Boolean = false,
     /** Readable label for the custom start ("Dropped pin", a searched place...). */
     val customStartLabel: String? = null,
     /** Two-field start/destination planner is showing in place of the single search bar. */
@@ -814,7 +816,8 @@ class DrivePulseViewModel(
                 violationCount = newViolationCount,
                 maxExcessSpeedMph = newMaxExcess,
                 trackedPath = newPath,
-                vibrationPulseId = newVibId
+                vibrationPulseId = newVibId,
+                stageOverLimit = state.stageOverLimit || (isViolating && state.stageStartedAtMs != null)
             )
         }
     }
@@ -967,7 +970,7 @@ class DrivePulseViewModel(
         val dStart = GpsTelemetryManager.haversineMeters(point.lat, point.lng, start.lat, start.lng)
         if (state.stageStartedAtMs == null) {
             if (dStart <= 30.0 && point.speedMph >= 2.0) {
-                _session.update { it.copy(stageStartedAtMs = now) }
+                _session.update { it.copy(stageStartedAtMs = now, stageOverLimit = false) }
                 // Past the start line: route straight to the finish from here.
                 if (state.customFinish != null) {
                     viewModelScope.launch { refreshTrafficRoutesInternal(silent = true, isReroute = true) }
@@ -978,12 +981,17 @@ class DrivePulseViewModel(
         val finish = state.customFinish ?: return
         val dFinish = GpsTelemetryManager.haversineMeters(point.lat, point.lng, finish.lat, finish.lng)
         if (dFinish <= 30.0 && now - state.stageStartedAtMs > 5_000L) {
-            val stageMs = now - state.stageStartedAtMs
+            val (timeMs, message) = stageFinish(
+                stageMs = now - state.stageStartedAtMs,
+                overLimit = state.stageOverLimit,
+                timeOverLimit = localPrefsStore.backupSettings.value.timeStagesOverLimit
+            )
             _session.update {
                 it.copy(
                     stageStartedAtMs = null,
-                    lastStageTimeMs = stageMs,
-                    statusMessage = "Stage complete: ${formatStageTime(stageMs)}"
+                    lastStageTimeMs = timeMs,
+                    stageOverLimit = false,
+                    statusMessage = message
                 )
             }
         }
@@ -1916,4 +1924,14 @@ internal suspend fun <T> retryOnce(delayMs: Long = 2_000L, block: suspend () -> 
     if (first.isSuccess || first.exceptionOrNull() is CancellationException) return first
     delay(delayMs)
     return block()
+}
+
+/**
+ * Result of crossing the stage finish: the time to show (null = not timed) and the status message.
+ * Only a posted limit sets [overLimit]; going over an estimated limit never voids a run.
+ */
+internal fun stageFinish(stageMs: Long, overLimit: Boolean, timeOverLimit: Boolean): Pair<Long?, String> = when {
+    !overLimit -> stageMs to "Stage complete: ${formatStageTime(stageMs)}"
+    timeOverLimit -> stageMs to "Stage complete: ${formatStageTime(stageMs)} (went over the posted limit)"
+    else -> null to "Stage finished but not timed: you went over the posted limit."
 }
