@@ -67,7 +67,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Bookmarks
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddAlert
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
@@ -77,13 +76,11 @@ import androidx.compose.material.icons.rounded.Hotel
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocalHospital
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBag
@@ -409,7 +406,7 @@ fun DriveMapScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             )
 
-            // Top-Right: Recenter GPS + 2D/3D view toggle
+            // Top-Right: Recenter / north-up button + 2D/3D view toggle
             Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -418,19 +415,17 @@ fun DriveMapScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ShadcnMapIconButton(
-                    icon = Icons.Rounded.MyLocation,
-                    contentDescription = stringResource(R.string.cd_recenter_gps),
-                    highlighted = followGps,
+                MapLocateButton(
+                    cameraState = cameraState,
+                    following = followGps,
+                    headingUpFollow = behindCar,
                     size = 44.dp,
-                    testTag = "recenter_gps_button",
-                    onClick = {
+                    onRecenter = {
                         followGps = true
                         recenterNonce += 1
                     }
                 )
                 MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
-                MapCompassButton(cameraState = cameraState, size = 44.dp)
                 // Road alerts are reported while driving, so the button only shows then.
                 ShadcnMapIconButton(
                     icon = Icons.Rounded.AddAlert,
@@ -799,33 +794,15 @@ fun DriveMapScreen(
                         onClick = { showLayersPanel = !showLayersPanel }
                     )
                     MapViewModeButton(is3d = map3d, size = 42.dp, onClick = toggleMap3d)
-                    MapCompassButton(cameraState = cameraState, size = 42.dp)
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.MyLocation,
-                        contentDescription = stringResource(R.string.cd_recenter_gps),
-                        highlighted = followGps,
+                    MapLocateButton(
+                        cameraState = cameraState,
+                        following = followGps,
+                        headingUpFollow = behindCar,
                         size = 42.dp,
-                        testTag = "recenter_gps_button",
-                        onClick = {
+                        onRecenter = {
                             followGps = true
                             recenterNonce += 1
                         }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.cd_zoom_in),
-                        highlighted = false,
-                        size = 42.dp,
-                        testTag = "zoom_in_button",
-                        onClick = { cameraState.zoomBy(1.0) }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.Remove,
-                        contentDescription = stringResource(R.string.cd_zoom_out),
-                        highlighted = false,
-                        size = 42.dp,
-                        testTag = "zoom_out_button",
-                        onClick = { cameraState.zoomBy(-1.0) }
                     )
                 }
             } else {
@@ -859,33 +836,15 @@ fun DriveMapScreen(
                         onClick = { showLayersPanel = !showLayersPanel }
                     )
                     MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
-                    MapCompassButton(cameraState = cameraState, size = 44.dp)
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.MyLocation,
-                        contentDescription = stringResource(R.string.cd_recenter_gps),
-                        highlighted = followGps,
+                    MapLocateButton(
+                        cameraState = cameraState,
+                        following = followGps,
+                        headingUpFollow = behindCar,
                         size = 44.dp,
-                        testTag = "recenter_gps_button",
-                        onClick = {
+                        onRecenter = {
                             followGps = true
                             recenterNonce += 1
                         }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.cd_zoom_in),
-                        highlighted = false,
-                        size = 44.dp,
-                        testTag = "zoom_in_button",
-                        onClick = { cameraState.zoomBy(1.0) }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.Remove,
-                        contentDescription = stringResource(R.string.cd_zoom_out),
-                        highlighted = false,
-                        size = 44.dp,
-                        testTag = "zoom_out_button",
-                        onClick = { cameraState.zoomBy(-1.0) }
                     )
                 }
             }
