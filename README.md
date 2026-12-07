@@ -13,7 +13,7 @@
   <a href="../../releases/latest"><img src="https://img.shields.io/badge/download-latest%20APK-ff7a3d?style=for-the-badge&logo=android&logoColor=white" alt="Download the latest APK"></a>
   <img src="https://img.shields.io/badge/Android-7.0%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white" alt="Android 7.0 or newer">
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7f52ff?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue?style=for-the-badge" alt="MIT License"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey?style=for-the-badge" alt="All rights reserved"></a>
 </p>
 
 ---
@@ -21,26 +21,6 @@
 Kudari records your drives with live speed, g-force and route telemetry, calls out the road ahead with rally-style pace notes, and lets you relive every run afterwards with stats, speeding graphs and replays. Your drives stay on your phone unless you choose to back them up to your own Google Drive.
 
 > Kudari is in private testing and is shared directly with testers as an APK. It is not listed on the Google Play Store.
-
-## Screenshots
-
-<p align="center">
-  <img src="docs/screenshots/welcome.png" alt="Welcome screen with Google sign-in or local-only storage" width="230">
-  <img src="docs/screenshots/pick-your-look.png" alt="First-launch setup: pick Minimal, Rally or Modern" width="230">
-  <img src="docs/screenshots/theme.png" alt="Theme settings with UI style, dark mode and color palettes" width="230">
-</p>
-<p align="center">
-  <img src="docs/screenshots/route-lines.png" alt="Interchangeable route line styles and colors" width="230">
-  <img src="docs/screenshots/settings.png" alt="Driving and HUD telemetry settings" width="230">
-</p>
-<p align="center">
-  <img src="docs/screenshots/trip-stats.jpg" alt="Trip stats for a finished drive: route, distance, time, top speed and penalties" width="420">
-</p>
-
-<!--
-More screenshots to add to docs/screenshots/ when available:
-live-drive.png, pace-notes.png, replay.png
--->
 
 ## Features
 
@@ -138,6 +118,6 @@ Map data, routes, traffic and speed limits may be inaccurate or out of date. Alw
 
 ## License
 
-Kudari is released under the [MIT License](LICENSE).
+Kudari's source code is shared for viewing only. All rights are reserved: you may not copy, modify, redistribute or reuse it without written permission. See [LICENSE](LICENSE).
 
-The MIT License covers Kudari's own code. Bundled libraries and fonts keep their own licenses, and map data and services have their own terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+That license covers Kudari's own code. Bundled libraries and fonts keep their own licenses, and map data and services have their own terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

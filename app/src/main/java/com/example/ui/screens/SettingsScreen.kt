@@ -257,7 +257,7 @@ fun SettingsScreen(
                                     if (driverPreferences.vibrationAlertEnabled) "Speed buzz on" else null
                                 ).joinToString(" • ")
                                 SettingsPage.APPEARANCE ->
-                                    "${if (isDarkThemeActive) "Dark" else "Light"} • ${activeMapStyle.displayName}"
+                                    "${if (isDarkThemeActive) "Dark" else "Light"} • ${activeMapStyle.displayName} • ${themeSettings.uiStyle.label}"
                                 SettingsPage.BACKUP -> when {
                                     isSignedIn && cloudBackupEnabled && driveFolderName != null -> "Backing up to Google Drive"
                                     isSignedIn -> "Signed in • Drives kept on this phone"
@@ -300,14 +300,22 @@ fun SettingsScreen(
                             onAvoidTollsChanged = onAvoidTollsChanged
                         )
                     }
-                    SettingsPage.APPEARANCE -> item {
-                        AppearanceCard(
-                            themeSettings = themeSettings,
-                            isDarkThemeActive = isDarkThemeActive,
-                            activeMapStyle = activeMapStyle,
-                            onSelectThemeMode = onSelectThemeMode,
-                            onSelectMapStyle = onSelectMapStyle
-                        )
+                    SettingsPage.APPEARANCE -> {
+                        item {
+                            AppearanceCard(
+                                themeSettings = themeSettings,
+                                isDarkThemeActive = isDarkThemeActive,
+                                activeMapStyle = activeMapStyle,
+                                onSelectThemeMode = onSelectThemeMode,
+                                onSelectMapStyle = onSelectMapStyle
+                            )
+                        }
+                        item {
+                            FunLookCard(
+                                themeSettings = themeSettings,
+                                dynamicSupported = dynamicSupported
+                            )
+                        }
                     }
                     SettingsPage.BACKUP -> item {
                         StorageAndCloudCard(
@@ -338,12 +346,6 @@ fun SettingsScreen(
                         item { AppVersionCard() }
                     }
                     SettingsPage.FUN -> {
-                        item {
-                            FunLookCard(
-                                themeSettings = themeSettings,
-                                dynamicSupported = dynamicSupported
-                            )
-                        }
                         item {
                             RouteLineSettingsCard(
                                 driverPreferences = driverPreferences,
@@ -596,7 +598,7 @@ private fun RouteLineSettingsCard(
     }
 }
 
-/** Everyday look: light/dark and which map. The fancier colour options live under Fun settings. */
+/** Everyday look: light/dark and which map. UI style and colours sit just below it on the same page. */
 @Composable
 private fun AppearanceCard(
     themeSettings: AppThemeSettings,
@@ -722,7 +724,7 @@ private fun AppearanceCard(
     }
 }
 
-/** Fun settings: UI style and colour palette, for people who like to tinker. */
+/** Style & colors: UI style and colour palette, shown on the Appearance page under the light/dark and map controls. */
 @Composable
 private fun FunLookCard(
     themeSettings: AppThemeSettings,
@@ -1507,10 +1509,10 @@ private fun ProfilePictureDialog(
 /** The top-level Settings menus. Fun settings holds the tinkering options, kept out of the way. */
 internal enum class SettingsPage(val title: String, val blurb: String, val icon: ImageVector, val testTag: String) {
     DRIVING("Driving", "Speed display, units, alerts and tolls", Icons.Rounded.Speed, "settings_menu_driving"),
-    APPEARANCE("Appearance", "Light or dark, and map style", Icons.Rounded.Palette, "settings_menu_appearance"),
+    APPEARANCE("Appearance", "Light or dark, map style, UI style and colors", Icons.Rounded.Palette, "settings_menu_appearance"),
     BACKUP("Backup & account", "Google sign-in and Drive backup", Icons.Rounded.CloudDone, "settings_menu_backup"),
     ABOUT("About & legal", "Safety, privacy, map credits and version", Icons.Rounded.Info, "settings_menu_about"),
-    FUN("Fun settings", "UI style, colors, route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
+    FUN("Fun settings", "Route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
 }
 
 @Composable
