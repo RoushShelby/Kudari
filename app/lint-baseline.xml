@@ -370,7 +370,7 @@
         errorLine1="                .addAllowedHosts(androidx.car.app.R.array.hosts_allowlist_sample)"
         errorLine2="                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auto/DrivePulseCarAppService.kt"
+            file="src/main/java/com/kudari/app/auto/KudariCarAppService.kt"
             line="61"
             column="34"/>
     </issue>
@@ -378,10 +378,10 @@
     <issue
         id="LogNotTimber"
         message="Using &apos;Log&apos; instead of &apos;Timber&apos;"
-        errorLine1="            Log.w(&quot;DrivePulseCarSession&quot;, &quot;setSurfaceCallback warning: ${e.message}&quot;)"
+        errorLine1="            Log.w(&quot;KudariCarSession&quot;, &quot;setSurfaceCallback warning: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auto/DrivePulseCarAppService.kt"
+            file="src/main/java/com/kudari/app/auto/KudariCarAppService.kt"
             line="98"
             column="13"/>
     </issue>
@@ -389,10 +389,10 @@
     <issue
         id="LogNotTimber"
         message="Using &apos;Log&apos; instead of &apos;Timber&apos;"
-        errorLine1="                Log.w(&quot;DrivePulseCarSession&quot;, &quot;Standalone trip save failed: ${e.message}&quot;)"
+        errorLine1="                Log.w(&quot;KudariCarSession&quot;, &quot;Standalone trip save failed: ${e.message}&quot;)"
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auto/DrivePulseCarAppService.kt"
+            file="src/main/java/com/kudari/app/auto/KudariCarAppService.kt"
             line="377"
             column="17"/>
     </issue>
@@ -400,10 +400,10 @@
     <issue
         id="LogNotTimber"
         message="Using &apos;Log&apos; instead of &apos;Timber&apos;"
-        errorLine1="            Log.w(&quot;DrivePulseCarScreen&quot;, &quot;NavigationManager callback setup skipped: ${e.message}&quot;)"
+        errorLine1="            Log.w(&quot;KudariCarScreen&quot;, &quot;NavigationManager callback setup skipped: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auto/DrivePulseCarAppService.kt"
+            file="src/main/java/com/kudari/app/auto/KudariCarAppService.kt"
             line="414"
             column="13"/>
     </issue>
@@ -414,7 +414,7 @@
         errorLine1="            Log.w(TAG, &quot;Unable to lock Android Auto surface: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auto/DrivePulseCarSurfaceRenderer.kt"
+            file="src/main/java/com/kudari/app/auto/KudariCarSurfaceRenderer.kt"
             line="258"
             column="13"/>
     </issue>
@@ -425,7 +425,7 @@
         errorLine1="            Log.w(TAG, &quot;Android Auto frame draw skipped: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auto/DrivePulseCarSurfaceRenderer.kt"
+            file="src/main/java/com/kudari/app/auto/KudariCarSurfaceRenderer.kt"
             line="265"
             column="13"/>
     </issue>
@@ -436,7 +436,7 @@
         errorLine1="                Log.w(TAG, &quot;Unable to post Android Auto frame: ${e.message}&quot;)"
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auto/DrivePulseCarSurfaceRenderer.kt"
+            file="src/main/java/com/kudari/app/auto/KudariCarSurfaceRenderer.kt"
             line="270"
             column="17"/>
     </issue>
@@ -447,7 +447,7 @@
         errorLine1="                    Log.w(TAG, &quot;Error observing trips&quot;, error)"
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/viewmodel/DrivePulseViewModel.kt"
+            file="src/main/java/com/kudari/app/ui/viewmodel/KudariViewModel.kt"
             line="172"
             column="21"/>
     </issue>
@@ -458,7 +458,7 @@
         errorLine1="                    Log.w(TAG, &quot;Road reports stream warning: ${error.message}&quot;)"
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/viewmodel/DrivePulseViewModel.kt"
+            file="src/main/java/com/kudari/app/ui/viewmodel/KudariViewModel.kt"
             line="421"
             column="21"/>
     </issue>
@@ -469,7 +469,7 @@
         errorLine1="                    Log.w(TAG, &quot;Preferences stream warning: ${error.message}&quot;)"
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/viewmodel/DrivePulseViewModel.kt"
+            file="src/main/java/com/kudari/app/ui/viewmodel/KudariViewModel.kt"
             line="439"
             column="21"/>
     </issue>
@@ -480,7 +480,7 @@
         errorLine1="            Log.w(TAG, &quot;Could not enter foreground for drive tracking: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/tracking/DriveTrackingService.kt"
+            file="src/main/java/com/kudari/app/tracking/DriveTrackingService.kt"
             line="47"
             column="13"/>
     </issue>
@@ -491,7 +491,7 @@
         errorLine1="                Log.w(TAG, &quot;Could not start drive tracking service: ${e.message}&quot;)"
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/tracking/DriveTrackingService.kt"
+            file="src/main/java/com/kudari/app/tracking/DriveTrackingService.kt"
             line="138"
             column="17"/>
     </issue>
@@ -502,7 +502,7 @@
         errorLine1="            Log.w(&quot;Auth&quot;, &quot;Drive consent ended with result ${activityResult.resultCode}&quot;, failure)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auth/GoogleAuthHelper.kt"
+            file="src/main/java/com/kudari/app/auth/GoogleAuthHelper.kt"
             line="53"
             column="13"/>
     </issue>
@@ -513,7 +513,7 @@
         errorLine1="            Log.e(&quot;Auth&quot;, &quot;Drive authorization result failed&quot;, e)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auth/GoogleAuthHelper.kt"
+            file="src/main/java/com/kudari/app/auth/GoogleAuthHelper.kt"
             line="79"
             column="13"/>
     </issue>
@@ -524,7 +524,7 @@
         errorLine1="                Log.e(&quot;Auth&quot;, &quot;Google sign-in failed&quot;, e)"
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auth/GoogleAuthHelper.kt"
+            file="src/main/java/com/kudari/app/auth/GoogleAuthHelper.kt"
             line="101"
             column="17"/>
     </issue>
@@ -535,7 +535,7 @@
         errorLine1="            Log.e(&quot;Auth&quot;, &quot;Could not read Google account&quot;, e)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auth/GoogleAuthHelper.kt"
+            file="src/main/java/com/kudari/app/auth/GoogleAuthHelper.kt"
             line="123"
             column="13"/>
     </issue>
@@ -546,7 +546,7 @@
         errorLine1="                    Log.w(&quot;GpsTelemetry&quot;, &quot;FusedLocation fallback to LocationManager: ${e.message}&quot;)"
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/GpsTelemetryManager.kt"
+            file="src/main/java/com/kudari/app/data/GpsTelemetryManager.kt"
             line="95"
             column="21"/>
     </issue>
@@ -557,7 +557,7 @@
         errorLine1="                            Log.w(&quot;GpsTelemetry&quot;, &quot;LocationManager unavailable: ${sec.message}&quot;)"
         errorLine2="                            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/GpsTelemetryManager.kt"
+            file="src/main/java/com/kudari/app/data/GpsTelemetryManager.kt"
             line="118"
             column="29"/>
     </issue>
@@ -568,7 +568,7 @@
         errorLine1="            Log.w(&quot;GpsTelemetry&quot;, &quot;Location permission missing: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/GpsTelemetryManager.kt"
+            file="src/main/java/com/kudari/app/data/GpsTelemetryManager.kt"
             line="123"
             column="13"/>
     </issue>
@@ -579,7 +579,7 @@
         errorLine1="            Log.w(&quot;GpsTelemetry&quot;, &quot;Location request error: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/GpsTelemetryManager.kt"
+            file="src/main/java/com/kudari/app/data/GpsTelemetryManager.kt"
             line="125"
             column="13"/>
     </issue>
@@ -590,7 +590,7 @@
         errorLine1="                Log.d(&quot;LiveTraffic&quot;, &quot;Live traffic incidents skipped: ${e.message}&quot;)"
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/LiveTrafficIncidents.kt"
+            file="src/main/java/com/kudari/app/data/LiveTrafficIncidents.kt"
             line="68"
             column="17"/>
     </issue>
@@ -601,7 +601,7 @@
         errorLine1="                Log.d(&quot;RallyMap&quot;, &quot;Scenery read skipped: ${e.message}&quot;)"
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/components/RallyMapScenery.kt"
+            file="src/main/java/com/kudari/app/ui/components/RallyMapScenery.kt"
             line="176"
             column="17"/>
     </issue>
@@ -612,7 +612,7 @@
         errorLine1="                Log.w(&quot;TrafficRouting&quot;, &quot;Destination search error: ${e.message}&quot;)"
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="289"
             column="17"/>
     </issue>
@@ -623,7 +623,7 @@
         errorLine1="            Log.d(&quot;TrafficRouting&quot;, &quot;Android Geocoder skipped: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="438"
             column="13"/>
     </issue>
@@ -634,7 +634,7 @@
         errorLine1="            Log.d(&quot;TrafficRouting&quot;, &quot;Overpass nearby search skipped: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="590"
             column="13"/>
     </issue>
@@ -645,7 +645,7 @@
         errorLine1="            Log.d(&quot;TrafficRouting&quot;, &quot;Photon search skipped: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="697"
             column="13"/>
     </issue>
@@ -656,7 +656,7 @@
         errorLine1="            Log.d(&quot;TrafficRouting&quot;, &quot;Nominatim search skipped: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="763"
             column="13"/>
     </issue>
@@ -667,7 +667,7 @@
         errorLine1="            Log.w(&quot;TrafficRouting&quot;, &quot;OSRM routing error: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="863"
             column="13"/>
     </issue>
@@ -678,7 +678,7 @@
         errorLine1="                    Log.d(&quot;TrafficRouting&quot;, &quot;OSRM HTTP ${response.code}: ${body.take(160)}&quot;)"
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="877"
             column="21"/>
     </issue>
@@ -689,7 +689,7 @@
         errorLine1="            Log.d(&quot;TrafficRouting&quot;, &quot;OSRM request failed: ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="884"
             column="13"/>
     </issue>
@@ -700,7 +700,7 @@
         errorLine1="                Log.d(&quot;TrafficRouting&quot;, &quot;Public OSM crowdsourced markers skipped: ${e.message}&quot;)"
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="1059"
             column="17"/>
     </issue>
@@ -711,7 +711,7 @@
         errorLine1="                Log.d(&quot;TrafficRouting&quot;, &quot;Nearby OSM POIs skipped: ${e.message}&quot;)"
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="1153"
             column="17"/>
     </issue>
@@ -722,7 +722,7 @@
         errorLine1="                        Log.d(&quot;TrafficRouting&quot;, &quot;Corridor Overpass HTTP ${response.code} on $url&quot;)"
         errorLine2="                        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="1269"
             column="25"/>
     </issue>
@@ -733,7 +733,7 @@
         errorLine1="                Log.d(&quot;TrafficRouting&quot;, &quot;Corridor Overpass attempt failed: ${e.message}&quot;)"
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TrafficAndRoutingService.kt"
+            file="src/main/java/com/kudari/app/data/TrafficAndRoutingService.kt"
             line="1339"
             column="17"/>
     </issue>
@@ -744,7 +744,7 @@
         errorLine1="                    Log.w(TAG, &quot;Drive backup after save failed: ${e.message}&quot;)"
         errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TripRepository.kt"
+            file="src/main/java/com/kudari/app/data/TripRepository.kt"
             line="129"
             column="21"/>
     </issue>
@@ -755,7 +755,7 @@
         errorLine1="            Log.w(TAG, &quot;Drive restore failed&quot;, e)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TripRepository.kt"
+            file="src/main/java/com/kudari/app/data/TripRepository.kt"
             line="234"
             column="13"/>
     </issue>
@@ -766,7 +766,7 @@
         errorLine1="                if (e !is CancellationException) Log.w(TAG, &quot;Background Drive sync failed: ${e.message}&quot;)"
         errorLine2="                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/TripRepository.kt"
+            file="src/main/java/com/kudari/app/data/TripRepository.kt"
             line="254"
             column="50"/>
     </issue>
@@ -777,7 +777,7 @@
         errorLine1="            Log.d(&quot;VectorMapEngine&quot;, &quot;Tile rasterize skipped ($z/$x/$y): ${e.message}&quot;)"
         errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/VectorMapTileEngine.kt"
+            file="src/main/java/com/kudari/app/data/VectorMapTileEngine.kt"
             line="193"
             column="13"/>
     </issue>
@@ -788,7 +788,7 @@
         errorLine1="                Log.d(&quot;VectorMapEngine&quot;, &quot;MVT fetch skipped ($z/$x/$y): ${e.message}&quot;)"
         errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/VectorMapTileEngine.kt"
+            file="src/main/java/com/kudari/app/data/VectorMapTileEngine.kt"
             line="228"
             column="17"/>
     </issue>
@@ -1043,7 +1043,7 @@
         errorLine1="        mapViewPrefs.edit().putStringSet(&quot;hidden_poi&quot;, hiddenPoiCategories.map { it.name }.toSet()).apply()"
         errorLine2="        ~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/screens/DriveMapScreen.kt"
+            file="src/main/java/com/kudari/app/ui/screens/DriveMapScreen.kt"
             line="213"
             column="9"/>
     </issue>
@@ -1054,7 +1054,7 @@
         errorLine1="        mapViewPrefs.edit().putBoolean(&quot;show_poi&quot;, show).apply()"
         errorLine2="        ~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/screens/DriveMapScreen.kt"
+            file="src/main/java/com/kudari/app/ui/screens/DriveMapScreen.kt"
             line="218"
             column="9"/>
     </issue>
@@ -1065,7 +1065,7 @@
         errorLine1="        mapViewPrefs.edit().putBoolean(&quot;three_d&quot;, map3d).apply()"
         errorLine2="        ~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/screens/DriveMapScreen.kt"
+            file="src/main/java/com/kudari/app/ui/screens/DriveMapScreen.kt"
             line="222"
             column="9"/>
     </issue>
@@ -1076,7 +1076,7 @@
         errorLine1="        canvas.save()"
         errorLine2="        ~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/auto/DrivePulseCarSurfaceRenderer.kt"
+            file="src/main/java/com/kudari/app/auto/KudariCarSurfaceRenderer.kt"
             line="574"
             column="9"/>
     </issue>
@@ -1087,7 +1087,7 @@
         errorLine1="        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()"
         errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/GoogleAccountStore.kt"
+            file="src/main/java/com/kudari/app/data/GoogleAccountStore.kt"
             line="55"
             column="9"/>
     </issue>
@@ -1098,7 +1098,7 @@
         errorLine1="        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()"
         errorLine2="        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/GoogleAccountStore.kt"
+            file="src/main/java/com/kudari/app/data/GoogleAccountStore.kt"
             line="66"
             column="9"/>
     </issue>
@@ -1109,7 +1109,7 @@
         errorLine1="            prefs.edit()"
         errorLine2="            ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/LocalBackupPreferences.kt"
+            file="src/main/java/com/kudari/app/data/LocalBackupPreferences.kt"
             line="82"
             column="13"/>
     </issue>
@@ -1120,7 +1120,7 @@
         errorLine1="        prefs.edit().putBoolean(KEY_CLOUD_BACKUP_ENABLED, enabled).apply()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/LocalBackupPreferences.kt"
+            file="src/main/java/com/kudari/app/data/LocalBackupPreferences.kt"
             line="103"
             column="9"/>
     </issue>
@@ -1131,7 +1131,7 @@
         errorLine1="        prefs.edit()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/LocalBackupPreferences.kt"
+            file="src/main/java/com/kudari/app/data/LocalBackupPreferences.kt"
             line="108"
             column="9"/>
     </issue>
@@ -1142,7 +1142,7 @@
         errorLine1="        prefs.edit().putLong(KEY_LAST_DRIVE_BACKUP, timeMs).apply()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/LocalBackupPreferences.kt"
+            file="src/main/java/com/kudari/app/data/LocalBackupPreferences.kt"
             line="116"
             column="9"/>
     </issue>
@@ -1153,7 +1153,7 @@
         errorLine1="        prefs.edit().putBoolean(KEY_CONTINUE_LOCAL, enabled).apply()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/LocalBackupPreferences.kt"
+            file="src/main/java/com/kudari/app/data/LocalBackupPreferences.kt"
             line="126"
             column="9"/>
     </issue>
@@ -1164,7 +1164,7 @@
         errorLine1="        prefs.edit().putBoolean(KEY_SHOW_SPEED_WHILE_DRIVING, enabled).apply()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/LocalBackupPreferences.kt"
+            file="src/main/java/com/kudari/app/data/LocalBackupPreferences.kt"
             line="131"
             column="9"/>
     </issue>
@@ -1175,7 +1175,7 @@
         errorLine1="            prefs.edit()"
         errorLine2="            ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/LocalBackupPreferences.kt"
+            file="src/main/java/com/kudari/app/data/LocalBackupPreferences.kt"
             line="159"
             column="13"/>
     </issue>
@@ -1186,7 +1186,7 @@
         errorLine1="        prefs.edit().putString(KEY_AVATAR_MODE, resolvedMode.name).apply()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/LocalBackupPreferences.kt"
+            file="src/main/java/com/kudari/app/data/LocalBackupPreferences.kt"
             line="183"
             column="9"/>
     </issue>
@@ -1197,7 +1197,7 @@
         errorLine1="        prefs.edit()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/LocalBackupPreferences.kt"
+            file="src/main/java/com/kudari/app/data/LocalBackupPreferences.kt"
             line="193"
             column="9"/>
     </issue>
@@ -1208,7 +1208,7 @@
         errorLine1="        prefs.edit()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/LocalBackupPreferences.kt"
+            file="src/main/java/com/kudari/app/data/LocalBackupPreferences.kt"
             line="213"
             column="9"/>
     </issue>
@@ -1219,7 +1219,7 @@
         errorLine1="        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)"
         errorLine2="                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/components/RallyMapScenery.kt"
+            file="src/main/java/com/kudari/app/ui/components/RallyMapScenery.kt"
             line="43"
             column="19"/>
     </issue>
@@ -1230,7 +1230,7 @@
         errorLine1="        val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)"
         errorLine2="                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/components/RallyMapScenery.kt"
+            file="src/main/java/com/kudari/app/ui/components/RallyMapScenery.kt"
             line="76"
             column="19"/>
     </issue>
@@ -1241,7 +1241,7 @@
         errorLine1="        prefs.edit().putString(key, encode(places)).apply()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/SavedPlacesStore.kt"
+            file="src/main/java/com/kudari/app/data/SavedPlacesStore.kt"
             line="61"
             column="9"/>
     </issue>
@@ -1252,7 +1252,7 @@
         errorLine1="        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/theme/ThemePreferences.kt"
+            file="src/main/java/com/kudari/app/ui/theme/ThemePreferences.kt"
             line="98"
             column="9"/>
     </issue>
@@ -1263,7 +1263,7 @@
         errorLine1="        prefs.edit().putString(KEY_UI_STYLE, style.name).apply()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/theme/ThemePreferences.kt"
+            file="src/main/java/com/kudari/app/ui/theme/ThemePreferences.kt"
             line="103"
             column="9"/>
     </issue>
@@ -1274,7 +1274,7 @@
         errorLine1="        prefs.edit()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/theme/ThemePreferences.kt"
+            file="src/main/java/com/kudari/app/ui/theme/ThemePreferences.kt"
             line="118"
             column="9"/>
     </issue>
@@ -1285,7 +1285,7 @@
         errorLine1="        prefs.edit()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/theme/ThemePreferences.kt"
+            file="src/main/java/com/kudari/app/ui/theme/ThemePreferences.kt"
             line="128"
             column="9"/>
     </issue>
@@ -1296,7 +1296,7 @@
         errorLine1="        prefs.edit().putString(KEY_PHOTO_SEEDS, seeds.encode()).apply()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/theme/ThemePreferences.kt"
+            file="src/main/java/com/kudari/app/ui/theme/ThemePreferences.kt"
             line="140"
             column="9"/>
     </issue>
@@ -1307,7 +1307,7 @@
         errorLine1="        prefs.edit()"
         errorLine2="        ~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/ui/theme/ThemePreferences.kt"
+            file="src/main/java/com/kudari/app/ui/theme/ThemePreferences.kt"
             line="145"
             column="9"/>
     </issue>
@@ -1318,7 +1318,7 @@
         errorLine1="        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.RGB_565)"
         errorLine2="                     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
         <location
-            file="src/main/java/com/example/data/VectorMapTileEngine.kt"
+            file="src/main/java/com/kudari/app/data/VectorMapTileEngine.kt"
             line="243"
             column="22"/>
     </issue>
@@ -1329,7 +1329,7 @@
         errorLine1="            Bitmap.createScaledBitmap("
         errorLine2="            ^">
         <location
-            file="src/main/java/com/example/ui/theme/WallpaperPaletteLoader.kt"
+            file="src/main/java/com/kudari/app/ui/theme/WallpaperPaletteLoader.kt"
             line="37"
             column="13"/>
     </issue>

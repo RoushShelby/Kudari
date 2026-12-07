@@ -27,13 +27,21 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.MyApplication">
+            android:theme="@style/Theme.MyApplication" />
+        <!-- The launcher entry keeps the activity's old class name so home-screen icons that
+             testers already placed keep working after the code moved to com.kudari.app.
+             Launchers drop shortcuts whose component name disappears. -->
+        <activity-alias
+            android:name="com.example.MainActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
@@ -47,7 +55,7 @@
             android:foregroundServiceType="location" />
 
         <service
-            android:name=".auto.DrivePulseCarAppService"
+            android:name=".auto.KudariCarAppService"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name">

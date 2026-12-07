@@ -1,0 +1,257 @@
+package com.kudari.app.data
+
+import android.content.Context
+import android.net.Uri
+import com.kudari.app.model.DriverPreferences
+import com.kudari.app.model.MapStyle
+import com.kudari.app.model.RouteLineColor
+import com.kudari.app.model.RouteLineStyle
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.io.File
+
+enum class ProfileAvatarMode {
+    /** Uses the signed-in Google account photo when available, or the default grey rally wheel locally. */
+    AUTO,
+
+    /** Uses a custom image selected by the user via the Android Photo Picker. */
+    CUSTOM,
+
+    /** Explicitly displays the default grey rally steering wheel icon. */
+    RALLY_WHEEL;
+
+    companion object {
+        fun fromKey(key: String?): ProfileAvatarMode =
+            entries.firstOrNull { it.name.equals(key, ignoreCase = true) } ?: AUTO
+    }
+}
+
+data class BackupStorageSettings(
+    val cloudBackupEnabled: Boolean = true,
+    val continueWithoutSignIn: Boolean = false,
+    val showCurrentSpeedWhileDriving: Boolean = true,
+    val avatarMode: ProfileAvatarMode = ProfileAvatarMode.AUTO,
+    val customAvatarPath: String? = null,
+    /** Google Drive folder the driver picked for backups; null until they choose one. */
+    val driveFolderId: String? = null,
+    /** Human readable path of the picked folder, e.g. "My Drive / Kudari". */
+    val driveFolderName: String? = null,
+    val lastDriveBackupAtMs: Long = 0L,
+    /** Opt-in: time custom stages even after going over a posted limit. Off by default. */
+    val timeStagesOverLimit: Boolean = false
+)
+
+class LocalBackupPreferencesStore(context: Context) {
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(
+        PREFS_NAME,
+        Context.MODE_PRIVATE
+    )
+
+    private val _backupSettings = MutableStateFlow(loadBackupSettings())
+    val backupSettings: StateFlow<BackupStorageSettings> = _backupSettings.asStateFlow()
+
+    private val _localDriverPreferences = MutableStateFlow(loadDriverPreferences())
+    val localDriverPreferences: StateFlow<DriverPreferences> = _localDriverPreferences.asStateFlow()
+
+    private fun loadBackupSettings(): BackupStorageSettings {
+        val rawPath = prefs.getString(KEY_CUSTOM_AVATAR_PATH, null)?.takeIf { path ->
+            path.isNotBlank() && File(path).exists()
+        }
+        val rawMode = ProfileAvatarMode.fromKey(prefs.getString(KEY_AVATAR_MODE, ProfileAvatarMode.AUTO.name))
+        val effectiveMode = if (rawMode == ProfileAvatarMode.CUSTOM && rawPath == null) {
+            ProfileAvatarMode.AUTO
+        } else {
+            rawMode
+        }
+        return BackupStorageSettings(
+            cloudBackupEnabled = prefs.getBoolean(KEY_CLOUD_BACKUP_ENABLED, true),
+            continueWithoutSignIn = prefs.getBoolean(KEY_CONTINUE_LOCAL, false),
+            showCurrentSpeedWhileDriving = prefs.getBoolean(KEY_SHOW_SPEED_WHILE_DRIVING, true),
+            avatarMode = effectiveMode,
+            customAvatarPath = rawPath,
+            driveFolderId = prefs.getString(KEY_DRIVE_FOLDER_ID, null)?.takeIf { it.isNotBlank() },
+            driveFolderName = prefs.getString(KEY_DRIVE_FOLDER_NAME, null)?.takeIf { it.isNotBlank() },
+            lastDriveBackupAtMs = prefs.getLong(KEY_LAST_DRIVE_BACKUP, 0L),
+            timeStagesOverLimit = prefs.getBoolean(KEY_TIME_STAGES_OVER_LIMIT, false)
+        )
+    }
+
+    private fun loadDriverPreferences(): DriverPreferences {
+        // One-time switch to the remade navy map so existing installs get the new look.
+        if (!prefs.getBoolean(KEY_NAVY_MAP_APPLIED, false)) {
+            prefs.edit()
+                .putString(KEY_MAP_STYLE, MapStyle.MODERN.name)
+                .putBoolean(KEY_NAVY_MAP_APPLIED, true)
+                .apply()
+        }
+        return buildDriverPreferences()
+    }
+
+    private fun buildDriverPreferences(): DriverPreferences = DriverPreferences(
+        userId = LOCAL_USER_ID,
+        mapStyle = MapStyle.fromKey(prefs.getString(KEY_MAP_STYLE, MapStyle.MODERN.name)).name,
+        lineStyle = RouteLineStyle.fromKey(prefs.getString(KEY_LINE_STYLE, RouteLineStyle.NEON_SOLID.name)).name,
+        lineColorKey = RouteLineColor.fromKey(prefs.getString(KEY_LINE_COLOR, RouteLineColor.AMBER.name)).name,
+        lineWidthDp = prefs.getFloat(KEY_LINE_WIDTH, 5.5f).toDouble().coerceIn(2.0, 12.0),
+        useMetricUnits = prefs.getBoolean(KEY_METRIC_UNITS, false),
+        defaultSpeedLimitMph = prefs.getLong(KEY_DEFAULT_LIMIT, 45L).coerceIn(15L, 90L),
+        vibrationAlertEnabled = prefs.getBoolean(KEY_VIBRATION, true),
+        avoidTolls = prefs.getBoolean(KEY_AVOID_TOLLS, false)
+    )
+
+    fun setCloudBackupEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CLOUD_BACKUP_ENABLED, enabled).apply()
+        _backupSettings.update { it.copy(cloudBackupEnabled = enabled) }
+    }
+
+    fun setDriveFolder(folderId: String?, folderName: String?) {
+        prefs.edit()
+            .putString(KEY_DRIVE_FOLDER_ID, folderId)
+            .putString(KEY_DRIVE_FOLDER_NAME, folderName)
+            .apply()
+        _backupSettings.update { it.copy(driveFolderId = folderId, driveFolderName = folderName) }
+    }
+
+    fun setLastDriveBackupAt(timeMs: Long) {
+        prefs.edit().putLong(KEY_LAST_DRIVE_BACKUP, timeMs).apply()
+        _backupSettings.update { it.copy(lastDriveBackupAtMs = timeMs) }
+    }
+
+    /** Re-reads values another process component (e.g. Android Auto) may have written. */
+    fun reloadFromDisk() {
+        _backupSettings.value = loadBackupSettings()
+    }
+
+    fun setContinueWithoutSignIn(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CONTINUE_LOCAL, enabled).apply()
+        _backupSettings.update { it.copy(continueWithoutSignIn = enabled) }
+    }
+
+    fun setTimeStagesOverLimit(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TIME_STAGES_OVER_LIMIT, enabled).apply()
+        _backupSettings.update { it.copy(timeStagesOverLimit = enabled) }
+    }
+
+    fun setShowCurrentSpeedWhileDriving(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_SPEED_WHILE_DRIVING, enabled).apply()
+        _backupSettings.update { it.copy(showCurrentSpeedWhileDriving = enabled) }
+    }
+
+    /**
+     * Copies a photo selected from the zero-permission Android Photo Picker into app-private
+     * internal storage so it persists across restarts without storage permissions.
+     */
+    fun saveCustomAvatarFromUri(uri: Uri): Boolean {
+        return try {
+            val previousPath = _backupSettings.value.customAvatarPath
+            val destFile = File(appContext.filesDir, "profile_avatar_${System.currentTimeMillis()}.img")
+            val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
+                destFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+                true
+            } ?: false
+
+            if (!copied || !destFile.exists() || destFile.length() == 0L) {
+                destFile.delete()
+                return false
+            }
+
+            if (!previousPath.isNullOrBlank() && previousPath != destFile.absolutePath) {
+                runCatching { File(previousPath).delete() }
+            }
+
+            prefs.edit()
+                .putString(KEY_CUSTOM_AVATAR_PATH, destFile.absolutePath)
+                .putString(KEY_AVATAR_MODE, ProfileAvatarMode.CUSTOM.name)
+                .apply()
+
+            _backupSettings.update {
+                it.copy(
+                    avatarMode = ProfileAvatarMode.CUSTOM,
+                    customAvatarPath = destFile.absolutePath
+                )
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun setAvatarMode(mode: ProfileAvatarMode) {
+        val currentPath = _backupSettings.value.customAvatarPath
+        val resolvedMode = if (mode == ProfileAvatarMode.CUSTOM && currentPath.isNullOrBlank()) {
+            ProfileAvatarMode.AUTO
+        } else {
+            mode
+        }
+        prefs.edit().putString(KEY_AVATAR_MODE, resolvedMode.name).apply()
+        _backupSettings.update { it.copy(avatarMode = resolvedMode) }
+    }
+
+    fun clearCustomAvatarAndReset(targetMode: ProfileAvatarMode = ProfileAvatarMode.AUTO) {
+        val previousPath = _backupSettings.value.customAvatarPath
+        if (!previousPath.isNullOrBlank()) {
+            runCatching { File(previousPath).delete() }
+        }
+        val safeMode = if (targetMode == ProfileAvatarMode.CUSTOM) ProfileAvatarMode.AUTO else targetMode
+        prefs.edit()
+            .remove(KEY_CUSTOM_AVATAR_PATH)
+            .putString(KEY_AVATAR_MODE, safeMode.name)
+            .apply()
+        _backupSettings.update {
+            it.copy(
+                avatarMode = safeMode,
+                customAvatarPath = null
+            )
+        }
+    }
+
+    fun saveDriverPreferences(updated: DriverPreferences) {
+        val safe = updated.copy(
+            mapStyle = MapStyle.fromKey(updated.mapStyle).name,
+            lineStyle = RouteLineStyle.fromKey(updated.lineStyle).name,
+            lineColorKey = RouteLineColor.fromKey(updated.lineColorKey).name,
+            lineWidthDp = updated.lineWidthDp.coerceIn(2.0, 12.0),
+            defaultSpeedLimitMph = updated.defaultSpeedLimitMph.coerceIn(15L, 90L)
+        )
+        prefs.edit()
+            .putString(KEY_MAP_STYLE, safe.mapStyle)
+            .putString(KEY_LINE_STYLE, safe.lineStyle)
+            .putString(KEY_LINE_COLOR, safe.lineColorKey)
+            .putFloat(KEY_LINE_WIDTH, safe.lineWidthDp.toFloat())
+            .putBoolean(KEY_METRIC_UNITS, safe.useMetricUnits)
+            .putLong(KEY_DEFAULT_LIMIT, safe.defaultSpeedLimitMph)
+            .putBoolean(KEY_VIBRATION, safe.vibrationAlertEnabled)
+            .putBoolean(KEY_AVOID_TOLLS, safe.avoidTolls)
+            .apply()
+        _localDriverPreferences.value = safe
+    }
+
+    companion object {
+        const val LOCAL_USER_ID = "local_device"
+        // Old name kept on purpose so existing installs keep their storage settings.
+        private const val PREFS_NAME = "drivepulse_storage_prefs"
+        private const val KEY_CLOUD_BACKUP_ENABLED = "cloud_backup_enabled"
+        private const val KEY_CONTINUE_LOCAL = "continue_without_sign_in"
+        private const val KEY_SHOW_SPEED_WHILE_DRIVING = "show_current_speed_while_driving"
+        private const val KEY_AVATAR_MODE = "profile_avatar_mode"
+        private const val KEY_CUSTOM_AVATAR_PATH = "custom_avatar_path"
+        private const val KEY_MAP_STYLE = "map_style"
+        private const val KEY_NAVY_MAP_APPLIED = "navy_map_look_applied"
+        private const val KEY_LINE_STYLE = "line_style"
+        private const val KEY_LINE_COLOR = "line_color"
+        private const val KEY_LINE_WIDTH = "line_width_dp"
+        private const val KEY_METRIC_UNITS = "use_metric_units"
+        private const val KEY_DEFAULT_LIMIT = "default_speed_limit_mph"
+        private const val KEY_VIBRATION = "vibration_alert_enabled"
+        private const val KEY_AVOID_TOLLS = "avoid_tolls"
+        private const val KEY_DRIVE_FOLDER_ID = "drive_backup_folder_id"
+        private const val KEY_DRIVE_FOLDER_NAME = "drive_backup_folder_name"
+        private const val KEY_LAST_DRIVE_BACKUP = "drive_last_backup_at_ms"
+        private const val KEY_TIME_STAGES_OVER_LIMIT = "time_stages_over_limit"
+    }
+}
