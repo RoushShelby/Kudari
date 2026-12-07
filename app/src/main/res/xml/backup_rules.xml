@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 11 and older. Drive history, saved places and the Google account stay off Google's
      automatic backup; trips leave the phone only through Kudari's own opt-in Drive backup.
-     The drivepulse_ database names are the app's pre-rename file names, kept so saved trips survive. -->
+     The drivepulse_ names are the trips database from before the rename. The app moves it to the
+     kudari_ name on first launch, but both stay excluded so an old copy is never backed up. -->
 <full-backup-content>
+    <exclude domain="database" path="kudari_local_trips.db" />
+    <exclude domain="database" path="kudari_local_trips.db-wal" />
+    <exclude domain="database" path="kudari_local_trips.db-shm" />
     <exclude domain="database" path="drivepulse_local_trips.db" />
     <exclude domain="database" path="drivepulse_local_trips.db-wal" />
     <exclude domain="database" path="drivepulse_local_trips.db-shm" />
