@@ -46,6 +46,14 @@ class LiveMotionSmoother(
     var speedMph = 0.0
         private set
 
+    /**
+     * The car's last real direction of travel: the bearing of the latest fix taken while moving at
+     * [TRAVEL_MIN_MPH] or more, or null before the car has moved. It stays put while parked or at a
+     * light, so "behind the car" keeps meaning the way the car was going.
+     */
+    var travelBearingDeg: Double? = null
+        private set
+
     val hasPosition: Boolean get() = hasFix
 
     /** Feed a new GPS fix. [nowMs] is the monotonic time the fix was received. */
@@ -57,7 +65,13 @@ class LiveMotionSmoother(
         fixLng = fix.lng
         fixSpeedMs = (fix.speedMph / MPH_PER_MS).coerceAtLeast(0.0)
         // Bearing 0 is used as "unknown" throughout the app; keep the previous heading in that case.
-        if (fix.bearing > 0f || !hasFix) fixBearing = fix.bearing.toDouble()
+        // Once the car has a real direction of travel, a crawling or parked phone's bearing (GPS
+        // noise that can point anywhere) no longer turns the puck.
+        val moving = fix.speedMph >= TRAVEL_MIN_MPH
+        if (fix.bearing > 0f && moving) travelBearingDeg = fix.bearing.toDouble() % 360.0
+        if ((fix.bearing > 0f && (moving || travelBearingDeg == null)) || !hasFix) {
+            fixBearing = fix.bearing.toDouble()
+        }
         fixReceivedAtMs = nowMs
         if (!hasFix || jump > snapDistanceMeters) {
             lat = fix.lat
@@ -115,12 +129,15 @@ class LiveMotionSmoother(
     }
 
     fun reset() {
+        // travelBearingDeg is kept: a GPS dropout (tunnel, garage) doesn't change which way the car faces.
         hasFix = false
         lastFix = null
         lastStepMs = 0L
     }
 
     companion object {
+        /** Slowest speed whose GPS bearing is trusted as the direction of travel. */
+        const val TRAVEL_MIN_MPH = 3.0
         private const val MPH_PER_MS = 2.23693629
         private const val METERS_PER_DEG_LAT = 111_320.0
 
