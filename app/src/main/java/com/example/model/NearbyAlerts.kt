@@ -68,7 +68,7 @@ object NearbyAlerts {
     /** How many alerts of each type there are, in the order the types are declared. */
     fun countsByType(alerts: List<NearbyAlert>): Map<RoadReportType, Int> {
         val counts = alerts.groupingBy { it.type }.eachCount()
-        return RoadReportType.entries.associateWith { counts[it] ?: 0 }
+        return EnforcementAlerts.visibleTypes().associateWith { counts[it] ?: 0 }
     }
 
     fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {

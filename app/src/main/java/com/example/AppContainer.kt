@@ -1,9 +1,11 @@
 package com.example
 
 import android.content.Context
+import android.telephony.TelephonyManager
 import com.example.data.DrivePulseDatabase
 import com.example.data.LocalBackupPreferencesStore
 import com.example.data.TripRepository
+import com.example.model.EnforcementAlerts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +23,13 @@ class AppContainer private constructor(context: Context) {
         localPrefsStore = backupPrefsStore
     )
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    init {
+        val tm = context.getSystemService(TelephonyManager::class.java)
+        val country = listOfNotNull(tm?.simCountryIso, tm?.networkCountryIso, java.util.Locale.getDefault().country)
+            .firstOrNull { it.isNotBlank() }
+        EnforcementAlerts.setCountry(country)
+    }
 
     companion object {
         @Volatile private var instance: AppContainer? = null

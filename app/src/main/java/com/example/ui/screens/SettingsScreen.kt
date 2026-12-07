@@ -155,6 +155,8 @@ fun SettingsScreen(
     onUnitsChanged: (Boolean) -> Unit,
     onVibrationChanged: (Boolean) -> Unit,
     onAvoidTollsChanged: (Boolean) -> Unit,
+    timeStagesOverLimit: Boolean,
+    onTimeStagesOverLimitChanged: (Boolean) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -350,7 +352,12 @@ fun SettingsScreen(
                                 onLineWidthChanged = onLineWidthChanged
                             )
                         }
-                        item { StageTimingPlaceholderCard() }
+                        item {
+                            StageTimingCard(
+                                timeStagesOverLimit = timeStagesOverLimit,
+                                onChanged = onTimeStagesOverLimitChanged
+                            )
+                        }
                     }
                 }
             }
@@ -1602,18 +1609,23 @@ private fun SettingsPageHeader(page: SettingsPage, onBack: () -> Unit) {
 }
 
 /**
- * Reserved spot for the Phase 2 open-road stage timing option (keep timing while over the
- * limit). It will be off by default and need a liability agreement to turn on.
+ * Opt-in to keep timing a stage after going over a posted limit. Off by default; turning it on
+ * needs the driver to accept that Kudari is not liable. Going over an estimated limit never
+ * voids a run, with or without this.
  */
 @Composable
-private fun StageTimingPlaceholderCard() {
+private fun StageTimingCard(
+    timeStagesOverLimit: Boolean,
+    onChanged: (Boolean) -> Unit
+) {
+    var confirming by remember { mutableStateOf(false) }
     Surface(
         shape = kudariShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("stage_timing_placeholder_card")
+            .testTag("stage_timing_card")
     ) {
         Column(
             modifier = Modifier
@@ -1624,14 +1636,37 @@ private fun StageTimingPlaceholderCard() {
             SectionHeader(
                 icon = Icons.Rounded.Timer,
                 title = "Open-road stage timing",
-                subtitle = "Coming soon"
+                subtitle = "Off by default"
             )
-            Text(
-                text = "Stage timer options for open roads will live here. Anything that changes how the timer treats the speed limit will be off by default.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            SettingsToggleRow(
+                icon = Icons.Rounded.Timer,
+                title = "Time runs over the posted limit",
+                description = "Normally a stage run that goes over a posted limit isn't timed. Going over an EST. limit never stops the timer.",
+                checked = timeStagesOverLimit,
+                onCheckedChange = { on -> if (on) confirming = true else onChanged(false) },
+                testTag = "stage_timing_over_limit_toggle"
             )
         }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            shape = kudariShape(12.dp),
+            title = { Text("Kudari is not liable", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    "Stage timing is for fun, not racing on public roads. Always obey posted limits and traffic laws. " +
+                        "You alone are responsible for how you drive, and Kudari and its makers are not liable for any " +
+                        "tickets, crashes, injuries or damage. Turn this on only if you agree."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirming = false; onChanged(true) }) { Text("I agree, turn on") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
