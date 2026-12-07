@@ -1264,7 +1264,7 @@ fun DriveMapScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Pinned at your current location for other drivers",
+                        text = "Pinned at your current location. Saved on this phone only; other drivers don't see it.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
