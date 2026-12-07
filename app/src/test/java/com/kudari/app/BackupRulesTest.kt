@@ -8,7 +8,10 @@ import org.junit.Test
 /** Location history and the signed-in account must never go to Google's automatic cloud backup. */
 class BackupRulesTest {
   private val privateFiles = setOf(
-    // The trips database keeps its pre-rename DrivePulse file name so existing installs keep their trips.
+    "database:kudari_local_trips.db",
+    "database:kudari_local_trips.db-wal",
+    "database:kudari_local_trips.db-shm",
+    // The pre-rename DrivePulse trips database, moved on first launch but still excluded.
     "database:drivepulse_local_trips.db",
     "database:drivepulse_local_trips.db-wal",
     "database:drivepulse_local_trips.db-shm",
