@@ -21,6 +21,9 @@ Test-only tools (JUnit, Robolectric, Espresso, AndroidX Test) are used to build 
 |---|---|
 | [Geist](https://vercel.com/font) | SIL Open Font License 1.1, see [`licenses/Geist-OFL.txt`](licenses/Geist-OFL.txt) |
 | [Saira Condensed](https://fonts.google.com/specimen/Saira+Condensed) | SIL Open Font License 1.1, see [`licenses/SairaCondensed-OFL.txt`](licenses/SairaCondensed-OFL.txt) |
+| [Space Grotesk](https://github.com/floriankarsten/space-grotesk) | SIL Open Font License 1.1, see [`licenses/SpaceGrotesk-OFL.txt`](licenses/SpaceGrotesk-OFL.txt) |
+| [Plus Jakarta Sans](https://github.com/tokotype/PlusJakartaSans) | SIL Open Font License 1.1, see [`licenses/PlusJakartaSans-OFL.txt`](licenses/PlusJakartaSans-OFL.txt) |
+| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | SIL Open Font License 1.1, see [`licenses/JetBrainsMono-OFL.txt`](licenses/JetBrainsMono-OFL.txt) |
 
 ## Map data and services
 
