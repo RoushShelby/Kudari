@@ -89,6 +89,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
 
     override fun onCreateScreen(intent: Intent): Screen {
         lifecycle.addObserver(this)
+        DriveAutoBridge.carSessionStarted()
         surfaceRenderer = KudariCarSurfaceRenderer(carContext)
         try {
             carContext.getCarService(AppManager::class.java).setSurfaceCallback(surfaceRenderer)
@@ -121,6 +122,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
+        DriveAutoBridge.carSessionEnded()
         // Car unplugged mid-drive: save what was recorded instead of dropping it.
         if (DriveAutoBridge.isStandaloneDriveActive()) stopStandaloneDrive()
         bridgeObserverJob?.cancel()

@@ -45,10 +45,7 @@ data class BackupStorageSettings(
 
 class LocalBackupPreferencesStore(context: Context) {
     private val appContext = context.applicationContext
-    private val prefs = appContext.getSharedPreferences(
-        PREFS_NAME,
-        Context.MODE_PRIVATE
-    )
+    private val prefs = appContext.preferencesMovedFrom(LEGACY_PREFS_NAME, PREFS_NAME)
 
     private val _backupSettings = MutableStateFlow(loadBackupSettings())
     val backupSettings: StateFlow<BackupStorageSettings> = _backupSettings.asStateFlow()
@@ -233,8 +230,9 @@ class LocalBackupPreferencesStore(context: Context) {
 
     companion object {
         const val LOCAL_USER_ID = "local_device"
-        // Old name kept on purpose so existing installs keep their storage settings.
-        private const val PREFS_NAME = "drivepulse_storage_prefs"
+        private const val PREFS_NAME = "kudari_storage_prefs"
+        // Pre-rename file name; settings saved there are moved to PREFS_NAME on first open.
+        private const val LEGACY_PREFS_NAME = "drivepulse_storage_prefs"
         private const val KEY_CLOUD_BACKUP_ENABLED = "cloud_backup_enabled"
         private const val KEY_CONTINUE_LOCAL = "continue_without_sign_in"
         private const val KEY_SHOW_SPEED_WHILE_DRIVING = "show_current_speed_while_driving"
