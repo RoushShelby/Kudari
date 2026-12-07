@@ -1,5 +1,6 @@
 package com.example.auto
 
+import com.example.data.rethrowIfCancellation
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -394,6 +395,7 @@ class DrivePulseCarSession : Session(), DefaultLifecycleObserver {
                     routePoints = snap.trackedPath.map { RoutePointSample(it.lat, it.lng, it.speedMph) }
                 )
             } catch (e: Exception) {
+                e.rethrowIfCancellation()
                 Log.w("DrivePulseCarSession", "Standalone trip save failed: ${e.message}")
             }
         }
