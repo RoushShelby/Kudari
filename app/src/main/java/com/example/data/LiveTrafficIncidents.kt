@@ -65,6 +65,7 @@ class LiveTrafficIncidentService(
                     Result.success(markers)
                 }
             } catch (e: Exception) {
+                e.rethrowIfCancellation()
                 Log.d("LiveTraffic", "Live traffic incidents skipped: ${e.message}")
                 Result.failure(e)
             }
