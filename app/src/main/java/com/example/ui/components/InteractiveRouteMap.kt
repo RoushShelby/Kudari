@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.graphics.Paint
 import android.graphics.PointF
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
@@ -207,6 +208,23 @@ class MapCameraState(
         )
         return Offset((sx + viewportW * 0.5).toFloat(), (sy + viewportH * 0.5).toFloat())
     }
+}
+
+/**
+ * Heading the recenter button turns the map to: the smoothed heading when known, else the last
+ * fix's GPS bearing. Android reports 0 for "no bearing", so 0 counts as unknown (null).
+ */
+internal fun recenterHeading(smoothedDeg: Double, fixBearing: Float): Double? = when {
+    smoothedDeg.isFinite() && smoothedDeg != 0.0 -> ((smoothedDeg % 360.0) + 360.0) % 360.0
+    fixBearing.isFinite() && fixBearing > 0f -> fixBearing.toDouble() % 360.0
+    else -> null
+}
+
+/** Signed turn in degrees (-180..180] that takes [from] to [to] the short way round. */
+internal fun shortestBearingDelta(from: Double, to: Double): Double {
+    var d = (to - from) % 360.0
+    if (d > 180.0) d -= 360.0 else if (d <= -180.0) d += 360.0
+    return d
 }
 
 private fun normalizeBearing(deg: Double): Double {
@@ -448,11 +466,36 @@ fun InteractiveRouteMap(
         }
     }
 
+    // True while the recenter button swings the map back behind the car, so the per-frame
+    // heading-up easing below doesn't fight that turn.
+    val recenterTurning = remember { mutableStateOf(false) }
+
     LaunchedEffect(followGps, recenterNonce) {
         val target = smoothedLocation.value ?: currentLocation
         if (target != null && (followGps || !hasSnappedToGps)) {
             cameraState.snapTo(target.lat, target.lng)
             hasSnappedToGps = true
+        }
+        // Recentering during a drive puts the camera back behind the car (heading up), even after
+        // the driver twisted the map around, and even when stopped at a light (where the per-frame
+        // easing below doesn't turn the map, since GPS heading is noise when parked).
+        if (target != null && followGps && headingUpState.value) {
+            val heading = recenterHeading(motionSmoother.bearingDeg, target.bearing)
+            if (heading != null) {
+                recenterTurning.value = true
+                try {
+                    val start = cameraState.bearingDeg
+                    val progress = Animatable(0f)
+                    progress.animateTo(1f, tween(durationMillis = 450)) {
+                        // Aim at the live heading each frame, so a car that keeps turning is met.
+                        val goal = recenterHeading(motionSmoother.bearingDeg, heading.toFloat()) ?: heading
+                        val delta = shortestBearingDelta(start, goal)
+                        cameraState.bearingDeg = normalizeBearing(start + delta * value)
+                    }
+                } finally {
+                    recenterTurning.value = false
+                }
+            }
         }
     }
 
@@ -480,7 +523,9 @@ fun InteractiveRouteMap(
                 // Heading-up: ease the map rotation toward the car's (already smoothed) heading.
                 // Only while moving, since GPS heading is noise when parked.
                 val pt = smoothedLocation.value
-                if (pt != null && followGpsState.value && headingUpState.value && pt.speedMph > 3.0) {
+                if (pt != null && followGpsState.value && headingUpState.value && pt.speedMph > 3.0 &&
+                    !recenterTurning.value
+                ) {
                     var delta = (pt.bearing.toDouble() - cameraState.bearingDeg) % 360.0
                     if (delta > 180.0) delta -= 360.0 else if (delta < -180.0) delta += 360.0
                     if (abs(delta) > 0.05) {
