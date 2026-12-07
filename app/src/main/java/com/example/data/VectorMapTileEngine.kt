@@ -212,7 +212,7 @@ class VectorMapTileEngine {
 
                 val req = Request.Builder()
                     .url(url)
-                    .header("User-Agent", "DrivePulseAndroid/1.0 (+https://drivepulse.app)")
+                    .header("User-Agent", AppIdentity.USER_AGENT)
                     .build()
 
                 client.newCall(req).execute().use { response ->
@@ -427,7 +427,7 @@ class VectorMapTileEngine {
             val resolved = try {
                 val req = Request.Builder()
                     .url(TILEJSON_URL)
-                    .header("User-Agent", "DrivePulseAndroid/1.0 (+https://drivepulse.app)")
+                    .header("User-Agent", AppIdentity.USER_AGENT)
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {

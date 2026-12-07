@@ -1,0 +1,8 @@
+package com.example.data
+
+import com.example.BuildConfig
+
+/** How the app names itself to the free map servers (OSM, Nominatim, Overpass, OSRM), as their usage policies require. */
+object AppIdentity {
+    val USER_AGENT = "Kudari/${BuildConfig.VERSION_NAME} (Android; ${BuildConfig.APPLICATION_ID})"
+}
