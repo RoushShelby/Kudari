@@ -130,6 +130,10 @@ const val MAP_3D_TILT_DEG = 58f
 /** Frame rate for the follow camera and map rendering. Kept low to save battery and heat. */
 private const val MAP_FPS = 30
 
+/** Below this speed with no route shown, the GPS pulse holds still to save battery. */
+private const val OVERLAY_IDLE_SPEED_MPH = 2.0
+private const val OVERLAY_IDLE_CHECK_MS = 300L
+
 /** Frame rate for the GPS pulse and moving route dashes drawn over the map. */
 private const val OVERLAY_FPS = 20
 
@@ -1016,6 +1020,9 @@ private fun PoiPinsCanvas(
     val placedBoxes = remember { ArrayList<RectF>(64) }
     val drawnNames = remember { HashSet<String>(64) }
     val poiDiamondPath = remember { android.graphics.Path() }
+    // Marker outlines are rebuilt into these two paths instead of new ones per marker per frame.
+    val poiShadowShapePath = remember { Path() }
+    val poiMarkerShapePath = remember { Path() }
     val poiTagRectF = remember { RectF() }
     val poiShadowPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1096,7 +1103,9 @@ private fun PoiPinsCanvas(
                 poiCodePaint = poiCodePaint,
                 poiTagBgPaint = poiTagBgPaint,
                 poiTagBorderPaint = poiTagBorderPaint,
-                iconPainters = iconPainters
+                iconPainters = iconPainters,
+                poiShadowShapePath = poiShadowShapePath,
+                poiMarkerShapePath = poiMarkerShapePath
             )
         }
     }
@@ -1130,10 +1139,18 @@ private fun LiveMapOverlayCanvas(
     val dashPhaseState = remember { mutableFloatStateOf(0f) }
     // "Remove animations" in Android settings: the pulse and dashes stay still.
     val reduceMotion = rememberReduceMotion()
+    // Parked with no route on screen, nothing needs to move: the loop idles without touching
+    // state, so the overlay stops redrawing until the car moves or a route appears.
+    val hasRouteState = rememberUpdatedState(routeOptions.isNotEmpty())
     LaunchedEffect(reduceMotion) {
         if (reduceMotion) return@LaunchedEffect
         val start = System.nanoTime()
         while (isActive) {
+            val moving = (currentLocationState.value?.speedMph ?: 0.0) > OVERLAY_IDLE_SPEED_MPH
+            if (!moving && !hasRouteState.value) {
+                delay(OVERLAY_IDLE_CHECK_MS)
+                continue
+            }
             val ms = (System.nanoTime() - start) / 1_000_000L
             gpsPulseState.floatValue = 0.35f + 0.65f * ((ms % 1500L) / 1500f)
             dashPhaseState.floatValue = 64f * ((ms % 1600L) / 1600f)
@@ -1490,7 +1507,9 @@ private fun DrawScope.drawPoiOverlayPass(
     poiCodePaint: Paint,
     poiTagBgPaint: Paint,
     poiTagBorderPaint: Paint,
-    iconPainters: Map<PoiCategory, Painter>
+    iconPainters: Map<PoiCategory, Painter>,
+    poiShadowShapePath: Path,
+    poiMarkerShapePath: Path
 ) {
     val maxPois = when {
         zoomLevel >= 15.6 -> 24
@@ -1580,9 +1599,9 @@ private fun DrawScope.drawPoiOverlayPass(
         nc.drawText(displayLabel, labelStartX, sy + poiTextPx * 0.34f, poiLabelPaint)
 
         // 2. Category marker: its own shape and color (circle = food, diamond = gas, ...)
-        val shadowPath = poiShapePath(poi.category.shape, sx, sy + shadowOffY, diamondR + 0.5f).asAndroidPath()
+        val shadowPath = poiShapePath(poi.category.shape, sx, sy + shadowOffY, diamondR + 0.5f, poiShadowShapePath).asAndroidPath()
         nc.drawPath(shadowPath, poiShadowPaint)
-        val shapePath = poiShapePath(poi.category.shape, sx, sy, diamondR).asAndroidPath()
+        val shapePath = poiShapePath(poi.category.shape, sx, sy, diamondR, poiMarkerShapePath).asAndroidPath()
         poiPinFillPaint.color = accentColor.toArgb()
         nc.drawPath(shapePath, poiPinFillPaint)
         nc.drawPath(shapePath, poiPinBorderPaint)
