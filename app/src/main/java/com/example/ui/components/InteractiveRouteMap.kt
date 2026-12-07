@@ -706,10 +706,9 @@ fun InteractiveRouteMap(
                         var longPressFired = false
                         val longPressMs = viewConfiguration.longPressTimeoutMillis
 
-                        // Two-finger rotation only kicks in after a deliberate twist, so pinching
-                        // to zoom doesn't spin the map by accident.
-                        var rotating = false
-                        var twistDeg = 0f
+                        // Rotate and zoom each need a deliberate twist or pinch to start, and
+                        // whichever starts first makes the other much harder to trigger.
+                        val twoFingerLock = TwoFingerGestureLock()
 
                         // Pinch speed (zoom levels per second), smoothed, for the zoom fling.
                         var zoomVelocity = 0.0
@@ -751,25 +750,23 @@ fun InteractiveRouteMap(
                             val rotationChange = if (pressedCount >= 2) event.calculateRotation() else 0f
                             val centroid = event.calculateCentroid(useCurrent = true)
 
-                            if (pressedCount >= 2 && !rotating) {
-                                twistDeg += rotationChange
-                                if (abs(twistDeg) > 14f) rotating = true
+                            val twoFinger = if (pressedCount >= 2) {
+                                twoFingerLock.update(zoomChange, rotationChange)
+                            } else {
+                                null
                             }
-                            val rotateDeg = if (rotating) -rotationChange.toDouble() else 0.0
+                            val rotateDeg = twoFinger?.rotateDeg ?: 0.0
+                            // One finger can't pinch; with two, zoom waits for the lock to allow it.
+                            val zoomDelta = twoFinger?.zoomLevels ?: 0.0
 
-                            if (panChange != Offset.Zero || zoomChange != 1f || rotateDeg != 0.0) {
+                            if (panChange != Offset.Zero || zoomDelta != 0.0 || rotateDeg != 0.0) {
                                 totalPanPx += hypot(panChange.x, panChange.y)
-                                if (totalPanPx > tapSlopPx || zoomChange != 1f || rotateDeg != 0.0) {
+                                if (totalPanPx > tapSlopPx || zoomDelta != 0.0 || rotateDeg != 0.0) {
                                     didMove = true
                                     if (followGpsState.value) {
                                         leaveFollow()
                                     }
                                     val c = if (centroid != Offset.Unspecified) centroid else screenCenter
-                                    val zoomDelta = if (zoomChange != 1f && zoomChange > 0.01f) {
-                                        ln(zoomChange.toDouble()) / ln(2.0)
-                                    } else {
-                                        0.0
-                                    }
                                     cameraState.applyGesture(
                                         bridge = bridge,
                                         from = c - panChange,
