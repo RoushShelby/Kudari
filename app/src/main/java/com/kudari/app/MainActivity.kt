@@ -1,5 +1,6 @@
 package com.kudari.app
 
+import com.kudari.app.ui.components.AppUpdatePrompt
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.Close
@@ -418,6 +419,9 @@ private fun KudariShell(
         )
         return
     }
+
+    // Sideloaded installs: offer a newer GitHub release once per app start.
+    AppUpdatePrompt()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 560.dp || (maxWidth > maxHeight && maxHeight < 500.dp)
