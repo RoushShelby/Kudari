@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.GpsFixed
@@ -333,6 +334,7 @@ fun SettingsScreen(
                     }
                     SettingsPage.ABOUT -> {
                         item { SafetyPrivacyCreditsCard() }
+                        item { DeleteAllDataCard() }
                         item { AppVersionCard() }
                     }
                     SettingsPage.FUN -> {
@@ -1660,6 +1662,66 @@ private fun StageTimingCard(
             },
             confirmButton = {
                 TextButton(onClick = { confirming = false; onChanged(true) }) { Text("I agree, turn on") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+/** Erases everything Kudari stored on this phone. Backups already in the driver's Google Drive stay there. */
+@Composable
+private fun DeleteAllDataCard() {
+    val context = LocalContext.current
+    var confirming by remember { mutableStateOf(false) }
+    Surface(
+        shape = kudariShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("delete_all_data_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SectionHeader(
+                icon = Icons.Rounded.DeleteForever,
+                title = "Delete all my data",
+                subtitle = "Drives, reports, places, settings and sign-in"
+            )
+            Text(
+                text = "Erases everything Kudari stored on this phone. Backups already in your Google Drive stay there; delete them in Drive if you want them gone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            OutlinedButton(
+                onClick = { confirming = true },
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.testTag("delete_all_data_button")
+            ) {
+                Text("Delete all my data")
+            }
+        }
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            shape = kudariShape(12.dp),
+            title = { Text("Delete everything?", fontWeight = FontWeight.SemiBold) },
+            text = { Text("All drives, reports, places and settings on this phone are erased and you're signed out. This can't be undone. Kudari will close.") },
+            confirmButton = {
+                // Android wipes all app data and closes the app, so nothing is left to clean up by hand.
+                TextButton(onClick = {
+                    confirming = false
+                    context.getSystemService(android.app.ActivityManager::class.java)?.clearApplicationUserData()
+                }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
             },
             dismissButton = {
                 TextButton(onClick = { confirming = false }) { Text("Cancel") }
