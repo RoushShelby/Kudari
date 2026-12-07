@@ -301,7 +301,7 @@ private fun AlertSummaryCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                RoadReportType.entries.forEach { type ->
+                com.example.model.EnforcementAlerts.visibleTypes().forEach { type ->
                     val count = counts[type] ?: 0
                     val selected = filter == type
                     Surface(
@@ -343,7 +343,7 @@ private fun ReportGrid(tileHeight: Dp, onReport: (RoadReportType) -> Unit) {
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold
         )
-        RoadReportType.entries.chunked(2).forEach { pair ->
+        com.example.model.EnforcementAlerts.visibleTypes().chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEach { type ->
                     ReportTile(
@@ -510,7 +510,7 @@ private fun NoAlertsCard(filtered: Boolean) {
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Alerts from other drivers and mapped cameras show up here, nearest first. The list refreshes every minute.",
+                text = "Your own reports, live traffic incidents and mapped cameras show up here, nearest first. The list refreshes every minute.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

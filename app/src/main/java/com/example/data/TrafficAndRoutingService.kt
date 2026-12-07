@@ -560,7 +560,7 @@ class TrafficAndRoutingService(
             val encoded = URLEncoder.encode(overpassQl, "UTF-8")
             val request = Request.Builder()
                 .url("https://overpass-api.de/api/interpreter?data=$encoded")
-                .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                .header("User-Agent", AppIdentity.USER_AGENT)
                 .build()
 
             searchClient.newCall(request).execute().use { response ->
@@ -654,7 +654,7 @@ class TrafficAndRoutingService(
             }
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                .header("User-Agent", AppIdentity.USER_AGENT)
                 .build()
 
             searchClient.newCall(request).execute().use { response ->
@@ -752,7 +752,7 @@ class TrafficAndRoutingService(
             }
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                .header("User-Agent", AppIdentity.USER_AGENT)
                 .build()
 
             searchClient.newCall(request).execute().use { response ->
@@ -892,7 +892,7 @@ class TrafficAndRoutingService(
     private fun executeOsrm(url: String): JSONObject? {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "KudariAndroid/1.0")
+            .header("User-Agent", AppIdentity.USER_AGENT)
             .build()
         return try {
             client.newCall(request).execute().use { response ->
@@ -1024,7 +1024,7 @@ class TrafficAndRoutingService(
                 val encoded = URLEncoder.encode(query, "UTF-8")
                 val request = Request.Builder()
                     .url("https://overpass-api.de/api/interpreter?data=$encoded")
-                    .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                    .header("User-Agent", AppIdentity.USER_AGENT)
                     .build()
 
                 client.newCall(request).execute().use { response ->
@@ -1052,7 +1052,7 @@ class TrafficAndRoutingService(
 
                         val (type, label) = when {
                             highway == "speed_camera" || enforcement == "maxspeed" -> {
-                                RoadReportType.SPEED_CAMERA to "Crowdsourced Speed Camera${roadName?.let { " • $it" } ?: ""}"
+                                RoadReportType.SPEED_CAMERA to "Mapped Speed Camera${roadName?.let { " • $it" } ?: ""}"
                             }
                             amenity == "police" -> {
                                 RoadReportType.POLICE to "Police / Enforcement${roadName?.let { " • $it" } ?: ""}"
@@ -1113,7 +1113,7 @@ class TrafficAndRoutingService(
                 val encoded = URLEncoder.encode(query, "UTF-8")
                 val request = Request.Builder()
                     .url("https://overpass-api.de/api/interpreter?data=$encoded")
-                    .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                    .header("User-Agent", AppIdentity.USER_AGENT)
                     .build()
 
                 client.newCall(request).execute().use { response ->
@@ -1386,7 +1386,7 @@ class TrafficAndRoutingService(
             try {
                 val request = Request.Builder()
                     .url(url)
-                    .header("User-Agent", "DrivePulseAndroid/1.0 (https://drivepulse.app)")
+                    .header("User-Agent", AppIdentity.USER_AGENT)
                     .build()
 
                 client.newCall(request).execute().use { response ->
