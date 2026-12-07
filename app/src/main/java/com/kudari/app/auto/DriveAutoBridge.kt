@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -44,6 +45,9 @@ data class AutoTelemetrySnapshot(
 interface AutoDriveCommandHandler {
     fun onAutoStartDrive()
     fun onAutoStopAndSaveDrive()
+
+    /** Android Auto opened while the phone app is attached: the phone must keep feeding GPS. */
+    fun onCarSessionStarted() {}
 }
 
 /**
@@ -62,6 +66,21 @@ object DriveAutoBridge {
     private val standaloneDriveActive = AtomicBoolean(false)
 
     fun hasPhoneSession(): Boolean = activeCommandHandler.get() != null
+
+    // Open Android Auto sessions. While one is open the phone app keeps its GPS running even in the
+    // background, because the car screen may be showing the phone's drive.
+    private val carSessions = AtomicInteger(0)
+
+    fun carSessionStarted() {
+        carSessions.incrementAndGet()
+        activeCommandHandler.get()?.onCarSessionStarted()
+    }
+
+    fun carSessionEnded() {
+        carSessions.updateAndGet { (it - 1).coerceAtLeast(0) }
+    }
+
+    fun isCarSessionActive(): Boolean = carSessions.get() > 0
 
     fun setStandaloneDriveActive(active: Boolean) = standaloneDriveActive.set(active)
 

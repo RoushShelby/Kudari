@@ -256,6 +256,10 @@ class KudariViewModel(
         override fun onAutoStopAndSaveDrive() {
             stopAndSaveDrive()
         }
+
+        override fun onCarSessionStarted() {
+            resumeSensorsIfPaused()
+        }
     }
 
     init {
@@ -531,6 +535,36 @@ class KudariViewModel(
             gpsJob?.cancel()
             sensorJob?.cancel()
         }
+    }
+
+    // True while GPS and motion sensors are off because the app went to the background idle.
+    private var sensorsPausedInBackground = false
+
+    /**
+     * Called when the app becomes visible or goes to the background. In the background with no
+     * drive running and no Android Auto screen open, GPS and motion sensors stop to save battery;
+     * they start again when the app comes back.
+     */
+    fun onAppVisibilityChanged(visible: Boolean) {
+        if (visible) {
+            resumeSensorsIfPaused()
+            return
+        }
+        if (!shouldPauseSensorsInBackground(
+                recording = _session.value.recordingState != RecordingState.IDLE,
+                carSessionActive = DriveAutoBridge.isCarSessionActive(),
+                sensorsRunning = gpsJob?.isActive == true || sensorJob?.isActive == true
+            )
+        ) return
+        gpsJob?.cancel()
+        sensorJob?.cancel()
+        sensorsPausedInBackground = true
+    }
+
+    private fun resumeSensorsIfPaused() {
+        if (!sensorsPausedInBackground) return
+        sensorsPausedInBackground = false
+        if (_session.value.hasLocationPermission) startLiveSensors()
     }
 
     private fun startLiveSensors() {
@@ -1979,3 +2013,10 @@ internal fun stageFinish(stageMs: Long, overLimit: Boolean, timeOverLimit: Boole
     timeOverLimit -> stageMs to "Stage complete: ${formatStageTime(stageMs)} (went over the posted limit)"
     else -> null to "Stage finished but not timed: you went over the posted limit."
 }
+
+/** GPS stops in the background only when nothing needs it: no drive and no car screen. */
+internal fun shouldPauseSensorsInBackground(
+    recording: Boolean,
+    carSessionActive: Boolean,
+    sensorsRunning: Boolean
+): Boolean = sensorsRunning && !recording && !carSessionActive
