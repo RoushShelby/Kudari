@@ -1,5 +1,6 @@
 package com.kudari.app.ui.screens
 
+import com.kudari.app.ui.components.AppUpdateCard
 import com.kudari.app.ui.theme.kudariShape
 import android.net.Uri
 import android.os.Build
@@ -344,6 +345,7 @@ fun SettingsScreen(
                         item { SafetyPrivacyCreditsCard() }
                         item { DeleteAllDataCard() }
                         item { AppVersionCard() }
+                        item { AppUpdateCard() }
                     }
                     SettingsPage.FUN -> {
                         item {

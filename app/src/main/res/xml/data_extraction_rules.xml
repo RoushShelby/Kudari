@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Android 12 and newer. Same exclusions as backup_rules.xml for cloud backup. A cable or
-     phone-to-phone transfer, which the owner starts in person, still moves everything. -->
+     phone-to-phone transfer, which the owner starts in person, still moves everything.
+     The drivepulse_ names are the trips database from before the rename. The app moves it to the
+     kudari_ name on first launch, but both stay excluded so an old copy is never backed up. -->
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="database" path="kudari_local_trips.db" />
+        <exclude domain="database" path="kudari_local_trips.db-wal" />
+        <exclude domain="database" path="kudari_local_trips.db-shm" />
         <exclude domain="database" path="drivepulse_local_trips.db" />
         <exclude domain="database" path="drivepulse_local_trips.db-wal" />
         <exclude domain="database" path="drivepulse_local_trips.db-shm" />

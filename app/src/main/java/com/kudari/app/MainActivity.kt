@@ -1,5 +1,6 @@
 package com.kudari.app
 
+import com.kudari.app.ui.components.AppUpdatePrompt
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.Close
@@ -91,6 +92,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -296,6 +300,20 @@ private fun KudariShell(
         viewModel.onLocationPermissionResult(granted)
     }
 
+    // GPS and motion sensors stop while the app is in the background with nothing recording.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onAppVisibilityChanged(true)
+                Lifecycle.Event.ON_STOP -> viewModel.onAppVisibilityChanged(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // Ask for location only after first-run setup has explained what it is used for.
     LaunchedEffect(themeSettings.setupDone) {
         if (!themeSettings.setupDone) return@LaunchedEffect
@@ -418,6 +436,9 @@ private fun KudariShell(
         )
         return
     }
+
+    // Sideloaded installs: offer a newer GitHub release once per app start.
+    AppUpdatePrompt()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavRail = maxWidth >= 560.dp || (maxWidth > maxHeight && maxHeight < 500.dp)

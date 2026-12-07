@@ -20,7 +20,15 @@
 
 Kudari records your drives with live speed, g-force and route telemetry, calls out the road ahead with rally-style pace notes, and lets you relive every run afterwards with stats, speeding graphs and replays. Your drives stay on your phone unless you choose to back them up to your own Google Drive.
 
+## Free, and open to read, but not open source
+
+- **Kudari is meant to always be free.** There are no ads, no subscriptions and no paid features.
+- **The source code is public so you can check its privacy for yourself.** Anyone can read exactly what the app does with your location and your drives.
+- **It is view-only.** You may not copy, redistribute, resell or use any part of this code commercially, or publish your own version of the app. See [License](#license).
+
 > Kudari is in private testing and is shared directly with testers as an APK. It is not listed on the Google Play Store.
+
+> Kudari was formerly called **DrivePulse**. The earliest releases (v1.0.5 to v1.0.15) were published under that name. Updating from any of them moves saved trips and settings over to Kudari automatically.
 
 ## Features
 
@@ -118,6 +126,6 @@ Map data, routes, traffic and speed limits may be inaccurate or out of date. Alw
 
 ## License
 
-Kudari's source code is shared for viewing only. All rights are reserved: you may not copy, modify, redistribute or reuse it without written permission. See [LICENSE](LICENSE).
+Kudari is free to use, and its source code is public so anyone can verify its privacy. It is **not** open source: all rights are reserved. You may read the code, and build it on your own device to check what it does, but you may not copy, modify, redistribute, sell, or use any part of it commercially or in another project without written permission. See [LICENSE](LICENSE).
 
 That license covers Kudari's own code. Bundled libraries and fonts keep their own licenses, and map data and services have their own terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

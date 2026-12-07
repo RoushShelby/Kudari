@@ -519,18 +519,42 @@ internal fun TappedWaypointCard(
 }
 
 /**
- * Compass shown only while the map is rotated. The needle points north; tapping it spins the
- * map back to north-up.
+ * True when the single map location button should show the compass (reset to north) instead of
+ * the recenter icon. That is only in the regular, north-up map when it has been twisted away from
+ * north. In the behind-the-car driving view the map turns with the car on purpose, so the button
+ * always recenters there (a north-up tap would just be undone by the heading-up follow).
+ */
+internal fun locateButtonShowsCompass(headingUpFollow: Boolean, bearingDeg: Double): Boolean =
+    !headingUpFollow && bearingDeg in 0.5..359.5
+
+/**
+ * One button for both recenter and reorient. While the north-up map is rotated it shows a compass
+ * whose needle points north, and tapping it spins the map back to north-up. Otherwise it shows the
+ * recenter icon (filled while the map is following the car), and tapping it picks the car back up
+ * (behind the car, heading up, in the driving view).
  */
 @Composable
-internal fun MapCompassButton(
+internal fun MapLocateButton(
     cameraState: MapCameraState,
+    following: Boolean,
+    headingUpFollow: Boolean,
     size: Dp,
+    onRecenter: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val bearing = cameraState.bearingDeg
-    val rotated = bearing in 0.5..359.5
-    if (!rotated) return
+    if (!locateButtonShowsCompass(headingUpFollow, bearing)) {
+        ShadcnMapIconButton(
+            icon = Icons.Rounded.MyLocation,
+            contentDescription = stringResource(R.string.cd_recenter_gps),
+            highlighted = following,
+            size = size,
+            testTag = "recenter_gps_button",
+            onClick = onRecenter,
+            modifier = modifier
+        )
+        return
+    }
     val scope = rememberCoroutineScope()
     Surface(
         onClick = {
