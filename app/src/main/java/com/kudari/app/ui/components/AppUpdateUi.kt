@@ -18,6 +18,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,6 +30,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +84,7 @@ fun AppUpdateCard(modifier: Modifier = Modifier) {
     if (!updater.isEnabled()) return
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+    var autoChecks by remember { mutableStateOf(updater.autoChecksEnabled()) }
 
     Surface(
         shape = kudariShape(12.dp),
@@ -108,6 +113,28 @@ fun AppUpdateCard(modifier: Modifier = Modifier) {
                         modifier = Modifier.testTag("settings_update_status")
                     )
                 }
+            }
+            // Unchecked: no start-up prompt and no daily notification, so a driver can stay on a
+            // version that works if a new one breaks something. "Check for updates" still works.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .toggleable(
+                        value = autoChecks,
+                        role = Role.Checkbox,
+                        onValueChange = { on ->
+                            autoChecks = on
+                            updater.setAutoChecksEnabled(on)
+                        }
+                    )
+                    .testTag("settings_update_auto_toggle")
+            ) {
+                Checkbox(checked = autoChecks, onCheckedChange = null, modifier = Modifier.scale(0.8f))
+                Text(
+                    "Auto-update",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             when (val s = state) {
                 is UpdateUiState.Available -> {
@@ -160,6 +187,7 @@ fun AppUpdatePrompt() {
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
     LaunchedEffect(Unit) {
+        if (!updater.autoChecksEnabled()) return@LaunchedEffect
         updater.checkForUpdate().getOrNull()?.let { found ->
             if (!updater.wasPromptDismissed(found.versionCode)) state = UpdateUiState.Available(found)
         }

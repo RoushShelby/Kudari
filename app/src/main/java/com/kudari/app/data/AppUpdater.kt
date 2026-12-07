@@ -143,6 +143,24 @@ class AppUpdater(context: Context) {
 
     fun wasPromptDismissed(versionCode: Int): Boolean = prefs().getInt(KEY_DISMISSED, 0) >= versionCode
 
+    /**
+     * Automatic checks: the start-up prompt and the daily notification. On by default. Turned off,
+     * the driver stays on this version until they use "Check for updates" in Settings.
+     */
+    fun autoChecksEnabled(): Boolean = prefs().getBoolean(KEY_AUTO, true)
+
+    fun setAutoChecksEnabled(enabled: Boolean) {
+        prefs().edit().putBoolean(KEY_AUTO, enabled).apply()
+        if (enabled) UpdateCheckWorker.schedule(appContext) else UpdateCheckWorker.cancel(appContext)
+    }
+
+    /** The last version the daily check posted a notification for. */
+    fun lastNotifiedVersion(): Int = prefs().getInt(KEY_NOTIFIED, 0)
+
+    fun markNotified(versionCode: Int) {
+        prefs().edit().putInt(KEY_NOTIFIED, versionCode).apply()
+    }
+
     private fun prefs() = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     companion object {
@@ -152,6 +170,8 @@ class AppUpdater(context: Context) {
         private const val APK_MIME = "application/vnd.android.package-archive"
         private const val PREFS = "kudari_updates"
         private const val KEY_DISMISSED = "dismissed_version_code"
+        private const val KEY_NOTIFIED = "notified_version_code"
+        private const val KEY_AUTO = "auto_update_checks"
         private const val PLAY_STORE = "com.android.vending"
 
         /** Release tags are v1.0.<CI run number>; the run number is the app's versionCode. */
