@@ -269,7 +269,28 @@ class DrivePulseViewModel(
         observeUserPreferences()
         observeCommunityRoadReports()
         observeSavedPlaces()
+        retryPendingBackupsAtStart()
         startMasterClockLoop()
+    }
+
+    /** Drives whose Drive backup failed earlier are uploaded again each time the app starts. */
+    private fun retryPendingBackupsAtStart() {
+        val backupOn = localPrefsStore.backupSettings.value.cloudBackupEnabled
+        if (currentUserId.isNullOrBlank() || !backupOn) return
+        viewModelScope.launch {
+            tripRepository.retryPendingBackups(currentUserId, backupOn).onFailure { err ->
+                val waiting = _session.value.unsyncedLocalCount
+                if (waiting > 0 && _session.value.statusMessage == null) {
+                    _session.update {
+                        it.copy(
+                            statusMessage = "$waiting drive${if (waiting == 1) " is" else "s are"} not backed up to Google Drive yet. " +
+                                "Open Settings to back up now."
+                        )
+                    }
+                }
+                Log.w(TAG, "Backup retry at start failed: ${err.message}")
+            }
+        }
     }
 
     private fun observeSavedPlaces() {
@@ -1444,11 +1465,18 @@ class DrivePulseViewModel(
                 state.copy(
                     backingUpLocalDrives = false,
                     statusMessage = result.fold(
-                        onSuccess = { restored ->
-                            if (restored > 0) {
+                        onSuccess = { outcome ->
+                            val restored = outcome.restored
+                            val base = if (restored > 0) {
                                 "Restored $restored drive${if (restored == 1) "" else "s"} from $folderLabel and backed up"
                             } else {
                                 "Backing up to $folderLabel"
+                            }
+                            if (outcome.unreadable > 0) {
+                                "$base. ${outcome.unreadable} drive${if (outcome.unreadable == 1) "" else "s"} in the backup " +
+                                    "need a newer Kudari; they stay in Google Drive untouched."
+                            } else {
+                                base
                             }
                         },
                         onFailure = { err -> "Google Drive backup failed: ${err.localizedMessage ?: "Check connection"}" }
@@ -1590,7 +1618,11 @@ class DrivePulseViewModel(
                     searchingDestinations = false,
                     destinationSuggestions = latest,
                     trafficError = if (showEmptyError && latest.isEmpty()) {
-                        "No nearby places found for \"$query\""
+                        if (!trafficService.isOnline()) {
+                            "You're offline. Search needs a connection; saved places still work."
+                        } else {
+                            "No nearby places found for \"$query\""
+                        }
                     } else {
                         null
                     }
@@ -1603,7 +1635,11 @@ class DrivePulseViewModel(
                 it.copy(
                     searchingDestinations = false,
                     trafficError = if (showEmptyError) {
-                        "Search failed: ${e.localizedMessage ?: "Check network"}"
+                        if (!trafficService.isOnline()) {
+                            "You're offline. Search needs a connection; saved places still work."
+                        } else {
+                            "Search failed: ${e.localizedMessage ?: "Check network"}"
+                        }
                     } else {
                         null
                     }
