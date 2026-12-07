@@ -758,6 +758,9 @@ private fun DriveTabBody(
                 onVibrationChanged = { vib ->
                     viewModel.updatePreferences { it.copy(vibrationAlertEnabled = vib) }
                 },
+                onAvoidTollsChanged = { avoid ->
+                    viewModel.updatePreferences { it.copy(avoidTolls = avoid) }
+                },
                 onSignOut = onSignOut
             )
         }
