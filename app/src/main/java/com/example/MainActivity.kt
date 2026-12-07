@@ -293,7 +293,9 @@ private fun DrivePulseShell(
         viewModel.onLocationPermissionResult(granted)
     }
 
-    LaunchedEffect(Unit) {
+    // Ask for location only after first-run setup has explained what it is used for.
+    LaunchedEffect(themeSettings.setupDone) {
+        if (!themeSettings.setupDone) return@LaunchedEffect
         val hasFine = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
