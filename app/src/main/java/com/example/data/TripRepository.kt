@@ -44,6 +44,7 @@ class TripRepository(
     private val drive: DriveBackupClient = DriveBackupClient(context)
 ) {
     private val appContext = context.applicationContext
+    private val unreadableTrips = UnreadableBackupTrips(appContext.filesDir)
 
     constructor(context: Context) : this(
         context = context,
@@ -209,24 +210,25 @@ class TripRepository(
     /**
      * Called right after the driver picks a backup folder: pulls in any drives already saved in
      * that folder (e.g. from another phone), then uploads the merged history.
-     * Returns the number of drives restored from Drive.
+     * Returns how many drives were restored and how many in the backup could not be read.
      */
-    suspend fun restoreFromDriveAndSync(applyRemotePreferences: Boolean): Result<Int> {
+    suspend fun restoreFromDriveAndSync(applyRemotePreferences: Boolean): Result<RestoreOutcome> {
         return try {
             val folderId = localPrefsStore.backupSettings.value.driveFolderId
                 ?: throw IllegalStateException("Pick a Google Drive folder for backups first.")
             val restored = syncMutex.withLock {
                 val token = drive.requireAccessToken()
                 val fileId = drive.findFileId(token, folderId, DriveBackupClient.BACKUP_FILE_NAME)
-                var count = 0
+                var outcome = RestoreOutcome(restored = 0, unreadable = 0)
                 if (fileId != null) {
                     val snapshot = JSONObject(drive.downloadText(token, fileId))
-                    count = mergeSnapshot(snapshot, applyRemotePreferences)
+                    outcome = mergeSnapshot(snapshot, applyRemotePreferences)
                 }
-                // Everything in the new folder must be re-uploaded.
+                // Everything in the new folder must be re-uploaded. Drives this version could not
+                // read are kept and written back as they were, so the upload never deletes them.
                 localTripDao.markAllTripsUnsynced()
                 uploadSnapshotLocked(token, folderId, fileId)
-                count
+                outcome
             }
             Result.success(restored)
         } catch (e: CancellationException) {
@@ -246,6 +248,26 @@ class TripRepository(
         }
     }
 
+    /**
+     * Retries the Drive backup for drives a failed upload left behind. Called when the app starts,
+     * so "backup will retry later" is true. Returns how many drives were waiting (0 when backup is
+     * off or nothing is pending). Never asks for consent: if Drive needs approval it fails and
+     * Settings keeps showing the drives that are not backed up.
+     */
+    suspend fun retryPendingBackups(userId: String?, cloudBackupEnabled: Boolean): Result<Int> {
+        if (!isCloudSessionReady(userId, cloudBackupEnabled)) return Result.success(0)
+        return try {
+            val pending = localTripDao.getUnsyncedTrips().size
+            if (pending > 0) syncToDrive()
+            Result.success(pending)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Pending Drive backup retry failed: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
     /** Debounced background sync, used after small edits like renames and settings changes. */
     private fun scheduleDriveSync() {
         pendingSyncJob?.cancel()
@@ -260,22 +282,27 @@ class TripRepository(
     private suspend fun uploadSnapshotLocked(token: String, folderId: String, knownFileId: String?) {
         val snapshotAtMs = System.currentTimeMillis()
         val trips = localTripDao.getAllTrips()
-        val json = buildSnapshot(trips, localPrefsStore.localDriverPreferences.value, snapshotAtMs)
+        val json = buildSnapshot(
+            trips,
+            localPrefsStore.localDriverPreferences.value,
+            snapshotAtMs,
+            preservedTrips = unreadableTrips.load()
+        )
         drive.uploadJson(token, folderId, DriveBackupClient.BACKUP_FILE_NAME, json.toString(), knownFileId)
         localTripDao.markTripsSynced(trips.map { it.id }, snapshotAtMs)
         localPrefsStore.setLastDriveBackupAt(snapshotAtMs)
     }
 
-    private suspend fun mergeSnapshot(snapshot: JSONObject, applyRemotePreferences: Boolean): Int {
+    private suspend fun mergeSnapshot(snapshot: JSONObject, applyRemotePreferences: Boolean): RestoreOutcome {
         val existing = localTripDao.getAllTripIds().toHashSet()
-        val trips = snapshot.optJSONArray("trips") ?: JSONArray()
+        val split = splitSnapshotTrips(snapshot)
         var restored = 0
-        for (i in 0 until trips.length()) {
-            val entity = runCatching { trips.getJSONObject(i).toLocalTripEntity() }.getOrNull() ?: continue
+        for (entity in split.readable) {
             if (entity.id in existing) continue
             localTripDao.upsertTrip(entity)
             restored += 1
         }
+        unreadableTrips.save(split.unreadable)
         if (applyRemotePreferences) {
             snapshot.optJSONObject("preferences")?.let { p ->
                 val current = localPrefsStore.localDriverPreferences.value
@@ -292,7 +319,7 @@ class TripRepository(
                 )
             }
         }
-        return restored
+        return RestoreOutcome(restored = restored, unreadable = split.unreadable.size)
     }
 
     // --- Road reports (kept on this device now that the shared Firebase backend is gone) ---
@@ -361,13 +388,32 @@ class TripRepository(
         private var pendingSyncJob: Job? = null
         private val deviceRoadReports = MutableStateFlow<List<RoadReport>>(emptyList())
 
+        /** Splits a backup's trips into ones this version can read and ones it must keep as-is. */
+        fun splitSnapshotTrips(snapshot: JSONObject): SnapshotTrips {
+            val trips = snapshot.optJSONArray("trips") ?: JSONArray()
+            val readable = ArrayList<LocalTripEntity>()
+            val unreadable = ArrayList<JSONObject>()
+            for (i in 0 until trips.length()) {
+                val raw = trips.optJSONObject(i) ?: continue
+                val entity = runCatching { raw.toLocalTripEntity() }.getOrNull()
+                if (entity != null) readable += entity else unreadable += raw
+            }
+            return SnapshotTrips(readable, unreadable)
+        }
+
         fun buildSnapshot(
             trips: List<LocalTripEntity>,
             prefs: DriverPreferences,
-            exportedAtMs: Long
+            exportedAtMs: Long,
+            preservedTrips: List<JSONObject> = emptyList()
         ): JSONObject {
             val tripArray = JSONArray()
             trips.forEach { tripArray.put(it.toSnapshotJson()) }
+            // Drives from the backup that this version could not read go back unchanged.
+            val localIds = trips.mapTo(HashSet()) { it.id }
+            preservedTrips
+                .filter { it.optString("id").let { id -> id.isBlank() || id !in localIds } }
+                .forEach { tripArray.put(it) }
             return JSONObject()
                 .put("app", "Kudari")
                 .put("version", SNAPSHOT_VERSION)
