@@ -3,6 +3,7 @@ package com.example.ui.screens
 import com.example.ui.theme.kudariShape
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +34,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.BrightnessAuto
@@ -46,6 +49,8 @@ import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.GpsNotFixed
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.MoneyOff
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -64,6 +69,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -75,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -146,6 +153,7 @@ fun SettingsScreen(
     onLineWidthChanged: (Double) -> Unit,
     onUnitsChanged: (Boolean) -> Unit,
     onVibrationChanged: (Boolean) -> Unit,
+    onAvoidTollsChanged: (Boolean) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -186,26 +194,27 @@ fun SettingsScreen(
         startGoogleSignIn()
     }
 
-    BoxWithConstraints(
+    var openPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    BackHandler(enabled = openPage != null) { openPage = null }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding()
+            .statusBarsPadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 500.dp)
-
-        if (isLandscape) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 640.dp)
+                .testTag("settings_list"),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            val page = openPage
+            if (page == null) {
+                // Top level: who you are, then a short list of plain menus.
+                item {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "COCKPIT CONFIGURATION",
@@ -214,198 +223,90 @@ fun SettingsScreen(
                         )
                         Text(
                             text = stringResource(R.string.settings_title),
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground
                         )
-                    }
-                    Surface(
-                        shape = kudariShape(6.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (hasGpsLock) Icons.Rounded.GpsFixed else Icons.Rounded.GpsNotFixed,
-                                contentDescription = null,
-                                tint = if (hasGpsLock) HyperMint else SolarAmber,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = activeRoadName?.takeIf { it.isNotBlank() } ?: gpsStatusLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(0.5f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        DriverStatusCard(
-                            userDisplayName = userDisplayName,
-                            gpsStatusLabel = gpsStatusLabel,
-                            hasGpsLock = hasGpsLock,
-                            activeRoadName = activeRoadName,
-                            activeMapStyle = activeMapStyle,
-                            activeLineStyle = activeLineStyle,
-                            isSignedIn = isSignedIn,
-                            userPhotoUrl = userPhotoUrl,
-                            avatarMode = avatarMode,
-                            customAvatarPath = customAvatarPath,
-                            onChangeAvatarClick = { showAvatarDialog = true }
-                        )
+                item {
+                    DriverStatusCard(
+                        userDisplayName = userDisplayName,
+                        gpsStatusLabel = gpsStatusLabel,
+                        hasGpsLock = hasGpsLock,
+                        activeRoadName = activeRoadName,
+                        activeMapStyle = activeMapStyle,
+                        activeLineStyle = activeLineStyle,
+                        isSignedIn = isSignedIn,
+                        userPhotoUrl = userPhotoUrl,
+                        avatarMode = avatarMode,
+                        customAvatarPath = customAvatarPath,
+                        onChangeAvatarClick = { showAvatarDialog = true }
+                    )
+                }
+                item {
+                    SettingsMenu(
+                        pages = SettingsPage.entries.filter { it != SettingsPage.FUN },
+                        summaryFor = { p ->
+                            when (p) {
+                                SettingsPage.DRIVING -> listOfNotNull(
+                                    if (driverPreferences.useMetricUnits) "km/h" else "mph",
+                                    if (driverPreferences.avoidTolls) "No tolls" else null,
+                                    if (driverPreferences.vibrationAlertEnabled) "Speed buzz on" else null
+                                ).joinToString(" • ")
+                                SettingsPage.APPEARANCE ->
+                                    "${if (isDarkThemeActive) "Dark" else "Light"} • ${activeMapStyle.displayName}"
+                                SettingsPage.BACKUP -> when {
+                                    isSignedIn && cloudBackupEnabled && driveFolderName != null -> "Backing up to Google Drive"
+                                    isSignedIn -> "Signed in • Drives kept on this phone"
+                                    else -> "Drives kept on this phone"
+                                }
+                                SettingsPage.ABOUT -> "Kudari ${BuildConfig.VERSION_NAME}"
+                                SettingsPage.FUN -> p.blurb
+                            }
+                        },
+                        onOpen = { openPage = it }
+                    )
+                }
+                item {
+                    Text(
+                        text = "MORE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+                item {
+                    SettingsMenu(
+                        pages = listOf(SettingsPage.FUN),
+                        summaryFor = { it.blurb },
+                        onOpen = { openPage = it }
+                    )
+                }
+            } else {
+                item {
+                    SettingsPageHeader(page = page, onBack = { openPage = null })
+                }
+                when (page) {
+                    SettingsPage.DRIVING -> item {
                         DrivingTelemetryCard(
                             driverPreferences = driverPreferences,
                             showCurrentSpeedWhileDriving = showCurrentSpeedWhileDriving,
                             onToggleShowCurrentSpeedWhileDriving = onToggleShowCurrentSpeedWhileDriving,
                             onUnitsChanged = onUnitsChanged,
-                            onVibrationChanged = onVibrationChanged
+                            onVibrationChanged = onVibrationChanged,
+                            onAvoidTollsChanged = onAvoidTollsChanged
                         )
-                        RouteLineSettingsCard(
-                            driverPreferences = driverPreferences,
-                            onSelectLineStyle = onSelectLineStyle,
-                            onSelectLineColor = onSelectLineColor,
-                            onLineWidthChanged = onLineWidthChanged
-                        )
-                        ThemeSectionCard(
+                    }
+                    SettingsPage.APPEARANCE -> item {
+                        AppearanceCard(
                             themeSettings = themeSettings,
                             isDarkThemeActive = isDarkThemeActive,
-                            dynamicSupported = dynamicSupported,
                             activeMapStyle = activeMapStyle,
                             onSelectThemeMode = onSelectThemeMode,
-                            onToggleDynamicColor = onToggleDynamicColor,
-                            onSelectMapStyle = onSelectMapStyle
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(0.5f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        StorageAndCloudCard(
-                            isSignedIn = isSignedIn,
-                            cloudBackupEnabled = cloudBackupEnabled,
-                            unsyncedLocalCount = unsyncedLocalCount,
-                            backingUpLocalDrives = backingUpLocalDrives,
-                            userDisplayName = userDisplayName,
-                            userEmail = userEmail,
-                            userPhotoUrl = userPhotoUrl,
-                            avatarMode = avatarMode,
-                            customAvatarPath = customAvatarPath,
-                            signingIn = signingIn,
-                            signInError = signInError,
-                            onChangeAvatarClick = { showAvatarDialog = true },
-                            onToggleCloudBackup = onToggleCloudBackup,
-                            driveFolderName = driveFolderName,
-                            lastDriveBackupAtMs = lastDriveBackupAtMs,
-                            onChangeDriveFolder = onChangeDriveFolder,
-                            onBackupLocalDrivesNow = onBackupLocalDrivesNow,
-                            onGoogleSignIn = handleGoogleSignIn,
-                            onSignOut = onSignOut
-                        )
-                        SafetyPrivacyCreditsCard()
-                        AppVersionCard()
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-                }
-            }
-        } else {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 640.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    item {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "COCKPIT CONFIGURATION",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_title),
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                        }
-                    }
-
-                    item {
-                        DriverStatusCard(
-                            userDisplayName = userDisplayName,
-                            gpsStatusLabel = gpsStatusLabel,
-                            hasGpsLock = hasGpsLock,
-                            activeRoadName = activeRoadName,
-                            activeMapStyle = activeMapStyle,
-                            activeLineStyle = activeLineStyle,
-                            isSignedIn = isSignedIn,
-                            userPhotoUrl = userPhotoUrl,
-                            avatarMode = avatarMode,
-                            customAvatarPath = customAvatarPath,
-                            onChangeAvatarClick = { showAvatarDialog = true }
-                        )
-                    }
-
-                    item {
-                        DrivingTelemetryCard(
-                            driverPreferences = driverPreferences,
-                            showCurrentSpeedWhileDriving = showCurrentSpeedWhileDriving,
-                            onToggleShowCurrentSpeedWhileDriving = onToggleShowCurrentSpeedWhileDriving,
-                            onUnitsChanged = onUnitsChanged,
-                            onVibrationChanged = onVibrationChanged
-                        )
-                    }
-
-                    item {
-                        RouteLineSettingsCard(
-                            driverPreferences = driverPreferences,
-                            onSelectLineStyle = onSelectLineStyle,
-                            onSelectLineColor = onSelectLineColor,
-                            onLineWidthChanged = onLineWidthChanged
-                        )
-                    }
-
-                    item {
-                        ThemeSectionCard(
-                            themeSettings = themeSettings,
-                            isDarkThemeActive = isDarkThemeActive,
-                            dynamicSupported = dynamicSupported,
-                            activeMapStyle = activeMapStyle,
-                            onSelectThemeMode = onSelectThemeMode,
-                            onToggleDynamicColor = onToggleDynamicColor,
                             onSelectMapStyle = onSelectMapStyle
                         )
                     }
-
-                    item {
+                    SettingsPage.BACKUP -> item {
                         StorageAndCloudCard(
                             isSignedIn = isSignedIn,
                             cloudBackupEnabled = cloudBackupEnabled,
@@ -428,16 +329,30 @@ fun SettingsScreen(
                             onSignOut = onSignOut
                         )
                     }
-
-                    item {
-                        SafetyPrivacyCreditsCard()
+                    SettingsPage.ABOUT -> {
+                        item { SafetyPrivacyCreditsCard() }
+                        item { AppVersionCard() }
                     }
-
-                    item {
-                        AppVersionCard()
+                    SettingsPage.FUN -> {
+                        item {
+                            FunLookCard(
+                                themeSettings = themeSettings,
+                                dynamicSupported = dynamicSupported
+                            )
+                        }
+                        item {
+                            RouteLineSettingsCard(
+                                driverPreferences = driverPreferences,
+                                onSelectLineStyle = onSelectLineStyle,
+                                onSelectLineColor = onSelectLineColor,
+                                onLineWidthChanged = onLineWidthChanged
+                            )
+                        }
+                        item { StageTimingPlaceholderCard() }
                     }
                 }
             }
+            item { Spacer(modifier = Modifier.navigationBarsPadding().height(8.dp)) }
         }
     }
 
@@ -570,7 +485,8 @@ private fun DrivingTelemetryCard(
     showCurrentSpeedWhileDriving: Boolean,
     onToggleShowCurrentSpeedWhileDriving: (Boolean) -> Unit,
     onUnitsChanged: (Boolean) -> Unit,
-    onVibrationChanged: (Boolean) -> Unit
+    onVibrationChanged: (Boolean) -> Unit,
+    onAvoidTollsChanged: (Boolean) -> Unit
 ) {
     Surface(
         shape = kudariShape(12.dp),
@@ -585,8 +501,8 @@ private fun DrivingTelemetryCard(
         ) {
             SectionHeader(
                 icon = Icons.Rounded.Tune,
-                title = "Driving & HUD Telemetry",
-                subtitle = "Active drive overlay & safety alerts"
+                title = "Driving",
+                subtitle = "What you see and feel on a drive"
             )
 
             // Toggleable Current Speed during Active Drive
@@ -619,6 +535,18 @@ private fun DrivingTelemetryCard(
                 checked = driverPreferences.vibrationAlertEnabled,
                 onCheckedChange = onVibrationChanged,
                 testTag = "settings_haptic_switch"
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Moved here from the map so the drive screen stays clean.
+            SettingsToggleRow(
+                icon = Icons.Rounded.MoneyOff,
+                title = "Avoid tolls",
+                description = "Route around toll roads, bridges and tunnels when there's a way",
+                checked = driverPreferences.avoidTolls,
+                onCheckedChange = onAvoidTollsChanged,
+                testTag = "avoid_tolls_switch"
             )
         }
     }
@@ -660,14 +588,13 @@ private fun RouteLineSettingsCard(
     }
 }
 
+/** Everyday look: light/dark and which map. The fancier colour options live under Fun settings. */
 @Composable
-private fun ThemeSectionCard(
+private fun AppearanceCard(
     themeSettings: AppThemeSettings,
     isDarkThemeActive: Boolean,
-    dynamicSupported: Boolean,
     activeMapStyle: MapStyle,
     onSelectThemeMode: (AppThemeMode) -> Unit,
-    onToggleDynamicColor: (Boolean) -> Unit,
     onSelectMapStyle: (MapStyle) -> Unit
 ) {
     Surface(
@@ -684,67 +611,10 @@ private fun ThemeSectionCard(
             SectionHeader(
                 icon = Icons.Rounded.Palette,
                 title = stringResource(R.string.settings_theme_section),
-                subtitle = when (themeSettings.colorSource) {
-                    ThemeColorSource.KUDARI -> "Kudari Zinc"
-                    ThemeColorSource.MATERIAL_YOU -> "Material You"
-                    ThemeColorSource.PHOTO -> "Photo palette"
-                    ThemeColorSource.CUSTOM -> "Custom palette"
-                } + " • ${if (isDarkThemeActive) "Dark" else "Light"}"
+                subtitle = if (isDarkThemeActive) "Dark" else "Light"
             )
 
-            // UI style: Rally (slanted Saira type, chamfered cards) or the original Minimal look
-            val themeStore = LocalThemePreferencesStore.current
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "UI STYLE",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(kudariShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, kudariShape(8.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    ThemeModeSegment(
-                        label = AppUiStyle.RALLY.label,
-                        icon = Icons.Rounded.SportsScore,
-                        selected = themeSettings.uiStyle == AppUiStyle.RALLY,
-                        testTag = "ui_style_rally",
-                        onClick = { themeStore?.setUiStyle(AppUiStyle.RALLY) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ThemeModeSegment(
-                        label = AppUiStyle.MINIMAL.label,
-                        icon = Icons.Rounded.CropSquare,
-                        selected = themeSettings.uiStyle == AppUiStyle.MINIMAL,
-                        testTag = "ui_style_minimal",
-                        onClick = { themeStore?.setUiStyle(AppUiStyle.MINIMAL) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // Quick Dark / Light Toggle
-            SettingsToggleRow(
-                icon = if (isDarkThemeActive) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                title = stringResource(R.string.settings_dark_mode),
-                description = if (isDarkThemeActive) {
-                    "Dark zinc surfaces and dark roads active"
-                } else {
-                    "Crisp daylight surfaces active"
-                },
-                checked = isDarkThemeActive,
-                onCheckedChange = { dark ->
-                    onSelectThemeMode(if (dark) AppThemeMode.DARK else AppThemeMode.LIGHT)
-                },
-                testTag = "dark_mode_switch"
-            )
-
-            // shadcn-style Segmented Tabs (Light / Dark / System)
+            // Light / Dark / System (one control instead of a switch plus tabs)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -785,42 +655,6 @@ private fun ThemeSectionCard(
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Palette source: Kudari, Material You, a wallpaper photo, or custom colors
-            ThemeColorSourceSection(
-                themeSettings = themeSettings,
-                dynamicSupported = dynamicSupported
-            )
-
-            // Active Palette Swatches
-            Surface(
-                shape = kudariShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "ACTIVE ${themeSettings.colorSource.label.uppercase()} PALETTE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        PaletteSwatch("Primary", MaterialTheme.colorScheme.primary)
-                        PaletteSwatch("Secondary", MaterialTheme.colorScheme.secondary)
-                        PaletteSwatch("Tertiary", MaterialTheme.colorScheme.tertiary)
-                        PaletteSwatch("Container", MaterialTheme.colorScheme.primaryContainer)
-                        PaletteSwatch("Surface", MaterialTheme.colorScheme.surface)
-                    }
-                }
-            }
 
             // Quick Map Theme Sync Row
             Row(
@@ -874,6 +708,110 @@ private fun ThemeSectionCard(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+/** Fun settings: UI style and colour palette, for people who like to tinker. */
+@Composable
+private fun FunLookCard(
+    themeSettings: AppThemeSettings,
+    dynamicSupported: Boolean
+) {
+    Surface(
+        shape = kudariShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.testTag("fun_look_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            SectionHeader(
+                icon = Icons.Rounded.SportsScore,
+                title = "Style & colors",
+                subtitle = when (themeSettings.colorSource) {
+                    ThemeColorSource.KUDARI -> "Kudari Zinc"
+                    ThemeColorSource.MATERIAL_YOU -> "Material You"
+                    ThemeColorSource.PHOTO -> "Photo palette"
+                    ThemeColorSource.CUSTOM -> "Custom palette"
+                } + " • ${themeSettings.uiStyle.label}"
+            )
+
+            // UI style: Rally (slanted Saira type, chamfered cards) or the original Minimal look
+            val themeStore = LocalThemePreferencesStore.current
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "UI STYLE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(kudariShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, kudariShape(8.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ThemeModeSegment(
+                        label = AppUiStyle.RALLY.label,
+                        icon = Icons.Rounded.SportsScore,
+                        selected = themeSettings.uiStyle == AppUiStyle.RALLY,
+                        testTag = "ui_style_rally",
+                        onClick = { themeStore?.setUiStyle(AppUiStyle.RALLY) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    ThemeModeSegment(
+                        label = AppUiStyle.MINIMAL.label,
+                        icon = Icons.Rounded.CropSquare,
+                        selected = themeSettings.uiStyle == AppUiStyle.MINIMAL,
+                        testTag = "ui_style_minimal",
+                        onClick = { themeStore?.setUiStyle(AppUiStyle.MINIMAL) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Palette source: Kudari, Material You, a wallpaper photo, or custom colors
+            ThemeColorSourceSection(
+                themeSettings = themeSettings,
+                dynamicSupported = dynamicSupported
+            )
+
+            // Active Palette Swatches
+            Surface(
+                shape = kudariShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "ACTIVE ${themeSettings.colorSource.label.uppercase()} PALETTE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        PaletteSwatch("Primary", MaterialTheme.colorScheme.primary)
+                        PaletteSwatch("Secondary", MaterialTheme.colorScheme.secondary)
+                        PaletteSwatch("Tertiary", MaterialTheme.colorScheme.tertiary)
+                        PaletteSwatch("Container", MaterialTheme.colorScheme.primaryContainer)
+                        PaletteSwatch("Surface", MaterialTheme.colorScheme.surface)
+                    }
                 }
             }
         }
@@ -1557,4 +1495,140 @@ private fun ProfilePictureDialog(
             }
         }
     )
+}
+
+/** The top-level Settings menus. Fun settings holds the tinkering options, kept out of the way. */
+internal enum class SettingsPage(val title: String, val blurb: String, val icon: ImageVector, val testTag: String) {
+    DRIVING("Driving", "Speed display, units, alerts and tolls", Icons.Rounded.Speed, "settings_menu_driving"),
+    APPEARANCE("Appearance", "Light or dark, and map style", Icons.Rounded.Palette, "settings_menu_appearance"),
+    BACKUP("Backup & account", "Google sign-in and Drive backup", Icons.Rounded.CloudDone, "settings_menu_backup"),
+    ABOUT("About & legal", "Safety, privacy, map credits and version", Icons.Rounded.Info, "settings_menu_about"),
+    FUN("Fun settings", "UI style, colors, route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
+}
+
+@Composable
+private fun SettingsMenu(
+    pages: List<SettingsPage>,
+    summaryFor: (SettingsPage) -> String,
+    onOpen: (SettingsPage) -> Unit
+) {
+    Surface(
+        shape = kudariShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column {
+            pages.forEachIndexed { index, page ->
+                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpen(page) }
+                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                        .testTag(page.testTag),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(kudariShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, kudariShape(8.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = page.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = page.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = summaryFor(page),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsPageHeader(page: SettingsPage, onBack: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Back to Settings",
+                tint = MaterialTheme.colorScheme.onBackground
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "SETTINGS",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = page.title,
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+        }
+    }
+}
+
+/**
+ * Reserved spot for the Phase 2 open-road stage timing option (keep timing while over the
+ * limit). It will be off by default and need a liability agreement to turn on.
+ */
+@Composable
+private fun StageTimingPlaceholderCard() {
+    Surface(
+        shape = kudariShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("stage_timing_placeholder_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SectionHeader(
+                icon = Icons.Rounded.Timer,
+                title = "Open-road stage timing",
+                subtitle = "Coming soon"
+            )
+            Text(
+                text = "Stage timer options for open roads will live here. Anything that changes how the timer treats the speed limit will be off by default.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
