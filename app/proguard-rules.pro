@@ -1,21 +1,18 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Kudari release build rules. Libraries (Room, MapLibre, OkHttp, Play services, Car App, Compose)
+# ship their own consumer rules; only what they don't cover is here.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Readable crash stack traces: keep line numbers, hide source file names. Decode with the
+# mapping.txt CI saves next to each release.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Strip verbose and debug logging from release builds. Warnings and errors stay.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Classes Android creates by name from the manifest are kept automatically. The car app service
+# and its session are also created by the Car App Library; keep their constructors to be safe.
+-keep class com.kudari.app.auto.** extends androidx.car.app.CarAppService { <init>(); }
+-keep class com.kudari.app.auto.** extends androidx.car.app.Session { <init>(...); }

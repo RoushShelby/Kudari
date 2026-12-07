@@ -98,6 +98,8 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/Kudari-Ver.1.0.${{ github.run_number }}.apk"
           cp app/build/outputs/bundle/release/app-release.aab "dist/Kudari-1.0.${{ github.run_number }}-play-upload.aab"
+          # R8 mapping: decodes obfuscated crash stack traces for this exact build.
+          cp app/build/outputs/mapping/release/mapping.txt "dist/Kudari-1.0.${{ github.run_number }}-mapping.txt"
 
       - name: Upload build files
         uses: actions/upload-artifact@v4
