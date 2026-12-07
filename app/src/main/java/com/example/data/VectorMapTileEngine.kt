@@ -190,6 +190,7 @@ class VectorMapTileEngine {
             bitmapCache.put(bKey, rendered)
             true
         } catch (e: Exception) {
+            e.rethrowIfCancellation()
             Log.d("VectorMapEngine", "Tile rasterize skipped ($z/$x/$y): ${e.message}")
             false
         } finally {
@@ -225,6 +226,7 @@ class VectorMapTileEngine {
                     decoded
                 }
             } catch (e: Exception) {
+                e.rethrowIfCancellation()
                 Log.d("VectorMapEngine", "MVT fetch skipped ($z/$x/$y): ${e.message}")
                 null
             } finally {
@@ -438,7 +440,8 @@ class VectorMapTileEngine {
                         null
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                e.rethrowIfCancellation()
                 null
             } ?: FALLBACK_TILE_TEMPLATE
             resolvedTileTemplate = resolved

@@ -3,6 +3,8 @@ package com.example.data
 import android.content.Context
 import android.location.Address
 import android.location.Geocoder
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.util.Log
 import com.example.BuildConfig
@@ -93,6 +95,21 @@ class TrafficAndRoutingService(
     @Volatile private var tomTomInFlight = false
     @Volatile private var lastTomTomRequestMs = 0L
     private val tomTomKey: String = try { BuildConfig.TOMTOM_API_KEY } catch (e: Throwable) { "" }
+
+    /**
+     * False only when Android reports no validated internet connection, so an empty search can say
+     * "you're offline" instead of "no places found". Unknown (no context) counts as online.
+     */
+    fun isOnline(): Boolean {
+        val cm = appContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        return try {
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (e: SecurityException) {
+            true
+        }
+    }
 
     // Search runs on its own client with a hard per-call cap, so one slow server can never hold
     // up the suggestions list, and stale requests are abandoned as soon as the driver types on.
@@ -310,6 +327,7 @@ class TrafficAndRoutingService(
 
                 Result.success(finalList.take(8))
             } catch (e: Exception) {
+                e.rethrowIfCancellation()
                 Log.w("TrafficRouting", "Destination search error: ${e.message}")
                 Result.failure(e)
             }
@@ -459,6 +477,7 @@ class TrafficAndRoutingService(
                 )
             }
         } catch (e: Exception) {
+            e.rethrowIfCancellation()
             Log.d("TrafficRouting", "Android Geocoder skipped: ${e.message}")
             emptyList()
         }
@@ -501,7 +520,8 @@ class TrafficAndRoutingService(
                     upperLat,
                     upperLng
                 ).orEmpty()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                e.rethrowIfCancellation()
                 emptyList()
             }
         }
@@ -526,7 +546,8 @@ class TrafficAndRoutingService(
             @Suppress("DEPRECATION")
             try {
                 geocoder.getFromLocation(lat, lng, 1).orEmpty()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                e.rethrowIfCancellation()
                 emptyList()
             }
         }
@@ -611,6 +632,7 @@ class TrafficAndRoutingService(
                 results
             }
         } catch (e: Exception) {
+            e.rethrowIfCancellation()
             Log.d("TrafficRouting", "Overpass nearby search skipped: ${e.message}")
             emptyList()
         }
@@ -718,6 +740,7 @@ class TrafficAndRoutingService(
                 results
             }
         } catch (e: Exception) {
+            e.rethrowIfCancellation()
             Log.d("TrafficRouting", "Photon search skipped: ${e.message}")
             emptyList()
         }
@@ -784,6 +807,7 @@ class TrafficAndRoutingService(
                 results
             }
         } catch (e: Exception) {
+            e.rethrowIfCancellation()
             Log.d("TrafficRouting", "Nominatim search skipped: ${e.message}")
             emptyList()
         }
@@ -884,6 +908,7 @@ class TrafficAndRoutingService(
                 .mapIndexed { idx, opt -> opt.copy(recommended = idx == 0) }
             Result.success(sorted)
         } catch (e: Exception) {
+            e.rethrowIfCancellation()
             Log.w("TrafficRouting", "OSRM routing error: ${e.message}")
             Result.failure(e)
         }
@@ -905,6 +930,7 @@ class TrafficAndRoutingService(
                 if (json.optString("code") != "Ok") null else json
             }
         } catch (e: Exception) {
+            e.rethrowIfCancellation()
             Log.d("TrafficRouting", "OSRM request failed: ${e.message}")
             null
         }
@@ -1080,6 +1106,7 @@ class TrafficAndRoutingService(
                     Result.success(markers)
                 }
             } catch (e: Exception) {
+                e.rethrowIfCancellation()
                 Log.d("TrafficRouting", "Public OSM crowdsourced markers skipped: ${e.message}")
                 Result.failure(e)
             }
@@ -1173,6 +1200,7 @@ class TrafficAndRoutingService(
                     Result.success(sorted)
                 }
             } catch (e: Exception) {
+                e.rethrowIfCancellation()
                 poiRetryAfterMs = System.currentTimeMillis() + POI_RETRY_DELAY_MS
                 Log.d("TrafficRouting", "Nearby OSM POIs skipped: ${e.message}")
                 Result.failure(e)
@@ -1265,6 +1293,7 @@ class TrafficAndRoutingService(
                 try {
                     tomTomLimits[key] = fetchTomTomSpeedLimit(lat, lng, bearingDeg, matched.roadName, matched.roadRef) ?: 0
                 } catch (e: Exception) {
+                    e.rethrowIfCancellation()
                     Log.d("TrafficRouting", "TomTom speed limit failed: ${e.message}")
                 } finally {
                     tomTomInFlight = false
@@ -1462,6 +1491,7 @@ class TrafficAndRoutingService(
                     return ways
                 }
             } catch (e: Exception) {
+                e.rethrowIfCancellation()
                 Log.d("TrafficRouting", "Corridor Overpass attempt failed: ${e.message}")
             }
         }
