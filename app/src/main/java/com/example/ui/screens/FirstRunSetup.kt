@@ -59,8 +59,9 @@ enum class SetupLook(
 }
 
 /**
- * Two-step setup shown once after a fresh install: pick a look (Minimal, Rally or Modern), then
- * pick Kudari's colors or the phone's Material colors. Both can be changed later in Settings.
+ * Three-step setup shown once after a fresh install: pick a look (Minimal, Rally or Modern), pick
+ * Kudari's colors or the phone's Material colors, then read how location and data are used before
+ * Android asks for location. The look and colors can be changed later in Settings.
  */
 @Composable
 fun FirstRunSetupScreen(
@@ -80,7 +81,7 @@ fun FirstRunSetupScreen(
                     .padding(horizontal = 20.dp, vertical = 24.dp)
             ) {
                 Text(
-                    text = "Step ${step + 1} of 2",
+                    text = "Step ${step + 1} of 3",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -106,6 +107,11 @@ fun FirstRunSetupScreen(
                                     onClick = { look = option },
                                     testTag = "setup_look_${option.name.lowercase()}"
                                 )
+                            }
+                        } else if (s == 2) {
+                            SetupHeader("Your location and data", "Read this before Android asks for location.")
+                            PRIVACY_POINTS.forEach { point ->
+                                Text(point, style = MaterialTheme.typography.bodyMedium)
                             }
                         } else {
                             SetupHeader("Pick your colors", "Use Kudari's own colors, or match your phone's Material colors.")
@@ -139,15 +145,15 @@ fun FirstRunSetupScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (step > 0) {
-                        TextButton(onClick = { step = 0 }) { Text("Back") }
+                        TextButton(onClick = { step -= 1 }) { Text("Back") }
                     }
                     Spacer(modifier = Modifier.weight(1f))
                     Button(
-                        onClick = { if (step == 0) step = 1 else onFinish(look, colors) },
+                        onClick = { if (step < 2) step += 1 else onFinish(look, colors) },
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.height(46.dp).testTag("setup_next_button")
                     ) {
-                        Text(if (step == 0) "Next" else "Get started", fontWeight = FontWeight.SemiBold)
+                        Text(if (step < 2) "Next" else "Got it, continue", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -217,3 +223,11 @@ private fun SetupOptionBox(
         }
     }
 }
+
+/** First-run notice on location and data. Keep in step with the privacy policy. */
+private val PRIVACY_POINTS = listOf(
+    "• Kudari uses your precise location to show the map, speed and speed limits, and to record drives. While a drive is recording it keeps using location with the screen off, shown by a notification.",
+    "• Your trips, road reports and places are stored on this phone. If you sign in with Google, trips are also backed up to your own Google Drive. Kudari has no servers of its own.",
+    "• To draw the map, search places, find speed limits and route you, the app sends nearby coordinates or your search text to OpenStreetMap services, Photon, OSRM and TomTom.",
+    "• No ads, no tracking, and nothing is sold. Settings → About → Delete all my data erases everything on this phone at any time (backups in your Google Drive stay until you delete them there)."
+)
