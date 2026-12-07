@@ -17,6 +17,7 @@ import com.kudari.app.model.Timestamp
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Date
 
 @Entity(tableName = "local_trips")
@@ -89,14 +90,44 @@ abstract class KudariDatabase : RoomDatabase() {
         @Volatile
         private var instance: KudariDatabase? = null
 
+        const val DATABASE_NAME = "kudari_local_trips.db"
+
+        // The file name the app used while it was called DrivePulse. Moved once on first open.
+        const val LEGACY_DATABASE_NAME = "drivepulse_local_trips.db"
+
         fun getInstance(context: Context): KudariDatabase {
             return instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    KudariDatabase::class.java,
-                    // Old file name kept on purpose: renaming it would orphan every saved trip.
-                    "drivepulse_local_trips.db"
-                ).build().also { instance = it }
+                instance ?: run {
+                    val app = context.applicationContext
+                    moveLegacyDatabaseFiles(app.getDatabasePath(DATABASE_NAME).parentFile)
+                    Room.databaseBuilder(app, KudariDatabase::class.java, DATABASE_NAME)
+                        .build()
+                        .also { instance = it }
+                }
+            }
+        }
+
+        /**
+         * Renames the pre-rename DrivePulse database (and its WAL, shared-memory and journal
+         * files) to the Kudari name so existing trips carry over. Runs before Room opens the
+         * database. The side files move first and the main file last; if any rename fails, the
+         * moved files go back so the old database stays whole and the move is retried next launch.
+         */
+        internal fun moveLegacyDatabaseFiles(databaseDir: File?) {
+            if (databaseDir == null) return
+            val legacy = File(databaseDir, LEGACY_DATABASE_NAME)
+            val current = File(databaseDir, DATABASE_NAME)
+            if (!legacy.exists() || current.exists()) return
+            val moved = mutableListOf<Pair<File, File>>()
+            for (suffix in listOf("-wal", "-shm", "-journal", "")) {
+                val from = File(databaseDir, LEGACY_DATABASE_NAME + suffix)
+                if (!from.exists()) continue
+                val to = File(databaseDir, DATABASE_NAME + suffix)
+                if (to.exists() || !from.renameTo(to)) {
+                    moved.asReversed().forEach { (src, dst) -> dst.renameTo(src) }
+                    return
+                }
+                moved += from to to
             }
         }
     }
