@@ -1280,7 +1280,7 @@ fun DriveMapScreen(
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    RoadReportType.entries.chunked(2).forEach { rowTypes ->
+                    com.example.model.EnforcementAlerts.visibleTypes().chunked(2).forEach { rowTypes ->
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             rowTypes.forEach { type ->
                                 RoadAlertReportTile(

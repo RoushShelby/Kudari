@@ -301,7 +301,7 @@ private fun AlertSummaryCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                RoadReportType.entries.forEach { type ->
+                com.example.model.EnforcementAlerts.visibleTypes().forEach { type ->
                     val count = counts[type] ?: 0
                     val selected = filter == type
                     Surface(
@@ -343,7 +343,7 @@ private fun ReportGrid(tileHeight: Dp, onReport: (RoadReportType) -> Unit) {
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold
         )
-        RoadReportType.entries.chunked(2).forEach { pair ->
+        com.example.model.EnforcementAlerts.visibleTypes().chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 pair.forEach { type ->
                     ReportTile(
