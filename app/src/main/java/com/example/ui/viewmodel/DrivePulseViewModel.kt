@@ -23,6 +23,7 @@ import com.example.model.OsmRoadMarker
 import com.example.data.LiveTrafficIncidentService
 import com.example.model.RecordingState
 import com.example.model.RoadReport
+import com.example.model.EnforcementAlerts
 import com.example.model.RoadReportType
 import com.example.model.RouteLineColor
 import com.example.model.RouteLineStyle
@@ -461,7 +462,9 @@ class DrivePulseViewModel(
                     Log.w(TAG, "Road reports stream warning: ${error.message}")
                 }
                 .collect { reports ->
-                    val sorted = reports.sortedByDescending { it.createdAt?.seconds ?: 0L }
+                    val sorted = EnforcementAlerts.visible(reports.sortedByDescending { it.createdAt?.seconds ?: 0L }) {
+                        RoadReportType.fromKey(it.reportType)
+                    }
                     _session.update { it.copy(roadReports = sorted) }
                 }
         }
@@ -1893,7 +1896,7 @@ class DrivePulseViewModel(
     }
 
     private fun publishRoadMarkers() {
-        val combined = osmOnlyMarkers + liveIncidentMarkers
+        val combined = EnforcementAlerts.visible(osmOnlyMarkers + liveIncidentMarkers) { it.type }
         _session.update { it.copy(osmMarkers = combined) }
     }
 
