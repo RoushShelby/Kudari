@@ -3,6 +3,7 @@ package com.kudari.app.ui.theme
 import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.kudari.app.data.preferencesMovedFrom
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -61,10 +62,7 @@ data class AppThemeSettings(
 
 class ThemePreferencesStore(context: Context) {
     private val appContext = context.applicationContext
-    private val prefs = appContext.getSharedPreferences(
-        PREFS_NAME,
-        Context.MODE_PRIVATE
-    )
+    private val prefs = appContext.preferencesMovedFrom(LEGACY_PREFS_NAME, PREFS_NAME)
 
     private val _settings = MutableStateFlow(loadInitial())
     val settings: StateFlow<AppThemeSettings> = _settings.asStateFlow()
@@ -184,8 +182,9 @@ class ThemePreferencesStore(context: Context) {
         val dynamicColorSupported: Boolean
             get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
-        // Old name kept on purpose so existing installs keep their theme settings.
-        private const val PREFS_NAME = "drivepulse_theme_prefs"
+        private const val PREFS_NAME = "kudari_theme_prefs"
+        // Pre-rename file name; settings saved there are moved to PREFS_NAME on first open.
+        private const val LEGACY_PREFS_NAME = "drivepulse_theme_prefs"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_DYNAMIC_COLOR = "use_dynamic_color"
         private const val KEY_COLOR_SOURCE = "color_source"

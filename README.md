@@ -28,7 +28,7 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 
 > Kudari is in private testing and is shared directly with testers as an APK. It is not listed on the Google Play Store.
 
-> Kudari was formerly called **DrivePulse**. The earliest releases (v1.0.5 to v1.0.15) were published under that name, and a few files the app saves on the phone still carry it so that existing installs keep their trips and settings.
+> Kudari was formerly called **DrivePulse**. The earliest releases (v1.0.5 to v1.0.15) were published under that name. Updating from any of them moves saved trips and settings over to Kudari automatically.
 
 ## Features
 
