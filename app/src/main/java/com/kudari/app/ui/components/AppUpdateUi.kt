@@ -18,6 +18,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -80,6 +81,7 @@ fun AppUpdateCard(modifier: Modifier = Modifier) {
     if (!updater.isEnabled()) return
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+    var autoChecks by remember { mutableStateOf(updater.autoChecksEnabled()) }
 
     Surface(
         shape = kudariShape(12.dp),
@@ -108,6 +110,29 @@ fun AppUpdateCard(modifier: Modifier = Modifier) {
                         modifier = Modifier.testTag("settings_update_status")
                     )
                 }
+            }
+            // Off: no start-up prompt and no daily notification, so a driver can stay on a
+            // version that works if a new one breaks something. "Check for updates" still works.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Check automatically", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = if (autoChecks) "Tells you when a new version is out" else "Stays on this version until you check",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = autoChecks,
+                    onCheckedChange = { on ->
+                        autoChecks = on
+                        updater.setAutoChecksEnabled(on)
+                    },
+                    modifier = Modifier.testTag("settings_update_auto_toggle")
+                )
             }
             when (val s = state) {
                 is UpdateUiState.Available -> {
@@ -160,6 +185,7 @@ fun AppUpdatePrompt() {
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
     LaunchedEffect(Unit) {
+        if (!updater.autoChecksEnabled()) return@LaunchedEffect
         updater.checkForUpdate().getOrNull()?.let { found ->
             if (!updater.wasPromptDismissed(found.versionCode)) state = UpdateUiState.Available(found)
         }

@@ -31,7 +31,7 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
 
     override suspend fun doWork(): Result {
         val updater = AppUpdater(applicationContext)
-        if (!updater.isEnabled()) return Result.success()
+        if (!updater.isEnabled() || !updater.autoChecksEnabled()) return Result.success()
         val update = updater.checkForUpdate().getOrElse { return Result.success() } ?: return Result.success()
         if (!shouldNotify(update.versionCode, updater.lastNotifiedVersion(), updater.wasPromptDismissed(update.versionCode))) {
             return Result.success()
@@ -51,7 +51,8 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
 
         /** Starts the daily check. Safe to call on every app start; an existing schedule is kept. */
         fun schedule(context: Context) {
-            if (!AppUpdater(context).isEnabled()) return
+            val updater = AppUpdater(context)
+            if (!updater.isEnabled() || !updater.autoChecksEnabled()) return
             val request = PeriodicWorkRequestBuilder<UpdateCheckWorker>(1, TimeUnit.DAYS)
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()
@@ -60,6 +61,11 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
                 WorkManager.getInstance(context)
                     .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, request)
             }
+        }
+
+        /** Stops the daily check (automatic updates turned off in Settings). */
+        fun cancel(context: Context) {
+            runCatching { WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME) }
         }
 
         /** Posts the notification; false when notifications are off or not allowed. */
