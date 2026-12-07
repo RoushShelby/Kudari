@@ -1763,9 +1763,14 @@ class DrivePulseViewModel(
     // --- Live Community Road Reports (Police, Accidents, Hazards, Jams, Speed Cams) ---
 
     fun submitRoadReport(type: RoadReportType, note: String) {
+        // Never pin a report at a made-up spot: without a GPS fix there is nowhere true to put it.
         val loc = _session.value.currentLocation
-        val lat = TripRepository.fuzzCoordinate(loc?.lat ?: 37.7749, -90.0, 90.0)
-        val lng = TripRepository.fuzzCoordinate(loc?.lng ?: -122.4194, -180.0, 180.0)
+        if (loc == null) {
+            _session.update { it.copy(statusMessage = "Waiting for GPS. Reports need your location to be pinned.") }
+            return
+        }
+        val lat = TripRepository.fuzzCoordinate(loc.lat, -90.0, 90.0)
+        val lng = TripRepository.fuzzCoordinate(loc.lng, -180.0, 180.0)
         val sanitizedNote = TripRepository.sanitizePlainText(note, 140)
         val uid = currentUserId
         if (uid.isNullOrBlank()) {
@@ -1775,7 +1780,7 @@ class DrivePulseViewModel(
                 reportType = type.name,
                 lat = lat,
                 lng = lng,
-                note = sanitizedNote.ifBlank { "${type.displayName} pinned locally" },
+                note = sanitizedNote.ifBlank { "${type.displayName} reported on this phone" },
                 confirmations = 1L,
                 active = true,
                 createdAt = Timestamp.now(),
@@ -1784,7 +1789,7 @@ class DrivePulseViewModel(
             _session.update {
                 it.copy(
                     roadReports = listOf(localReport) + it.roadReports,
-                    statusMessage = "${type.displayName} pinned on this device"
+                    statusMessage = "${type.displayName} saved on this phone"
                 )
             }
             return
@@ -1795,12 +1800,12 @@ class DrivePulseViewModel(
                 type = type,
                 lat = lat,
                 lng = lng,
-                note = sanitizedNote.ifBlank { "${type.displayName} reported by driver" }
+                note = sanitizedNote.ifBlank { "${type.displayName} reported on this phone" }
             )
             res.fold(
                 onSuccess = {
                     _session.update {
-                        it.copy(statusMessage = "${type.displayName} pinned on the map")
+                        it.copy(statusMessage = "${type.displayName} saved on this phone")
                     }
                     if (_session.value.selectedDestination != null) {
                         refreshTrafficRoutesInternal(silent = true)

@@ -510,7 +510,7 @@ private fun NoAlertsCard(filtered: Boolean) {
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Alerts from other drivers and mapped cameras show up here, nearest first. The list refreshes every minute.",
+                text = "Your own reports, live traffic incidents and mapped cameras show up here, nearest first. The list refreshes every minute.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

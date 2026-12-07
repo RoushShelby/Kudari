@@ -1052,7 +1052,7 @@ class TrafficAndRoutingService(
 
                         val (type, label) = when {
                             highway == "speed_camera" || enforcement == "maxspeed" -> {
-                                RoadReportType.SPEED_CAMERA to "Crowdsourced Speed Camera${roadName?.let { " • $it" } ?: ""}"
+                                RoadReportType.SPEED_CAMERA to "Mapped Speed Camera${roadName?.let { " • $it" } ?: ""}"
                             }
                             amenity == "police" -> {
                                 RoadReportType.POLICE to "Police / Enforcement${roadName?.let { " • $it" } ?: ""}"
