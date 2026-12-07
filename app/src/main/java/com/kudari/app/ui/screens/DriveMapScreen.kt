@@ -50,12 +50,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import com.kudari.app.ui.components.ChamferedShape
-import com.kudari.app.ui.components.RallyCaption
-import com.kudari.app.ui.components.RallyGMeter
 import com.kudari.app.ui.components.RallyLiveryStripes
 import com.kudari.app.ui.components.RallyPrimaryButton
 import com.kudari.app.ui.theme.RallyLabelStyle
-import com.kudari.app.ui.theme.RallyNumberStyle
 import com.kudari.app.ui.viewmodel.PlannerField
 import com.kudari.app.ui.components.SavedPlacesSidebar
 import com.kudari.app.ui.components.SwipeRightToDismiss
@@ -67,7 +64,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Bookmarks
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddAlert
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Close
@@ -77,13 +73,11 @@ import androidx.compose.material.icons.rounded.Hotel
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocalHospital
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NearMe
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingBag
@@ -103,7 +97,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -162,7 +155,6 @@ import com.kudari.app.ui.theme.HyperMint
 import com.kudari.app.ui.theme.InkPrimary
 import com.kudari.app.ui.theme.SignalCrimson
 import com.kudari.app.ui.theme.SolarAmber
-import com.kudari.app.ui.theme.TelemetryNumberStyle
 import com.kudari.app.ui.viewmodel.KudariViewModel
 import com.kudari.app.ui.viewmodel.DriveSessionUiState
 import kotlinx.coroutines.launch
@@ -409,7 +401,7 @@ fun DriveMapScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             )
 
-            // Top-Right: Recenter GPS + 2D/3D view toggle
+            // Top-Right: Recenter / north-up button + 2D/3D view toggle
             Column(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -418,19 +410,17 @@ fun DriveMapScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ShadcnMapIconButton(
-                    icon = Icons.Rounded.MyLocation,
-                    contentDescription = stringResource(R.string.cd_recenter_gps),
-                    highlighted = followGps,
+                MapLocateButton(
+                    cameraState = cameraState,
+                    following = followGps,
+                    headingUpFollow = behindCar,
                     size = 44.dp,
-                    testTag = "recenter_gps_button",
-                    onClick = {
+                    onRecenter = {
                         followGps = true
                         recenterNonce += 1
                     }
                 )
                 MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
-                MapCompassButton(cameraState = cameraState, size = 44.dp)
                 // Road alerts are reported while driving, so the button only shows then.
                 ShadcnMapIconButton(
                     icon = Icons.Rounded.AddAlert,
@@ -799,33 +789,15 @@ fun DriveMapScreen(
                         onClick = { showLayersPanel = !showLayersPanel }
                     )
                     MapViewModeButton(is3d = map3d, size = 42.dp, onClick = toggleMap3d)
-                    MapCompassButton(cameraState = cameraState, size = 42.dp)
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.MyLocation,
-                        contentDescription = stringResource(R.string.cd_recenter_gps),
-                        highlighted = followGps,
+                    MapLocateButton(
+                        cameraState = cameraState,
+                        following = followGps,
+                        headingUpFollow = behindCar,
                         size = 42.dp,
-                        testTag = "recenter_gps_button",
-                        onClick = {
+                        onRecenter = {
                             followGps = true
                             recenterNonce += 1
                         }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.cd_zoom_in),
-                        highlighted = false,
-                        size = 42.dp,
-                        testTag = "zoom_in_button",
-                        onClick = { cameraState.zoomBy(1.0) }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.Remove,
-                        contentDescription = stringResource(R.string.cd_zoom_out),
-                        highlighted = false,
-                        size = 42.dp,
-                        testTag = "zoom_out_button",
-                        onClick = { cameraState.zoomBy(-1.0) }
                     )
                 }
             } else {
@@ -859,33 +831,15 @@ fun DriveMapScreen(
                         onClick = { showLayersPanel = !showLayersPanel }
                     )
                     MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
-                    MapCompassButton(cameraState = cameraState, size = 44.dp)
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.MyLocation,
-                        contentDescription = stringResource(R.string.cd_recenter_gps),
-                        highlighted = followGps,
+                    MapLocateButton(
+                        cameraState = cameraState,
+                        following = followGps,
+                        headingUpFollow = behindCar,
                         size = 44.dp,
-                        testTag = "recenter_gps_button",
-                        onClick = {
+                        onRecenter = {
                             followGps = true
                             recenterNonce += 1
                         }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.cd_zoom_in),
-                        highlighted = false,
-                        size = 44.dp,
-                        testTag = "zoom_in_button",
-                        onClick = { cameraState.zoomBy(1.0) }
-                    )
-                    ShadcnMapIconButton(
-                        icon = Icons.Rounded.Remove,
-                        contentDescription = stringResource(R.string.cd_zoom_out),
-                        highlighted = false,
-                        size = 44.dp,
-                        testTag = "zoom_out_button",
-                        onClick = { cameraState.zoomBy(-1.0) }
                     )
                 }
             }
@@ -947,9 +901,10 @@ fun DriveMapScreen(
                     }
                 }
 
-                // Bottom-Right Corner: Current Speed + Speed Limit Sign (NEVER in the middle!)
+                // Bottom-Right Corner: Speed Limit Sign (NEVER in the middle!). No current speed
+                // before a drive starts.
                 SpeedAndLimitCornerCluster(
-                    showCurrentSpeed = session.showCurrentSpeedWhileDriving,
+                    showCurrentSpeed = false,
                     currentSpeedMph = session.currentSpeedMph,
                     speedLimitMph = session.activeSpeedLimitMph,
                     estimatedLimit = !session.speedLimitFromRoadTag && session.manualSpeedLimitOverride == null,
@@ -1012,73 +967,15 @@ fun DriveMapScreen(
                                         .width(150.dp)
                                         .height(4.dp)
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Bottom,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    // Left: slanted rally speedometer
-                                    Column {
-                                        RallyCaption("Speed")
-                                        Row(verticalAlignment = Alignment.Bottom) {
-                                            Text(
-                                                text = UnitFormatter.formatSpeedInt(rememberSmoothedTelemetry(session.currentSpeedMph), useMetric),
-                                                style = RallyNumberStyle.copy(fontSize = 54.sp, lineHeight = 50.sp),
-                                                color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier
-                                                    .semantics {
-                                                        contentDescription = liveSpeedSpoken(session.currentSpeedMph, session.speedViolationActive, useMetric)
-                                                    }
-                                                    .testTag("live_speed_readout")
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = UnitFormatter.speedUnit(useMetric).uppercase(),
-                                                style = RallyLabelStyle.copy(fontSize = 14.sp),
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(bottom = 6.dp)
-                                            )
-                                        }
-                                    }
-
-                                    // Right: G meter (rev-light segments) + road context
-                                    val smoothedG = rememberSmoothedTelemetry(session.currentGForce, durationMs = 220)
-                                    Column(
-                                        horizontalAlignment = Alignment.End,
-                                        modifier = Modifier.padding(bottom = 4.dp)
-                                    ) {
-                                        // The G meter only appears once a drive has started.
-                                        if (isDriving) {
-                                            Row(verticalAlignment = Alignment.Bottom) {
-                                                RallyCaption("G-Meter", modifier = Modifier.padding(bottom = 3.dp))
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = UnitFormatter.formatGValue(smoothedG),
-                                                    style = RallyNumberStyle.copy(fontSize = 22.sp, lineHeight = 22.sp),
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier.testTag("avg_accel_readout")
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.height(5.dp))
-                                            RallyGMeter(
-                                                gValue = smoothedG,
-                                                modifier = Modifier
-                                                    .width(128.dp)
-                                                    .height(7.dp)
-                                            )
-                                        }
-                                        if (!session.activeRoadName.isNullOrBlank()) {
-                                            Spacer(modifier = Modifier.height(5.dp))
-                                            Text(
-                                                text = session.activeRoadName.uppercase(),
-                                                style = RallyLabelStyle.copy(fontSize = 11.sp, lineHeight = 13.sp, letterSpacing = 0.8.sp),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.widthIn(max = 150.dp)
-                                            )
-                                        }
-                                    }
+                                // No speed readout before a drive: the car isn't being timed yet.
+                                if (!session.activeRoadName.isNullOrBlank()) {
+                                    Text(
+                                        text = session.activeRoadName.uppercase(),
+                                        style = RallyLabelStyle.copy(fontSize = 11.sp, lineHeight = 13.sp, letterSpacing = 0.8.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
 
                                 // Route choices for the picked destination sit right above Start Drive
@@ -1138,77 +1035,21 @@ fun DriveMapScreen(
                                 modifier = Modifier.padding(12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    // Left: Crisp Tabular Speedometer
-                                    Row(verticalAlignment = Alignment.Bottom) {
+                                // No speed readout before a drive: the car isn't being timed yet.
+                                if (!session.activeRoadName.isNullOrBlank()) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
                                         Text(
-                                            text = UnitFormatter.formatSpeedInt(rememberSmoothedTelemetry(session.currentSpeedMph), useMetric),
-                                            style = TelemetryNumberStyle.copy(fontSize = 36.sp, lineHeight = 36.sp),
-                                            color = if (session.speedViolationActive) SignalCrimson else MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier
-                                                .semantics {
-                                                    contentDescription = liveSpeedSpoken(session.currentSpeedMph, session.speedViolationActive, useMetric)
-                                                }
-                                                .testTag("live_speed_readout")
+                                            text = "Road",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = UnitFormatter.speedUnit(useMetric).uppercase(),
+                                            text = session.activeRoadName,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(bottom = 5.dp)
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                    }
-
-                                    // Right: Compact G-Force & Road Context Badge
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        if (isDriving) {
-                                            Column(horizontalAlignment = Alignment.End) {
-                                                Text(
-                                                    text = "G-force",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                Text(
-                                                    text = UnitFormatter.formatGValue(rememberSmoothedTelemetry(session.currentGForce, durationMs = 220)),
-                                                    style = TelemetryNumberStyle.copy(fontSize = 15.sp),
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier.testTag("avg_accel_readout")
-                                                )
-                                            }
-                                        }
-                                        if (!session.activeRoadName.isNullOrBlank()) {
-                                            if (isDriving) {
-                                                VerticalDivider(
-                                                    modifier = Modifier.height(26.dp),
-                                                    color = MaterialTheme.colorScheme.outlineVariant
-                                                )
-                                            }
-                                            Column(
-                                                horizontalAlignment = Alignment.End,
-                                                modifier = Modifier.widthIn(max = 120.dp)
-                                            ) {
-                                                Text(
-                                                    text = "Road",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                Text(
-                                                    text = session.activeRoadName,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
                                     }
                                 }
 
