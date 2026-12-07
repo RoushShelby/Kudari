@@ -166,6 +166,10 @@ import com.example.ui.theme.TelemetryNumberStyle
 import com.example.ui.viewmodel.DrivePulseViewModel
 import com.example.ui.viewmodel.DriveSessionUiState
 import kotlinx.coroutines.launch
+import android.os.SystemClock
+import com.example.data.BehindCarFollow
+import com.example.data.MapTouchClock
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -240,10 +244,21 @@ fun DriveMapScreen(
     val useMetric = session.preferences.useMetricUnits
     val isDriving = session.recordingState != RecordingState.IDLE
 
-    // Drives follow behind the car (heading-up). When the drive ends, turn the map back to north
-    // and pick the car back up.
-    LaunchedEffect(isDriving) {
-        if (isDriving) {
+    // Behind-the-car view: on while a drive records, and whenever the car is actually moving, so
+    // driving with the map open (no drive recording) still gets it. Stays on through stops.
+    val behindCarLatch = remember { BehindCarFollow() }
+    val carMoving = remember(session.currentSpeedMph, session.currentLocation) {
+        behindCarLatch.onSpeed(
+            if (session.currentLocation == null) 0.0 else session.currentSpeedMph,
+            SystemClock.elapsedRealtime()
+        )
+    }
+    val behindCar = isDriving || carMoving
+
+    // Follow behind the car (heading-up). When that ends, turn the map back to north and pick the
+    // car back up.
+    LaunchedEffect(behindCar) {
+        if (behindCar) {
             followGps = true
             recenterNonce += 1
         } else if (cameraState.bearingDeg != 0.0) {
@@ -253,6 +268,35 @@ fun DriveMapScreen(
                 cameraState.bearingDeg = (value.toDouble() % 360.0 + 360.0) % 360.0
             }
             cameraState.bearingDeg = 0.0
+        }
+    }
+
+    // Auto-recenter: when the map was moved off the car, go back behind it once nobody has touched
+    // the map for a few seconds (only in the driving view, and not while a sheet or search is open).
+    val mapTouch = remember { MapTouchClock() }
+    val overlayOpen = showLayersPanel || showSpeedLimitSheet || showReportSheet || tappedPoi != null ||
+        searchFocused || showSavedPlaces
+    val hasLocation = session.currentLocation != null
+    LaunchedEffect(followGps, behindCar, overlayOpen, hasLocation) {
+        if (followGps || !behindCar || overlayOpen || !hasLocation) return@LaunchedEffect
+        // Count the idle time from now too, so closing a sheet doesn't snap the map straight away.
+        mapTouch.lastTouchMs = maxOf(mapTouch.lastTouchMs, SystemClock.uptimeMillis())
+        while (true) {
+            delay(250L)
+            if (BehindCarFollow.shouldAutoRecenter(
+                    following = followGps,
+                    behindCar = behindCar,
+                    hasLocation = hasLocation,
+                    overlayOpen = overlayOpen,
+                    fingerDown = mapTouch.fingerDown,
+                    lastTouchMs = mapTouch.lastTouchMs,
+                    nowMs = SystemClock.uptimeMillis()
+                )
+            ) {
+                followGps = true
+                recenterNonce += 1
+                break
+            }
         }
     }
 
@@ -281,7 +325,11 @@ fun DriveMapScreen(
             followGps = followGps,
             recenterNonce = recenterNonce,
             tileCache = tileCache,
-            onUserPan = { followGps = false },
+            onUserPan = {
+                mapTouch.lastTouchMs = SystemClock.uptimeMillis()
+                followGps = false
+            },
+            onMapTouch = { down -> mapTouch.onTouch(down, SystemClock.uptimeMillis()) },
             onPoiTapped = { poi ->
                 if (!isDriving) {
                     tappedPoi = poi
@@ -298,7 +346,7 @@ fun DriveMapScreen(
                 keyboardController?.hide()
             },
             threeD = map3d,
-            headingUpFollow = isDriving,
+            headingUpFollow = behindCar,
             modifier = Modifier.fillMaxSize()
         )
 

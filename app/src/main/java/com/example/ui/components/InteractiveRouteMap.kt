@@ -219,10 +219,12 @@ class MapCameraState(
 }
 
 /**
- * Heading the recenter button turns the map to: the smoothed heading when known, else the last
- * fix's GPS bearing. Android reports 0 for "no bearing", so 0 counts as unknown (null).
+ * Heading the recenter button turns the map to: the car's last direction of travel when it has
+ * moved (so a parked car's GPS noise can't point the camera sideways), else the smoothed heading,
+ * else the last fix's GPS bearing. Android reports 0 for "no bearing", so 0 counts as unknown.
  */
-internal fun recenterHeading(smoothedDeg: Double, fixBearing: Float): Double? = when {
+internal fun recenterHeading(travelDeg: Double?, smoothedDeg: Double, fixBearing: Float): Double? = when {
+    travelDeg != null && travelDeg.isFinite() -> ((travelDeg % 360.0) + 360.0) % 360.0
     smoothedDeg.isFinite() && smoothedDeg != 0.0 -> ((smoothedDeg % 360.0) + 360.0) % 360.0
     fixBearing.isFinite() && fixBearing > 0f -> fixBearing.toDouble() % 360.0
     else -> null
@@ -385,6 +387,8 @@ fun InteractiveRouteMap(
     recenterNonce: Int,
     tileCache: MapTileCache,
     onUserPan: () -> Unit,
+    /** Every touch on the map: true while a finger is down, false when the last one lifts. */
+    onMapTouch: (fingerDown: Boolean) -> Unit = {},
     onPoiTapped: (MapPoiItem) -> Unit = {},
     customStart: GeoPointData? = null,
     customFinish: GeoPointData? = null,
@@ -401,6 +405,13 @@ fun InteractiveRouteMap(
 
     val followGpsState = rememberUpdatedState(followGps)
     val onUserPanState = rememberUpdatedState(onUserPan)
+    val onMapTouchState = rememberUpdatedState(onMapTouch)
+    // Zoom the map was following at when a gesture took it off the car; recenter goes back to it.
+    val followZoom = remember { mutableDoubleStateOf(Double.NaN) }
+    val leaveFollow: () -> Unit = {
+        if (followGpsState.value) followZoom.doubleValue = cameraState.zoomLevel
+        onUserPanState.value()
+    }
     val onPoiTappedState = rememberUpdatedState(onPoiTapped)
     val renderedPoiTargets = remember { ArrayList<RenderedPoiTarget>(32) }
 
@@ -478,32 +489,57 @@ fun InteractiveRouteMap(
     // heading-up easing below doesn't fight that turn.
     val recenterTurning = remember { mutableStateOf(false) }
 
+    // Track active fling inertia job so any new touch (or a recenter) cancels inertia instantly
+    var flingJob by remember { mutableStateOf<Job?>(null) }
+
     LaunchedEffect(followGps, recenterNonce) {
+        if (followGps) {
+            // A fling still coasting would drag the map off the car again.
+            flingJob?.cancel()
+            flingJob = null
+        }
         val target = smoothedLocation.value ?: currentLocation
         if (target != null && (followGps || !hasSnappedToGps)) {
             cameraState.snapTo(target.lat, target.lng)
             hasSnappedToGps = true
         }
-        // Recentering during a drive puts the camera back behind the car (heading up), even after
-        // the driver twisted the map around, and even when stopped at a light (where the per-frame
-        // easing below doesn't turn the map, since GPS heading is noise when parked).
-        if (target != null && followGps && headingUpState.value) {
-            val heading = recenterHeading(motionSmoother.bearingDeg, target.bearing)
-            if (heading != null) {
-                recenterTurning.value = true
-                try {
-                    val start = cameraState.bearingDeg
-                    val progress = Animatable(0f)
-                    progress.animateTo(1f, tween(durationMillis = 450)) {
-                        // Aim at the live heading each frame, so a car that keeps turning is met.
-                        val goal = recenterHeading(motionSmoother.bearingDeg, heading.toFloat()) ?: heading
-                        val delta = shortestBearingDelta(start, goal)
-                        cameraState.bearingDeg = normalizeBearing(start + delta * value)
-                    }
-                } finally {
-                    recenterTurning.value = false
+        if (target == null || !followGps) return@LaunchedEffect
+        // Recentering during a drive puts the camera back behind the car (heading up, at the zoom
+        // it was following at), even after the driver twisted or zoomed the map, and even when
+        // stopped at a light: it uses the car's last direction of travel, not the parked phone's
+        // GPS bearing. Works the same in 2D and 3D, since tilt comes from the view setting.
+        val zoomFrom = cameraState.zoomLevel
+        val zoomTo = followZoom.doubleValue.takeIf { it.isFinite() }
+        followZoom.doubleValue = Double.NaN
+        val heading = if (headingUpState.value) {
+            recenterHeading(motionSmoother.travelBearingDeg, motionSmoother.bearingDeg, target.bearing)
+        } else {
+            null
+        }
+        if (heading == null && zoomTo == null) return@LaunchedEffect
+        recenterTurning.value = heading != null
+        try {
+            val start = cameraState.bearingDeg
+            val progress = Animatable(0f)
+            progress.animateTo(1f, tween(durationMillis = 450)) {
+                if (heading != null) {
+                    // Aim at the live heading each frame, so a car that keeps turning is met.
+                    val goal = recenterHeading(
+                        motionSmoother.travelBearingDeg,
+                        motionSmoother.bearingDeg,
+                        heading.toFloat()
+                    ) ?: heading
+                    val delta = shortestBearingDelta(start, goal)
+                    cameraState.bearingDeg = normalizeBearing(start + delta * value)
                 }
+                if (zoomTo != null) {
+                    cameraState.zoomLevel = (zoomFrom + (zoomTo - zoomFrom) * value).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                }
+                // Keep the car pinned while the camera turns, so the snap holds mid-animation.
+                motionSmoother.currentPoint()?.let { cameraState.snapTo(it.lat, it.lng) }
             }
+        } finally {
+            recenterTurning.value = false
         }
     }
 
@@ -546,9 +582,6 @@ fun InteractiveRouteMap(
         }
     }
 
-    // Track active fling inertia job so any new touch cancels inertia instantly
-    var flingJob by remember { mutableStateOf<Job?>(null) }
-
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -559,16 +592,16 @@ fun InteractiveRouteMap(
                     CustomAccessibilityAction("Zoom in") { cameraState.zoomBy(1.0); true },
                     CustomAccessibilityAction("Zoom out") { cameraState.zoomBy(-1.0); true },
                     CustomAccessibilityAction("Move map up") {
-                        onUserPanState.value(); cameraState.panByPixels(0f, 400f); true
+                        leaveFollow(); cameraState.panByPixels(0f, 400f); true
                     },
                     CustomAccessibilityAction("Move map down") {
-                        onUserPanState.value(); cameraState.panByPixels(0f, -400f); true
+                        leaveFollow(); cameraState.panByPixels(0f, -400f); true
                     },
                     CustomAccessibilityAction("Move map left") {
-                        onUserPanState.value(); cameraState.panByPixels(400f, 0f); true
+                        leaveFollow(); cameraState.panByPixels(400f, 0f); true
                     },
                     CustomAccessibilityAction("Move map right") {
-                        onUserPanState.value(); cameraState.panByPixels(-400f, 0f); true
+                        leaveFollow(); cameraState.panByPixels(-400f, 0f); true
                     }
                 )
             }
@@ -658,6 +691,7 @@ fun InteractiveRouteMap(
                     val labelHitHalfHeightPx = 18.dp.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        onMapTouchState.value(true)
                         val downPos = down.position
                         flingJob?.cancel()
                         flingJob = null
@@ -702,6 +736,8 @@ fun InteractiveRouteMap(
                                 onLongPressState.value?.invoke(lat, lng)
                                 continue
                             }
+                            val stillDown = event.changes.any { it.pressed }
+                            onMapTouchState.value(stillDown)
                             val nowMs = event.changes.firstOrNull()?.uptimeMillis ?: lastEventMs
                             lastEventMs = nowMs
                             val pressedChanges = event.changes.filter { it.pressed }
@@ -726,7 +762,7 @@ fun InteractiveRouteMap(
                                 if (totalPanPx > tapSlopPx || zoomChange != 1f || rotateDeg != 0.0) {
                                     didMove = true
                                     if (followGpsState.value) {
-                                        onUserPanState.value()
+                                        leaveFollow()
                                     }
                                     val c = if (centroid != Offset.Unspecified) centroid else screenCenter
                                     val zoomDelta = if (zoomChange != 1f && zoomChange > 0.01f) {
