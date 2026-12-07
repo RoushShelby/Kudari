@@ -1,0 +1,670 @@
+package com.kudari.app.ui.components
+
+import com.kudari.app.ui.theme.kudariShadow
+import com.kudari.app.ui.theme.kudariShape
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.SatelliteAlt
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kudari.app.data.DecodedVectorTile
+import com.kudari.app.data.MapTileCache
+import com.kudari.app.data.VectorMapTileEngine
+import com.kudari.app.model.MapStyle
+import com.kudari.app.model.RouteLineColor
+import com.kudari.app.model.RouteLineStyle
+import com.kudari.app.model.RoutePointSample
+import com.kudari.app.ui.theme.ElectricCyan
+import com.kudari.app.ui.theme.HyperMint
+import com.kudari.app.ui.theme.InkPrimary
+import com.kudari.app.ui.theme.SignalCrimson
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.atan
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sinh
+import kotlin.math.tan
+
+private const val REPLAY_TILE_PX = 256.0
+
+data class ReplayCarPose(
+    val lat: Double,
+    val lng: Double,
+    val bearingDeg: Float,
+    val routeProgressIndex: Int
+)
+
+/**
+ * Computes interpolated car position and heading along the recorded route for a normalized
+ * progress fraction in [0f, 1f].
+ */
+fun interpolateRoutePose(
+    routePoints: List<RoutePointSample>,
+    progressFraction: Float
+): ReplayCarPose? {
+    if (routePoints.isEmpty()) return null
+    if (routePoints.size == 1) {
+        val p = routePoints.first()
+        return ReplayCarPose(p.lat, p.lng, 0f, 0)
+    }
+
+    val clamped = progressFraction.coerceIn(0f, 1f)
+    val exactIdx = clamped * routePoints.lastIndex
+    val idx0 = floor(exactIdx).toInt().coerceIn(0, routePoints.lastIndex - 1)
+    val idx1 = (idx0 + 1).coerceAtMost(routePoints.lastIndex)
+    val frac = (exactIdx - idx0).toDouble()
+
+    val p0 = routePoints[idx0]
+    val p1 = routePoints[idx1]
+    val lat = p0.lat + (p1.lat - p0.lat) * frac
+    val lng = p0.lng + (p1.lng - p0.lng) * frac
+
+    // Look slightly ahead/behind for a stable heading vector
+    val lookBack = routePoints[(idx0 - 1).coerceAtLeast(0)]
+    val lookAhead = routePoints[(idx1 + 1).coerceAtMost(routePoints.lastIndex)]
+    val bearing = computeRouteBearingDeg(lookBack.lat, lookBack.lng, lookAhead.lat, lookAhead.lng)
+
+    return ReplayCarPose(
+        lat = lat,
+        lng = lng,
+        bearingDeg = bearing,
+        routeProgressIndex = idx1
+    )
+}
+
+private fun computeRouteBearingDeg(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Float {
+    val phi1 = Math.toRadians(lat1)
+    val phi2 = Math.toRadians(lat2)
+    val dLon = Math.toRadians(lng2 - lng1)
+    val y = sin(dLon) * cos(phi2)
+    val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLon)
+    return (((Math.toDegrees(atan2(y, x)) + 360.0) % 360.0)).toFloat()
+}
+
+private data class FitCameraParams(
+    val centerLat: Double,
+    val centerLng: Double,
+    val zoom: Double
+)
+
+private fun computeFitRouteCamera(points: List<RoutePointSample>): FitCameraParams {
+    if (points.isEmpty()) return FitCameraParams(30.2672, -97.7431, 13.0)
+    val minLat = points.minOf { it.lat }
+    val maxLat = points.maxOf { it.lat }
+    val minLng = points.minOf { it.lng }
+    val maxLng = points.maxOf { it.lng }
+    val centerLat = (minLat + maxLat) / 2.0
+    val centerLng = (minLng + maxLng) / 2.0
+    val latSpan = (maxLat - minLat).coerceAtLeast(0.0012)
+    val lngSpan = (maxLng - minLng).coerceAtLeast(0.0012)
+
+    // Estimate zoom level to comfortably fit route with ~25% padding in a ~320x260dp card
+    val latZoom = ln(160.0 / latSpan) / ln(2.0)
+    val lngZoom = ln(260.0 / lngSpan) / ln(2.0)
+    val zoom = minOf(latZoom, lngZoom).coerceIn(10.0, 16.2)
+    return FitCameraParams(centerLat, centerLng, zoom)
+}
+
+/**
+ * Renders the saved drive's recorded route directly on real OpenFreeMap vector tiles (or Satellite
+ * imagery) with pinch-to-zoom, panning, continuous Speed Heatmap gradient support, and synchronized
+ * moving-car Drive Replay.
+ */
+@Composable
+fun RecordedTripMapCanvas(
+    routePoints: List<RoutePointSample>,
+    tileCache: MapTileCache,
+    initialMapStyle: MapStyle,
+    isDarkTheme: Boolean,
+    lineStyle: RouteLineStyle,
+    lineColor: RouteLineColor,
+    speedLimitMph: Double,
+    progressFraction: Float,
+    isReplaying: Boolean,
+    mapHeight: Dp? = 270.dp,
+    modifier: Modifier = Modifier
+) {
+    val fitCamera = remember(routePoints) { computeFitRouteCamera(routePoints) }
+    var centerLat by remember(routePoints) { mutableDoubleStateOf(fitCamera.centerLat) }
+    var centerLng by remember(routePoints) { mutableDoubleStateOf(fitCamera.centerLng) }
+    var zoomLevel by remember(routePoints) { mutableDoubleStateOf(fitCamera.zoom) }
+    var followCar by remember { mutableStateOf(false) }
+    var useSatellite by remember(initialMapStyle) { mutableStateOf(initialMapStyle == MapStyle.SATELLITE) }
+
+    val activeMapStyle = if (useSatellite) {
+        MapStyle.SATELLITE
+    } else if (initialMapStyle == MapStyle.SATELLITE) {
+        MapStyle.MODERN
+    } else {
+        initialMapStyle
+    }
+
+    val replayPose = remember(routePoints, progressFraction) {
+        interpolateRoutePose(routePoints, progressFraction)
+    }
+
+    LaunchedEffect(replayPose, followCar, isReplaying) {
+        if (followCar && replayPose != null) {
+            centerLat = replayPose.lat
+            centerLng = replayPose.lng
+            if (zoomLevel < 14.5) zoomLevel = 15.0
+        }
+    }
+
+    val scope = rememberCoroutineScope()
+    var tileRevision by remember { mutableIntStateOf(0) }
+    val pendingKeys = remember { mutableSetOf<String>() }
+    val dstRectF = remember { RectF() }
+    val tileBitmapPaint = remember {
+        Paint(Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply { isAntiAlias = true }
+    }
+    val labelTextPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+    }
+    val labelHaloPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+    }
+    val reusableFullPath = remember { Path() }
+    val reusableTraveledPath = remember { Path() }
+    val reusableConePath = remember { Path() }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(if (mapHeight != null) Modifier.height(mapHeight) else Modifier)
+            .clip(kudariShape(10.dp))
+            .testTag("recorded_trip_map_canvas")
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val zoomChange = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            if (pan != Offset.Zero || zoomChange != 1f) {
+                                followCar = false
+                                val oldZoom = zoomLevel
+                                val newZoom = (oldZoom + kotlin.math.log2(zoomChange.toDouble())).coerceIn(3.5, 18.0)
+                                val worldOld = REPLAY_TILE_PX * 2.0.pow(oldZoom)
+                                val worldNew = REPLAY_TILE_PX * 2.0.pow(newZoom)
+
+                                val centerWorldX = replayLngToWorldX(centerLng, worldOld)
+                                val centerWorldY = replayLatToWorldY(centerLat, worldOld)
+                                val centroidWorldX = centerWorldX - size.width / 2.0 + centroid.x
+                                val centroidWorldY = centerWorldY - size.height / 2.0 + centroid.y
+                                val anchorLng = replayWorldXToLng(centroidWorldX, worldOld)
+                                val anchorLat = replayWorldYToLat(centroidWorldY, worldOld)
+
+                                val newAnchorX = replayLngToWorldX(anchorLng, worldNew)
+                                val newAnchorY = replayLatToWorldY(anchorLat, worldNew)
+                                val newCenterX = newAnchorX - (centroid.x - size.width / 2.0) - pan.x
+                                val newCenterY = newAnchorY - (centroid.y - size.height / 2.0) - pan.y
+
+                                zoomLevel = newZoom
+                                centerLat = replayWorldYToLat(newCenterY, worldNew).coerceIn(-84.5, 84.5)
+                                centerLng = replayWrapLng(replayWorldXToLng(newCenterX, worldNew))
+                                event.changes.forEach { it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+        ) {
+            @Suppress("UNUSED_VARIABLE")
+            val rev = tileRevision
+
+            val vectorTheme = activeMapStyle.resolveVectorTheme(isDarkTheme)
+            val zInt = if (vectorTheme != null) {
+                floor(zoomLevel).toInt().coerceIn(2, VectorMapTileEngine.MAX_VECTOR_ZOOM)
+            } else {
+                floor(zoomLevel).toInt().coerceIn(2, 18)
+            }
+            val scale = 2.0.pow(zoomLevel - zInt)
+            val tileDrawPx = REPLAY_TILE_PX * scale
+            val worldSizeAtZ = REPLAY_TILE_PX * 2.0.pow(zInt)
+            val worldSize = worldSizeAtZ * scale
+            val centerWorldX = replayLngToWorldX(centerLng, worldSizeAtZ) * scale
+            val centerWorldY = replayLatToWorldY(centerLat, worldSizeAtZ) * scale
+            val topLeftWorldX = centerWorldX - size.width / 2.0
+            val topLeftWorldY = centerWorldY - size.height / 2.0
+
+            val maxTileIndex = (1 shl zInt)
+            val minTileX = floor(topLeftWorldX / tileDrawPx).toInt()
+            val maxTileX = floor((topLeftWorldX + size.width) / tileDrawPx).toInt()
+            val minTileY = floor(topLeftWorldY / tileDrawPx).toInt().coerceAtLeast(0)
+            val maxTileY = floor((topLeftWorldY + size.height) / tileDrawPx).toInt().coerceAtMost(maxTileIndex - 1)
+
+            val visibleRoadLabelTiles = ArrayList<Triple<DecodedVectorTile, Float, Float>>()
+
+            // 1. Real Map Tiles (OpenFreeMap Vector or Esri Satellite)
+            if (vectorTheme != null) {
+                drawRect(color = vectorTheme.ground)
+                var drewTile = false
+                drawIntoCanvas { canvas ->
+                    val nc = canvas.nativeCanvas
+                    val engine = tileCache.vectorTileEngine
+                    val styleKey = "${activeMapStyle.name}_${if (isDarkTheme) "dark" else "light"}"
+
+                    for (tx in minTileX..maxTileX) {
+                        val wrappedX = ((tx % maxTileIndex) + maxTileIndex) % maxTileIndex
+                        val originX = (tx * tileDrawPx - topLeftWorldX).toFloat()
+                        for (ty in minTileY..maxTileY) {
+                            val originY = (ty * tileDrawPx - topLeftWorldY).toFloat()
+                            val tilePxF = tileDrawPx.toFloat()
+                            dstRectF.set(originX, originY, originX + tilePxF + 0.75f, originY + tilePxF + 0.75f)
+
+                            val bmp = engine.getRenderedBitmap(styleKey, zInt, wrappedX, ty)
+                            if (bmp != null) {
+                                nc.drawBitmap(bmp, null, dstRectF, tileBitmapPaint)
+                                drewTile = true
+                                engine.getCachedTile(zInt, wrappedX, ty)?.let { decoded ->
+                                    visibleRoadLabelTiles.add(Triple(decoded, originX, originY))
+                                }
+                            } else {
+                                val fallback = engine.findFallbackBitmap(styleKey, zInt, wrappedX, ty)
+                                if (fallback != null) {
+                                    nc.drawBitmap(fallback.bitmap, fallback.srcRect, dstRectF, tileBitmapPaint)
+                                    drewTile = true
+                                }
+                                val reqKey = "rp_v_${styleKey}_${zInt}_${wrappedX}_${ty}"
+                                if (!engine.isRenderPending(styleKey, zInt, wrappedX, ty) && pendingKeys.add(reqKey)) {
+                                    scope.launch {
+                                        try {
+                                            if (engine.fetchAndRenderTile(styleKey, vectorTheme, zInt, wrappedX, ty)) {
+                                                tileRevision += 1
+                                            }
+                                        } finally {
+                                            pendingKeys.remove(reqKey)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Draw crisp major road names over the vector tiles so the driver sees exact streets
+                    if (visibleRoadLabelTiles.isNotEmpty()) {
+                        val textPx = 10.dp.toPx()
+                        labelTextPaint.textSize = textPx
+                        labelTextPaint.color = vectorTheme.labelText.toArgb()
+                        labelHaloPaint.textSize = textPx
+                        labelHaloPaint.color = vectorTheme.labelHalo.toArgb()
+                        labelHaloPaint.strokeWidth = 2.8.dp.toPx()
+
+                        val placedNames = HashSet<String>()
+                        val placedBoxes = ArrayList<RectF>()
+                        val tileScale = tileDrawPx.toFloat()
+
+                        for ((decoded, ox, oy) in visibleRoadLabelTiles) {
+                            if (placedBoxes.size >= 10) break
+                            for (lbl in decoded.roadLabels) {
+                                if (placedBoxes.size >= 10) break
+                                val name = lbl.text.trim()
+                                if (name.length < 2 || !placedNames.add(name)) continue
+                                val sx = ox + lbl.anchorX * tileScale
+                                val sy = oy + lbl.anchorY * tileScale
+                                if (sx < 36f || sx > size.width - 36f || sy < 36f || sy > size.height - 32f) continue
+                                val halfW = labelTextPaint.measureText(name) * 0.5f + 8f
+                                val halfH = textPx * 0.8f
+                                val box = RectF(sx - halfW, sy - halfH, sx + halfW, sy + halfH)
+                                if (placedBoxes.any { RectF.intersects(it, box) }) continue
+                                placedBoxes.add(box)
+                                nc.drawText(name, sx, sy, labelHaloPaint)
+                                nc.drawText(name, sx, sy, labelTextPaint)
+                            }
+                        }
+                    }
+                }
+                if (!drewTile) {
+                    val step = 48.dp.toPx()
+                    var gx = 0f
+                    while (gx < size.width) {
+                        drawLine(vectorTheme.grid, Offset(gx, 0f), Offset(gx, size.height), 1f)
+                        gx += step
+                    }
+                    var gy = 0f
+                    while (gy < size.height) {
+                        drawLine(vectorTheme.grid, Offset(0f, gy), Offset(size.width, gy), 1f)
+                        gy += step
+                    }
+                }
+            } else {
+                drawRect(color = activeMapStyle.fallbackBgColor)
+                for (tx in minTileX..maxTileX) {
+                    val wrappedX = ((tx % maxTileIndex) + maxTileIndex) % maxTileIndex
+                    for (ty in minTileY..maxTileY) {
+                        val cached = tileCache.getCachedTile(activeMapStyle, zInt, wrappedX, ty)
+                        if (cached != null) {
+                            val left = (tx * tileDrawPx - topLeftWorldX).roundToInt()
+                            val top = (ty * tileDrawPx - topLeftWorldY).roundToInt()
+                            val dim = tileDrawPx.roundToInt() + 1
+                            drawImage(
+                                image = cached,
+                                dstOffset = IntOffset(left, top),
+                                dstSize = IntSize(dim, dim)
+                            )
+                        } else {
+                            val reqKey = "rp_r_${activeMapStyle.name}_${zInt}_${wrappedX}_${ty}"
+                            if (!tileCache.isTilePending(activeMapStyle, zInt, wrappedX, ty) && pendingKeys.add(reqKey)) {
+                                scope.launch {
+                                    try {
+                                        if (tileCache.fetchTile(activeMapStyle, zInt, wrappedX, ty) != null) {
+                                            tileRevision += 1
+                                        }
+                                    } finally {
+                                        pendingKeys.remove(reqKey)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            fun toScreen(lat: Double, lng: Double): Offset {
+                val wx = replayLngToWorldX(lng, worldSize)
+                val wy = replayLatToWorldY(lat, worldSize)
+                return Offset((wx - topLeftWorldX).toFloat(), (wy - topLeftWorldY).toFloat())
+            }
+
+            // 2. Recorded Route Polyline Directly on the Real Map
+            if (routePoints.size >= 2) {
+                val allScreenPts = routePoints.map { pt -> toScreen(pt.lat, pt.lng) to pt.speedMph }
+
+                if (replayPose != null && progressFraction < 0.995f && progressFraction > 0.005f) {
+                    // Draw full future route subtly underneath so user sees entire road path
+                    reusableFullPath.rewind()
+                    allScreenPts.forEachIndexed { i, (off, _) ->
+                        if (i == 0) reusableFullPath.moveTo(off.x, off.y) else reusableFullPath.lineTo(off.x, off.y)
+                    }
+                    drawPath(
+                        path = reusableFullPath,
+                        color = Color.White.copy(alpha = 0.45f),
+                        style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                    drawPath(
+                        path = reusableFullPath,
+                        color = Color(0xFF64748B).copy(alpha = 0.55f),
+                        style = Stroke(width = 4.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+
+                    // Draw traveled portion up to the replay car position in vivid chosen style (smooth gradient!)
+                    val traveledCount = replayPose.routeProgressIndex.coerceIn(1, allScreenPts.lastIndex)
+                    val carOff = toScreen(replayPose.lat, replayPose.lng)
+                    val traveledPts = allScreenPts.take(traveledCount) + (carOff to routePoints[traveledCount].speedMph)
+                    if (traveledPts.size >= 2) {
+                        drawInterchangeableRouteLine(
+                            points = traveledPts,
+                            lineStyle = lineStyle,
+                            baseColor = lineColor.color,
+                            strokeWidthPx = 5.2.dp.toPx(),
+                            speedLimitMph = speedLimitMph,
+                            reusablePath = reusableTraveledPath
+                        )
+                    }
+                } else {
+                    drawInterchangeableRouteLine(
+                        points = allScreenPts,
+                        lineStyle = lineStyle,
+                        baseColor = lineColor.color,
+                        strokeWidthPx = 5.2.dp.toPx(),
+                        speedLimitMph = speedLimitMph,
+                        reusablePath = reusableFullPath
+                    )
+                }
+
+                // Start & Finish Markers
+                val startOff = allScreenPts.first().first
+                val endOff = allScreenPts.last().first
+                drawCircle(color = Color.White, radius = 7.dp.toPx(), center = startOff)
+                drawCircle(color = HyperMint, radius = 4.8.dp.toPx(), center = startOff)
+
+                drawCircle(color = Color.White, radius = 7.dp.toPx(), center = endOff)
+                drawCircle(color = SignalCrimson, radius = 4.8.dp.toPx(), center = endOff)
+            } else if (routePoints.size == 1) {
+                val pt = toScreen(routePoints.first().lat, routePoints.first().lng)
+                drawCircle(color = Color.White, radius = 8.dp.toPx(), center = pt)
+                drawCircle(color = HyperMint, radius = 5.dp.toPx(), center = pt)
+            }
+
+            // 3. Animated / Scrubbed Replay Car Position Puck
+            if (replayPose != null) {
+                val carOff = toScreen(replayPose.lat, replayPose.lng)
+                val bearingRad = Math.toRadians((replayPose.bearingDeg - 90f).toDouble())
+                val coneLen = 26.dp.toPx()
+                val coneSpread = 0.44
+                reusableConePath.rewind()
+                reusableConePath.moveTo(carOff.x, carOff.y)
+                reusableConePath.lineTo(
+                    carOff.x + (cos(bearingRad - coneSpread) * coneLen).toFloat(),
+                    carOff.y + (sin(bearingRad - coneSpread) * coneLen).toFloat()
+                )
+                reusableConePath.lineTo(
+                    carOff.x + (cos(bearingRad + coneSpread) * coneLen).toFloat(),
+                    carOff.y + (sin(bearingRad + coneSpread) * coneLen).toFloat()
+                )
+                reusableConePath.close()
+                drawPath(path = reusableConePath, color = ElectricCyan.copy(alpha = 0.34f))
+
+                drawCircle(
+                    color = InkPrimary.copy(alpha = 0.25f),
+                    radius = 11.dp.toPx(),
+                    center = Offset(carOff.x, carOff.y + 1.5.dp.toPx())
+                )
+                drawCircle(color = Color.White, radius = 9.5.dp.toPx(), center = carOff)
+                drawCircle(
+                    color = if (isReplaying) Color(0xFF22FF44) else ElectricCyan,
+                    radius = 6.2.dp.toPx(),
+                    center = carOff
+                )
+            }
+        }
+
+        // Top-right mini map controls: Fit Route, Follow Car, Satellite toggle
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MiniMapActionButton(
+                icon = Icons.Rounded.CenterFocusStrong,
+                contentDescription = "Fit entire route",
+                active = false,
+                testTag = "trip_map_fit_button",
+                onClick = {
+                    followCar = false
+                    centerLat = fitCamera.centerLat
+                    centerLng = fitCamera.centerLng
+                    zoomLevel = fitCamera.zoom
+                }
+            )
+            MiniMapActionButton(
+                icon = Icons.Rounded.MyLocation,
+                contentDescription = "Follow car during replay",
+                active = followCar,
+                testTag = "trip_map_follow_button",
+                onClick = { followCar = !followCar }
+            )
+            MiniMapActionButton(
+                icon = if (useSatellite) Icons.Rounded.Map else Icons.Rounded.SatelliteAlt,
+                contentDescription = "Toggle satellite imagery",
+                active = useSatellite,
+                testTag = "trip_map_satellite_button",
+                onClick = { useSatellite = !useSatellite }
+            )
+        }
+
+        // Bottom-left OpenStreetMap attribution badge
+        Surface(
+            shape = kudariShape(6.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(8.dp)
+        ) {
+            Text(
+                text = if (useSatellite) "Esri, Maxar, Earthstar Geographics" else "© OpenStreetMap contributors",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+
+        // Bottom-right Start / Finish / Replay legend pill
+        Surface(
+            shape = kudariShape(6.dp),
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "● Start",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                    color = HyperMint,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "● End",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                    color = SignalCrimson,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniMapActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = kudariShape(10.dp),
+        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        border = BorderStroke(
+            1.dp,
+            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        shadowElevation = kudariShadow(3.dp),
+        modifier = Modifier
+            .size(36.dp)
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+private fun replayWrapLng(lng: Double): Double {
+    var v = ((lng + 180.0) % 360.0 + 360.0) % 360.0 - 180.0
+    if (v == -180.0 && lng > 0) v = 180.0
+    return v
+}
+
+private fun replayLngToWorldX(lng: Double, worldSize: Double): Double =
+    ((lng + 180.0) / 360.0) * worldSize
+
+private fun replayLatToWorldY(lat: Double, worldSize: Double): Double {
+    val clamped = lat.coerceIn(-85.0511, 85.0511)
+    val rad = Math.toRadians(clamped)
+    return (1.0 - ln(tan(rad) + 1.0 / cos(rad)) / PI) / 2.0 * worldSize
+}
+
+private fun replayWorldXToLng(worldX: Double, worldSize: Double): Double =
+    (worldX / worldSize) * 360.0 - 180.0
+
+private fun replayWorldYToLat(worldY: Double, worldSize: Double): Double {
+    val n = PI - 2.0 * PI * worldY / worldSize
+    return Math.toDegrees(atan(sinh(n)))
+}
