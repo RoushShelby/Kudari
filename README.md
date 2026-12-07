@@ -22,26 +22,6 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 
 > Kudari is in private testing and is shared directly with testers as an APK. It is not listed on the Google Play Store.
 
-## Screenshots
-
-<p align="center">
-  <img src="docs/screenshots/welcome.png" alt="Welcome screen with Google sign-in or local-only storage" width="230">
-  <img src="docs/screenshots/pick-your-look.png" alt="First-launch setup: pick Minimal, Rally or Modern" width="230">
-  <img src="docs/screenshots/theme.png" alt="Theme settings with UI style, dark mode and color palettes" width="230">
-</p>
-<p align="center">
-  <img src="docs/screenshots/route-lines.png" alt="Interchangeable route line styles and colors" width="230">
-  <img src="docs/screenshots/settings.png" alt="Driving and HUD telemetry settings" width="230">
-</p>
-<p align="center">
-  <img src="docs/screenshots/trip-stats.jpg" alt="Trip stats for a finished drive: route, distance, time, top speed and penalties" width="420">
-</p>
-
-<!--
-More screenshots to add to docs/screenshots/ when available:
-live-drive.png, pace-notes.png, replay.png
--->
-
 ## Features
 
 ### On the road
