@@ -31,7 +31,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kudari.app.ui.theme.HyperMint
 import com.kudari.app.ui.theme.RallyLabelStyle
 import com.kudari.app.ui.theme.RallyNumberStyle
 import com.kudari.app.ui.theme.isRallyUi
@@ -94,7 +93,7 @@ private fun ModernTripInfoBox(
                         text = timeLeft,
                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 21.sp, lineHeight = 24.sp),
                         fontWeight = FontWeight.Bold,
-                        color = HyperMint,
+                        color = MaterialTheme.colorScheme.primary,
                         maxLines = 1
                     )
                     Text(
@@ -132,7 +131,8 @@ private fun RallyTripInfoBox(
     onEndNavigation: () -> Unit,
     modifier: Modifier
 ) {
-    val accent = Color(0xFF4ADE80)
+    // Follows the theme accent (Appearance settings), like the rest of the Rally UI.
+    val accent = MaterialTheme.colorScheme.primary
     Surface(
         shape = ChamferedShape(cut = 16.dp, radius = 3.dp),
         color = Color(0xF20B0F17),
