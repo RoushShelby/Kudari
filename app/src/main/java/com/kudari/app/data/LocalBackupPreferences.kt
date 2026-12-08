@@ -45,7 +45,13 @@ data class BackupStorageSettings(
     /** Read turn-by-turn directions out loud while following a route. On by default. */
     val voiceDirectionsEnabled: Boolean = true,
     /** Casual sentences or rally pace notes, independent of the app's look. */
-    val voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.PACE_NOTES
+    val voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.PACE_NOTES,
+    /** Text-to-speech voice picked in Settings > Driving; null uses the phone's default voice. */
+    val voiceName: String? = null,
+    /** Speech speed, 1.0 is normal. */
+    val voiceRate: Float = 1.0f,
+    /** Voice pitch, 1.0 is normal. */
+    val voicePitch: Float = 1.0f
 )
 
 class LocalBackupPreferencesStore(context: Context) {
@@ -79,7 +85,10 @@ class LocalBackupPreferencesStore(context: Context) {
             lastDriveBackupAtMs = prefs.getLong(KEY_LAST_DRIVE_BACKUP, 0L),
             timeStagesOverLimit = prefs.getBoolean(KEY_TIME_STAGES_OVER_LIMIT, false),
             voiceDirectionsEnabled = prefs.getBoolean(KEY_VOICE_DIRECTIONS, true),
-            voiceDirectionStyle = VoiceDirectionStyle.fromKey(prefs.getString(KEY_VOICE_STYLE, null))
+            voiceDirectionStyle = VoiceDirectionStyle.fromKey(prefs.getString(KEY_VOICE_STYLE, null)),
+            voiceName = prefs.getString(KEY_VOICE_NAME, null)?.takeIf { it.isNotBlank() },
+            voiceRate = prefs.getFloat(KEY_VOICE_RATE, 1.0f).coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX),
+            voicePitch = prefs.getFloat(KEY_VOICE_PITCH, 1.0f).coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX)
         )
     }
 
@@ -147,6 +156,23 @@ class LocalBackupPreferencesStore(context: Context) {
     fun setVoiceDirectionStyle(style: VoiceDirectionStyle) {
         prefs.edit().putString(KEY_VOICE_STYLE, style.name).apply()
         _backupSettings.update { it.copy(voiceDirectionStyle = style) }
+    }
+
+    fun setVoiceName(name: String?) {
+        prefs.edit().putString(KEY_VOICE_NAME, name).apply()
+        _backupSettings.update { it.copy(voiceName = name) }
+    }
+
+    fun setVoiceRate(rate: Float) {
+        val safe = rate.coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX)
+        prefs.edit().putFloat(KEY_VOICE_RATE, safe).apply()
+        _backupSettings.update { it.copy(voiceRate = safe) }
+    }
+
+    fun setVoicePitch(pitch: Float) {
+        val safe = pitch.coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX)
+        prefs.edit().putFloat(KEY_VOICE_PITCH, safe).apply()
+        _backupSettings.update { it.copy(voicePitch = safe) }
     }
 
     fun setShowCurrentSpeedWhileDriving(enabled: Boolean) {
@@ -270,5 +296,11 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_TIME_STAGES_OVER_LIMIT = "time_stages_over_limit"
         private const val KEY_VOICE_DIRECTIONS = "voice_directions_enabled"
         private const val KEY_VOICE_STYLE = "voice_direction_style"
+        private const val KEY_VOICE_NAME = "voice_name"
+        private const val KEY_VOICE_RATE = "voice_rate"
+        private const val KEY_VOICE_PITCH = "voice_pitch"
+        /** Range of the speed and pitch sliders. */
+        const val VOICE_TUNE_MIN = 0.5f
+        const val VOICE_TUNE_MAX = 2.0f
     }
 }

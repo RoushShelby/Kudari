@@ -128,7 +128,7 @@ import com.kudari.app.ui.theme.isRallyUi
 import com.kudari.app.ui.theme.AppThemeSettings
 import com.kudari.app.ui.theme.KudariTheme
 import com.kudari.app.ui.theme.LocalThemePreferencesStore
-import com.kudari.app.audio.VoiceDirectionsSpeaker
+import com.kudari.app.navigation.VoiceDirectionStyle
 import com.kudari.app.ui.theme.ThemePreferencesStore
 import com.kudari.app.ui.viewmodel.KudariViewModel
 
@@ -285,7 +285,7 @@ private fun KudariShell(
                     currentUserId = currentUserId,
                     savedPlacesStore = SavedPlacesStore(app),
                     saveScope = AppContainer.get(app).appScope,
-                    voiceAnnouncer = VoiceDirectionsSpeaker(app)
+                    voiceAnnouncer = AppContainer.get(app).voiceSpeaker
                 )
             }
         }
@@ -743,7 +743,12 @@ private fun DriveTabBody(
                 onDeleteTrip = { id -> viewModel.deleteTrip(id) }
             )
 
-            DriveTab.SETTINGS -> SettingsScreen(
+            DriveTab.SETTINGS -> {
+            val voiceSpeaker = AppContainer.get(LocalContext.current).voiceSpeaker
+            // Start the voice engine so the voice list is ready when the Driving page opens.
+            LaunchedEffect(voiceSpeaker) { voiceSpeaker.warmUp() }
+            val voiceChoices by voiceSpeaker.voices.collectAsStateWithLifecycle()
+            SettingsScreen(
                 themeSettings = themeSettings,
                 isDarkThemeActive = isDarkThemeActive,
                 driverPreferences = session.preferences,
@@ -799,8 +804,23 @@ private fun DriveTabBody(
                 onVoiceDirectionsChanged = { on -> viewModel.setVoiceDirectionsEnabled(on) },
                 voiceDirectionStyle = backupSettings.voiceDirectionStyle,
                 onVoiceDirectionStyleChanged = { style -> prefsStore.setVoiceDirectionStyle(style) },
+                voiceChoices = voiceChoices,
+                voiceName = backupSettings.voiceName,
+                voiceRate = backupSettings.voiceRate,
+                voicePitch = backupSettings.voicePitch,
+                onVoiceNameChanged = { name -> prefsStore.setVoiceName(name) },
+                onVoiceRateChanged = { rate -> prefsStore.setVoiceRate(rate) },
+                onVoicePitchChanged = { pitch -> prefsStore.setVoicePitch(pitch) },
+                onTestVoice = {
+                    val pace = backupSettings.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
+                    voiceSpeaker.speak(
+                        if (pace) "150, 4 left into square right." else "In half a mile, turn left onto Main Street.",
+                        pace
+                    )
+                },
                 onSignOut = onSignOut
             )
+            }
         }
     }
 }

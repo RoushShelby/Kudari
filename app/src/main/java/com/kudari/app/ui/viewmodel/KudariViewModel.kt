@@ -2032,7 +2032,8 @@ class KudariViewModel(
         liveIncidentsLookupJob?.cancel()
         nearbyPoisLookupJob?.cancel()
         destinationSearchJob?.cancel()
-        voiceAnnouncer?.shutdown()
+        // The voice is app-wide (Settings uses it too), so only silence it here.
+        voiceAnnouncer?.stop()
     }
 
     private fun publishRoadMarkers() {
