@@ -2,6 +2,8 @@ package com.kudari.app
 
 import android.content.Context
 import android.telephony.TelephonyManager
+import com.kudari.app.audio.VoiceDirectionsSpeaker
+import com.kudari.app.audio.VoiceTuning
 import com.kudari.app.data.KudariDatabase
 import com.kudari.app.data.LocalBackupPreferencesStore
 import com.kudari.app.data.TripRepository
@@ -23,6 +25,12 @@ class AppContainer private constructor(context: Context) {
         localPrefsStore = backupPrefsStore
     )
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** One voice for directions, shared by the drive screen and the Settings voice picker. */
+    val voiceSpeaker = VoiceDirectionsSpeaker(context) {
+        val s = backupPrefsStore.backupSettings.value
+        VoiceTuning(voiceName = s.voiceName, rate = s.voiceRate, pitch = s.voicePitch)
+    }
 
     init {
         val tm = context.getSystemService(TelephonyManager::class.java)

@@ -9,6 +9,9 @@ import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -19,13 +22,23 @@ interface VoiceAnnouncer {
     fun shutdown()
 }
 
+/** The driver's voice settings: a voice by engine name (null for the default), speed and pitch. */
+data class VoiceTuning(val voiceName: String? = null, val rate: Float = 1.0f, val pitch: Float = 1.0f)
+
 /**
  * Reads directions with Android text-to-speech on the navigation audio stream. While it talks it
  * asks for transient, may-duck audio focus, so music and podcasts dip under the voice and come
  * back up afterwards. The engine starts lazily on the first call so drives without a route cost
  * nothing.
  */
-class VoiceDirectionsSpeaker(context: Context) : VoiceAnnouncer {
+class VoiceDirectionsSpeaker(
+    context: Context,
+    private val tuning: () -> VoiceTuning = { VoiceTuning() }
+) : VoiceAnnouncer {
+    private val _voices = MutableStateFlow<List<VoiceChoice>>(emptyList())
+    /** Voices for the phone's language, filled in once the engine has started (see [warmUp]). */
+    val voices: StateFlow<List<VoiceChoice>> = _voices.asStateFlow()
+
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
     private val attributes = AudioAttributes.Builder()
@@ -58,6 +71,44 @@ class VoiceDirectionsSpeaker(context: Context) : VoiceAnnouncer {
         }
     }
 
+    /** Starts the engine early so the voice list is ready, e.g. when Settings opens. */
+    fun warmUp() {
+        engine()
+    }
+
+    private fun refreshVoices(engine: TextToSpeech) {
+        val raw = try {
+            engine.voices.orEmpty().map { v ->
+                TtsVoiceInfo(
+                    name = v.name,
+                    locale = v.locale,
+                    quality = v.quality,
+                    needsNetwork = v.isNetworkConnectionRequired,
+                    notInstalled = v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't list voices", e)
+            emptyList()
+        }
+        _voices.value = VoiceCatalog.choicesFor(raw, Locale.getDefault())
+    }
+
+    private fun applyTuning(engine: TextToSpeech, rally: Boolean) {
+        val t = tuning()
+        if (t.voiceName != appliedVoiceName) {
+            val wanted = t.voiceName?.let { name -> engine.voices?.firstOrNull { it.name == name } }
+            val voice = wanted ?: engine.defaultVoice
+            if (voice != null) engine.setVoice(voice)
+            appliedVoiceName = t.voiceName
+        }
+        // Rally calls come a little quicker on top of the driver's own speed, like a co-driver.
+        engine.setSpeechRate(t.rate * if (rally) 1.15f else 1.0f)
+        engine.setPitch(t.pitch)
+    }
+
+    private var appliedVoiceName: String? = null
+
     private fun onEngineReady(status: Int) {
         val engine = tts
         if (status != TextToSpeech.SUCCESS || engine == null) {
@@ -76,6 +127,7 @@ class VoiceDirectionsSpeaker(context: Context) : VoiceAnnouncer {
             override fun onError(utteranceId: String?) = finishedOne()
             override fun onStop(utteranceId: String?, interrupted: Boolean) = finishedOne()
         })
+        refreshVoices(engine)
         ready = true
         pending?.let { (text, rally) ->
             pending = null
@@ -89,8 +141,7 @@ class VoiceDirectionsSpeaker(context: Context) : VoiceAnnouncer {
             pending = text to rally
             return
         }
-        // Rally calls come quicker, like a co-driver reading notes.
-        engine.setSpeechRate(if (rally) 1.15f else 1.0f)
+        applyTuning(engine, rally)
         requestFocus()
         pendingUtterances.incrementAndGet()
         val id = "kudari-dir-${++utteranceId}"
@@ -139,6 +190,7 @@ class VoiceDirectionsSpeaker(context: Context) : VoiceAnnouncer {
         tts?.shutdown()
         tts = null
         ready = false
+        appliedVoiceName = null
     }
 
     private companion object {

@@ -55,6 +55,10 @@ import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MoneyOff
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import com.kudari.app.navigation.VoiceDirectionStyle
+import com.kudari.app.audio.VoiceChoice
+import com.kudari.app.data.LocalBackupPreferencesStore
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -77,6 +81,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -166,7 +173,15 @@ fun SettingsScreen(
     voiceDirectionsEnabled: Boolean = true,
     onVoiceDirectionsChanged: (Boolean) -> Unit = {},
     voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.PACE_NOTES,
-    onVoiceDirectionStyleChanged: (VoiceDirectionStyle) -> Unit = {}
+    onVoiceDirectionStyleChanged: (VoiceDirectionStyle) -> Unit = {},
+    voiceChoices: List<VoiceChoice> = emptyList(),
+    voiceName: String? = null,
+    voiceRate: Float = 1.0f,
+    voicePitch: Float = 1.0f,
+    onVoiceNameChanged: (String?) -> Unit = {},
+    onVoiceRateChanged: (Float) -> Unit = {},
+    onVoicePitchChanged: (Float) -> Unit = {},
+    onTestVoice: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -309,7 +324,15 @@ fun SettingsScreen(
                             voiceDirectionsEnabled = voiceDirectionsEnabled,
                             onVoiceDirectionsChanged = onVoiceDirectionsChanged,
                             voiceDirectionStyle = voiceDirectionStyle,
-                            onVoiceDirectionStyleChanged = onVoiceDirectionStyleChanged
+                            onVoiceDirectionStyleChanged = onVoiceDirectionStyleChanged,
+                            voiceChoices = voiceChoices,
+                            voiceName = voiceName,
+                            voiceRate = voiceRate,
+                            voicePitch = voicePitch,
+                            onVoiceNameChanged = onVoiceNameChanged,
+                            onVoiceRateChanged = onVoiceRateChanged,
+                            onVoicePitchChanged = onVoicePitchChanged,
+                            onTestVoice = onTestVoice
                         )
                     }
                     SettingsPage.APPEARANCE -> {
@@ -514,7 +537,15 @@ private fun DrivingTelemetryCard(
     voiceDirectionsEnabled: Boolean,
     onVoiceDirectionsChanged: (Boolean) -> Unit,
     voiceDirectionStyle: VoiceDirectionStyle,
-    onVoiceDirectionStyleChanged: (VoiceDirectionStyle) -> Unit
+    onVoiceDirectionStyleChanged: (VoiceDirectionStyle) -> Unit,
+    voiceChoices: List<VoiceChoice>,
+    voiceName: String?,
+    voiceRate: Float,
+    voicePitch: Float,
+    onVoiceNameChanged: (String?) -> Unit,
+    onVoiceRateChanged: (Float) -> Unit,
+    onVoicePitchChanged: (Float) -> Unit,
+    onTestVoice: () -> Unit
 ) {
     Surface(
         shape = kudariShape(12.dp),
@@ -621,6 +652,17 @@ private fun DrivingTelemetryCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            VoiceTuningSection(
+                voiceChoices = voiceChoices,
+                voiceName = voiceName,
+                voiceRate = voiceRate,
+                voicePitch = voicePitch,
+                onVoiceNameChanged = onVoiceNameChanged,
+                onVoiceRateChanged = onVoiceRateChanged,
+                onVoicePitchChanged = onVoicePitchChanged,
+                onTestVoice = onTestVoice
+            )
         }
     }
 }
@@ -1295,6 +1337,121 @@ private fun SectionHeader(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+/**
+ * Voice picker, speed and pitch, and a Test voice button, so testers never have to dig through
+ * Android's own text-to-speech settings.
+ */
+@Composable
+private fun VoiceTuningSection(
+    voiceChoices: List<VoiceChoice>,
+    voiceName: String?,
+    voiceRate: Float,
+    voicePitch: Float,
+    onVoiceNameChanged: (String?) -> Unit,
+    onVoiceRateChanged: (Float) -> Unit,
+    onVoicePitchChanged: (Float) -> Unit,
+    onTestVoice: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    // Sliders move freely and save when the finger lifts.
+    var rate by remember(voiceRate) { mutableStateOf(voiceRate) }
+    var pitch by remember(voicePitch) { mutableStateOf(voicePitch) }
+    val selectedLabel = voiceChoices.firstOrNull { it.name == voiceName }?.label ?: "Phone default"
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "VOICE",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Box {
+            Surface(
+                onClick = { menuOpen = true },
+                shape = kudariShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("voice_picker")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = selectedLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Choose voice")
+                }
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("Phone default") },
+                    onClick = {
+                        menuOpen = false
+                        onVoiceNameChanged(null)
+                    }
+                )
+                voiceChoices.forEach { choice ->
+                    DropdownMenuItem(
+                        text = { Text(choice.label) },
+                        onClick = {
+                            menuOpen = false
+                            onVoiceNameChanged(choice.name)
+                        }
+                    )
+                }
+            }
+        }
+        if (voiceChoices.isEmpty()) {
+            Text(
+                text = "Loading voices. If none show up, this phone has no text-to-speech voices for its language.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Text(
+            text = "Speed ${String.format(java.util.Locale.US, "%.1f", rate)}×",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Slider(
+            value = rate,
+            onValueChange = { rate = it },
+            onValueChangeFinished = { onVoiceRateChanged(rate) },
+            valueRange = LocalBackupPreferencesStore.VOICE_TUNE_MIN..LocalBackupPreferencesStore.VOICE_TUNE_MAX,
+            modifier = Modifier.testTag("voice_speed_slider")
+        )
+        Text(
+            text = "Pitch ${String.format(java.util.Locale.US, "%.1f", pitch)}×",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Slider(
+            value = pitch,
+            onValueChange = { pitch = it },
+            onValueChangeFinished = { onVoicePitchChanged(pitch) },
+            valueRange = LocalBackupPreferencesStore.VOICE_TUNE_MIN..LocalBackupPreferencesStore.VOICE_TUNE_MAX,
+            modifier = Modifier.testTag("voice_pitch_slider")
+        )
+        OutlinedButton(
+            onClick = onTestVoice,
+            shape = kudariShape(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("voice_test_button")
+        ) {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Test voice")
         }
     }
 }
