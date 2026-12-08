@@ -44,6 +44,7 @@ class KnownSpeedLimits(private val persist: ((String) -> Unit)? = null) {
     fun remember(result: SpeedLimitResult, lat: Double, lng: Double, bearingDeg: Float?, nowMs: Long) {
         val wayId = result.wayId ?: return
         if (!result.fromRoadTag || result.fromMemory || result.speedLimitMph !in 5..90) return
+        if (!TrafficAndRoutingService.isPlausibleLimit(result.speedLimitMph, result.highwayClass)) return
         val key = roadKey(wayId, result.forward)
         val road = Road(wayId, result.forward, result.speedLimitMph, result.roadName, result.highwayClass)
         val changed = roads.remove(key) != road
@@ -164,13 +165,19 @@ class KnownSpeedLimits(private val persist: ((String) -> Unit)? = null) {
         cellRefs.values.forEach { c ->
             cellArr.put(JSONObject().put("s", c.cell).put("r", c.roadKey).put("b", c.bearing10 ?: JSONObject.NULL))
         }
-        return JSONObject().put("v", 1).put("roads", roadArr).put("cells", cellArr).toString()
+        return JSONObject().put("v", FORMAT_VERSION).put("roads", roadArr).put("cells", cellArr).toString()
     }
 
     @Synchronized
     fun loadJson(json: String?) {
         if (json.isNullOrBlank()) return
         val root = try { JSONObject(json) } catch (_: Exception) { return }
+        // Limits learned by older versions could include advisory or junction-sign values
+        // (like 15 mph on a main road), so they're dropped and learned again.
+        if (root.optInt("v") != FORMAT_VERSION) {
+            dirty = true
+            return
+        }
         val roadArr = root.optJSONArray("roads") ?: return
         for (i in 0 until roadArr.length()) {
             val o = roadArr.optJSONObject(i) ?: continue
@@ -181,7 +188,7 @@ class KnownSpeedLimits(private val persist: ((String) -> Unit)? = null) {
                 roadName = if (o.isNull("n")) null else o.optString("n").takeIf { it.isNotBlank() },
                 highwayClass = if (o.isNull("c")) null else o.optString("c").takeIf { it.isNotBlank() }
             )
-            if (r.mph !in 5..90) continue
+            if (r.mph !in 5..90 || !TrafficAndRoutingService.isPlausibleLimit(r.mph, r.highwayClass)) continue
             roads[roadKey(r.wayId, r.forward)] = r
         }
         val cellArr = root.optJSONArray("cells")
@@ -203,6 +210,7 @@ class KnownSpeedLimits(private val persist: ((String) -> Unit)? = null) {
         private const val KEY = "learned"
         private const val CELL_DEG = 0.0005
         private const val SAVE_INTERVAL_MS = 30_000L
+        private const val FORMAT_VERSION = 2
         const val MAX_ROADS = 5_000
         const val MAX_CELL_REFS = 20_000
         const val MAX_HEADING_DIFF_DEG = 35.0
