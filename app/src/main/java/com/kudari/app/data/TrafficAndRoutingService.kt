@@ -1069,7 +1069,8 @@ class TrafficAndRoutingService(
                 speedLimitMph = known.mph,
                 roadName = known.roadName,
                 fromRoadTag = true,
-                wayId = known.wayId,
+                // No road piece: a remembered answer must not pull the next live match onto that road.
+                wayId = null,
                 highwayClass = known.highwayClass,
                 forward = known.forward,
                 fromMemory = true
@@ -1089,7 +1090,8 @@ class TrafficAndRoutingService(
             return result
         }
         val wayId = result.wayId ?: return result
-        val known = knownLimits.forWay(wayId, result.forward) ?: return result
+        val known = knownLimits.forWay(wayId, result.forward)
+            ?.takeIf { isPlausibleLimit(it.mph, result.highwayClass) } ?: return result
         return result.copy(speedLimitMph = known.mph, fromRoadTag = true, fromMemory = true)
     }
 
@@ -1115,7 +1117,7 @@ class TrafficAndRoutingService(
         val key = tomTomCacheKey(wayId, matched.forward)
         val cached = tomTomLimits[key]
         if (cached != null) {
-            if (cached > 0) {
+            if (cached > 0 && isPlausibleLimit(cached, matched.highwayClass)) {
                 rememberRoadHint(matched, lat, lng, bearingDeg, cached)
                 return matched.copy(speedLimitMph = cached, fromRoadTag = true, fromTomTom = true)
             }
@@ -1139,7 +1141,7 @@ class TrafficAndRoutingService(
         // Still waiting on TomTom for this piece: keep the limit TomTom gave for the piece of the
         // same road just behind us, heading the same way.
         val hint = roadHintFor(matched, lat, lng, bearingDeg, now)
-        if (hint != null) return matched.copy(speedLimitMph = hint, fromRoadTag = true, fromTomTom = true)
+        if (hint != null && isPlausibleLimit(hint, matched.highwayClass)) return matched.copy(speedLimitMph = hint, fromRoadTag = true, fromTomTom = true)
         return matched
     }
 
@@ -1199,6 +1201,7 @@ class TrafficAndRoutingService(
             ?.let { live ->
                 if (live.fromRoadTag) live
                 else live.wayId?.let { knownLimits.forWay(it, live.forward) }
+                    ?.takeIf { isPlausibleLimit(it.mph, live.highwayClass) }
                     ?.let { live.copy(speedLimitMph = it.mph, fromRoadTag = true, fromMemory = true) }
                     ?: live
             }
@@ -1277,10 +1280,25 @@ class TrafficAndRoutingService(
                         val el = elements.optJSONObject(i) ?: continue
                         if (el.optString("type") != "node") continue
                         val tags = el.optJSONObject("tags") ?: continue
+                        if (!isLegalLimitSign(tags)) continue
                         val mph = parseOsmMaxSpeedToMph(tags.optString("maxspeed")) ?: continue
                         val dir = tags.optString("traffic_sign:direction")
                             .ifBlank { tags.optString("direction") }
                         signNodes[el.optLong("id")] = mph to dir
+                    }
+
+                    // How many ways use each node. A sign on a node shared by two roads (a junction)
+                    // can't say which road it is for: a side street's sign mapped on the corner would
+                    // otherwise set the main road's limit, so those are skipped.
+                    val nodeUse = HashMap<Long, Int>()
+                    for (i in 0 until elements.length()) {
+                        val el = elements.optJSONObject(i) ?: continue
+                        if (el.optString("type", "way") != "way") continue
+                        val ids = el.optJSONArray("nodes") ?: continue
+                        for (k in 0 until ids.length()) {
+                            val id = ids.optLong(k)
+                            nodeUse[id] = (nodeUse[id] ?: 0) + 1
+                        }
                     }
 
                     for (i in 0 until elements.length()) {
@@ -1300,7 +1318,11 @@ class TrafficAndRoutingService(
                         val nodeIds = el.optJSONArray("nodes")
                         val signs = if (nodeIds != null && nodeIds.length() == points.size && points.size == geom.length() && signNodes.isNotEmpty()) {
                             (0 until nodeIds.length()).mapNotNull { idx ->
-                                val (mph, dir) = signNodes[nodeIds.optLong(idx)] ?: return@mapNotNull null
+                                val nodeId = nodeIds.optLong(idx)
+                                if (idx == 0 || idx == nodeIds.length() - 1 || (nodeUse[nodeId] ?: 0) > 1) {
+                                    return@mapNotNull null
+                                }
+                                val (mph, dir) = signNodes[nodeId] ?: return@mapNotNull null
                                 signFromDirection(idx, mph, dir, points)
                             }
                         } else {
@@ -1311,8 +1333,9 @@ class TrafficAndRoutingService(
                         val name = tags.optString("name").takeIf { it.isNotBlank() }
                             ?: tags.optString("ref").takeIf { it.isNotBlank() }
 
+                        // Only the legal limit. A yellow advisory speed (curves, ramps) is often 15-25 mph
+                        // on a 40+ road and must never be shown as the limit.
                         val maxSpeed = parseOsmMaxSpeedToMph(tags.optString("maxspeed"))
-                            ?: parseOsmMaxSpeedToMph(tags.optString("maxspeed:advisory"))
                         val fwdSpeed = parseOsmMaxSpeedToMph(tags.optString("maxspeed:forward"))
                         val bwdSpeed = parseOsmMaxSpeedToMph(tags.optString("maxspeed:backward"))
 
@@ -1440,6 +1463,33 @@ class TrafficAndRoutingService(
         private fun routeKeys(x: String): List<String> =
             x.split(';', '/', ',').map { normalizeStreet(it) }
                 .filter { Regex("^[a-z]{1,4} \\d+[a-z]?$").matches(it) }
+        /**
+         * Lowest posted limit believable for a kind of road. Main roads are never 15 mph, so a
+         * lower number there comes from a wrong match or a mis-tagged sign and is ignored.
+         */
+        internal fun minPlausibleMph(highwayClass: String?): Int =
+            when (highwayClass) {
+                "motorway" -> 45
+                "trunk" -> 35
+                "primary", "secondary" -> 25
+                "tertiary", "unclassified", "residential" -> 20
+                "motorway_link", "trunk_link", "primary_link", "secondary_link" -> 15
+                else -> 5
+            }
+
+        internal fun isPlausibleLimit(mph: Int, highwayClass: String?): Boolean =
+            mph >= minPlausibleMph(highwayClass)
+
+        /** True for a node that marks a legal speed limit, not an advisory, hazard or speed bump. */
+        internal fun isLegalLimitSign(tags: JSONObject): Boolean {
+            if (tags.has("hazard") || tags.has("traffic_calming")) return false
+            if (tags.optString("maxspeed:type").contains("advisory", ignoreCase = true)) return false
+            val sign = tags.optString("traffic_sign").uppercase(Locale.US)
+            // US W13 plaques are advisory speeds; W1 are curve warnings.
+            if (sign.contains("W13") || sign.contains("W1-") || sign.contains("ADVISORY")) return false
+            return true
+        }
+
         internal fun parseOsmMaxSpeedToMph(raw: String): Int? {
             if (raw.isBlank()) return null
             val lower = raw.lowercase(Locale.US).trim()
@@ -1619,8 +1669,11 @@ class TrafficAndRoutingService(
                 } else {
                     way.backwardSpeedMph ?: way.maxSpeedMph ?: way.forwardSpeedMph
                 } ?: inherited[way.wayId]
-                val hasExplicitTag = directionalSpeed != null
-                val resolvedSpeed = directionalSpeed ?: defaultMphForHighwayClass(way.highwayClass, fallbackMph)
+                // A posted limit far below what this kind of road ever has is a mapping mistake
+                // (a side street's or parking lot's limit, or an advisory sign): treat it as missing.
+                val plausibleSpeed = directionalSpeed?.takeIf { isPlausibleLimit(it, way.highwayClass) }
+                val hasExplicitTag = plausibleSpeed != null
+                val resolvedSpeed = plausibleSpeed ?: defaultMphForHighwayClass(way.highwayClass, fallbackMph)
 
                 val headingPenalty = when {
                     !validBearing -> 0.0
