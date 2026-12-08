@@ -40,7 +40,9 @@ data class BackupStorageSettings(
     val driveFolderName: String? = null,
     val lastDriveBackupAtMs: Long = 0L,
     /** Opt-in: time custom stages even after going over a posted limit. Off by default. */
-    val timeStagesOverLimit: Boolean = false
+    val timeStagesOverLimit: Boolean = false,
+    /** Read turn-by-turn directions out loud while following a route. On by default. */
+    val voiceDirectionsEnabled: Boolean = true
 )
 
 class LocalBackupPreferencesStore(context: Context) {
@@ -72,7 +74,8 @@ class LocalBackupPreferencesStore(context: Context) {
             driveFolderId = prefs.getString(KEY_DRIVE_FOLDER_ID, null)?.takeIf { it.isNotBlank() },
             driveFolderName = prefs.getString(KEY_DRIVE_FOLDER_NAME, null)?.takeIf { it.isNotBlank() },
             lastDriveBackupAtMs = prefs.getLong(KEY_LAST_DRIVE_BACKUP, 0L),
-            timeStagesOverLimit = prefs.getBoolean(KEY_TIME_STAGES_OVER_LIMIT, false)
+            timeStagesOverLimit = prefs.getBoolean(KEY_TIME_STAGES_OVER_LIMIT, false),
+            voiceDirectionsEnabled = prefs.getBoolean(KEY_VOICE_DIRECTIONS, true)
         )
     }
 
@@ -130,6 +133,11 @@ class LocalBackupPreferencesStore(context: Context) {
     fun setTimeStagesOverLimit(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_TIME_STAGES_OVER_LIMIT, enabled).apply()
         _backupSettings.update { it.copy(timeStagesOverLimit = enabled) }
+    }
+
+    fun setVoiceDirectionsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_DIRECTIONS, enabled).apply()
+        _backupSettings.update { it.copy(voiceDirectionsEnabled = enabled) }
     }
 
     fun setShowCurrentSpeedWhileDriving(enabled: Boolean) {
@@ -251,5 +259,6 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_DRIVE_FOLDER_NAME = "drive_backup_folder_name"
         private const val KEY_LAST_DRIVE_BACKUP = "drive_last_backup_at_ms"
         private const val KEY_TIME_STAGES_OVER_LIMIT = "time_stages_over_limit"
+        private const val KEY_VOICE_DIRECTIONS = "voice_directions_enabled"
     }
 }

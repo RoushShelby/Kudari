@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.GpsNotFixed
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MoneyOff
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -160,7 +161,9 @@ fun SettingsScreen(
     timeStagesOverLimit: Boolean,
     onTimeStagesOverLimitChanged: (Boolean) -> Unit,
     onSignOut: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    voiceDirectionsEnabled: Boolean = true,
+    onVoiceDirectionsChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -299,7 +302,9 @@ fun SettingsScreen(
                             onToggleShowCurrentSpeedWhileDriving = onToggleShowCurrentSpeedWhileDriving,
                             onUnitsChanged = onUnitsChanged,
                             onVibrationChanged = onVibrationChanged,
-                            onAvoidTollsChanged = onAvoidTollsChanged
+                            onAvoidTollsChanged = onAvoidTollsChanged,
+                            voiceDirectionsEnabled = voiceDirectionsEnabled,
+                            onVoiceDirectionsChanged = onVoiceDirectionsChanged
                         )
                     }
                     SettingsPage.APPEARANCE -> {
@@ -500,7 +505,9 @@ private fun DrivingTelemetryCard(
     onToggleShowCurrentSpeedWhileDriving: (Boolean) -> Unit,
     onUnitsChanged: (Boolean) -> Unit,
     onVibrationChanged: (Boolean) -> Unit,
-    onAvoidTollsChanged: (Boolean) -> Unit
+    onAvoidTollsChanged: (Boolean) -> Unit,
+    voiceDirectionsEnabled: Boolean,
+    onVoiceDirectionsChanged: (Boolean) -> Unit
 ) {
     Surface(
         shape = kudariShape(12.dp),
@@ -561,6 +568,17 @@ private fun DrivingTelemetryCard(
                 checked = driverPreferences.avoidTolls,
                 onCheckedChange = onAvoidTollsChanged,
                 testTag = "avoid_tolls_switch"
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsToggleRow(
+                icon = Icons.Rounded.RecordVoiceOver,
+                title = "Voice directions",
+                description = "Read turns out loud, as pace notes in the Rally look. Music dips while it talks",
+                checked = voiceDirectionsEnabled,
+                onCheckedChange = onVoiceDirectionsChanged,
+                testTag = "voice_directions_switch"
             )
         }
     }

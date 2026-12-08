@@ -128,6 +128,8 @@ import com.kudari.app.ui.theme.isRallyUi
 import com.kudari.app.ui.theme.AppThemeSettings
 import com.kudari.app.ui.theme.KudariTheme
 import com.kudari.app.ui.theme.LocalThemePreferencesStore
+import com.kudari.app.ui.theme.AppUiStyle
+import com.kudari.app.audio.VoiceDirectionsSpeaker
 import com.kudari.app.ui.theme.ThemePreferencesStore
 import com.kudari.app.ui.viewmodel.KudariViewModel
 
@@ -269,6 +271,7 @@ private fun KudariShell(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val vmKey = currentUserId ?: LocalBackupPreferencesStore.LOCAL_USER_ID
+    val voiceThemeStore = LocalThemePreferencesStore.current
     val viewModel: KudariViewModel = viewModel(
         key = vmKey,
         factory = viewModelFactory {
@@ -283,7 +286,9 @@ private fun KudariShell(
                     gpsManager = GpsTelemetryManager(app),
                     currentUserId = currentUserId,
                     savedPlacesStore = SavedPlacesStore(app),
-                    saveScope = AppContainer.get(app).appScope
+                    saveScope = AppContainer.get(app).appScope,
+                    voiceAnnouncer = VoiceDirectionsSpeaker(app),
+                    rallyLook = { voiceThemeStore?.settings?.value?.uiStyle != AppUiStyle.MINIMAL }
                 )
             }
         }
@@ -792,6 +797,8 @@ private fun DriveTabBody(
                 },
                 timeStagesOverLimit = backupSettings.timeStagesOverLimit,
                 onTimeStagesOverLimitChanged = { on -> prefsStore.setTimeStagesOverLimit(on) },
+                voiceDirectionsEnabled = session.voiceDirectionsEnabled,
+                onVoiceDirectionsChanged = { on -> viewModel.setVoiceDirectionsEnabled(on) },
                 onSignOut = onSignOut
             )
         }
