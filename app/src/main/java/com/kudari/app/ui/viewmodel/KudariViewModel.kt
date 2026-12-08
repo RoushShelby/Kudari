@@ -238,6 +238,8 @@ class KudariViewModel(
     private var activeWayId: Long? = null
     private var activeHighwayClass: String? = null
     private var limitDropGraceUntilMs = 0L
+    /** When a posted limit was last confirmed, so a run of lookup misses can't hold it forever. */
+    private var lastPostedLimitAtMs = 0L
 
     // Rolling window accumulators for every-minute update summaries
     private var minuteCounter = 0
@@ -885,16 +887,23 @@ class KudariViewModel(
         limitRes: com.kudari.app.data.SpeedLimitResult,
         upcoming: Int?
     ): DriveSessionUiState {
-        // Keep the previous posted limit across a short untagged piece of the same road (a bridge or
-        // culvert split off as its own way). An unnamed road only counts as "the same road" when it
-        // is the same kind of road; turning onto an unnamed side road takes that road's limit.
-        val sameRoadUntagged = !limitRes.fromRoadTag &&
-            st.speedLimitFromRoadTag &&
-            if (limitRes.roadName == null) {
-                limitRes.highwayClass != null && limitRes.highwayClass == activeHighwayClass
-            } else {
-                limitRes.roadName.equals(st.activeRoadName, ignoreCase = true)
-            }
+        // Keep the posted limit on screen when this lookup has no posted limit of its own but the
+        // road hasn't changed: a lookup that matched no road (Overpass slow or busy, the next road
+        // corridor not loaded yet, GPS drifting off the road), or a short untagged piece of the same
+        // road (a bridge or culvert split off as its own way). Only a real change of road takes an
+        // estimate.
+        val nowMs = System.currentTimeMillis()
+        val sameRoadUntagged = com.kudari.app.data.SpeedLimitHold.keepPostedLimit(
+            showingPosted = st.speedLimitFromRoadTag,
+            result = limitRes,
+            activeRoadName = st.activeRoadName,
+            activeHighwayClass = activeHighwayClass,
+            lastPostedAtMs = lastPostedLimitAtMs,
+            nowMs = nowMs
+        )
+        if (limitRes.fromRoadTag || (sameRoadUntagged && limitRes.wayId != null)) {
+            lastPostedLimitAtMs = nowMs
+        }
         val candidate = if (sameRoadUntagged) st.activeSpeedLimitMph else limitRes.speedLimitMph
         // Drop the old name once we've turned onto an unnamed road, so it isn't shown there.
         val nextRoadName = when {
@@ -910,7 +919,9 @@ class KudariViewModel(
         // change with no such boundary behind it has to repeat on a second fix, so GPS jitter
         // can't flash a wrong number.
         val roadChanged = limitRes.roadName != null &&
-            !limitRes.roadName.equals(st.activeRoadName, ignoreCase = true)
+            !com.kudari.app.data.SpeedLimitHold.isSameRoad(
+                limitRes.roadName, limitRes.highwayClass, st.activeRoadName, activeHighwayClass
+            )
         val zoneChanged = limitRes.zoneKey != null && limitRes.zoneKey != activeZoneKey
         if (limitRes.wayId != null) {
             activeWayId = limitRes.wayId
@@ -937,17 +948,21 @@ class KudariViewModel(
                 st.activeSpeedLimitMph
             }
         }
+        // While a change is still waiting for its second fix the old limit stays, and so does its
+        // source: don't relabel a posted limit as an estimate before the new number is accepted.
+        val limitHeld = nextLimit == st.activeSpeedLimitMph && candidate != st.activeSpeedLimitMph
+        val shownFromTag = if (limitHeld) st.speedLimitFromRoadTag else nextFromTag
 
         // Re-evaluate speeding instantly so stepping from 45 -> 50 -> 55 -> 60 mph clears alerts immediately
         val nextExcess = (st.currentSpeedMph - nextLimit.toDouble()).coerceAtLeast(0.0)
-        val stillExceeding = nextFromTag && st.currentSpeedMph > nextLimit.toDouble() + 1.5
+        val stillExceeding = shownFromTag && st.currentSpeedMph > nextLimit.toDouble() + 1.5
         if (!stillExceeding) {
             consecutiveViolationTicks = 0
         }
         return st.copy(
             activeSpeedLimitMph = nextLimit,
             activeRoadName = nextRoadName,
-            speedLimitFromRoadTag = nextFromTag,
+            speedLimitFromRoadTag = shownFromTag,
             upcomingSpeedLimitMph = upcoming?.takeIf { it != nextLimit },
             excessSpeedMph = nextExcess,
             speedViolationActive = if (!stillExceeding) false else st.speedViolationActive
