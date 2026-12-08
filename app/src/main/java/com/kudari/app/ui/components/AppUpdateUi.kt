@@ -1,6 +1,7 @@
 package com.kudari.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,6 +45,10 @@ import androidx.compose.ui.unit.dp
 import com.kudari.app.BuildConfig
 import com.kudari.app.data.AppUpdater
 import com.kudari.app.data.AvailableUpdate
+import com.kudari.app.data.ReleaseEntry
+import com.kudari.app.data.ReleaseHistory
+import com.kudari.app.data.ReleaseNotes
+import kotlinx.coroutines.Job
 import com.kudari.app.ui.theme.kudariShape
 import kotlinx.coroutines.launch
 import java.io.File
@@ -138,14 +147,10 @@ fun AppUpdateCard(modifier: Modifier = Modifier) {
             }
             when (val s = state) {
                 is UpdateUiState.Available -> {
-                    if (s.update.notes.isNotBlank()) {
-                        Text(
-                            text = s.update.notes,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 8,
-                            modifier = Modifier.heightIn(max = 160.dp)
-                        )
-                    }
+                    ReleaseNotesSections(
+                        ReleaseNotes.parse(s.update.notes),
+                        modifier = Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())
+                    )
                     Button(
                         onClick = { scope.launch { downloadAndInstall(updater, s.update) { state = it } } },
                         modifier = Modifier.testTag("settings_update_install")
@@ -177,8 +182,24 @@ fun AppUpdateCard(modifier: Modifier = Modifier) {
 }
 
 /**
- * Checks once when the app opens. If a newer release exists and the driver hasn't chosen
- * "Later" for it, offers to download and install it. Silent when up to date or offline.
+ * Everything the app shows about updates when it opens: first "What's new" after an update, then
+ * the "new update available" pop-up if a newer release exists. One at a time, never stacked.
+ */
+@Composable
+fun StartupUpdateDialogs() {
+    var whatsNewDone by remember { mutableStateOf(false) }
+    if (!whatsNewDone) {
+        WhatsNewPrompt(onDone = { whatsNewDone = true })
+    } else {
+        AppUpdatePrompt()
+    }
+}
+
+/**
+ * The pop-up when the app opens and a newer release exists (only while Auto-update is checked).
+ * It lists what changed since the installed build, split into new features and bug fixes. On Wi-Fi
+ * it downloads the update straight away, so the driver only taps Install: Android never lets a
+ * sideloaded app install itself silently. On mobile data it waits for a tap before downloading.
  */
 @Composable
 fun AppUpdatePrompt() {
@@ -186,62 +207,314 @@ fun AppUpdatePrompt() {
     if (!updater.isEnabled()) return
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
-    LaunchedEffect(Unit) {
-        if (!updater.autoChecksEnabled()) return@LaunchedEffect
-        updater.checkForUpdate().getOrNull()?.let { found ->
-            if (!updater.wasPromptDismissed(found.versionCode)) state = UpdateUiState.Available(found)
+    var notes by remember { mutableStateOf(ReleaseNotes()) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+
+    fun startDownload(update: AvailableUpdate) {
+        downloadJob?.cancel()
+        downloadJob = scope.launch {
+            state = UpdateUiState.Downloading(update, 0f)
+            updater.download(update) { p -> state = UpdateUiState.Downloading(update, p) }.fold(
+                onSuccess = { apk -> state = UpdateUiState.ReadyToInstall(update, apk) },
+                onFailure = { e -> state = UpdateUiState.Failed(e.message ?: "Download failed.") }
+            )
         }
     }
-    val update = when (val s = state) {
-        is UpdateUiState.Available -> s.update
-        is UpdateUiState.Downloading -> s.update
-        else -> null
-    } ?: return
-    val downloading = state as? UpdateUiState.Downloading
+
+    var update by remember { mutableStateOf<AvailableUpdate?>(null) }
+    LaunchedEffect(Unit) {
+        if (!updater.autoChecksEnabled()) return@LaunchedEffect
+        val found = updater.checkForUpdate().getOrNull() ?: return@LaunchedEffect
+        if (updater.wasPromptDismissed(found.versionCode)) return@LaunchedEffect
+        update = found
+        // Show the latest release's own notes at once, then everything since the installed build.
+        notes = ReleaseNotes.parse(found.notes)
+        val cached = updater.downloadedApk(found)
+        when {
+            cached != null -> state = UpdateUiState.ReadyToInstall(found, cached)
+            updater.onUnmeteredNetwork() -> startDownload(found)
+            else -> state = UpdateUiState.Available(found)
+        }
+        updater.fetchReleaseHistory().getOrNull()?.let { history ->
+            val since = ReleaseHistory.combined(
+                ReleaseHistory.between(history, BuildConfig.VERSION_CODE, found.versionCode)
+            )
+            if (!since.isEmpty) notes = since
+        }
+    }
+
+    val shown = update ?: return
+    if (state == UpdateUiState.Idle) return
+    val dismiss = {
+        downloadJob?.cancel()
+        updater.dismissPrompt(shown.versionCode)
+        update = null
+        state = UpdateUiState.Idle
+    }
     AlertDialog(
-        onDismissRequest = {
-            if (downloading == null) {
-                updater.dismissPrompt(update.versionCode)
-                state = UpdateUiState.Idle
-            }
-        },
+        onDismissRequest = dismiss,
         shape = kudariShape(12.dp),
         icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
-        title = { Text("Kudari ${update.versionName} is ready", fontWeight = FontWeight.SemiBold) },
+        title = { Text("A new update is available", fontWeight = FontWeight.SemiBold) },
         text = {
             Column(
-                modifier = Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState())
+                    .testTag("update_prompt"),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("You have ${BuildConfig.VERSION_NAME}.")
-                if (update.notes.isNotBlank()) Text(update.notes, style = MaterialTheme.typography.bodySmall)
-                if (downloading != null) {
-                    LinearProgressIndicator(progress = { downloading.progress }, modifier = Modifier.fillMaxWidth())
+                Text("Kudari ${shown.versionName} is out. You have ${BuildConfig.VERSION_NAME}.")
+                ReleaseNotesSections(notes)
+                when (val s = state) {
+                    is UpdateUiState.Downloading -> {
+                        Text(
+                            "Downloading… ${(s.progress * 100).toInt()}%",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth())
+                    }
+                    is UpdateUiState.ReadyToInstall -> Text(
+                        "Downloaded. Tap Install to finish updating.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    is UpdateUiState.Failed -> Text(
+                        s.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    is UpdateUiState.Available -> if (shown.apkSizeBytes > 0) {
+                        Text(
+                            "Download size: ${formatMegabytes(shown.apkSizeBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    else -> Unit
                 }
             }
         },
         confirmButton = {
-            Button(
-                enabled = downloading == null,
-                onClick = {
-                    scope.launch {
-                        downloadAndInstall(updater, update) { next ->
-                            // The installer takes over once the download finishes; close the prompt.
-                            state = if (next is UpdateUiState.Downloading) next else UpdateUiState.Idle
-                        }
-                    }
-                },
-                modifier = Modifier.testTag("update_prompt_install")
-            ) { Text("Update") }
+            when (val s = state) {
+                is UpdateUiState.ReadyToInstall -> Button(
+                    // If Android first asks to allow installs from Kudari, the pop-up stays so the
+                    // driver can tap Install again when they come back.
+                    onClick = { updater.launchInstaller(s.apk) },
+                    modifier = Modifier.testTag("update_prompt_install")
+                ) { Text("Install") }
+                is UpdateUiState.Downloading -> Button(onClick = {}, enabled = false) { Text("Downloading…") }
+                is UpdateUiState.Failed -> Button(
+                    onClick = { startDownload(shown) },
+                    modifier = Modifier.testTag("update_prompt_retry")
+                ) { Text("Try again") }
+                else -> Button(
+                    onClick = { startDownload(shown) },
+                    modifier = Modifier.testTag("update_prompt_download")
+                ) { Text("Download") }
+            }
         },
         dismissButton = {
-            TextButton(
-                enabled = downloading == null,
-                onClick = {
-                    updater.dismissPrompt(update.versionCode)
-                    state = UpdateUiState.Idle
-                }
-            ) { Text("Later") }
+            TextButton(onClick = dismiss, modifier = Modifier.testTag("update_prompt_later")) { Text("Later") }
         }
     )
 }
+
+/**
+ * "What's new", once, the first time the app opens after an update: the new features and bug
+ * fixes of every release since the build the driver last saw. Calls [onDone] straight away when
+ * there's nothing to show (fresh install, same build, or notes can't be loaded yet).
+ */
+@Composable
+fun WhatsNewPrompt(onDone: () -> Unit) {
+    val updater = rememberAppUpdater()
+    var entries by remember { mutableStateOf<List<ReleaseEntry>?>(null) }
+    LaunchedEffect(Unit) {
+        val current = BuildConfig.VERSION_CODE
+        val lastSeen = updater.lastSeenWhatsNew()
+        if (!ReleaseHistory.shouldShowWhatsNew(current, lastSeen, updater.wasUpdatedSinceInstall())) {
+            // Fresh install or already seen: start counting from this build.
+            if (lastSeen < current) updater.markWhatsNewSeen(current)
+            onDone()
+            return@LaunchedEffect
+        }
+        val history = updater.fetchReleaseHistory().getOrNull()
+        if (history == null) {
+            // Offline: try again next time the app opens.
+            onDone()
+            return@LaunchedEffect
+        }
+        val since = ReleaseHistory.between(history, ReleaseHistory.whatsNewFrom(current, lastSeen), current)
+            .filterNot { it.notes.isEmpty }
+        if (since.isEmpty()) {
+            updater.markWhatsNewSeen(current)
+            onDone()
+        } else {
+            entries = since
+        }
+    }
+    val shown = entries ?: return
+    val close = {
+        updater.markWhatsNewSeen(BuildConfig.VERSION_CODE)
+        entries = null
+        onDone()
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        shape = kudariShape(12.dp),
+        icon = { Icon(Icons.Rounded.NewReleases, contentDescription = null) },
+        title = { Text("What's new in Kudari", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 400.dp)
+                    .verticalScroll(rememberScrollState())
+                    .testTag("whats_new_dialog"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "You're now on ${BuildConfig.VERSION_NAME}.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                ReleaseNotesSections(ReleaseHistory.combined(shown))
+            }
+        },
+        confirmButton = {
+            Button(onClick = close, modifier = Modifier.testTag("whats_new_ok")) { Text("Got it") }
+        }
+    )
+}
+
+/** Settings > About: every published update with its features and fixes, loaded on request. */
+@Composable
+fun PastUpdatesCard(modifier: Modifier = Modifier) {
+    val updater = rememberAppUpdater()
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var entries by remember { mutableStateOf<List<ReleaseEntry>?>(null) }
+    var expanded by remember { mutableStateOf<Int?>(null) }
+
+    Surface(
+        shape = kudariShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.fillMaxWidth().testTag("settings_past_updates_card")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Rounded.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Past updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "New features and bug fixes in each version",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            val list = entries
+            when {
+                loading -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                list == null -> {
+                    error?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            loading = true
+                            error = null
+                            scope.launch {
+                                updater.fetchReleaseHistory().fold(
+                                    onSuccess = { found ->
+                                        entries = found
+                                        expanded = found.firstOrNull()?.versionCode
+                                    },
+                                    onFailure = { e -> error = e.message ?: "Couldn't load past updates." }
+                                )
+                                loading = false
+                            }
+                        },
+                        modifier = Modifier.testTag("settings_past_updates_show")
+                    ) { Text("Show past updates") }
+                }
+                list.isEmpty() -> Text("No updates published yet.", style = MaterialTheme.typography.bodySmall)
+                else -> list.forEach { entry ->
+                    val open = expanded == entry.versionCode
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expanded = if (open) null else entry.versionCode }
+                            .padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = buildString {
+                                    append(entry.versionName)
+                                    if (entry.versionCode == BuildConfig.VERSION_CODE) append(" (installed)")
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                entry.publishedDate,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Icon(
+                                if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (open) "Hide" else "Show"
+                            )
+                        }
+                        if (open) {
+                            if (entry.notes.isEmpty) {
+                                Text(
+                                    "No notes for this version.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                ReleaseNotesSections(entry.notes)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** "New features" and "Bug fixes" as two short bulleted lists, then anything else. */
+@Composable
+fun ReleaseNotesSections(notes: ReleaseNotes, modifier: Modifier = Modifier) {
+    if (notes.isEmpty) return
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        NotesSection("New features", notes.features)
+        NotesSection("Bug fixes", notes.fixes)
+        NotesSection(if (notes.features.isEmpty() && notes.fixes.isEmpty()) null else "Other changes", notes.other)
+    }
+}
+
+@Composable
+private fun NotesSection(title: String?, items: List<String>) {
+    if (items.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (title != null) {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        items.forEach { item ->
+            Text("•  $item", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+private fun formatMegabytes(bytes: Long): String = "%.0f MB".format(java.util.Locale.US, bytes / 1_000_000.0)

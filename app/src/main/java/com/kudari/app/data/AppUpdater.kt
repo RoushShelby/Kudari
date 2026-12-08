@@ -3,6 +3,7 @@ package com.kudari.app.data
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -67,12 +68,66 @@ class AppUpdater(context: Context) {
         }
     }
 
+    /**
+     * Published releases, newest first, with their notes split into features and fixes. Used for the
+     * update pop-up (everything since the installed build), "What's new" and Settings > Past updates.
+     */
+    suspend fun fetchReleaseHistory(): Result<List<ReleaseEntry>> = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder()
+                .url(RELEASES_URL)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "Kudari-Android/${BuildConfig.VERSION_NAME}")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("Couldn't load release notes (HTTP ${response.code}).")
+                Result.success(ReleaseHistory.parse(response.body.string()))
+            }
+        } catch (e: Exception) {
+            e.rethrowIfCancellation()
+            Log.w(TAG, "Release history failed: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    /** The update's APK if an earlier start already downloaded all of it, so it installs at once. */
+    fun downloadedApk(update: AvailableUpdate): File? {
+        val file = File(File(appContext.cacheDir, UPDATE_DIR), apkFileName(update))
+        if (!file.isFile) return null
+        return file.takeIf { update.apkSizeBytes <= 0 || it.length() == update.apkSizeBytes }
+    }
+
+    /**
+     * True on Wi-Fi or another unmetered network. The pop-up only downloads an update by itself
+     * there, so a 70 MB APK never eats mobile data without a tap.
+     */
+    fun onUnmeteredNetwork(): Boolean {
+        val cm = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        return runCatching {
+            cm.activeNetwork != null && !cm.isActiveNetworkMetered
+        }.getOrDefault(false)
+    }
+
+    /** True when this install replaced an older one (not a fresh install). */
+    fun wasUpdatedSinceInstall(): Boolean = runCatching {
+        @Suppress("DEPRECATION")
+        val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+        info.lastUpdateTime > info.firstInstallTime
+    }.getOrDefault(false)
+
+    /** The newest build whose "What's new" the driver has seen; 0 before this feature ran. */
+    fun lastSeenWhatsNew(): Int = prefs().getInt(KEY_WHATS_NEW_SEEN, 0)
+
+    fun markWhatsNewSeen(versionCode: Int) {
+        prefs().edit().putInt(KEY_WHATS_NEW_SEEN, versionCode).apply()
+    }
+
     /** Downloads the update's APK into the app's cache; [onProgress] gets 0..1. */
     suspend fun download(update: AvailableUpdate, onProgress: (Float) -> Unit): Result<File> =
         withContext(Dispatchers.IO) {
             val dir = File(appContext.cacheDir, UPDATE_DIR).apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
-            val target = File(dir, "Kudari-${update.versionName}.apk")
+            val target = File(dir, apkFileName(update))
             try {
                 val request = Request.Builder()
                     .url(update.apkUrl)
@@ -144,7 +199,8 @@ class AppUpdater(context: Context) {
     fun wasPromptDismissed(versionCode: Int): Boolean = prefs().getInt(KEY_DISMISSED, 0) >= versionCode
 
     /**
-     * Automatic checks: the start-up prompt and the daily notification. On by default. Turned off,
+     * Automatic updates: the start-up pop-up (which also downloads the update on Wi-Fi, so it is one
+     * Install tap away) and the daily notification. On by default. Turned off,
      * the driver stays on this version until they use "Check for updates" in Settings.
      */
     fun autoChecksEnabled(): Boolean = prefs().getBoolean(KEY_AUTO, true)
@@ -161,17 +217,21 @@ class AppUpdater(context: Context) {
         prefs().edit().putInt(KEY_NOTIFIED, versionCode).apply()
     }
 
+    private fun apkFileName(update: AvailableUpdate) = "Kudari-${update.versionName}.apk"
+
     private fun prefs() = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     companion object {
         private const val TAG = "AppUpdater"
         const val LATEST_RELEASE_URL = "https://api.github.com/repos/RoushShelby/Kudari/releases/latest"
+        const val RELEASES_URL = "https://api.github.com/repos/RoushShelby/Kudari/releases?per_page=30"
         private const val UPDATE_DIR = "updates"
         private const val APK_MIME = "application/vnd.android.package-archive"
         private const val PREFS = "kudari_updates"
         private const val KEY_DISMISSED = "dismissed_version_code"
         private const val KEY_NOTIFIED = "notified_version_code"
         private const val KEY_AUTO = "auto_update_checks"
+        private const val KEY_WHATS_NEW_SEEN = "whats_new_seen_version_code"
         private const val PLAY_STORE = "com.android.vending"
 
         /** Release tags are v1.0.<CI run number>; the run number is the app's versionCode. */
