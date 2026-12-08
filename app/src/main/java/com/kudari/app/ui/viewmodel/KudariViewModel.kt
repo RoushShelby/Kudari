@@ -1830,6 +1830,16 @@ class KudariViewModel(
                         lastTrafficRefreshLabel = refreshedAt
                     )
                 }
+                // Avoid tolls is on but every route found uses one: say so instead of
+                // quietly sending the driver through a toll. Only once per route search.
+                val tollWarning = stateNow.preferences.avoidTolls &&
+                    options.getOrNull(keepIdx)?.tollAvoidanceUnavailable == true &&
+                    (!silent || previousRoute?.tollAvoidanceUnavailable != true)
+                if (tollWarning) {
+                    _session.update {
+                        it.copy(statusMessage = "No toll-free route found. This route uses a toll road.")
+                    }
+                }
                 // Refresh the pace note right away rather than waiting for the next fix.
                 _session.value.currentLocation?.let { loc ->
                     updateRouteGuidance(loc, _session.value.gpsAccuracyMeters)
