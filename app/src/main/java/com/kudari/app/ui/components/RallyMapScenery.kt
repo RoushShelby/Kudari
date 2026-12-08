@@ -176,8 +176,16 @@ internal fun RallyMapSceneryEffects(
             ) continue
             rebuildsHere = if (movedM < 70.0) rebuildsHere + 1 else 0
             val tiles = style.getSourceAs<VectorSource>(MapLibreStyleBuilder.VECTOR_SOURCE_ID) ?: continue
+            // Only the tile query has to run on the main thread; sorting through thousands of
+            // features is done in the background so it can't drop frames while driving fast.
+            val raw = try {
+                queryTileFeatures(tiles)
+            } catch (e: Exception) {
+                Log.d("RallyMap", "Scenery read skipped: ${e.message}")
+                continue
+            }
             val (roads, water, buildings) = try {
-                readTileGeometry(tiles, lat, lng)
+                withContext(Dispatchers.Default) { readTileGeometry(raw, lat, lng) }
             } catch (e: Exception) {
                 Log.d("RallyMap", "Scenery read skipped: ${e.message}")
                 continue
@@ -242,9 +250,22 @@ internal fun RallyMapSceneryEffects(
     }
 }
 
-/** Roads, water and buildings near the camera, read from the loaded map tiles. */
+/** Raw features from the loaded map tiles. MapLibre needs this call on the main thread. */
+private class TileFeatures(
+    val transportation: List<Feature>,
+    val building: List<Feature>,
+    val water: List<Feature>
+)
+
+private fun queryTileFeatures(tiles: VectorSource) = TileFeatures(
+    transportation = tiles.querySourceFeatures(arrayOf("transportation"), null),
+    building = tiles.querySourceFeatures(arrayOf("building"), null),
+    water = tiles.querySourceFeatures(arrayOf("water"), null)
+)
+
+/** Roads, water and buildings near the camera, from [raw] tile features. Safe off the main thread. */
 private fun readTileGeometry(
-    tiles: VectorSource,
+    raw: TileFeatures,
     lat: Double,
     lng: Double
 ): Triple<List<RallyWorld.Road>, List<RallyWorld.Area>, List<RallyWorld.Area>> {
@@ -254,7 +275,7 @@ private fun readTileGeometry(
 
     val roads = ArrayList<RallyWorld.Road>()
     val seenRoads = HashSet<String>()
-    for (f in tiles.querySourceFeatures(arrayOf("transportation"), null)) {
+    for (f in raw.transportation) {
         val cls = if (f.hasNonNullValueForProperty("class")) f.getStringProperty("class") else continue
         if (cls !in RallyWorld.drivableClasses) continue
         if (f.hasNonNullValueForProperty("brunnel") && f.getStringProperty("brunnel") == "tunnel") continue
@@ -276,7 +297,7 @@ private fun readTileGeometry(
     val buildings = ArrayList<RallyWorld.Area>()
     for (layer in arrayOf("building", "water")) {
         val areas = if (layer == "water") water else buildings
-        for (f in tiles.querySourceFeatures(arrayOf(layer), null)) {
+        for (f in if (layer == "water") raw.water else raw.building) {
             val rings: List<List<Point>> = when (val g = f.geometry()) {
                 is Polygon -> g.coordinates().take(1)
                 is MultiPolygon -> g.coordinates().mapNotNull { it.firstOrNull() }
