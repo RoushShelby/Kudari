@@ -49,6 +49,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import com.kudari.app.ui.components.ChamferedShape
 import com.kudari.app.ui.components.RallyLiveryStripes
 import com.kudari.app.ui.components.RallyPrimaryButton
@@ -446,6 +448,18 @@ fun DriveMapScreen(
                     testTag = "report_incident_fab",
                     onClick = { showReportSheet = true }
                 )
+                // Voice directions mute, only while following a route.
+                if (session.paceNote != null && session.selectedDestination != null) {
+                    val voiceOn = session.voiceDirectionsEnabled
+                    ShadcnMapIconButton(
+                        icon = if (voiceOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                        contentDescription = if (voiceOn) "Mute voice directions" else "Unmute voice directions",
+                        highlighted = false,
+                        size = 44.dp,
+                        testTag = "voice_directions_mute",
+                        onClick = { viewModel.setVoiceDirectionsEnabled(!voiceOn) }
+                    )
+                }
             }
 
             // Sleek Compact Speeding Alert Pill (Top-Center in landscape, below controls in portrait)
