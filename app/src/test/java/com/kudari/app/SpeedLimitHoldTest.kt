@@ -23,7 +23,7 @@ class SpeedLimitHoldTest {
     }
 
     @Test
-    fun `lookup misses stop holding after two minutes`() {
+    fun `lookup misses stop holding after a short while`() {
         assertFalse(keep(SpeedLimitResult(45, null, false), lastPostedAt = now - SpeedLimitHold.MISS_HOLD_MS - 1))
     }
 
@@ -35,6 +35,11 @@ class SpeedLimitHoldTest {
     @Test
     fun `unnamed piece of the same kind of road keeps the posted limit`() {
         assertTrue(keep(SpeedLimitResult(40, null, false, wayId = 7L, highwayClass = "primary")))
+    }
+
+    @Test
+    fun `a side street whose name contains the main road's name is a different road`() {
+        assertFalse(keep(SpeedLimitResult(25, "Main Street Court", false, wayId = 9L, highwayClass = "residential")))
     }
 
     @Test

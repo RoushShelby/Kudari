@@ -8,7 +8,7 @@ package com.kudari.app.data
  */
 object SpeedLimitHold {
     /** How long a posted limit is held while lookups find no road at all. */
-    const val MISS_HOLD_MS = 120_000L
+    const val MISS_HOLD_MS = 30_000L
 
     /**
      * True when [result] should keep the posted limit that is showing: the result has no posted
@@ -43,6 +43,9 @@ object SpeedLimitHold {
         if (roadName.isNullOrBlank()) {
             highwayClass != null && highwayClass == activeHighwayClass
         } else {
-            !activeRoadName.isNullOrBlank() && TrafficAndRoutingService.sameStreet(roadName, activeRoadName)
+            // Whole-name match only: a loose "one name contains the other" match let a side street
+            // count as the main road and keep its limit.
+            !activeRoadName.isNullOrBlank() &&
+                TrafficAndRoutingService.normalizeStreet(roadName) == TrafficAndRoutingService.normalizeStreet(activeRoadName)
         }
 }
