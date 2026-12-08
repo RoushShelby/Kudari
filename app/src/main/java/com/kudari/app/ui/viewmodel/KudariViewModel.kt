@@ -33,6 +33,7 @@ import com.kudari.app.model.SpeedSample
 import com.kudari.app.model.UnitFormatter
 import com.kudari.app.navigation.PaceNoteGuidance
 import com.kudari.app.navigation.VoicePromptPlanner
+import com.kudari.app.navigation.VoiceDirectionStyle
 import com.kudari.app.audio.VoiceAnnouncer
 import com.kudari.app.navigation.RouteProgressTracker
 import com.kudari.app.navigation.formatStageTime
@@ -164,9 +165,7 @@ class KudariViewModel(
     // App-lifetime scope for saving a finished drive, so closing the screen cannot cancel the save.
     private val saveScope: CoroutineScope? = null,
     // Reads directions aloud; null in tests and previews.
-    private val voiceAnnouncer: VoiceAnnouncer? = null,
-    // True while the Rally look is on, so the voice uses co-driver pace-note phrasing.
-    private val rallyLook: () -> Boolean = { true }
+    private val voiceAnnouncer: VoiceAnnouncer? = null
 ) : ViewModel() {
 
     private val voicePlanner = VoicePromptPlanner()
@@ -1051,10 +1050,10 @@ class KudariViewModel(
         }
     }
 
-    /** Speaks the next direction when it is due, in Rally pace-note or Modern phrasing. */
+    /** Speaks the next direction when it is due, as rally pace notes or casual sentences (Settings > Driving). */
     private fun announce(guidance: PaceNoteGuidance?, speedMph: Double, state: DriveSessionUiState) {
         val announcer = voiceAnnouncer ?: return
-        val rally = rallyLook()
+        val rally = localPrefsStore.backupSettings.value.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
         // The planner still runs while muted, so unmuting doesn't replay a corner already passed.
         val phrase = voicePlanner.next(guidance, speedMph, state.preferences.useMetricUnits, rally) ?: return
         if (state.voiceDirectionsEnabled) announcer.speak(phrase, rally)

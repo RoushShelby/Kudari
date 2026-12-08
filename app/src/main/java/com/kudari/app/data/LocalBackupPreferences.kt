@@ -6,6 +6,7 @@ import com.kudari.app.model.DriverPreferences
 import com.kudari.app.model.MapStyle
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
+import com.kudari.app.navigation.VoiceDirectionStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,7 +43,9 @@ data class BackupStorageSettings(
     /** Opt-in: time custom stages even after going over a posted limit. Off by default. */
     val timeStagesOverLimit: Boolean = false,
     /** Read turn-by-turn directions out loud while following a route. On by default. */
-    val voiceDirectionsEnabled: Boolean = true
+    val voiceDirectionsEnabled: Boolean = true,
+    /** Casual sentences or rally pace notes, independent of the app's look. */
+    val voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.PACE_NOTES
 )
 
 class LocalBackupPreferencesStore(context: Context) {
@@ -75,7 +78,8 @@ class LocalBackupPreferencesStore(context: Context) {
             driveFolderName = prefs.getString(KEY_DRIVE_FOLDER_NAME, null)?.takeIf { it.isNotBlank() },
             lastDriveBackupAtMs = prefs.getLong(KEY_LAST_DRIVE_BACKUP, 0L),
             timeStagesOverLimit = prefs.getBoolean(KEY_TIME_STAGES_OVER_LIMIT, false),
-            voiceDirectionsEnabled = prefs.getBoolean(KEY_VOICE_DIRECTIONS, true)
+            voiceDirectionsEnabled = prefs.getBoolean(KEY_VOICE_DIRECTIONS, true),
+            voiceDirectionStyle = VoiceDirectionStyle.fromKey(prefs.getString(KEY_VOICE_STYLE, null))
         )
     }
 
@@ -138,6 +142,11 @@ class LocalBackupPreferencesStore(context: Context) {
     fun setVoiceDirectionsEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VOICE_DIRECTIONS, enabled).apply()
         _backupSettings.update { it.copy(voiceDirectionsEnabled = enabled) }
+    }
+
+    fun setVoiceDirectionStyle(style: VoiceDirectionStyle) {
+        prefs.edit().putString(KEY_VOICE_STYLE, style.name).apply()
+        _backupSettings.update { it.copy(voiceDirectionStyle = style) }
     }
 
     fun setShowCurrentSpeedWhileDriving(enabled: Boolean) {
@@ -260,5 +269,6 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_LAST_DRIVE_BACKUP = "drive_last_backup_at_ms"
         private const val KEY_TIME_STAGES_OVER_LIMIT = "time_stages_over_limit"
         private const val KEY_VOICE_DIRECTIONS = "voice_directions_enabled"
+        private const val KEY_VOICE_STYLE = "voice_direction_style"
     }
 }

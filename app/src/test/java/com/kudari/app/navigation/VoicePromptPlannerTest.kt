@@ -90,4 +90,11 @@ class VoicePromptPlannerTest {
         assertEquals("200 meters", VoicePromptPlanner.spokenDistance(203.0, true))
         assertEquals("2.5 kilometers", VoicePromptPlanner.spokenDistance(2500.0, true))
     }
+
+    @Test
+    fun `voice style is saved by name and defaults to pace notes`() {
+        assertEquals(VoiceDirectionStyle.CASUAL, VoiceDirectionStyle.fromKey("CASUAL"))
+        assertEquals(VoiceDirectionStyle.PACE_NOTES, VoiceDirectionStyle.fromKey(null))
+        assertEquals(VoiceDirectionStyle.PACE_NOTES, VoiceDirectionStyle.fromKey("junk"))
+    }
 }

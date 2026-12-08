@@ -128,7 +128,6 @@ import com.kudari.app.ui.theme.isRallyUi
 import com.kudari.app.ui.theme.AppThemeSettings
 import com.kudari.app.ui.theme.KudariTheme
 import com.kudari.app.ui.theme.LocalThemePreferencesStore
-import com.kudari.app.ui.theme.AppUiStyle
 import com.kudari.app.audio.VoiceDirectionsSpeaker
 import com.kudari.app.ui.theme.ThemePreferencesStore
 import com.kudari.app.ui.viewmodel.KudariViewModel
@@ -271,7 +270,6 @@ private fun KudariShell(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val vmKey = currentUserId ?: LocalBackupPreferencesStore.LOCAL_USER_ID
-    val voiceThemeStore = LocalThemePreferencesStore.current
     val viewModel: KudariViewModel = viewModel(
         key = vmKey,
         factory = viewModelFactory {
@@ -287,8 +285,7 @@ private fun KudariShell(
                     currentUserId = currentUserId,
                     savedPlacesStore = SavedPlacesStore(app),
                     saveScope = AppContainer.get(app).appScope,
-                    voiceAnnouncer = VoiceDirectionsSpeaker(app),
-                    rallyLook = { voiceThemeStore?.settings?.value?.uiStyle != AppUiStyle.MINIMAL }
+                    voiceAnnouncer = VoiceDirectionsSpeaker(app)
                 )
             }
         }
@@ -437,8 +434,9 @@ private fun KudariShell(
         val themeStore = LocalThemePreferencesStore.current
         FirstRunSetupScreen(
             materialColorsSupported = ThemePreferencesStore.dynamicColorSupported,
-            onFinish = { look, colors ->
+            onFinish = { look, colors, voiceStyle ->
                 viewModel.updatePreferences { it.copy(mapStyle = look.mapStyle.name) }
+                backupPrefsStore.setVoiceDirectionStyle(voiceStyle)
                 themeStore?.completeSetup(look.uiStyle, colors)
             }
         )
@@ -799,6 +797,8 @@ private fun DriveTabBody(
                 onTimeStagesOverLimitChanged = { on -> prefsStore.setTimeStagesOverLimit(on) },
                 voiceDirectionsEnabled = session.voiceDirectionsEnabled,
                 onVoiceDirectionsChanged = { on -> viewModel.setVoiceDirectionsEnabled(on) },
+                voiceDirectionStyle = backupSettings.voiceDirectionStyle,
+                onVoiceDirectionStyleChanged = { style -> prefsStore.setVoiceDirectionStyle(style) },
                 onSignOut = onSignOut
             )
         }

@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MoneyOff
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import com.kudari.app.navigation.VoiceDirectionStyle
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -163,7 +164,9 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
     voiceDirectionsEnabled: Boolean = true,
-    onVoiceDirectionsChanged: (Boolean) -> Unit = {}
+    onVoiceDirectionsChanged: (Boolean) -> Unit = {},
+    voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.PACE_NOTES,
+    onVoiceDirectionStyleChanged: (VoiceDirectionStyle) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -304,7 +307,9 @@ fun SettingsScreen(
                             onVibrationChanged = onVibrationChanged,
                             onAvoidTollsChanged = onAvoidTollsChanged,
                             voiceDirectionsEnabled = voiceDirectionsEnabled,
-                            onVoiceDirectionsChanged = onVoiceDirectionsChanged
+                            onVoiceDirectionsChanged = onVoiceDirectionsChanged,
+                            voiceDirectionStyle = voiceDirectionStyle,
+                            onVoiceDirectionStyleChanged = onVoiceDirectionStyleChanged
                         )
                     }
                     SettingsPage.APPEARANCE -> {
@@ -507,7 +512,9 @@ private fun DrivingTelemetryCard(
     onVibrationChanged: (Boolean) -> Unit,
     onAvoidTollsChanged: (Boolean) -> Unit,
     voiceDirectionsEnabled: Boolean,
-    onVoiceDirectionsChanged: (Boolean) -> Unit
+    onVoiceDirectionsChanged: (Boolean) -> Unit,
+    voiceDirectionStyle: VoiceDirectionStyle,
+    onVoiceDirectionStyleChanged: (VoiceDirectionStyle) -> Unit
 ) {
     Surface(
         shape = kudariShape(12.dp),
@@ -575,11 +582,45 @@ private fun DrivingTelemetryCard(
             SettingsToggleRow(
                 icon = Icons.Rounded.RecordVoiceOver,
                 title = "Voice directions",
-                description = "Read turns out loud, as pace notes in the Rally look. Music dips while it talks",
+                description = "Read turns out loud. Music dips while it talks",
                 checked = voiceDirectionsEnabled,
                 onCheckedChange = onVoiceDirectionsChanged,
                 testTag = "voice_directions_switch"
             )
+
+            // Voice style is its own choice, not tied to the Rally or Minimal look.
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "VOICE STYLE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(kudariShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, kudariShape(8.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    VoiceDirectionStyle.entries.forEach { style ->
+                        ThemeModeSegment(
+                            label = style.label,
+                            icon = if (style == VoiceDirectionStyle.PACE_NOTES) Icons.Rounded.SportsScore else Icons.Rounded.RecordVoiceOver,
+                            selected = voiceDirectionStyle == style,
+                            testTag = "voice_style_${style.name.lowercase()}",
+                            onClick = { onVoiceDirectionStyleChanged(style) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Text(
+                    text = voiceDirectionStyle.example,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

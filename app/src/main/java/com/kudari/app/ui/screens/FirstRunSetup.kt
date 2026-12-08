@@ -22,6 +22,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.SportsScore
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.Button
@@ -43,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kudari.app.model.MapStyle
+import com.kudari.app.navigation.VoiceDirectionStyle
 import com.kudari.app.ui.theme.AppUiStyle
 import com.kudari.app.ui.theme.ThemeColorSource
 
@@ -59,18 +62,21 @@ enum class SetupLook(
 }
 
 /**
- * Three-step setup shown once after a fresh install: pick a look (Minimal, Rally or Modern), pick
- * Kudari's colors or the phone's Material colors, then read how location and data are used before
- * Android asks for location. The look and colors can be changed later in Settings.
+ * Four-step setup shown once after a fresh install: pick a look (Minimal, Rally or Modern), pick
+ * Kudari's colors or the phone's Material colors, pick how spoken directions sound, then read how
+ * location and data are used before Android asks for location. All of it can be changed later in
+ * Settings.
  */
 @Composable
 fun FirstRunSetupScreen(
     materialColorsSupported: Boolean,
-    onFinish: (SetupLook, ThemeColorSource) -> Unit
+    onFinish: (SetupLook, ThemeColorSource, VoiceDirectionStyle) -> Unit
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     var look by rememberSaveable { mutableStateOf(SetupLook.RALLY) }
     var colors by rememberSaveable { mutableStateOf(ThemeColorSource.KUDARI) }
+    var voiceStyle by rememberSaveable { mutableStateOf(VoiceDirectionStyle.PACE_NOTES) }
+    val lastStep = 3
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize().testTag("first_run_setup")) {
         Box(modifier = Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
@@ -81,7 +87,7 @@ fun FirstRunSetupScreen(
                     .padding(horizontal = 20.dp, vertical = 24.dp)
             ) {
                 Text(
-                    text = "Step ${step + 1} of 3",
+                    text = "Step ${step + 1} of ${lastStep + 1}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -109,6 +115,19 @@ fun FirstRunSetupScreen(
                                 )
                             }
                         } else if (s == 2) {
+                            SetupHeader("Pick your voice directions", "How turns are read out loud. Change it later in Settings > Driving.")
+                            VoiceDirectionStyle.entries.forEach { option ->
+                                SetupOptionBox(
+                                    icon = if (option == VoiceDirectionStyle.PACE_NOTES) Icons.Rounded.SportsScore else Icons.Rounded.RecordVoiceOver,
+                                    title = option.label,
+                                    description = option.example,
+                                    selected = voiceStyle == option,
+                                    enabled = true,
+                                    onClick = { voiceStyle = option },
+                                    testTag = "setup_voice_${option.name.lowercase()}"
+                                )
+                            }
+                        } else if (s == lastStep) {
                             SetupHeader("Your location and data", "Read this before Android asks for location.")
                             PRIVACY_POINTS.forEach { point ->
                                 Text(point, style = MaterialTheme.typography.bodyMedium)
@@ -149,11 +168,11 @@ fun FirstRunSetupScreen(
                     }
                     Spacer(modifier = Modifier.weight(1f))
                     Button(
-                        onClick = { if (step < 2) step += 1 else onFinish(look, colors) },
+                        onClick = { if (step < lastStep) step += 1 else onFinish(look, colors, voiceStyle) },
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.height(46.dp).testTag("setup_next_button")
                     ) {
-                        Text(if (step < 2) "Next" else "Got it, continue", fontWeight = FontWeight.SemiBold)
+                        Text(if (step < lastStep) "Next" else "Got it, continue", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

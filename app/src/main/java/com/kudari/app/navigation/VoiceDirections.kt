@@ -3,13 +3,23 @@ package com.kudari.app.navigation
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/** How spoken directions are phrased. Picked on first launch and in Settings > Driving. */
+enum class VoiceDirectionStyle(val label: String, val example: String) {
+    CASUAL("Casual", "\"In half a mile, turn left onto Main Street\""),
+    PACE_NOTES("Rally pace notes", "\"150, 4 left into square right\"");
+
+    companion object {
+        fun fromKey(raw: String?): VoiceDirectionStyle = entries.firstOrNull { it.name == raw } ?: PACE_NOTES
+    }
+}
+
 /**
  * Decides what to say, and when, for spoken turn-by-turn directions. Pure logic with no Android
  * types, so the timing and phrasing are unit tested; [com.kudari.app.audio.VoiceDirectionsSpeaker]
  * does the talking.
  *
- * Modern look: a heads-up call ("In half a mile, turn left onto Main Street") followed by a
- * "now" call just before the corner. Rally look: one co-driver pace note per corner, read early
+ * Casual style: a heads-up call ("In half a mile, turn left onto Main Street") followed by a
+ * "now" call just before the corner. Rally pace-note style: one co-driver pace note per corner, read early
  * enough to act on ("150, 4 left into square right").
  */
 class VoicePromptPlanner {
