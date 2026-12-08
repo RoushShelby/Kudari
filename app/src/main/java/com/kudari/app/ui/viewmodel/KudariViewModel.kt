@@ -1326,6 +1326,7 @@ class KudariViewModel(
         val state = _session.value
         if (state.recordingState == RecordingState.IDLE) return
         val driveId = activeDriveId
+        trafficService.flushKnownLimits()
 
         (saveScope ?: viewModelScope).launch {
             _session.update { it.copy(savingTrip = true, recordingState = RecordingState.IDLE) }
@@ -1982,6 +1983,7 @@ class KudariViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        trafficService.flushKnownLimits()
         DriveAutoBridge.detachPhoneHandler(autoCommandHandler)
         gpsJob?.cancel()
         sensorJob?.cancel()
