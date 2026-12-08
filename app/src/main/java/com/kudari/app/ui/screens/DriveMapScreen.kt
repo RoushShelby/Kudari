@@ -49,6 +49,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import com.kudari.app.ui.components.ChamferedShape
 import com.kudari.app.ui.components.RallyLiveryStripes
 import com.kudari.app.ui.components.RallyPrimaryButton
@@ -125,6 +127,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -144,6 +147,8 @@ import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.model.UnitFormatter
 import com.kudari.app.ui.components.InteractiveRouteMap
+import com.kudari.app.ui.components.TripInfoBox
+import com.kudari.app.navigation.TripInfo
 import com.kudari.app.ui.components.MapCameraState
 import com.kudari.app.ui.components.MapLayersPanel
 import com.kudari.app.ui.components.PoiCategoryBadge
@@ -294,6 +299,7 @@ fun DriveMapScreen(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 500.dp)
+        val screenWidth = maxWidth
 
         // 1. Full-bleed Interactive Map Canvas
         InteractiveRouteMap(
@@ -362,6 +368,18 @@ fun DriveMapScreen(
             )
         }
 
+        // Trip info box (time left, distance left, arrival) while navigating to a destination.
+        val activeRoute = session.routeOptions.getOrNull(session.selectedRouteIndex)
+            ?: session.routeOptions.firstOrNull()
+        val showTripBox = isDriving && session.selectedDestination != null && activeRoute != null
+        var clockMs by remember { mutableStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(showTripBox) {
+            while (showTripBox) {
+                clockMs = System.currentTimeMillis()
+                delay(15_000L)
+            }
+        }
+
         // Stage timer while a custom stage is running, and the last stage time after the finish
         if (session.customStart != null && (session.stageStartedAtMs != null || session.lastStageTimeMs != null)) {
             StageTimerPill(
@@ -371,7 +389,7 @@ fun DriveMapScreen(
                     .align(Alignment.BottomCenter)
                     .zIndex(4f)
                     .navigationBarsPadding()
-                    .padding(bottom = 12.dp)
+                    .padding(bottom = if (showTripBox && !isLandscape) 104.dp else 12.dp)
             )
         }
 
@@ -430,6 +448,18 @@ fun DriveMapScreen(
                     testTag = "report_incident_fab",
                     onClick = { showReportSheet = true }
                 )
+                // Voice directions mute, only while following a route.
+                if (session.paceNote != null && session.selectedDestination != null) {
+                    val voiceOn = session.voiceDirectionsEnabled
+                    ShadcnMapIconButton(
+                        icon = if (voiceOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                        contentDescription = if (voiceOn) "Mute voice directions" else "Unmute voice directions",
+                        highlighted = false,
+                        size = 44.dp,
+                        testTag = "voice_directions_mute",
+                        onClick = { viewModel.setVoiceDirectionsEnabled(!voiceOn) }
+                    )
+                }
             }
 
             // Sleek Compact Speeding Alert Pill (Top-Center in landscape, below controls in portrait)
@@ -459,13 +489,39 @@ fun DriveMapScreen(
                 )
             }
 
-            // Bottom-Left: Minimal OSM Attribution
-            OsmAttributionPill(
-                isSatellite = mapStyle == MapStyle.SATELLITE,
+            // Bottom-Left: trip info box while navigating, above the OSM attribution
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-            )
+                    .zIndex(3f)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (showTripBox && activeRoute != null) {
+                    val remainingMeters = paceNote?.remainingMeters?.takeIf { it > 0.0 }
+                        ?: activeRoute.distanceMeters
+                    val secondsLeft = TripInfo.remainingSeconds(
+                        routeDurationSeconds = activeRoute.durationSeconds,
+                        routeDistanceMeters = activeRoute.distanceMeters,
+                        remainingMeters = remainingMeters
+                    )
+                    TripInfoBox(
+                        timeLeft = TripInfo.formatTimeLeft(secondsLeft),
+                        distanceLeft = TripInfo.formatDistanceLeft(remainingMeters, useMetric),
+                        arrival = TripInfo.formatArrival(
+                            nowMs = clockMs,
+                            secondsLeft = secondsLeft,
+                            use24Hour = android.text.format.DateFormat.is24HourFormat(context)
+                        ),
+                        onEndNavigation = { viewModel.clearDestinationRoute() },
+                        // Leave room for the speed and limit signs in the bottom-right corner.
+                        modifier = Modifier.widthIn(
+                            max = if (isLandscape) 340.dp else (screenWidth - 168.dp).coerceAtLeast(196.dp)
+                        )
+                    )
+                }
+                OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
+            }
 
             // Bottom-Right Corner: Current Speed (toggleable in Settings) + Speed Limit Sign
             SpeedAndLimitCornerCluster(

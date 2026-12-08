@@ -32,6 +32,9 @@ import com.kudari.app.model.RoutePointSample
 import com.kudari.app.model.SpeedSample
 import com.kudari.app.model.UnitFormatter
 import com.kudari.app.navigation.PaceNoteGuidance
+import com.kudari.app.navigation.VoicePromptPlanner
+import com.kudari.app.navigation.VoiceDirectionStyle
+import com.kudari.app.audio.VoiceAnnouncer
 import com.kudari.app.navigation.RouteProgressTracker
 import com.kudari.app.navigation.formatStageTime
 import com.kudari.app.model.Timestamp
@@ -121,6 +124,8 @@ data class DriveSessionUiState(
     val isSignedIn: Boolean = false,
     val cloudBackupEnabled: Boolean = false,
     val showCurrentSpeedWhileDriving: Boolean = true,
+    /** Spoken turn-by-turn directions; the mute button on the drive screen flips this. */
+    val voiceDirectionsEnabled: Boolean = true,
     val unsyncedLocalCount: Int = 0,
     val backingUpLocalDrives: Boolean = false,
     /** Next rally pace note on the active route (turn, distance to it, road name). */
@@ -158,8 +163,12 @@ class KudariViewModel(
     private val savedPlacesStore: SavedPlacesStore? = null,
     private val liveIncidentService: LiveTrafficIncidentService = LiveTrafficIncidentService(),
     // App-lifetime scope for saving a finished drive, so closing the screen cannot cancel the save.
-    private val saveScope: CoroutineScope? = null
+    private val saveScope: CoroutineScope? = null,
+    // Reads directions aloud; null in tests and previews.
+    private val voiceAnnouncer: VoiceAnnouncer? = null
 ) : ViewModel() {
+
+    private val voicePlanner = VoicePromptPlanner()
 
     // A finished drive whose save failed. Kept so the drive is retried, never wiped by the next start.
     private var pendingSave: (suspend () -> Result<DriveTrip>)? = null
@@ -173,7 +182,8 @@ class KudariViewModel(
             currentUserId = currentUserId.orEmpty(),
             isSignedIn = !currentUserId.isNullOrBlank(),
             cloudBackupEnabled = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled,
-            showCurrentSpeedWhileDriving = localPrefsStore.backupSettings.value.showCurrentSpeedWhileDriving
+            showCurrentSpeedWhileDriving = localPrefsStore.backupSettings.value.showCurrentSpeedWhileDriving,
+            voiceDirectionsEnabled = localPrefsStore.backupSettings.value.voiceDirectionsEnabled
         )
     )
     val session: StateFlow<DriveSessionUiState> = _session.asStateFlow()
@@ -471,7 +481,8 @@ class KudariViewModel(
                 _session.update {
                     it.copy(
                         cloudBackupEnabled = backupActive,
-                        showCurrentSpeedWhileDriving = settings.showCurrentSpeedWhileDriving
+                        showCurrentSpeedWhileDriving = settings.showCurrentSpeedWhileDriving,
+                        voiceDirectionsEnabled = settings.voiceDirectionsEnabled
                     )
                 }
             }
@@ -1000,6 +1011,7 @@ class KudariViewModel(
             trackedRoute = null
             lastRouteAlongMeters = null
             offRouteTicks = 0
+            voicePlanner.reset()
             if (state.paceNote != null) _session.update { it.copy(paceNote = null) }
             return
         }
@@ -1023,6 +1035,7 @@ class KudariViewModel(
 
         val guidance = tracker.guidanceAt(lastRouteAlongMeters ?: match.alongMeters, offRoute)
         _session.update { it.copy(paceNote = guidance) }
+        announce(guidance, point.speedMph, state)
 
         val now = System.currentTimeMillis()
         val arrived = tracker.totalMeters - match.alongMeters < 35.0 && !offRoute
@@ -1035,6 +1048,22 @@ class KudariViewModel(
                 _session.update { it.copy(rerouting = false, secondsUntilNextUpdate = 60) }
             }
         }
+    }
+
+    /** Speaks the next direction when it is due, as rally pace notes or casual sentences (Settings > Driving). */
+    private fun announce(guidance: PaceNoteGuidance?, speedMph: Double, state: DriveSessionUiState) {
+        val announcer = voiceAnnouncer ?: return
+        val rally = localPrefsStore.backupSettings.value.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
+        // The planner still runs while muted, so unmuting doesn't replay a corner already passed.
+        val phrase = voicePlanner.next(guidance, speedMph, state.preferences.useMetricUnits, rally) ?: return
+        if (state.voiceDirectionsEnabled) announcer.speak(phrase, rally)
+    }
+
+    /** Turns spoken directions on or off; muting cuts off anything mid-sentence. */
+    fun setVoiceDirectionsEnabled(enabled: Boolean) {
+        localPrefsStore.setVoiceDirectionsEnabled(enabled)
+        _session.update { it.copy(voiceDirectionsEnabled = enabled) }
+        if (!enabled) voiceAnnouncer?.stop()
     }
 
     private fun updateStageTimer(point: GeoPointData, state: DriveSessionUiState) {
@@ -2003,6 +2032,7 @@ class KudariViewModel(
         liveIncidentsLookupJob?.cancel()
         nearbyPoisLookupJob?.cancel()
         destinationSearchJob?.cancel()
+        voiceAnnouncer?.shutdown()
     }
 
     private fun publishRoadMarkers() {

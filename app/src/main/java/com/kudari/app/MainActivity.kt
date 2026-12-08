@@ -128,6 +128,7 @@ import com.kudari.app.ui.theme.isRallyUi
 import com.kudari.app.ui.theme.AppThemeSettings
 import com.kudari.app.ui.theme.KudariTheme
 import com.kudari.app.ui.theme.LocalThemePreferencesStore
+import com.kudari.app.audio.VoiceDirectionsSpeaker
 import com.kudari.app.ui.theme.ThemePreferencesStore
 import com.kudari.app.ui.viewmodel.KudariViewModel
 
@@ -283,7 +284,8 @@ private fun KudariShell(
                     gpsManager = GpsTelemetryManager(app),
                     currentUserId = currentUserId,
                     savedPlacesStore = SavedPlacesStore(app),
-                    saveScope = AppContainer.get(app).appScope
+                    saveScope = AppContainer.get(app).appScope,
+                    voiceAnnouncer = VoiceDirectionsSpeaker(app)
                 )
             }
         }
@@ -432,8 +434,9 @@ private fun KudariShell(
         val themeStore = LocalThemePreferencesStore.current
         FirstRunSetupScreen(
             materialColorsSupported = ThemePreferencesStore.dynamicColorSupported,
-            onFinish = { look, colors ->
+            onFinish = { look, colors, voiceStyle ->
                 viewModel.updatePreferences { it.copy(mapStyle = look.mapStyle.name) }
+                backupPrefsStore.setVoiceDirectionStyle(voiceStyle)
                 themeStore?.completeSetup(look.uiStyle, colors)
             }
         )
@@ -792,6 +795,10 @@ private fun DriveTabBody(
                 },
                 timeStagesOverLimit = backupSettings.timeStagesOverLimit,
                 onTimeStagesOverLimitChanged = { on -> prefsStore.setTimeStagesOverLimit(on) },
+                voiceDirectionsEnabled = session.voiceDirectionsEnabled,
+                onVoiceDirectionsChanged = { on -> viewModel.setVoiceDirectionsEnabled(on) },
+                voiceDirectionStyle = backupSettings.voiceDirectionStyle,
+                onVoiceDirectionStyleChanged = { style -> prefsStore.setVoiceDirectionStyle(style) },
                 onSignOut = onSignOut
             )
         }
