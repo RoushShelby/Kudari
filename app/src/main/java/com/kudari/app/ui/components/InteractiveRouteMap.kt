@@ -4,6 +4,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import android.graphics.Paint
 import android.graphics.PointF
 import androidx.compose.animation.core.Animatable
@@ -118,6 +122,7 @@ import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sinh
+import kotlin.math.roundToInt
 import kotlin.math.tan
 
 private const val TILE_SIZE_PX = 256.0
@@ -128,13 +133,21 @@ private const val MAX_ZOOM = 19.5
 const val MAP_3D_TILT_DEG = 58f
 
 /**
- * Frame rate for the follow camera and map rendering. 60 keeps the map smooth at highway speed
- * (at 30 the road visibly stepped); 90-120 Hz screens are still capped here to save battery and heat.
+ * The phone's fastest screen refresh rate (60, 90, 120 Hz...). The map and follow camera run at
+ * this rate so the map is as smooth as the screen allows at speed.
  */
-private const val MAP_FPS = 60
+@Suppress("DEPRECATION")
+private fun maxDisplayRefreshHz(context: Context): Int {
+    val display = (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
+    val best = display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: display?.refreshRate ?: 60f
+    return best.roundToInt().coerceAtLeast(60)
+}
 
-/** A frame arriving this much early still counts, so a 60 Hz screen never skips every other frame. */
-private const val MAP_FRAME_SLACK_MS = 3L
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 /** Below this speed with no route shown, the GPS pulse holds still to save battery. */
 private const val OVERLAY_IDLE_SPEED_MPH = 2.0
@@ -554,15 +567,13 @@ fun InteractiveRouteMap(
     LaunchedEffect(motionSmoother) {
         var lastFrameMs = 0L
         var idle = false
-        val minFrameMs = 1000L / MAP_FPS - MAP_FRAME_SLACK_MS
         while (isActive) {
             // With nothing moving, check far less often.
             if (idle) delay(150L)
-            // While moving, step on display frames (vsync), skipping only frames that come faster
-            // than MAP_FPS (90-120 Hz screens). A fixed delay() before each frame landed between
-            // vsyncs, so camera moves came at uneven 33/50 ms gaps and the map stuttered at speed.
+            // While moving, step on every display frame (vsync), at the screen's full refresh rate.
+            // A fixed delay() before each frame landed between vsyncs, so camera moves came at
+            // uneven 33/50 ms gaps and the map stuttered at speed.
             withFrameMillis { frameMs ->
-                if (!idle && lastFrameMs != 0L && frameMs - lastFrameMs < minFrameMs) return@withFrameMillis
                 val dtSec = if (lastFrameMs == 0L) 0.016 else ((frameMs - lastFrameMs) / 1000.0).coerceIn(0.001, 0.1)
                 lastFrameMs = frameMs
                 val moved = motionSmoother.step(frameMs)
@@ -932,10 +943,30 @@ private fun MapLibreBaseMap(
             .compassEnabled(false)
         MapView(context, options).apply {
             onCreate(null)
-            // The camera only moves at MAP_FPS, so rendering faster just burns battery and heat.
-            // MapLibre must render at least as fast as the camera moves, or the map lags the
-            // Compose puck and route drawn over it.
-            setMaximumFps(MAP_FPS)
+            // Render as fast as the screen refreshes, matching the follow camera, so the map never
+            // lags the Compose puck and route drawn over it.
+            setMaximumFps(maxDisplayRefreshHz(context))
+        }
+    }
+
+    // Many phones (adaptive refresh) keep an app at 60 Hz unless it asks for more. While the map
+    // is on screen, ask for the screen's fastest mode at the current resolution.
+    DisposableEffect(context) {
+        val window = context.findActivity()?.window
+        @Suppress("DEPRECATION")
+        val display = (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
+        val previousModeId = window?.attributes?.preferredDisplayModeId ?: 0
+        val current = display?.mode
+        val fastest = display?.supportedModes
+            ?.filter { current == null || (it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight) }
+            ?.maxByOrNull { it.refreshRate }
+        if (window != null && fastest != null) {
+            window.attributes = window.attributes.also { it.preferredDisplayModeId = fastest.modeId }
+        }
+        onDispose {
+            if (window != null && fastest != null) {
+                window.attributes = window.attributes.also { it.preferredDisplayModeId = previousModeId }
+            }
         }
     }
 
