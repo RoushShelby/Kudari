@@ -297,6 +297,7 @@ fun DriveMapScreen(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 500.dp)
+        val screenWidth = maxWidth
 
         // 1. Full-bleed Interactive Map Canvas
         InteractiveRouteMap(
@@ -501,7 +502,7 @@ fun DriveMapScreen(
                         onEndNavigation = { viewModel.clearDestinationRoute() },
                         // Leave room for the speed and limit signs in the bottom-right corner.
                         modifier = Modifier.widthIn(
-                            max = if (isLandscape) 340.dp else (maxWidth - 168.dp).coerceAtLeast(196.dp)
+                            max = if (isLandscape) 340.dp else (screenWidth - 168.dp).coerceAtLeast(196.dp)
                         )
                     )
                 }
