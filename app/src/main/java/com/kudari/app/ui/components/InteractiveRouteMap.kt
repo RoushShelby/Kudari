@@ -127,8 +127,14 @@ private const val MAX_ZOOM = 19.5
 /** Camera pitch used by the tilted 3D view, in degrees. */
 const val MAP_3D_TILT_DEG = 58f
 
-/** Frame rate for the follow camera and map rendering. Kept low to save battery and heat. */
-private const val MAP_FPS = 30
+/**
+ * Frame rate for the follow camera and map rendering. 60 keeps the map smooth at highway speed
+ * (at 30 the road visibly stepped); 90-120 Hz screens are still capped here to save battery and heat.
+ */
+private const val MAP_FPS = 60
+
+/** A frame arriving this much early still counts, so a 60 Hz screen never skips every other frame. */
+private const val MAP_FRAME_SLACK_MS = 3L
 
 /** Below this speed with no route shown, the GPS pulse holds still to save battery. */
 private const val OVERLAY_IDLE_SPEED_MPH = 2.0
@@ -548,12 +554,15 @@ fun InteractiveRouteMap(
     LaunchedEffect(motionSmoother) {
         var lastFrameMs = 0L
         var idle = false
+        val minFrameMs = 1000L / MAP_FPS - MAP_FRAME_SLACK_MS
         while (isActive) {
-            // Move the camera at MAP_FPS rather than every display frame: each camera move makes
-            // MapLibre redraw the tilted 3D map, and 30 fps still looks smooth for a car on a map.
             // With nothing moving, check far less often.
-            delay(if (idle) 150L else 1000L / MAP_FPS)
+            if (idle) delay(150L)
+            // While moving, step on display frames (vsync), skipping only frames that come faster
+            // than MAP_FPS (90-120 Hz screens). A fixed delay() before each frame landed between
+            // vsyncs, so camera moves came at uneven 33/50 ms gaps and the map stuttered at speed.
             withFrameMillis { frameMs ->
+                if (!idle && lastFrameMs != 0L && frameMs - lastFrameMs < minFrameMs) return@withFrameMillis
                 val dtSec = if (lastFrameMs == 0L) 0.016 else ((frameMs - lastFrameMs) / 1000.0).coerceIn(0.001, 0.1)
                 lastFrameMs = frameMs
                 val moved = motionSmoother.step(frameMs)
@@ -924,6 +933,8 @@ private fun MapLibreBaseMap(
         MapView(context, options).apply {
             onCreate(null)
             // The camera only moves at MAP_FPS, so rendering faster just burns battery and heat.
+            // MapLibre must render at least as fast as the camera moves, or the map lags the
+            // Compose puck and route drawn over it.
             setMaximumFps(MAP_FPS)
         }
     }
