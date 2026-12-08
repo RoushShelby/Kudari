@@ -13,5 +13,6 @@
         <exclude domain="database" path="drivepulse_local_trips.db-shm" />
         <exclude domain="sharedpref" path="kudari_saved_places.xml" />
         <exclude domain="sharedpref" path="kudari_google_account.xml" />
+        <exclude domain="sharedpref" path="kudari_known_speed_limits.xml" />
     </cloud-backup>
 </data-extraction-rules>

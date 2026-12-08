@@ -17,6 +17,7 @@ class BackupRulesTest {
     "database:drivepulse_local_trips.db-shm",
     "sharedpref:kudari_saved_places.xml",
     "sharedpref:kudari_google_account.xml",
+    "sharedpref:kudari_known_speed_limits.xml",
   )
 
   private fun excludes(file: String, parentTag: String): Set<String> {

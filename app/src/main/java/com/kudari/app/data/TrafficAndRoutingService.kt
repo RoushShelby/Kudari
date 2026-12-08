@@ -53,7 +53,9 @@ data class SpeedLimitResult(
     /** The road's route number from OSM (for example "FM 1460" or "CR 111"), if any. */
     val roadRef: String? = null,
     /** True when the limit came from TomTom rather than OpenStreetMap. */
-    val fromTomTom: Boolean = false
+    val fromTomTom: Boolean = false,
+    /** True when the limit was remembered from an earlier lookup of this road, not found live. */
+    val fromMemory: Boolean = false
 ) {
     /** Changes the moment the driver enters a new road piece or passes a speed-limit sign. */
     val zoneKey: String? get() = wayId?.let { "$it:${signIndex ?: -1}" }
@@ -76,6 +78,8 @@ class TrafficAndRoutingService(
 
     // Spatial cell caches to keep OpenStreetMap Overpass & reverse-geocoding queries fast and polite
     private val corridorTiles = java.util.concurrent.CopyOnWriteArrayList<RoadCorridorTile>()
+    /** Posted limits found on earlier drives, so a known road never falls back to a guess. */
+    private val knownLimits: KnownSpeedLimits by lazy { KnownSpeedLimits.get(appContext) }
     @Volatile
     private var lastCorridorErrorMs: Long = 0L
     private val osmMarkersCache = ConcurrentHashMap<String, List<OsmRoadMarker>>()
@@ -1057,9 +1061,40 @@ class TrafficAndRoutingService(
         }
 
         val matched = matchFromTiles(lat, lng, bearingDeg, fallbackMph, tile, previousWayId, previousRoadName)
-            ?: return@withContext SpeedLimitResult(fallbackMph, null, false)
-        withTomTomLimit(matched, lat, lng, bearingDeg, fetchIfMissing = true)
+        if (matched == null) {
+            // No road data here right now: use a limit seen on this road before, else the default.
+            val known = knownLimits.nearest(lat, lng, bearingDeg)
+                ?: return@withContext SpeedLimitResult(fallbackMph, null, false)
+            return@withContext SpeedLimitResult(
+                speedLimitMph = known.mph,
+                roadName = known.roadName,
+                fromRoadTag = true,
+                wayId = known.wayId,
+                highwayClass = known.highwayClass,
+                forward = known.forward,
+                fromMemory = true
+            )
+        }
+        val live = withTomTomLimit(matched, lat, lng, bearingDeg, fetchIfMissing = true)
+        withKnownLimit(live, lat, lng, bearingDeg, now)
     }
+
+    /**
+     * A posted limit is remembered for next time; a guess is replaced by the limit this road piece
+     * showed before, if there is one.
+     */
+    private fun withKnownLimit(result: SpeedLimitResult, lat: Double, lng: Double, bearingDeg: Float?, now: Long): SpeedLimitResult {
+        if (result.fromRoadTag) {
+            knownLimits.remember(result, lat, lng, bearingDeg, now)
+            return result
+        }
+        val wayId = result.wayId ?: return result
+        val known = knownLimits.forWay(wayId, result.forward) ?: return result
+        return result.copy(speedLimitMph = known.mph, fromRoadTag = true, fromMemory = true)
+    }
+
+    /** Save remembered limits now, for example when a drive ends. */
+    fun flushKnownLimits() = knownLimits.flush()
 
     /**
      * Uses TomTom's posted limit for the matched road piece when there's a key. OpenStreetMap often
@@ -1161,6 +1196,12 @@ class TrafficAndRoutingService(
     fun peekCachedSpeedLimit(lat: Double, lng: Double, bearingDeg: Float?, fallbackMph: Int): SpeedLimitResult? =
         matchFromTiles(lat, lng, bearingDeg, fallbackMph, nearestTile(lat, lng, 1450.0))
             ?.let { withTomTomLimit(it, lat, lng, bearingDeg, fetchIfMissing = false) }
+            ?.let { live ->
+                if (live.fromRoadTag) live
+                else live.wayId?.let { knownLimits.forWay(it, live.forward) }
+                    ?.let { live.copy(speedLimitMph = it.mph, fromRoadTag = true, fromMemory = true) }
+                    ?: live
+            }
 
     private fun matchFromTiles(
         lat: Double,
