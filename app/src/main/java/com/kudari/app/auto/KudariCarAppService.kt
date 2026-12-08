@@ -378,7 +378,10 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         val finishedSnap = DriveAutoBridge.snapshot.value
         val capturedSamples = standaloneSamples.toList()
         DriveAutoBridge.setStandaloneDriveActive(false)
-        DriveAutoBridge.updateStandalone { it.copy(recordingState = RecordingState.IDLE) }
+        // The save uses finishedSnap, so clear the finished drive's trail from the car map now.
+        DriveAutoBridge.updateStandalone {
+            it.copy(recordingState = RecordingState.IDLE, trackedPath = emptyList())
+        }
         saveStandaloneTrip(finishedSnap, capturedSamples)
     }
 

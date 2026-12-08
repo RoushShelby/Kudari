@@ -1358,7 +1358,10 @@ class KudariViewModel(
         trafficService.flushKnownLimits()
 
         (saveScope ?: viewModelScope).launch {
-            _session.update { it.copy(savingTrip = true, recordingState = RecordingState.IDLE) }
+            // The save works from `state`, so the live map can drop the finished drive's trail now.
+            _session.update {
+                it.copy(savingTrip = true, recordingState = RecordingState.IDLE, trackedPath = emptyList())
+            }
 
             val (save, backupActive) = driveSave(state, driveId, checkpoint = false)
             saveMutex.withLock {
