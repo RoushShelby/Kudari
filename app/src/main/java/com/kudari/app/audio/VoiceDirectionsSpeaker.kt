@@ -4,8 +4,11 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -13,7 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicInteger
+import java.io.File
 
 /** Something that can read a direction out loud. The view model only sees this. */
 interface VoiceAnnouncer {
@@ -26,7 +29,8 @@ interface VoiceAnnouncer {
 data class VoiceTuning(val voiceName: String? = null, val rate: Float = 1.0f, val pitch: Float = 1.0f)
 
 /**
- * Reads directions with Android text-to-speech on the navigation audio stream. While it talks it
+ * Reads directions with Android text-to-speech on the navigation audio stream, played by Kudari
+ * itself so Android Auto routes it to the car. While it talks it
  * asks for transient, may-duck audio focus, so music and podcasts dip under the voice and come
  * back up afterwards. The engine starts lazily on the first call so drives without a route cost
  * nothing.
@@ -58,8 +62,13 @@ class VoiceDirectionsSpeaker(
     private var tts: TextToSpeech? = null
     @Volatile private var ready = false
     private var pending: Pair<String, Boolean>? = null
-    private val pendingUtterances = AtomicInteger(0)
     private var utteranceId = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
+    // The direction being read now; an older one finishing late is thrown away.
+    private var latestId: String? = null
+    private var latestText: String? = null
+    private var player: MediaPlayer? = null
+    private val clipDir: File by lazy { File(appContext.cacheDir, "voice-directions").apply { mkdirs() } }
 
     private fun engine(): TextToSpeech? {
         tts?.let { return it }
@@ -122,10 +131,16 @@ class VoiceDirectionsSpeaker(
         }
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) = Unit
-            override fun onDone(utteranceId: String?) = finishedOne()
+            override fun onDone(utteranceId: String?) {
+                val id = utteranceId ?: return
+                mainHandler.post { if (id.startsWith(DIRECT_PREFIX)) directFinished() else playClip(id) }
+            }
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) = finishedOne()
-            override fun onStop(utteranceId: String?, interrupted: Boolean) = finishedOne()
+            override fun onError(utteranceId: String?) {
+                val id = utteranceId ?: return
+                mainHandler.post { if (id.startsWith(DIRECT_PREFIX)) directFinished() else clipFailed(id) }
+            }
+            override fun onStop(utteranceId: String?, interrupted: Boolean) = Unit
         })
         refreshVoices(engine)
         ready = true
@@ -135,32 +150,122 @@ class VoiceDirectionsSpeaker(
         }
     }
 
+    /**
+     * The voice is rendered to a short clip, then played by Kudari itself with navigation-guidance
+     * audio attributes while Kudari holds audio focus. Playing it from the app (instead of letting
+     * the speech engine play it from its own process) is what lets Android Auto and car head units
+     * route it to the car speakers. If a clip can't be made, the engine speaks directly instead.
+     */
+    /** Set while another navigation app has the car's guidance; directions stay quiet. */
+    var suppressed: Boolean = false
+        set(value) {
+            field = value
+            if (value) stop()
+        }
+
     override fun speak(text: String, rally: Boolean) {
+        if (suppressed) return
         val engine = engine() ?: return
         if (!ready) {
             pending = text to rally
             return
         }
         applyTuning(engine, rally)
-        requestFocus()
-        pendingUtterances.incrementAndGet()
-        val id = "kudari-dir-${++utteranceId}"
         // The newest direction replaces any half-read one: it is always the one that matters.
-        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null as Bundle?, id) != TextToSpeech.SUCCESS) {
-            finishedOne()
+        engine.stop()
+        stopPlayer()
+        clearOldClips()
+        val id = "kudari-dir-${++utteranceId}"
+        latestId = id
+        latestText = text
+        val made = try {
+            engine.synthesizeToFile(text, Bundle(), clipFile(id), id) == TextToSpeech.SUCCESS
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't render voice clip", e)
+            false
+        }
+        if (!made) speakDirect(engine, text, id)
+    }
+
+    private fun clipFile(id: String) = File(clipDir, "$id.wav")
+
+    private fun playClip(id: String) {
+        val file = clipFile(id)
+        if (id != latestId || !file.exists()) {
+            file.delete()
+            return
+        }
+        stopPlayer()
+        val focus = requestFocus()
+        if (focus != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            // Still play it: a missed corner call is worse than talking over the radio.
+            Log.w(TAG, "Audio focus not granted ($focus), playing anyway")
+        }
+        val mp = MediaPlayer()
+        player = mp
+        try {
+            mp.setAudioAttributes(attributes)
+            mp.setDataSource(file.absolutePath)
+            mp.setOnCompletionListener { finishClip(it, file) }
+            mp.setOnErrorListener { p, what, extra ->
+                Log.w(TAG, "Voice clip playback error $what/$extra")
+                finishClip(p, file)
+                true
+            }
+            mp.prepare()
+            mp.start()
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't play voice clip, speaking directly", e)
+            finishClip(mp, file)
+            val text = latestText
+            val engine = tts
+            if (text != null && engine != null) speakDirect(engine, text, id)
         }
     }
 
-    private fun finishedOne() {
-        if (pendingUtterances.decrementAndGet() <= 0) {
-            pendingUtterances.set(0)
+    private fun clipFailed(id: String) {
+        clipFile(id).delete()
+        if (id != latestId) return
+        val text = latestText ?: return
+        val engine = tts ?: return
+        speakDirect(engine, text, id)
+    }
+
+    private fun finishClip(mp: MediaPlayer, file: File) {
+        runCatching { mp.release() }
+        if (player === mp) {
+            player = null
+            abandonFocus()
+        }
+        file.delete()
+    }
+
+    private fun stopPlayer() {
+        val mp = player ?: return
+        player = null
+        runCatching { mp.stop() }
+        runCatching { mp.release() }
+    }
+
+    private fun clearOldClips() {
+        runCatching { clipDir.listFiles()?.forEach { it.delete() } }
+    }
+
+    /** Fallback: the speech engine plays the words itself. */
+    private fun speakDirect(engine: TextToSpeech, text: String, id: String) {
+        requestFocus()
+        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null as Bundle?, DIRECT_PREFIX + id) != TextToSpeech.SUCCESS) {
             abandonFocus()
         }
     }
 
-    private fun requestFocus() {
-        val am = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
+    private fun directFinished() {
+        if (player == null) abandonFocus()
+    }
+
+    private fun requestFocus(): Int {
+        val am = audioManager ?: return AudioManager.AUDIOFOCUS_REQUEST_FAILED
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
             am.requestAudioFocus(focusRequest)
         } else {
             @Suppress("DEPRECATION")
@@ -180,8 +285,10 @@ class VoiceDirectionsSpeaker(
 
     override fun stop() {
         pending = null
+        latestId = null
+        latestText = null
         tts?.stop()
-        pendingUtterances.set(0)
+        stopPlayer()
         abandonFocus()
     }
 
@@ -195,5 +302,6 @@ class VoiceDirectionsSpeaker(
 
     private companion object {
         const val TAG = "VoiceDirections"
+        const val DIRECT_PREFIX = "direct-"
     }
 }

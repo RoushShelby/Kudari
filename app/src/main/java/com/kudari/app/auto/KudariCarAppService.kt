@@ -31,6 +31,7 @@ import com.kudari.app.data.GpsTelemetryManager
 import com.kudari.app.data.RawGpsFix
 import com.kudari.app.data.TrafficAndRoutingService
 import com.kudari.app.model.MapStyle
+import com.kudari.app.AppContainer
 import com.kudari.app.model.RecordingState
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
@@ -100,7 +101,8 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         mainScreen = KudariCarScreen(
             carContext = carContext,
             onToggleStartStop = { handleStartStopToggle() },
-            onRecenter = { surfaceRenderer.recenterOnGps() }
+            onRecenter = { surfaceRenderer.recenterOnGps() },
+            onHostStoppedNavigation = { hostStoppedNavigation() }
         )
 
         return mainScreen
@@ -122,6 +124,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
+        setActivelyNavigating(false)
         DriveAutoBridge.carSessionEnded()
         // Car unplugged mid-drive: save what was recorded instead of dropping it.
         if (DriveAutoBridge.isStandaloneDriveActive()) stopStandaloneDrive()
@@ -136,6 +139,35 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         sessionScope.cancel()
     }
 
+    private var activelyNavigating = false
+    // Android Auto handed navigation to another app; stay quiet until this route ends.
+    private var navigationHandedOff = false
+
+    private fun hostStoppedNavigation() {
+        activelyNavigating = false
+        navigationHandedOff = true
+        AppContainer.get(carContext).voiceSpeaker.suppressed = true
+    }
+
+    /**
+     * Tells Android Auto when turn-by-turn guidance is running. The car only treats Kudari as the
+     * active navigation app (and plays its voice directions through the car speakers) between
+     * navigationStarted and navigationEnded.
+     */
+    private fun setActivelyNavigating(navigating: Boolean) {
+        if (!navigating && navigationHandedOff) {
+            navigationHandedOff = false
+            runCatching { AppContainer.get(carContext).voiceSpeaker.suppressed = false }
+        }
+        if (navigating && navigationHandedOff) return
+        if (navigating == activelyNavigating) return
+        runCatching {
+            val nav = carContext.getCarService(NavigationManager::class.java)
+            if (navigating) nav.navigationStarted() else nav.navigationEnded()
+            activelyNavigating = navigating
+        }.onFailure { e -> Log.w("KudariCarSession", "Navigation state update failed: ${e.message}") }
+    }
+
     private fun startBridgeSync() {
         bridgeObserverJob?.cancel()
         var lastRecordingState: RecordingState = DriveAutoBridge.snapshot.value.recordingState
@@ -146,6 +178,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 if (::surfaceRenderer.isInitialized) {
                     surfaceRenderer.updateSnapshot(snap)
                 }
+                setActivelyNavigating(snap.paceNote != null && snap.recordingState != RecordingState.IDLE)
                 // Refresh the turn-by-turn card when the next turn changes or gets ~25 m closer,
                 // at most once a second so the host is not flooded with templates.
                 val turnKey = snap.paceNote?.let {
@@ -413,7 +446,8 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
 class KudariCarScreen(
     carContext: CarContext,
     private val onToggleStartStop: () -> Unit,
-    private val onRecenter: () -> Unit
+    private val onRecenter: () -> Unit,
+    private val onHostStoppedNavigation: () -> Unit = {}
 ) : Screen(carContext) {
 
     init {
@@ -422,9 +456,8 @@ class KudariCarScreen(
             navManager.setNavigationManagerCallback(
                 object : NavigationManagerCallback {
                     override fun onStopNavigation() {
-                        if (DriveAutoBridge.snapshot.value.recordingState != RecordingState.IDLE) {
-                            onToggleStartStop()
-                        }
+                        // Another navigation app took over: stop guidance, but keep recording the drive.
+                        onHostStoppedNavigation()
                     }
 
                     override fun onAutoDriveEnabled() {
