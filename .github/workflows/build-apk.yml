@@ -15,6 +15,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          # Full history and tags, so the release notes can list everything since the last release.
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -105,12 +108,20 @@ jobs:
           name: kudari-1.0.${{ github.run_number }}
           path: dist/
 
+      # "New features" and "Bug fixes" since the last release. The app shows them in its update
+      # pop-up, "What's new" and Settings > About > Past updates. Pull requests preview them here.
+      - name: Write release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/release-notes.sh release-notes.md
+
       - name: Publish APK to GitHub Release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Kudari v1.0.${{ github.run_number }}
+          body_path: release-notes.md
           files: |
             dist/Kudari-Ver.1.0.${{ github.run_number }}.apk
             dist/Kudari-1.0.${{ github.run_number }}-play-upload.aab
