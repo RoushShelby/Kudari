@@ -70,19 +70,28 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                 "https://router.project-osrm.org/route/v1/driving/$coords" +
                     "?overview=full&geometries=geojson&alternatives=$alternatives&steps=true&annotations=speed"
 
+            val routesArr: JSONArray
             var tollAvoidanceUnavailable = false
-            var root: JSONObject? = null
             if (avoidTolls) {
-                root = executeOsrm("$baseUrl&exclude=toll")
-                if (root == null) tollAvoidanceUnavailable = true
-            }
-            if (root == null) {
-                root = executeOsrm(baseUrl)
+                // The public server can reject or ignore exclude=toll, so check the routes it
+                // sends back for toll roads instead of trusting the request alone.
+                val excluded = executeOsrm("$baseUrl&exclude=toll")?.optJSONArray("routes")
+                val plain by lazy { executeOsrm(baseUrl)?.optJSONArray("routes") }
+                val tollFree = excluded?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
+                    ?: plain?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
+                if (tollFree != null) {
+                    routesArr = tollFree
+                } else {
+                    tollAvoidanceUnavailable = true
+                    routesArr = excluded ?: plain
+                        ?: return@withContext Result.failure(Exception("OSRM routing failed"))
+                }
+            } else {
+                val root = executeOsrm(baseUrl)
                     ?: return@withContext Result.failure(Exception("OSRM routing failed"))
+                routesArr = root.optJSONArray("routes")
+                    ?: return@withContext Result.success(emptyList())
             }
-
-            val routesArr = root.optJSONArray("routes")
-                ?: return@withContext Result.success(emptyList())
             val options = mutableListOf<RouteOption>()
             for (i in 0 until routesArr.length()) {
                 val route = routesArr.getJSONObject(i)
@@ -111,10 +120,11 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                     i == 0 -> "OpenStreetMap Optimal Route"
                     else -> "Alternative Stage ${i + 1}"
                 }
+                val usesTolls = routeUsesTolls(route)
                 val tollNote = when {
-                    avoidTolls && !tollAvoidanceUnavailable -> " • No tolls"
-                    tollAvoidanceUnavailable -> " • Tolls could not be avoided"
-                    else -> ""
+                    !avoidTolls -> ""
+                    usesTolls -> " • Tolls could not be avoided"
+                    else -> " • No tolls"
                 }
                 val sourceNote = if (incidentCount > 0) {
                     "OSM/OSRM + $incidentCount Crowd Alert${if (incidentCount == 1) "" else "s"}$tollNote"
@@ -133,7 +143,7 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                         recommended = i == 0,
                         sourceLabel = sourceNote,
                         maneuvers = maneuvers,
-                        tollAvoidanceUnavailable = tollAvoidanceUnavailable
+                        tollAvoidanceUnavailable = avoidTolls && (tollAvoidanceUnavailable || usesTolls)
                     )
                 )
             }
@@ -145,6 +155,34 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
             Log.w("TrafficRouting", "OSRM routing error: ${e.message}")
             Result.failure(e)
         }
+    }
+
+    /** Keeps only the routes that never touch a road OSRM classes as toll. */
+    internal fun withoutTolls(routes: JSONArray): JSONArray {
+        val out = JSONArray()
+        for (i in 0 until routes.length()) {
+            val route = routes.optJSONObject(i) ?: continue
+            if (!routeUsesTolls(route)) out.put(route)
+        }
+        return out
+    }
+
+    /** True when any intersection on the route is on a road OSRM classes as toll. */
+    internal fun routeUsesTolls(route: JSONObject): Boolean {
+        val legs = route.optJSONArray("legs") ?: return false
+        for (l in 0 until legs.length()) {
+            val steps = legs.optJSONObject(l)?.optJSONArray("steps") ?: continue
+            for (s in 0 until steps.length()) {
+                val intersections = steps.optJSONObject(s)?.optJSONArray("intersections") ?: continue
+                for (n in 0 until intersections.length()) {
+                    val classes = intersections.optJSONObject(n)?.optJSONArray("classes") ?: continue
+                    for (c in 0 until classes.length()) {
+                        if (classes.optString(c) == "toll") return true
+                    }
+                }
+            }
+        }
+        return false
     }
 
     private fun executeOsrm(url: String): JSONObject? {
