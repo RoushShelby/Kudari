@@ -49,8 +49,10 @@ import kotlin.coroutines.resume
 internal class OsrmRoutingProvider(private val client: OkHttpClient) {
 
     private companion object {
-        /** FOSSGIS public Valhalla server, used only when Avoid tolls is on. */
+        /** FOSSGIS public Valhalla server: first choice with Avoid tolls, else the backup. */
         const val VALHALLA_ROUTE_URL = "https://valhalla1.openstreetmap.de/route"
+        const val ROUTING_FAILED_MESSAGE =
+            "Couldn't reach the route servers. Check your connection and try again."
     }
 
     suspend fun fetchBestRoutes(
@@ -84,7 +86,7 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                 // all use the same tolled main road (e.g. 183A), so filtering them leaves
                 // nothing toll-free. Ask Valhalla first: it routes around tolls and answers
                 // in the same OSRM format. Fall back to OSRM, still checking for toll roads.
-                val valhalla = executeValhallaTollFree(waypoints, viaPoints.isEmpty())
+                val valhalla = executeValhalla(waypoints, viaPoints.isEmpty(), avoidTolls = true)
                 val excluded by lazy { executeOsrm("$baseUrl&exclude=toll")?.optJSONArray("routes") }
                 val plain by lazy { executeOsrm(baseUrl)?.optJSONArray("routes") }
                 val tollFree = valhalla?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
@@ -95,13 +97,15 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                 } else {
                     tollAvoidanceUnavailable = true
                     routesArr = valhalla?.takeIf { it.length() > 0 } ?: excluded ?: plain
-                        ?: return@withContext Result.failure(Exception("OSRM routing failed"))
+                        ?: return@withContext Result.failure(Exception(ROUTING_FAILED_MESSAGE))
                 }
             } else {
-                val root = executeOsrm(baseUrl)
-                    ?: return@withContext Result.failure(Exception("OSRM routing failed"))
-                routesArr = root.optJSONArray("routes")
-                    ?: return@withContext Result.success(emptyList())
+                // The public OSRM server is busy or rate-limited at times. Try it twice,
+                // then ask Valhalla, before telling the driver no route could be found.
+                routesArr = executeOsrm(baseUrl)?.optJSONArray("routes")?.takeIf { it.length() > 0 }
+                    ?: executeOsrm(baseUrl)?.optJSONArray("routes")?.takeIf { it.length() > 0 }
+                    ?: executeValhalla(waypoints, viaPoints.isEmpty(), avoidTolls = false)
+                    ?: return@withContext Result.failure(Exception(ROUTING_FAILED_MESSAGE))
             }
             val options = mutableListOf<RouteOption>()
             for (i in 0 until routesArr.length()) {
@@ -139,9 +143,9 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                     else -> " • No tolls"
                 }
                 val sourceNote = if (incidentCount > 0) {
-                    "OSM/OSRM + $incidentCount Crowd Alert${if (incidentCount == 1) "" else "s"}$tollNote"
+                    "OpenStreetMap + $incidentCount Crowd Alert${if (incidentCount == 1) "" else "s"}$tollNote"
                 } else {
-                    "OpenStreetMap / OSRM Live$tollNote"
+                    "OpenStreetMap Live$tollNote"
                 }
                 options.add(
                     RouteOption(
@@ -198,15 +202,16 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
     }
 
     /**
-     * Toll-avoiding routes from the FOSSGIS Valhalla server, in OSRM's JSON shape so the
-     * rest of the parsing is shared. use_tolls=0 makes Valhalla route around toll roads
-     * whenever a toll-free way exists. Returns null if the server fails.
+     * Routes from the FOSSGIS Valhalla server, in OSRM's JSON shape so the rest of the
+     * parsing is shared. With [avoidTolls], use_tolls=0 makes Valhalla route around toll
+     * roads whenever a toll-free way exists. Returns null if the server fails.
      */
-    private fun executeValhallaTollFree(
+    private fun executeValhalla(
         waypoints: List<Pair<Double, Double>>,
-        wantAlternatives: Boolean
+        wantAlternatives: Boolean,
+        avoidTolls: Boolean
     ): JSONArray? {
-        val body = buildValhallaTollFreeRequest(waypoints, wantAlternatives).toString()
+        val body = buildValhallaRequest(waypoints, wantAlternatives, avoidTolls).toString()
         val request = Request.Builder()
             .url(VALHALLA_ROUTE_URL)
             .header("User-Agent", AppIdentity.USER_AGENT)
@@ -230,10 +235,11 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         }
     }
 
-    /** The Valhalla request body: car costing that avoids tolls, answered as OSRM JSON. */
-    internal fun buildValhallaTollFreeRequest(
+    /** The Valhalla request body: car costing (avoiding tolls if asked), answered as OSRM JSON. */
+    internal fun buildValhallaRequest(
         waypoints: List<Pair<Double, Double>>,
-        wantAlternatives: Boolean
+        wantAlternatives: Boolean,
+        avoidTolls: Boolean
     ): JSONObject {
         val locations = JSONArray()
         waypoints.forEach { (lng, lat) ->
@@ -242,10 +248,11 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         return JSONObject()
             .put("locations", locations)
             .put("costing", "auto")
-            .put(
-                "costing_options",
-                JSONObject().put("auto", JSONObject().put("use_tolls", 0.0))
-            )
+            .apply {
+                if (avoidTolls) {
+                    put("costing_options", JSONObject().put("auto", JSONObject().put("use_tolls", 0.0)))
+                }
+            }
             .put("format", "osrm")
             .put("shape_format", "geojson")
             .put("directions_options", JSONObject().put("language", "en-US"))

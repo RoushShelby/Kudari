@@ -51,9 +51,10 @@ class OsrmTollDetectionTest {
 
     @Test
     fun `valhalla request avoids tolls and asks for OSRM format`() {
-        val body = provider.buildValhallaTollFreeRequest(
+        val body = provider.buildValhallaRequest(
             listOf(-97.80 to 30.50, -97.83 to 30.60),
-            wantAlternatives = true
+            wantAlternatives = true,
+            avoidTolls = true
         )
         assertEquals("auto", body.getString("costing"))
         assertEquals("osrm", body.getString("format"))
@@ -67,11 +68,13 @@ class OsrmTollDetectionTest {
 
     @Test
     fun `valhalla request skips alternates with stops`() {
-        val body = provider.buildValhallaTollFreeRequest(
+        val body = provider.buildValhallaRequest(
             listOf(-97.80 to 30.50, -97.81 to 30.55, -97.83 to 30.60),
-            wantAlternatives = false
+            wantAlternatives = false,
+            avoidTolls = false
         )
         assertFalse(body.has("alternates"))
+        assertFalse(body.has("costing_options"))
         assertEquals(3, body.getJSONArray("locations").length())
     }
 
