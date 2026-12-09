@@ -92,6 +92,8 @@ data class DriveSessionUiState(
     val activeSpeedLimitMph: Int = 45,
     val activeRoadName: String? = null,
     val speedLimitFromRoadTag: Boolean = false,
+    /** In a parking lot, on a driveway or off road: there is no limit, so none is shown. */
+    val speedLimitOffRoad: Boolean = false,
     val manualSpeedLimitOverride: Int? = null,
     val speedViolationActive: Boolean = false,
     val excessSpeedMph: Double = 0.0,
@@ -770,7 +772,10 @@ class KudariViewModel(
                 // Parked or stopped at a light, there's no heading to tell roads apart, so keep the
                 // road we were on instead of snapping to whatever is closest (often a highway).
                 val holdWhileStopped = !moving && activeWayId != null
-                if (_session.value.manualSpeedLimitOverride == null && !holdWhileStopped) {
+                // No road within reach at speed is GPS drift, not a parking lot: keep the limit showing.
+                val driftNotParking = limitRes.offRoad && limitRes.wayId == null &&
+                    limitRes.highwayClass == null && computedSpeedMph > OFF_ROAD_MAX_MPH
+                if (_session.value.manualSpeedLimitOverride == null && !holdWhileStopped && !driftNotParking) {
                     _session.update { st -> applySpeedLimitResult(st, limitRes, upcoming) }
                 }
             }
@@ -816,13 +821,15 @@ class KudariViewModel(
 
         _session.update { state ->
             val limit = state.activeSpeedLimitMph.toDouble()
-            val excess = (computedSpeedMph - limit).coerceAtLeast(0.0)
+            val noLimitHere = state.speedLimitOffRoad && state.manualSpeedLimitOverride == null
+            val excess = if (noLimitHere) 0.0 else (computedSpeedMph - limit).coerceAtLeast(0.0)
             // Require 1.5 mph grace tolerance & 2 consecutive GPS ticks to prevent false alarms at zone transitions.
             // Right after the limit drops, give the driver a few seconds to slow down before flagging.
             val inDropGrace = System.currentTimeMillis() < limitDropGraceUntilMs
             // Only a posted limit (from map data, TomTom or the driver) counts as speeding. A limit
             // guessed from the road type is shown as an estimate and never flags the driver.
-            val postedLimit = state.speedLimitFromRoadTag || state.manualSpeedLimitOverride != null
+            val postedLimit = state.manualSpeedLimitOverride != null ||
+                (state.speedLimitFromRoadTag && !state.speedLimitOffRoad)
             val rawExceeding = postedLimit && computedSpeedMph > limit + 1.5 && !inDropGrace
             if (rawExceeding) {
                 consecutiveViolationTicks += 1
@@ -898,6 +905,24 @@ class KudariViewModel(
         limitRes: com.kudari.app.data.SpeedLimitResult,
         upcoming: Int?
     ): DriveSessionUiState {
+        if (limitRes.offRoad) {
+            // Parking lot, driveway or off road: no limit to show or to speed against.
+            activeWayId = limitRes.wayId
+            activeZoneKey = limitRes.zoneKey
+            activeHighwayClass = limitRes.highwayClass
+            pendingLimitMph = null
+            pendingLimitHits = 0
+            consecutiveViolationTicks = 0
+            return st.copy(
+                activeSpeedLimitMph = limitRes.speedLimitMph,
+                activeRoadName = limitRes.roadName,
+                speedLimitFromRoadTag = false,
+                speedLimitOffRoad = true,
+                upcomingSpeedLimitMph = null,
+                excessSpeedMph = 0.0,
+                speedViolationActive = false
+            )
+        }
         // Keep the posted limit on screen when this lookup has no posted limit of its own but the
         // road hasn't changed: a lookup that matched no road (Overpass slow or busy, the next road
         // corridor not loaded yet, GPS drifting off the road), or a short untagged piece of the same
@@ -974,6 +999,7 @@ class KudariViewModel(
             activeSpeedLimitMph = nextLimit,
             activeRoadName = nextRoadName,
             speedLimitFromRoadTag = shownFromTag,
+            speedLimitOffRoad = false,
             upcomingSpeedLimitMph = upcoming?.takeIf { it != nextLimit },
             excessSpeedMph = nextExcess,
             speedViolationActive = if (!stillExceeding) false else st.speedViolationActive
@@ -2046,6 +2072,8 @@ class KudariViewModel(
 
     private companion object {
         const val TAG = "KudariVM"
+        /** Faster than this, "no road nearby" is GPS drift rather than a parking lot. */
+        const val OFF_ROAD_MAX_MPH = 30.0
     }
 }
 

@@ -529,6 +529,7 @@ fun DriveMapScreen(
                 currentSpeedMph = session.currentSpeedMph,
                 speedLimitMph = session.activeSpeedLimitMph,
                 estimatedLimit = !session.speedLimitFromRoadTag && session.manualSpeedLimitOverride == null,
+                noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
                 upcomingLimitMph = session.upcomingSpeedLimitMph,
                 isViolating = session.speedViolationActive,
                 useMetric = useMetric,
@@ -964,6 +965,7 @@ fun DriveMapScreen(
                     currentSpeedMph = session.currentSpeedMph,
                     speedLimitMph = session.activeSpeedLimitMph,
                     estimatedLimit = !session.speedLimitFromRoadTag && session.manualSpeedLimitOverride == null,
+                    noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
                     isViolating = session.speedViolationActive,
                     useMetric = useMetric,
                     onTapSpeedLimit = { showSpeedLimitSheet = true },
@@ -994,6 +996,7 @@ fun DriveMapScreen(
                         SpeedLimitRoadSign(
                             speedLimitMph = session.activeSpeedLimitMph,
                             estimatedLimit = !session.speedLimitFromRoadTag && session.manualSpeedLimitOverride == null,
+                            noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
                             isViolating = session.speedViolationActive,
                             useMetric = useMetric,
                             onClick = { showSpeedLimitSheet = true }

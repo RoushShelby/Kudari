@@ -809,7 +809,7 @@ class KudariCarSurfaceRenderer(
         canvas.drawText("SPEED", signCenterX, signTop + 17f * density, textPaint)
         canvas.drawText("LIMIT", signCenterX, signTop + 28f * density, textPaint)
 
-        val limitStr = UnitFormatter.formatSpeedInt(snap.activeSpeedLimitMph.toDouble(), useMetric)
+        val limitStr = if (snap.speedLimitOffRoad) "--" else UnitFormatter.formatSpeedInt(snap.activeSpeedLimitMph.toDouble(), useMetric)
         monoPaint.textAlign = Paint.Align.CENTER
         monoPaint.textSize = 36f * density
         monoPaint.color = if (violating) 0xFFDC2626.toInt() else 0xFF09090B.toInt()

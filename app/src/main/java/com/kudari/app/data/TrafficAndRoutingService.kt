@@ -55,7 +55,12 @@ data class SpeedLimitResult(
     /** True when the limit came from TomTom rather than OpenStreetMap. */
     val fromTomTom: Boolean = false,
     /** True when the limit was remembered from an earlier lookup of this road, not found live. */
-    val fromMemory: Boolean = false
+    val fromMemory: Boolean = false,
+    /**
+     * True when the driver is in a parking lot, on a parking aisle, driveway or other service road,
+     * or nowhere near a public road. There is no posted limit there, so none should be shown.
+     */
+    val offRoad: Boolean = false
 ) {
     /** Changes the moment the driver enters a new road piece or passes a speed-limit sign. */
     val zoneKey: String? get() = wayId?.let { "$it:${signIndex ?: -1}" }
@@ -1061,6 +1066,8 @@ class TrafficAndRoutingService(
         }
 
         val matched = matchFromTiles(lat, lng, bearingDeg, fallbackMph, tile, previousWayId, previousRoadName)
+        // Parking lot, driveway or no public road nearby: no limit, and nothing to look up or learn.
+        if (matched != null && matched.offRoad) return@withContext matched
         if (matched == null) {
             // No road data here right now: use a limit seen on this road before, else the default.
             val known = knownLimits.nearest(lat, lng, bearingDeg)
@@ -1197,6 +1204,7 @@ class TrafficAndRoutingService(
     /** Cached-only lookup (never touches the network), used to preview the limit just ahead. */
     fun peekCachedSpeedLimit(lat: Double, lng: Double, bearingDeg: Float?, fallbackMph: Int): SpeedLimitResult? =
         matchFromTiles(lat, lng, bearingDeg, fallbackMph, nearestTile(lat, lng, 1450.0))
+            ?.takeIf { !it.offRoad }
             ?.let { withTomTomLimit(it, lat, lng, bearingDeg, fetchIfMissing = false) }
             ?.let { live ->
                 if (live.fromRoadTag) live
@@ -1217,7 +1225,11 @@ class TrafficAndRoutingService(
     ): SpeedLimitResult? {
         val ways = primary?.ways.orEmpty()
         if (ways.isEmpty()) return null
-        return matchBestRoadSegment(lat, lng, bearingDeg, ways, fallbackMph, previousWayId, previousRoadName)
+        return matchBestRoadSegment(
+            lat, lng, bearingDeg, ways, fallbackMph, previousWayId, previousRoadName,
+            parkingAreas = primary?.parkingAreas.orEmpty(),
+            offRoadWhenNoMatch = true
+        )
     }
 
     private fun nearestTile(lat: Double, lng: Double, maxMeters: Double): RoadCorridorTile? =
@@ -1228,12 +1240,13 @@ class TrafficAndRoutingService(
         }
 
     private fun fetchAndCacheTile(lat: Double, lng: Double): RoadCorridorTile? {
-        val ways = fetchRoadCorridorWays(lat, lng) ?: return null
+        val (ways, parkingAreas) = fetchRoadCorridorWays(lat, lng) ?: return null
         val newTile = RoadCorridorTile(
             centerLat = lat,
             centerLng = lng,
             fetchedAtMs = System.currentTimeMillis(),
-            ways = ways
+            ways = ways,
+            parkingAreas = parkingAreas
         )
         corridorTiles.add(newTile)
         while (corridorTiles.size > 6) {
@@ -1242,13 +1255,17 @@ class TrafficAndRoutingService(
         return newTile
     }
 
-    private fun fetchRoadCorridorWays(lat: Double, lng: Double): List<RoadWaySegment>? {
+    private fun fetchRoadCorridorWays(lat: Double, lng: Double): Pair<List<RoadWaySegment>, List<List<Pair<Double, Double>>>>? {
         val query = String.format(
             Locale.US,
             // Ways with their node ids and geometry, plus any speed-limit sign nodes on them so a limit
             // can change exactly where a sign stands, even when the way itself isn't split there.
-            "[out:json][timeout:8];way(around:1500,%.5f,%.5f)[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|living_street)$\"]->.r;.r out geom;node(w.r)[\"maxspeed\"];out;",
-            lat, lng
+            // Service roads (parking aisles, driveways, drive-throughs) and parking lot outlines come
+            // too, only so a car in a parking lot isn't matched to the boulevard next to it.
+            "[out:json][timeout:10];way(around:1500,%.5f,%.5f)[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|living_street)$\"]->.r;.r out geom;node(w.r)[\"maxspeed\"];out;" +
+                "way(around:1500,%.5f,%.5f)[\"highway\"=\"service\"];out tags geom;" +
+                "way(around:1500,%.5f,%.5f)[\"amenity\"=\"parking\"][\"parking\"!~\"^(underground|multi-storey|rooftop|street_side|lane|on_street)$\"];out tags geom;",
+            lat, lng, lat, lng, lat, lng
         )
         val encoded = URLEncoder.encode(query, "UTF-8")
         val endpoints = listOf(
@@ -1271,8 +1288,9 @@ class TrafficAndRoutingService(
                     val bodyStr = response.body?.string().orEmpty()
                     if (bodyStr.isBlank()) return@use
                     val root = JSONObject(bodyStr)
-                    val elements = root.optJSONArray("elements") ?: return emptyList()
+                    val elements = root.optJSONArray("elements") ?: return emptyList<RoadWaySegment>() to emptyList()
                     val ways = ArrayList<RoadWaySegment>(elements.length())
+                    val parkingAreas = ArrayList<List<Pair<Double, Double>>>()
 
                     // Speed-limit sign nodes: id -> (maxspeed, direction tag)
                     val signNodes = HashMap<Long, Pair<Int, String>>()
@@ -1315,6 +1333,25 @@ class TrafficAndRoutingService(
                         }
                         if (points.size < 2) continue
 
+                        if (tags.optString("amenity") == "parking" && tags.optString("highway").isBlank()) {
+                            if (points.size >= 4) parkingAreas.add(points)
+                            continue
+                        }
+                        if (tags.optString("highway") == "service") {
+                            ways.add(
+                                RoadWaySegment(
+                                    wayId = el.optLong("id"),
+                                    name = tags.optString("name").takeIf { it.isNotBlank() },
+                                    highwayClass = "service",
+                                    maxSpeedMph = null,
+                                    forwardSpeedMph = null,
+                                    backwardSpeedMph = null,
+                                    points = points
+                                )
+                            )
+                            continue
+                        }
+
                         val nodeIds = el.optJSONArray("nodes")
                         val signs = if (nodeIds != null && nodeIds.length() == points.size && points.size == geom.length() && signNodes.isNotEmpty()) {
                             (0 until nodeIds.length()).mapNotNull { idx ->
@@ -1353,7 +1390,7 @@ class TrafficAndRoutingService(
                             )
                         )
                     }
-                    return ways
+                    return ways to parkingAreas
                 }
             } catch (e: Exception) {
                 e.rethrowIfCancellation()
@@ -1389,7 +1426,8 @@ class TrafficAndRoutingService(
         val centerLat: Double,
         val centerLng: Double,
         val fetchedAtMs: Long,
-        val ways: List<RoadWaySegment>
+        val ways: List<RoadWaySegment>,
+        val parkingAreas: List<List<Pair<Double, Double>>> = emptyList()
     )
 
     companion object {
@@ -1591,7 +1629,11 @@ class TrafficAndRoutingService(
             ways: List<RoadWaySegment>,
             fallbackMph: Int,
             previousWayId: Long? = null,
-            previousRoadName: String? = null
+            previousRoadName: String? = null,
+            /** Parking lot outlines: inside one, away from any public road, there is no limit. */
+            parkingAreas: List<List<Pair<Double, Double>>> = emptyList(),
+            /** Report "off road" instead of null when no road at all is within reach. */
+            offRoadWhenNoMatch: Boolean = false
         ): SpeedLimitResult? {
             val metersPerDegLat = 111_320.0
             val metersPerDegLng = (111_320.0 * kotlin.math.cos(Math.toRadians(lat))).coerceAtLeast(1.0)
@@ -1599,6 +1641,8 @@ class TrafficAndRoutingService(
 
             var bestScore = Double.MAX_VALUE
             var bestResult: SpeedLimitResult? = null
+            // Closest public road (not a service road), in metres.
+            var nearestPublicRoadMeters = Double.MAX_VALUE
             val inherited = inheritedSpeedsByName(ways)
 
             for (way in ways) {
@@ -1656,6 +1700,21 @@ class TrafficAndRoutingService(
 
                 // Ignore roads farther than 42 meters from the GPS position
                 if (closestDistMeters > 42.0) continue
+
+                if (way.highwayClass == "service") {
+                    // A parking aisle, driveway or drive-through: no posted limit. It only wins when
+                    // it is clearly closer than any public road, so a driveway that meets the road
+                    // being driven can't take over.
+                    val headingPenalty = if (validBearing && closestHeadingDiff > 32.0) 14.0 else 0.0
+                    val serviceScore = closestDistMeters + SERVICE_ROAD_PENALTY_METERS + headingPenalty +
+                        if (previousWayId != null && way.wayId == previousWayId) -6.0 else 0.0
+                    if (serviceScore < bestScore) {
+                        bestScore = serviceScore
+                        bestResult = offRoadResult(fallbackMph, way.name, way.wayId, "service")
+                    }
+                    continue
+                }
+                nearestPublicRoadMeters = minOf(nearestPublicRoadMeters, closestDistMeters)
 
                 // A sign we've already passed on this way wins over the way's own tag. Signs only
                 // count when we know which way the driver is heading.
@@ -1716,7 +1775,47 @@ class TrafficAndRoutingService(
                 }
             }
 
+            // Inside a mapped parking lot and not right on a public road: the lot has no limit.
+            if (nearestPublicRoadMeters > PARKING_LOT_ROAD_MARGIN_METERS &&
+                parkingAreas.any { pointInPolygon(lat, lng, it) }
+            ) {
+                return offRoadResult(fallbackMph, null, bestResult?.takeIf { it.offRoad }?.wayId, "parking")
+            }
+            if (bestResult == null && offRoadWhenNoMatch) {
+                // Road data is loaded here but no road is within reach: off road.
+                return offRoadResult(fallbackMph, null, null, null)
+            }
             return bestResult
+        }
+
+        /** Service roads score as if this many metres farther than they are. */
+        private const val SERVICE_ROAD_PENALTY_METERS = 4.0
+        /** Within this distance of a public road a point in a parking lot still counts as on that road. */
+        private const val PARKING_LOT_ROAD_MARGIN_METERS = 10.0
+
+        private fun offRoadResult(fallbackMph: Int, name: String?, wayId: Long?, highwayClass: String?) =
+            SpeedLimitResult(
+                speedLimitMph = fallbackMph,
+                roadName = name,
+                fromRoadTag = false,
+                wayId = wayId,
+                highwayClass = highwayClass,
+                offRoad = true
+            )
+
+        /** Ray-casting test; [polygon] is a closed ring of (lat, lng) points. */
+        internal fun pointInPolygon(lat: Double, lng: Double, polygon: List<Pair<Double, Double>>): Boolean {
+            var inside = false
+            var j = polygon.lastIndex
+            for (i in polygon.indices) {
+                val (yi, xi) = polygon[i]
+                val (yj, xj) = polygon[j]
+                if ((yi > lat) != (yj > lat) && lng < (xj - xi) * (lat - yi) / (yj - yi) + xi) {
+                    inside = !inside
+                }
+                j = i
+            }
+            return inside
         }
 
         /**

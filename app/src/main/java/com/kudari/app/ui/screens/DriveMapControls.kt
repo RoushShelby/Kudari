@@ -311,6 +311,8 @@ internal fun SpeedAndLimitCornerCluster(
     currentSpeedMph: Double,
     speedLimitMph: Int,
     estimatedLimit: Boolean = false,
+    /** In a parking lot or off road: the sign shows no number. */
+    noLimit: Boolean = false,
     upcomingLimitMph: Int? = null,
     isViolating: Boolean,
     useMetric: Boolean,
@@ -361,7 +363,7 @@ internal fun SpeedAndLimitCornerCluster(
         ) {
             // Heads-up for the next posted limit, a few seconds before the sign
             AnimatedVisibility(
-                visible = upcomingLimitMph != null,
+                visible = upcomingLimitMph != null && !noLimit,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -385,6 +387,7 @@ internal fun SpeedAndLimitCornerCluster(
             SpeedLimitRoadSign(
                 speedLimitMph = speedLimitMph,
                 estimatedLimit = estimatedLimit,
+                noLimit = noLimit,
                 isViolating = isViolating,
                 useMetric = useMetric,
                 onClick = onTapSpeedLimit
@@ -446,6 +449,8 @@ internal fun SpeedLimitRoadSign(
     speedLimitMph: Int,
     /** True when no posted limit is known and the number is a guess from the road type. */
     estimatedLimit: Boolean = false,
+    /** True in a parking lot, on a driveway or off road, where there is no limit: shows a dash. */
+    noLimit: Boolean = false,
     isViolating: Boolean,
     useMetric: Boolean,
     onClick: () -> Unit,
@@ -456,13 +461,17 @@ internal fun SpeedLimitRoadSign(
         color = Color.White,
         border = BorderStroke(
             width = 2.5.dp,
-            color = if (isViolating) SignalCrimson else if (estimatedLimit) InkPrimary.copy(alpha = 0.35f) else InkPrimary
+            color = if (isViolating) SignalCrimson else if (estimatedLimit || noLimit) InkPrimary.copy(alpha = 0.35f) else InkPrimary
         ),
         shadowElevation = kudariShadow(4.dp),
         modifier = modifier
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) {
-                contentDescription = speedLimitSpoken(speedLimitMph, estimatedLimit, isViolating, useMetric)
+                contentDescription = if (noLimit) {
+                    "No speed limit here"
+                } else {
+                    speedLimitSpoken(speedLimitMph, estimatedLimit, isViolating, useMetric)
+                }
             }
             .testTag("speed_limit_sign")
     ) {
@@ -474,21 +483,22 @@ internal fun SpeedLimitRoadSign(
             Text(
                 text = when {
                     isViolating -> "OVER"
+                    noLimit -> "LIMIT"
                     estimatedLimit -> "EST."
                     else -> "LIMIT"
                 },
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 13.sp),
                 color = when {
                     isViolating -> SignalCrimson
-                    estimatedLimit -> InkPrimary.copy(alpha = 0.55f)
+                    estimatedLimit || noLimit -> InkPrimary.copy(alpha = 0.55f)
                     else -> InkPrimary
                 },
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
-                text = UnitFormatter.formatSpeedInt(speedLimitMph.toDouble(), useMetric),
+                text = if (noLimit) "--" else UnitFormatter.formatSpeedInt(speedLimitMph.toDouble(), useMetric),
                 style = TelemetryNumberStyle.copy(fontSize = 24.sp, lineHeight = 25.sp),
-                color = if (isViolating) SignalCrimson else if (estimatedLimit) InkPrimary.copy(alpha = 0.55f) else InkPrimary
+                color = if (isViolating) SignalCrimson else if (estimatedLimit || noLimit) InkPrimary.copy(alpha = 0.55f) else InkPrimary
             )
         }
     }
