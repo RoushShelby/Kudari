@@ -79,6 +79,39 @@ data class PaceNote(
             else -> "${grade.label} ${dirWord()}"
         }
 
+    /**
+     * Plain driving wording for the on-screen card and Android Auto, such as "Turn left",
+     * "Bear right", "Keep left". The rally grade stays on the sign badge and in rally voice calls.
+     */
+    val instruction: String
+        get() {
+            val side = when (direction) {
+                PaceDirection.LEFT -> "left"
+                PaceDirection.RIGHT -> "right"
+                PaceDirection.STRAIGHT -> "straight"
+            }
+            return when (grade) {
+                PaceNoteGrade.START -> "Stage start"
+                PaceNoteGrade.FINISH -> "Arrive at your destination"
+                PaceNoteGrade.STRAIGHT -> "Continue straight"
+                PaceNoteGrade.KEEP -> "Keep $side"
+                PaceNoteGrade.ROUNDABOUT ->
+                    "At the roundabout, take the " + (roundaboutExit?.let { VoicePromptPlanner.ordinal(it) + " exit" } ?: "exit")
+                PaceNoteGrade.SIX, PaceNoteGrade.FIVE -> "Bear $side"
+                PaceNoteGrade.FOUR, PaceNoteGrade.THREE, PaceNoteGrade.SQUARE -> "Turn $side"
+                PaceNoteGrade.TWO, PaceNoteGrade.ONE -> "Turn sharp $side"
+                PaceNoteGrade.HAIRPIN -> if (abs(turnAngleDeg) >= 170) "Make a U-turn" else "Turn sharp $side"
+            }
+        }
+
+    /** Short form of [instruction] for the "then ..." part of a card. */
+    val shortInstruction: String
+        get() = when (grade) {
+            PaceNoteGrade.FINISH -> "Arrive"
+            PaceNoteGrade.ROUNDABOUT -> "Roundabout" + (roundaboutExit?.let { ", exit $it" } ?: "")
+            else -> instruction
+        }
+
     private fun dirWord(): String = when (direction) {
         PaceDirection.LEFT -> "Left"
         PaceDirection.RIGHT -> "Right"
@@ -120,7 +153,11 @@ object PaceNoteGrader {
             angle > 8 -> PaceDirection.RIGHT
             else -> PaceDirection.STRAIGHT
         }
-        val absAngle = abs(angle)
+        // OSRM's modifier is its own classification of the turn and is more reliable than the two
+        // bearings at the junction point, which follow turn lanes and slip roads. Keep the graded
+        // angle inside the range the modifier allows, so "turn left" is never called as a gentle
+        // bend (or a keep) and "slight right" is never called as a square.
+        val absAngle = adjustedAngleForModifier(abs(angle), modifier)
 
         return when (maneuver.type) {
             "depart" -> null
@@ -136,7 +173,7 @@ object PaceNoteGrader {
                     PaceNote(PaceNoteGrade.ROUNDABOUT, direction, angle, maneuver.roundaboutExit)
                 }
             "fork", "off ramp", "on ramp", "merge" ->
-                if (absAngle < 35) {
+                if (absAngle < 35 && !isRealTurnModifier(modifier)) {
                     PaceNote(PaceNoteGrade.KEEP, if (direction == PaceDirection.STRAIGHT) PaceDirection.RIGHT else direction, angle)
                 } else {
                     PaceNote(gradeForAngle(absAngle, atJunction = false, modifier = modifier), direction, angle)
@@ -153,6 +190,17 @@ object PaceNoteGrader {
                 }
             }
         }
+    }
+
+    /** "left", "right", "sharp left", "sharp right", "uturn": the driver really turns, not just bears. */
+    private fun isRealTurnModifier(modifier: String): Boolean =
+        modifier == "uturn" || ((modifier.contains("left") || modifier.contains("right")) && !modifier.startsWith("slight"))
+
+    internal fun adjustedAngleForModifier(absAngle: Int, modifier: String): Int = when {
+        modifier.startsWith("sharp") -> absAngle.coerceIn(110, 179)
+        modifier.startsWith("slight") -> absAngle.coerceAtMost(44)
+        modifier == "left" || modifier == "right" -> absAngle.coerceIn(60, 149)
+        else -> absAngle
     }
 
     internal fun gradeForAngle(absAngle: Int, atJunction: Boolean, modifier: String): PaceNoteGrade = when {
