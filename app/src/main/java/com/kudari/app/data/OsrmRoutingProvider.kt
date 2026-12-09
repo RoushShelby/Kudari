@@ -239,7 +239,12 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                             roadName = roadName,
                             distanceFromStartMeters = along,
                             roundaboutExit = if (maneuver.has("exit")) maneuver.optInt("exit") else null,
-                            isWaypoint = type == "arrive" && !isLastLeg
+                            isWaypoint = type == "arrive" && !isLastLeg,
+                            // Highway exits: the exit number and the sign text ("251", "Hester's Crossing").
+                            exitNumber = step.optString("exits").takeIf { it.isNotBlank() }
+                                ?.substringBefore(';')?.trim(),
+                            destinations = step.optString("destinations").takeIf { it.isNotBlank() }
+                                ?.replace(";", ", ")?.trim()
                         )
                     )
                 }

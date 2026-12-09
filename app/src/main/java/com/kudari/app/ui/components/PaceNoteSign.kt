@@ -74,7 +74,7 @@ fun PaceNoteBanner(
         ) {
             PaceNoteSign(note = guidance.note, size = 74.dp)
             Column(
-                modifier = Modifier.widthIn(max = 220.dp),
+                modifier = Modifier.widthIn(max = 250.dp),
                 verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
@@ -107,7 +107,7 @@ fun PaceNoteBanner(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = guidance.roadName ?: "Unnamed road",
+                    text = roadLine(guidance),
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = Color(0xFFD4D4D8),
                     maxLines = 1,
@@ -116,6 +116,14 @@ fun PaceNoteBanner(
             }
         }
     }
+}
+
+/** Road line under the call: the road name, else where an exit or fork leads, else "Unnamed road". */
+internal fun roadLine(guidance: PaceNoteGuidance): String {
+    val toward = guidance.destinations?.takeIf { it.isNotBlank() }?.let { "Toward $it" }
+    val exit = guidance.note.exitNumber?.takeIf { guidance.note.grade == PaceNoteGrade.EXIT }?.let { "Exit $it" }
+    val main = guidance.roadName?.takeIf { it.isNotBlank() } ?: toward ?: return exit ?: "Unnamed road"
+    return if (exit != null) "$exit · $main" else main
 }
 
 @Composable
@@ -130,7 +138,8 @@ fun PaceNoteSign(
         PaceNoteGrade.START -> "START"
         PaceNoteGrade.FINISH -> "FINISH"
         PaceNoteGrade.ROUNDABOUT -> note.roundaboutExit?.let { "R$it" } ?: "Rb"
-        PaceNoteGrade.STRAIGHT, PaceNoteGrade.KEEP -> ""
+        // The exit number goes on the road line ("Exit 251 · Toward ..."), keeping the arrow clear.
+        PaceNoteGrade.STRAIGHT, PaceNoteGrade.KEEP, PaceNoteGrade.EXIT -> ""
         else -> note.grade.label
     }
     Box(modifier = modifier.size(size)) {
