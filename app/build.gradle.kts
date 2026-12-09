@@ -48,7 +48,11 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      // R8 shrinks and obfuscates the release build and drops unused resources. Libraries bring
+      // their own keep rules; ours are in proguard-rules.pro. CI saves mapping.txt with each
+      // release so crash stack traces can be decoded.
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       signingConfig = signingConfigs.getByName("release")
     }
