@@ -432,7 +432,16 @@ data class RouteOption(
     val sourceLabel: String,
     val maneuvers: List<com.kudari.app.navigation.RouteManeuver> = emptyList(),
     /** True when the driver asked to avoid tolls but the router could not honour it. */
-    val tollAvoidanceUnavailable: Boolean = false
+    val tollAvoidanceUnavailable: Boolean = false,
+    /** Crashes, jams and closures on this route, for the "on your route" warning. */
+    val trafficAlerts: List<RouteTrafficAlert> = emptyList()
+)
+
+/** One crash, jam or hazard found along a route. */
+data class RouteTrafficAlert(
+    val id: String,
+    val type: RoadReportType,
+    val label: String
 )
 
 data class DestinationSuggestion(
@@ -523,7 +532,9 @@ data class OsmRoadMarker(
     val type: RoadReportType,
     val label: String,
     val lat: Double,
-    val lng: Double
+    val lng: Double,
+    /** Delay the source reports for this incident, in seconds (0 when unknown). */
+    val delaySeconds: Long = 0L
 )
 
 /** Marker outline used for a place category, so categories read at a glance by shape and color. */

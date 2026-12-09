@@ -742,6 +742,25 @@ private fun RouteChoiceCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1
             )
+            routeTrafficNote(route)?.let { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = trafficColor,
+                    maxLines = 1
+                )
+            }
         }
     }
+}
+
+/** "+13 min traffic • Crash" under a route's ETA, or null when the route is clear. */
+internal fun routeTrafficNote(route: RouteOption): String? {
+    val parts = mutableListOf<String>()
+    val delayMin = route.trafficDelaySeconds / 60L
+    if (delayMin >= 1L) parts += "+$delayMin min traffic"
+    val crashes = route.trafficAlerts.count { it.type == com.kudari.app.model.RoadReportType.ACCIDENT }
+    if (crashes > 0) parts += if (crashes == 1) "Crash" else "$crashes crashes"
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" • ")
 }

@@ -17,6 +17,7 @@ import com.kudari.app.model.PoiCategory
 import com.kudari.app.model.RoadReport
 import com.kudari.app.model.RoadReportType
 import com.kudari.app.model.RouteOption
+import com.kudari.app.model.RouteTrafficAlert
 import com.kudari.app.navigation.RouteManeuver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -53,6 +54,8 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         const val VALHALLA_ROUTE_URL = "https://valhalla1.openstreetmap.de/route"
         const val ROUTING_FAILED_MESSAGE =
             "Couldn't reach the route servers. Check your connection and try again."
+        const val MAX_CORRIDOR_SAMPLES = 200
+        const val CORRIDOR_RADIUS_M = 350.0
     }
 
     suspend fun fetchBestRoutes(
@@ -62,7 +65,9 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         destLng: Double,
         activeReports: List<RoadReport> = emptyList(),
         viaPoints: List<GeoPointData> = emptyList(),
-        avoidTolls: Boolean = false
+        avoidTolls: Boolean = false,
+        liveIncidents: List<OsmRoadMarker> = emptyList(),
+        liveTrafficTime: (suspend (slot: Int, points: List<GeoPointData>, freeFlowSeconds: Long) -> LiveTrafficTime?)? = null
     ): Result<List<RouteOption>> = withContext(Dispatchers.IO) {
         try {
             val waypoints = buildList {
@@ -116,20 +121,30 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                     ?: decodePolyline6(route.optString("geometry"))
                 val maneuvers = parseManeuvers(route.optJSONArray("legs"))
 
-                val (incidentCount, incidentPenaltySec) = scoreCorridorReports(pts, activeReports)
-                val adjustedDurationSec = baseDurationSec + incidentPenaltySec
+                val (crowdCount, crowdPenaltySec) = scoreCorridorReports(pts, activeReports)
+                val liveAlerts = liveIncidentsAlong(pts, liveIncidents)
+                val livePenaltySec = liveAlerts.sumOf { (_, marker) -> incidentPenaltySeconds(marker) }
+                val incidentCount = crowdCount + liveAlerts.size
+                // TomTom's live time already counts its own crashes and jams, so only Kudari's own
+                // crowd reports are added on top. Without it, every alert adds its own delay.
+                val live = liveTrafficTime?.invoke(i, pts, baseDurationSec)
+                val adjustedDurationSec: Long
+                val estDelaySec: Long
+                if (live != null) {
+                    adjustedDurationSec = live.travelTimeSeconds + crowdPenaltySec
+                    estDelaySec = (adjustedDurationSec - baseDurationSec).coerceAtLeast(live.trafficDelaySeconds + crowdPenaltySec)
+                } else {
+                    val incidentPenaltySec = crowdPenaltySec + livePenaltySec
+                    adjustedDurationSec = baseDurationSec + incidentPenaltySec
+                    estDelaySec = incidentPenaltySec
+                }
                 val avgSpeedMs = if (adjustedDurationSec > 0L) distMeters / adjustedDurationSec else 12.0
                 val congestion = when {
-                    incidentPenaltySec >= 300L || avgSpeedMs < 7.5 -> CongestionLevel.HEAVY
-                    incidentPenaltySec >= 90L || avgSpeedMs < 13.5 -> CongestionLevel.MODERATE
+                    estDelaySec >= 300L || avgSpeedMs < 7.5 -> CongestionLevel.HEAVY
+                    estDelaySec >= 90L || avgSpeedMs < 13.5 -> CongestionLevel.MODERATE
                     else -> CongestionLevel.CLEAR
                 }
-                val estDelaySec = incidentPenaltySec + when {
-                    incidentPenaltySec > 0L -> 0L
-                    congestion == CongestionLevel.HEAVY -> (baseDurationSec * 0.20).toLong()
-                    congestion == CongestionLevel.MODERATE -> (baseDurationSec * 0.08).toLong()
-                    else -> 0L
-                }
+                val trafficAlerts = liveAlerts.map { (_, m) -> RouteTrafficAlert(m.id, m.type, m.label) }
 
                 val label = when {
                     viaPoints.isNotEmpty() -> "Custom Stage Route"
@@ -142,10 +157,11 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                     usesTolls -> " • Tolls could not be avoided"
                     else -> " • No tolls"
                 }
+                val base = if (live != null) "OpenStreetMap + TomTom live traffic" else "OpenStreetMap Live"
                 val sourceNote = if (incidentCount > 0) {
-                    "OpenStreetMap + $incidentCount Crowd Alert${if (incidentCount == 1) "" else "s"}$tollNote"
+                    "$base + $incidentCount Traffic Alert${if (incidentCount == 1) "" else "s"}$tollNote"
                 } else {
-                    "OpenStreetMap Live$tollNote"
+                    "$base$tollNote"
                 }
                 options.add(
                     RouteOption(
@@ -159,7 +175,8 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                         recommended = i == 0,
                         sourceLabel = sourceNote,
                         maneuvers = maneuvers,
-                        tollAvoidanceUnavailable = avoidTolls && (tollAvoidanceUnavailable || usesTolls)
+                        tollAvoidanceUnavailable = avoidTolls && (tollAvoidanceUnavailable || usesTolls),
+                        trafficAlerts = trafficAlerts
                     )
                 )
             }
@@ -381,12 +398,7 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
     ): Pair<Int, Long> {
         var incidentPenaltySec = 0L
         var incidentCount = 0
-        val sampledPts = if (pts.size > 40) {
-            val step = (pts.size / 40).coerceAtLeast(1)
-            pts.filterIndexed { idx, _ -> idx % step == 0 }
-        } else {
-            pts
-        }
+        val sampledPts = corridorSamples(pts)
         activeReports.forEach { report ->
             val type = RoadReportType.fromKey(report.reportType)
             val affectsFlow = type == RoadReportType.ACCIDENT ||
@@ -405,5 +417,43 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
             }
         }
         return incidentCount to incidentPenaltySec
+    }
+
+    /** Route points to test alerts against: dense enough that a 350 m radius doesn't skip roads. */
+    private fun corridorSamples(pts: List<GeoPointData>): List<GeoPointData> =
+        if (pts.size > MAX_CORRIDOR_SAMPLES) {
+            val step = (pts.size / MAX_CORRIDOR_SAMPLES).coerceAtLeast(1)
+            pts.filterIndexed { idx, _ -> idx % step == 0 || idx == pts.lastIndex }
+        } else {
+            pts
+        }
+
+    /** Live crashes, jams and hazards (TomTom) that sit on this route, in route order. */
+    internal fun liveIncidentsAlong(
+        pts: List<GeoPointData>,
+        incidents: List<OsmRoadMarker>
+    ): List<Pair<Int, OsmRoadMarker>> {
+        if (incidents.isEmpty() || pts.isEmpty()) return emptyList()
+        val sampled = corridorSamples(pts)
+        return incidents.mapNotNull { marker ->
+            val affectsFlow = marker.type == RoadReportType.ACCIDENT ||
+                marker.type == RoadReportType.TRAFFIC_JAM ||
+                marker.type == RoadReportType.HAZARD
+            if (!affectsFlow) return@mapNotNull null
+            val idx = sampled.indexOfFirst { pt ->
+                GpsTelemetryManager.haversineMeters(pt.lat, pt.lng, marker.lat, marker.lng) <= CORRIDOR_RADIUS_M
+            }
+            if (idx < 0) null else idx to marker
+        }.sortedBy { it.first }
+    }
+
+    /** Delay to add for one live incident: what TomTom reports, or a typical figure for its kind. */
+    internal fun incidentPenaltySeconds(marker: OsmRoadMarker): Long {
+        val typical = when (marker.type) {
+            RoadReportType.ACCIDENT -> 360L
+            RoadReportType.TRAFFIC_JAM -> 240L
+            else -> 90L
+        }
+        return if (marker.delaySeconds > 0L) marker.delaySeconds else typical
     }
 }

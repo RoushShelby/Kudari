@@ -21,6 +21,7 @@ import com.kudari.app.model.MapStyle
 import com.kudari.app.model.MinuteUpdateItem
 import com.kudari.app.model.OsmRoadMarker
 import com.kudari.app.data.LiveTrafficIncidentService
+import com.kudari.app.data.LiveTrafficTimeService
 import com.kudari.app.model.RecordingState
 import com.kudari.app.model.RoadReport
 import com.kudari.app.model.EnforcementAlerts
@@ -28,6 +29,7 @@ import com.kudari.app.model.RoadReportType
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.model.RouteOption
+import com.kudari.app.model.RouteTrafficWarning
 import com.kudari.app.model.RoutePointSample
 import com.kudari.app.model.SpeedSample
 import com.kudari.app.model.UnitFormatter
@@ -167,8 +169,14 @@ class KudariViewModel(
     // App-lifetime scope for saving a finished drive, so closing the screen cannot cancel the save.
     private val saveScope: CoroutineScope? = null,
     // Reads directions aloud; null in tests and previews.
-    private val voiceAnnouncer: VoiceAnnouncer? = null
+    private val voiceAnnouncer: VoiceAnnouncer? = null,
+    // Live traffic drive times (TomTom), so the ETA counts rush hour and crashes.
+    private val liveTrafficTimeService: LiveTrafficTimeService = LiveTrafficTimeService()
 ) : ViewModel() {
+
+    // Crashes and jams already announced for the current destination, so each is said once.
+    private var trafficAlertDestKey: String? = null
+    private val announcedTrafficAlertIds = mutableSetOf<String>()
 
     private val voicePlanner = VoicePromptPlanner()
 
@@ -1853,6 +1861,12 @@ class KudariViewModel(
             lastRouteAlongMeters?.let { t.totalMeters - it }
         }
 
+        // Live crashes and jams near both ends of the trip feed the ETA, not just the map.
+        val liveIncidents = routeLiveIncidents(origin, dest.lat, dest.lng)
+        val destKey = String.format(Locale.US, "%.4f_%.4f_%b", dest.lat, dest.lng, stateNow.preferences.avoidTolls)
+        val fetchLiveTimes = liveTrafficTimeService.shouldFetch(destKey, force = !silent || isReroute)
+        if (fetchLiveTimes) liveTrafficTimeService.markFetched(destKey)
+
         val result = trafficService.fetchBestRoutes(
             originLat = origin.lat,
             originLng = origin.lng,
@@ -1860,7 +1874,13 @@ class KudariViewModel(
             destLng = dest.lng,
             activeReports = stateNow.roadReports,
             viaPoints = via,
-            avoidTolls = stateNow.preferences.avoidTolls
+            avoidTolls = stateNow.preferences.avoidTolls,
+            liveIncidents = liveIncidents,
+            liveTrafficTime = if (liveTrafficTimeService.isEnabled) {
+                { slot, pts, freeFlow -> liveTrafficTimeService.forRoute(destKey, slot, pts, freeFlow, fetchLiveTimes) }
+            } else {
+                null
+            }
         )
 
         result.fold(
@@ -1898,6 +1918,9 @@ class KudariViewModel(
                         it.copy(statusMessage = "No toll-free route found. This route uses a toll road.")
                     }
                 }
+                if (!tollWarning) {
+                    warnAboutRouteTraffic(destKey, options.getOrNull(keepIdx), firstLook = !silent)
+                }
                 // Refresh the pace note right away rather than waiting for the next fix.
                 _session.value.currentLocation?.let { loc ->
                     updateRouteGuidance(loc, _session.value.gpsAccuracyMeters)
@@ -1912,6 +1935,37 @@ class KudariViewModel(
                 }
             }
         )
+    }
+
+    /** Live TomTom incidents around the start and, for longer trips, the destination. */
+    private suspend fun routeLiveIncidents(origin: GeoPointData, destLat: Double, destLng: Double): List<OsmRoadMarker> {
+        if (!liveIncidentService.isEnabled) return emptyList()
+        val nearStart = liveIncidentService.fetchNearby(origin.lat, origin.lng).getOrNull() ?: liveIncidentMarkers
+        val farTrip = GpsTelemetryManager.haversineMeters(origin.lat, origin.lng, destLat, destLng) > 15_000.0
+        val nearEnd = if (farTrip) liveIncidentService.fetchNearby(destLat, destLng).getOrNull().orEmpty() else emptyList()
+        return (nearStart + nearEnd).distinctBy { it.id }
+    }
+
+    /**
+     * Tells the driver about crashes and jams on their route, once each, and about heavy traffic
+     * when a route is first planned, on screen and by voice when voice directions are on.
+     */
+    private fun warnAboutRouteTraffic(destKey: String, route: RouteOption?, firstLook: Boolean) {
+        if (route == null) return
+        if (trafficAlertDestKey != destKey) {
+            trafficAlertDestKey = destKey
+            announcedTrafficAlertIds.clear()
+        }
+        val fresh = route.trafficAlerts.filter { it.id !in announcedTrafficAlertIds }
+        announcedTrafficAlertIds += fresh.map { it.id }
+        val delayMin = route.trafficDelaySeconds / 60L
+        val message = RouteTrafficWarning.message(fresh, delayMin, firstLook) ?: return
+        _session.update { it.copy(statusMessage = message.text) }
+        val state = _session.value
+        if (state.voiceDirectionsEnabled) {
+            val rally = localPrefsStore.backupSettings.value.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
+            voiceAnnouncer?.speak(message.spoken, rally)
+        }
     }
 
     // --- Live Community Road Reports (Police, Accidents, Hazards, Jams, Speed Cams) ---
