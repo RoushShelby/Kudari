@@ -47,6 +47,16 @@ class PaceNotesTest {
     }
 
     @Test
+    fun offRampsAreExitsWithTheirNumber() {
+        val m = RouteManeuver(0.0, 0.0, "off ramp", "slight right", 0, 12, null, 0.0, exitNumber = "251", destinations = "Hester's Crossing")
+        val note = PaceNoteGrader.grade(m)!!
+        assertEquals(PaceNoteGrade.EXIT, note.grade)
+        assertEquals(PaceDirection.RIGHT, note.direction)
+        assertEquals("Exit using the right lane", note.instruction)
+        assertEquals("Take exit 251 using the right lane", note.spokenInstruction)
+    }
+
+    @Test
     fun cardWordingIsPlain() {
         assertEquals("Turn left", PaceNoteGrader.grade(maneuver("turn", "left", 90, 0))!!.instruction)
         assertEquals("Bear right", PaceNoteGrader.grade(maneuver("turn", "slight right", 0, 20))!!.instruction)
