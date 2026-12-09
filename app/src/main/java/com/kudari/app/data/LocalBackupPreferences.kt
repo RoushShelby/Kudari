@@ -45,7 +45,7 @@ data class BackupStorageSettings(
     /** Read turn-by-turn directions out loud while following a route. On by default. */
     val voiceDirectionsEnabled: Boolean = true,
     /** Casual sentences or rally pace notes, independent of the app's look. */
-    val voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.PACE_NOTES,
+    val voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.CASUAL,
     /** Text-to-speech voice picked in Settings > Driving; null uses the phone's default voice. */
     val voiceName: String? = null,
     /** Speech speed, 1.0 is normal. */

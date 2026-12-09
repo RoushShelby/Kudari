@@ -172,7 +172,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     voiceDirectionsEnabled: Boolean = true,
     onVoiceDirectionsChanged: (Boolean) -> Unit = {},
-    voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.PACE_NOTES,
+    voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.CASUAL,
     onVoiceDirectionStyleChanged: (VoiceDirectionStyle) -> Unit = {},
     voiceChoices: List<VoiceChoice> = emptyList(),
     voiceName: String? = null,

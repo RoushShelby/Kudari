@@ -9,7 +9,7 @@ enum class VoiceDirectionStyle(val label: String, val example: String) {
     PACE_NOTES("Rally pace notes", "\"150, 4 left into square right\"");
 
     companion object {
-        fun fromKey(raw: String?): VoiceDirectionStyle = entries.firstOrNull { it.name == raw } ?: PACE_NOTES
+        fun fromKey(raw: String?): VoiceDirectionStyle = entries.firstOrNull { it.name == raw } ?: CASUAL
     }
 }
 
