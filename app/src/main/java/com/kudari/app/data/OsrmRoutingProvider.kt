@@ -29,8 +29,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -45,6 +47,11 @@ import kotlin.coroutines.resume
  * still exposes the same `fetchBestRoutes` call.
  */
 internal class OsrmRoutingProvider(private val client: OkHttpClient) {
+
+    private companion object {
+        /** FOSSGIS public Valhalla server, used only when Avoid tolls is on. */
+        const val VALHALLA_ROUTE_URL = "https://valhalla1.openstreetmap.de/route"
+    }
 
     suspend fun fetchBestRoutes(
         originLat: Double,
@@ -73,17 +80,21 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
             val routesArr: JSONArray
             var tollAvoidanceUnavailable = false
             if (avoidTolls) {
-                // The public server can reject or ignore exclude=toll, so check the routes it
-                // sends back for toll roads instead of trusting the request alone.
-                val excluded = executeOsrm("$baseUrl&exclude=toll")?.optJSONArray("routes")
+                // The public OSRM server does not honour exclude=toll, and its alternatives
+                // all use the same tolled main road (e.g. 183A), so filtering them leaves
+                // nothing toll-free. Ask Valhalla first: it routes around tolls and answers
+                // in the same OSRM format. Fall back to OSRM, still checking for toll roads.
+                val valhalla = executeValhallaTollFree(waypoints, viaPoints.isEmpty())
+                val excluded by lazy { executeOsrm("$baseUrl&exclude=toll")?.optJSONArray("routes") }
                 val plain by lazy { executeOsrm(baseUrl)?.optJSONArray("routes") }
-                val tollFree = excluded?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
+                val tollFree = valhalla?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
+                    ?: excluded?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
                     ?: plain?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
                 if (tollFree != null) {
                     routesArr = tollFree
                 } else {
                     tollAvoidanceUnavailable = true
-                    routesArr = excluded ?: plain
+                    routesArr = valhalla?.takeIf { it.length() > 0 } ?: excluded ?: plain
                         ?: return@withContext Result.failure(Exception("OSRM routing failed"))
                 }
             } else {
@@ -97,7 +108,8 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                 val route = routesArr.getJSONObject(i)
                 val distMeters = route.optDouble("distance", 0.0)
                 val baseDurationSec = route.optDouble("duration", 0.0).toLong()
-                val pts = parseGeoJsonPoints(route.optJSONObject("geometry"))
+                val pts = route.optJSONObject("geometry")?.let { parseGeoJsonPoints(it) }
+                    ?: decodePolyline6(route.optString("geometry"))
                 val maneuvers = parseManeuvers(route.optJSONArray("legs"))
 
                 val (incidentCount, incidentPenaltySec) = scoreCorridorReports(pts, activeReports)
@@ -185,6 +197,61 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         return false
     }
 
+    /**
+     * Toll-avoiding routes from the FOSSGIS Valhalla server, in OSRM's JSON shape so the
+     * rest of the parsing is shared. use_tolls=0 makes Valhalla route around toll roads
+     * whenever a toll-free way exists. Returns null if the server fails.
+     */
+    private fun executeValhallaTollFree(
+        waypoints: List<Pair<Double, Double>>,
+        wantAlternatives: Boolean
+    ): JSONArray? {
+        val body = buildValhallaTollFreeRequest(waypoints, wantAlternatives).toString()
+        val request = Request.Builder()
+            .url(VALHALLA_ROUTE_URL)
+            .header("User-Agent", AppIdentity.USER_AGENT)
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    Log.d("TrafficRouting", "Valhalla HTTP ${response.code}: ${text.take(160)}")
+                    return null
+                }
+                val json = JSONObject(text)
+                if (json.optString("code") != "Ok") null
+                else json.optJSONArray("routes")?.takeIf { it.length() > 0 }
+            }
+        } catch (e: Exception) {
+            e.rethrowIfCancellation()
+            Log.d("TrafficRouting", "Valhalla request failed: ${e.message}")
+            null
+        }
+    }
+
+    /** The Valhalla request body: car costing that avoids tolls, answered as OSRM JSON. */
+    internal fun buildValhallaTollFreeRequest(
+        waypoints: List<Pair<Double, Double>>,
+        wantAlternatives: Boolean
+    ): JSONObject {
+        val locations = JSONArray()
+        waypoints.forEach { (lng, lat) ->
+            locations.put(JSONObject().put("lat", lat).put("lon", lng).put("type", "break"))
+        }
+        return JSONObject()
+            .put("locations", locations)
+            .put("costing", "auto")
+            .put(
+                "costing_options",
+                JSONObject().put("auto", JSONObject().put("use_tolls", 0.0))
+            )
+            .put("format", "osrm")
+            .put("shape_format", "geojson")
+            .put("directions_options", JSONObject().put("language", "en-US"))
+            .apply { if (wantAlternatives) put("alternates", 2) }
+    }
+
     private fun executeOsrm(url: String): JSONObject? {
         val request = Request.Builder()
             .url(url)
@@ -261,6 +328,37 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                     lng = pair.getDouble(0)
                 )
             )
+        }
+        return pts
+    }
+
+    /** Decodes a polyline6 string (Valhalla's default shape) into points. */
+    internal fun decodePolyline6(encoded: String): List<GeoPointData> {
+        val pts = mutableListOf<GeoPointData>()
+        var index = 0
+        var lat = 0L
+        var lng = 0L
+        while (index < encoded.length) {
+            var result = 0L
+            var shift = 0
+            var b: Int
+            do {
+                if (index >= encoded.length) return pts
+                b = encoded[index++].code - 63
+                result = result or ((b and 0x1f).toLong() shl shift)
+                shift += 5
+            } while (b >= 0x20)
+            lat += if ((result and 1L) != 0L) (result shr 1).inv() else result shr 1
+            result = 0L
+            shift = 0
+            do {
+                if (index >= encoded.length) return pts
+                b = encoded[index++].code - 63
+                result = result or ((b and 0x1f).toLong() shl shift)
+                shift += 5
+            } while (b >= 0x20)
+            lng += if ((result and 1L) != 0L) (result shr 1).inv() else result shr 1
+            pts.add(GeoPointData(lat = lat / 1e6, lng = lng / 1e6))
         }
         return pts
     }
