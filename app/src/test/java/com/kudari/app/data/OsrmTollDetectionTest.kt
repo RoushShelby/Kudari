@@ -48,4 +48,44 @@ class OsrmTollDetectionTest {
         assertEquals(1, kept.length())
         assertFalse(provider.routeUsesTolls(kept.getJSONObject(0)))
     }
+
+    @Test
+    fun `valhalla request avoids tolls and asks for OSRM format`() {
+        val body = provider.buildValhallaRequest(
+            listOf(-97.80 to 30.50, -97.83 to 30.60),
+            wantAlternatives = true,
+            avoidTolls = true
+        )
+        assertEquals("auto", body.getString("costing"))
+        assertEquals("osrm", body.getString("format"))
+        assertEquals("geojson", body.getString("shape_format"))
+        assertEquals(0.0, body.getJSONObject("costing_options").getJSONObject("auto").getDouble("use_tolls"), 0.0)
+        val first = body.getJSONArray("locations").getJSONObject(0)
+        assertEquals(30.50, first.getDouble("lat"), 1e-9)
+        assertEquals(-97.80, first.getDouble("lon"), 1e-9)
+        assertEquals(2, body.getInt("alternates"))
+    }
+
+    @Test
+    fun `valhalla request skips alternates with stops`() {
+        val body = provider.buildValhallaRequest(
+            listOf(-97.80 to 30.50, -97.81 to 30.55, -97.83 to 30.60),
+            wantAlternatives = false,
+            avoidTolls = false
+        )
+        assertFalse(body.has("alternates"))
+        assertFalse(body.has("costing_options"))
+        assertEquals(3, body.getJSONArray("locations").length())
+    }
+
+    @Test
+    fun `polyline6 decodes to points`() {
+        // Google's reference polyline at precision 6.
+        val pts = provider.decodePolyline6("_izlhA~rlgdF_{geC~ywl@_kwzCn`{nI")
+        assertEquals(3, pts.size)
+        assertEquals(38.5, pts[0].lat, 1e-6)
+        assertEquals(-120.2, pts[0].lng, 1e-6)
+        assertEquals(43.252, pts[2].lat, 1e-6)
+        assertEquals(-126.453, pts[2].lng, 1e-6)
+    }
 }
