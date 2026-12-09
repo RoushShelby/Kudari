@@ -539,8 +539,8 @@ class KudariCarSurfaceRenderer(
             com.kudari.app.navigation.PaceNoteGrader.formatDistance(guidance.distanceToTurnMeters, snap.useMetricUnits)
         }
         val callText = buildString {
-            append(note.callout.uppercase(Locale.US))
-            guidance.intoNote?.let { append("  INTO  ").append(it.callout.uppercase(Locale.US)) }
+            append(note.instruction.uppercase(Locale.US))
+            guidance.intoNote?.let { append(", THEN ").append(it.shortInstruction.uppercase(Locale.US)) }
         }
         val roadText = (guidance.roadName ?: "Unnamed road").let { if (it.length > 28) it.take(27) + "…" else it }
 
@@ -607,7 +607,8 @@ class KudariCarSurfaceRenderer(
         val label = when (note.grade) {
             com.kudari.app.navigation.PaceNoteGrade.START -> "START"
             com.kudari.app.navigation.PaceNoteGrade.FINISH -> "FIN"
-            com.kudari.app.navigation.PaceNoteGrade.STRAIGHT -> ""
+            com.kudari.app.navigation.PaceNoteGrade.STRAIGHT,
+            com.kudari.app.navigation.PaceNoteGrade.KEEP -> ""
             com.kudari.app.navigation.PaceNoteGrade.ROUNDABOUT -> note.roundaboutExit?.let { "R$it" } ?: "Rb"
             else -> note.grade.label
         }
