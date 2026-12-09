@@ -48,6 +48,7 @@ class ParkingLotSpeedLimitTest {
         )
         assertTrue(res!!.offRoad)
         assertFalse(res.fromRoadTag)
+        assertEquals(TrafficAndRoutingService.PARKING_LOT_ESTIMATE_MPH, res.speedLimitMph)
     }
 
     @Test
@@ -58,6 +59,7 @@ class ParkingLotSpeedLimitTest {
         )
         assertTrue(res!!.offRoad)
         assertNull(res.roadName)
+        assertEquals(15, res.speedLimitMph)
     }
 
     @Test
@@ -96,6 +98,8 @@ class ParkingLotSpeedLimitTest {
             far, -97.8000, null, listOf(boulevard), 45, offRoadWhenNoMatch = true
         )
         assertTrue(res!!.offRoad)
+        assertNull(res.highwayClass)
+        assertEquals(45, res.speedLimitMph)
     }
 
     @Test
