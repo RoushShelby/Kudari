@@ -118,25 +118,7 @@ class VoicePromptPlanner {
             return sentence.replaceFirstChar { it.uppercase() } + "."
         }
 
-        private fun modernAction(note: PaceNote): String {
-            val side = when (note.direction) {
-                PaceDirection.LEFT -> "left"
-                PaceDirection.RIGHT -> "right"
-                PaceDirection.STRAIGHT -> "straight"
-            }
-            return when (note.grade) {
-                PaceNoteGrade.START -> "Stage start"
-                PaceNoteGrade.FINISH -> "Arrive at your destination"
-                PaceNoteGrade.STRAIGHT -> "Continue straight"
-                PaceNoteGrade.KEEP -> "Keep $side"
-                PaceNoteGrade.ROUNDABOUT ->
-                    "At the roundabout, take the " + (note.roundaboutExit?.let { ordinal(it) + " exit" } ?: "exit")
-                PaceNoteGrade.SIX, PaceNoteGrade.FIVE -> "Bear $side"
-                PaceNoteGrade.FOUR, PaceNoteGrade.THREE, PaceNoteGrade.SQUARE -> "Turn $side"
-                PaceNoteGrade.TWO, PaceNoteGrade.ONE -> "Turn sharp $side"
-                PaceNoteGrade.HAIRPIN -> if (kotlin.math.abs(note.turnAngleDeg) >= 170) "Make a U-turn" else "Turn sharp $side"
-            }
-        }
+        private fun modernAction(note: PaceNote): String = note.instruction
 
         /** Co-driver phrasing: distance, then the note, then what follows ("150, 4 left into square right"). */
         fun rallyCall(g: PaceNoteGuidance, distanceMeters: Double, useMetric: Boolean): String {

@@ -92,8 +92,8 @@ fun PaceNoteBanner(
                     maxLines = 1
                 )
                 val call = buildString {
-                    append(guidance.note.callout)
-                    guidance.intoNote?.let { append("  into  ").append(it.callout) }
+                    append(guidance.note.instruction)
+                    guidance.intoNote?.let { append(", then ").append(it.shortInstruction.lowercase()) }
                 }
                 Text(
                     text = call.uppercase(),
@@ -130,7 +130,7 @@ fun PaceNoteSign(
         PaceNoteGrade.START -> "START"
         PaceNoteGrade.FINISH -> "FINISH"
         PaceNoteGrade.ROUNDABOUT -> note.roundaboutExit?.let { "R$it" } ?: "Rb"
-        PaceNoteGrade.STRAIGHT -> ""
+        PaceNoteGrade.STRAIGHT, PaceNoteGrade.KEEP -> ""
         else -> note.grade.label
     }
     Box(modifier = modifier.size(size)) {
