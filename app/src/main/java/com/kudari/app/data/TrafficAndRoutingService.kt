@@ -81,6 +81,10 @@ class TrafficAndRoutingService(
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
+    /** Road corridor answers can be large in town; give them longer than other lookups. */
+    private val corridorClient: OkHttpClient = client.newBuilder()
+        .readTimeout(25, TimeUnit.SECONDS)
+        .build()
 
     // Spatial cell caches to keep OpenStreetMap Overpass & reverse-geocoding queries fast and polite
     private val corridorTiles = java.util.concurrent.CopyOnWriteArrayList<RoadCorridorTile>()
@@ -1275,18 +1279,34 @@ class TrafficAndRoutingService(
         return newTile
     }
 
-    private fun fetchRoadCorridorWays(lat: Double, lng: Double): Pair<List<RoadWaySegment>, List<List<Pair<Double, Double>>>>? {
-        val query = String.format(
+    private fun fetchRoadCorridorWays(lat: Double, lng: Double): Pair<List<RoadWaySegment>, List<List<Pair<Double, Double>>>>? =
+        // The full query (with parking lots) is much bigger in town. If it fails on every server,
+        // fall back to public roads only, so the limit still comes from the road being driven.
+        fetchRoadCorridorWays(lat, lng, withParking = true) ?: fetchRoadCorridorWays(lat, lng, withParking = false)
+
+    private fun fetchRoadCorridorWays(
+        lat: Double,
+        lng: Double,
+        withParking: Boolean
+    ): Pair<List<RoadWaySegment>, List<List<Pair<Double, Double>>>>? {
+        // Ways with their node ids and geometry, plus any speed-limit sign nodes on them so a limit
+        // can change exactly where a sign stands, even when the way itself isn't split there.
+        val roadsQuery = String.format(
             Locale.US,
-            // Ways with their node ids and geometry, plus any speed-limit sign nodes on them so a limit
-            // can change exactly where a sign stands, even when the way itself isn't split there.
-            // Service roads (parking aisles, driveways, drive-throughs) and parking lot outlines come
-            // too, only so a car in a parking lot isn't matched to the boulevard next to it.
-            "[out:json][timeout:10];way(around:1500,%.5f,%.5f)[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|living_street)$\"]->.r;.r out geom;node(w.r)[\"maxspeed\"];out;" +
-                "way(around:1500,%.5f,%.5f)[\"highway\"=\"service\"];out tags geom;" +
-                "way(around:1500,%.5f,%.5f)[\"amenity\"=\"parking\"][\"parking\"!~\"^(underground|multi-storey|rooftop|street_side|lane|on_street)$\"];out tags geom;",
-            lat, lng, lat, lng, lat, lng
+            "[out:json][timeout:25];way(around:1500,%.5f,%.5f)[\"highway\"~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|motorway_link|trunk_link|primary_link|secondary_link|living_street)$\"]->.r;.r out geom;node(w.r)[\"maxspeed\"];out;",
+            lat, lng
         )
+        // Service roads (parking aisles, driveways, drive-throughs) and parking lot outlines, only so
+        // a car in a parking lot isn't matched to the boulevard next to it. They're only needed near
+        // the car: fetching them across the whole 1.5 km corridor made the answer so big in town that
+        // it often timed out, leaving no road data at all (the "EST. 45" shown on highways).
+        val parkingQuery = String.format(
+            Locale.US,
+            "way(around:%d,%.5f,%.5f)[\"highway\"=\"service\"];out tags geom;" +
+                "way(around:%d,%.5f,%.5f)[\"amenity\"=\"parking\"][\"parking\"!~\"^(underground|multi-storey|rooftop|street_side|lane|on_street)$\"];out tags geom;",
+            PARKING_FETCH_RADIUS_M, lat, lng, PARKING_FETCH_RADIUS_M, lat, lng
+        )
+        val query = if (withParking) roadsQuery + parkingQuery else roadsQuery
         val encoded = URLEncoder.encode(query, "UTF-8")
         val endpoints = listOf(
             "https://overpass-api.de/api/interpreter?data=$encoded",
@@ -1300,7 +1320,7 @@ class TrafficAndRoutingService(
                     .header("User-Agent", AppIdentity.USER_AGENT)
                     .build()
 
-                client.newCall(request).execute().use { response ->
+                corridorClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         Log.d("TrafficRouting", "Corridor Overpass HTTP ${response.code} on $url")
                         return@use
@@ -1308,7 +1328,13 @@ class TrafficAndRoutingService(
                     val bodyStr = response.body?.string().orEmpty()
                     if (bodyStr.isBlank()) return@use
                     val root = JSONObject(bodyStr)
-                    val elements = root.optJSONArray("elements") ?: return emptyList<RoadWaySegment>() to emptyList()
+                    // Overpass answers a timed-out or overloaded query with HTTP 200, a "remark" and
+                    // partial or no data. Caching that left whole areas with no roads for 15 minutes.
+                    if (isOverpassError(root.optString("remark"))) {
+                        Log.d("TrafficRouting", "Corridor Overpass error on $url: ${root.optString("remark")}")
+                        return@use
+                    }
+                    val elements = root.optJSONArray("elements") ?: return@use
                     val ways = ArrayList<RoadWaySegment>(elements.length())
                     val parkingAreas = ArrayList<List<Pair<Double, Double>>>()
 
@@ -1410,6 +1436,9 @@ class TrafficAndRoutingService(
                             )
                         )
                     }
+                    // 1.5 km with no public road at all means the answer was cut short, not that
+                    // there are no roads: try the next server instead of caching an empty area.
+                    if (ways.none { it.highwayClass != "service" }) return@use
                     return ways to parkingAreas
                 }
             } catch (e: Exception) {
@@ -1806,6 +1835,16 @@ class TrafficAndRoutingService(
                 return offRoadResult(fallbackMph, null, null, null)
             }
             return bestResult
+        }
+
+        /** Radius around the corridor centre for parking aisles, driveways and lot outlines. */
+        private const val PARKING_FETCH_RADIUS_M = 600
+
+        /** True when an Overpass "remark" reports that the query failed (timeout, out of memory). */
+        internal fun isOverpassError(remark: String?): Boolean {
+            if (remark.isNullOrBlank()) return false
+            val r = remark.lowercase(Locale.US)
+            return "error" in r || "timed out" in r || "timeout" in r || "out of memory" in r
         }
 
         /** Service roads score as if this many metres farther than they are. */
