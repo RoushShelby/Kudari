@@ -361,15 +361,18 @@ class TrafficAndRoutingService(
 
         val unique = mutableListOf<DestinationSuggestion>()
         for (item in withDist) {
-            val isDup = unique.any { existing ->
+            val dupIndex = unique.indexOfFirst { existing ->
                 val metersApart = GpsTelemetryManager.haversineMeters(
                     existing.lat, existing.lng, item.lat, item.lng
                 )
                 metersApart < 90.0 ||
                     (metersApart < 250.0 && existing.shortName.equals(item.shortName, ignoreCase = true))
             }
-            if (!isDup) {
+            if (dupIndex < 0) {
                 unique.add(item)
+            } else {
+                // Same spot: let a named result give its name to one that is only an address.
+                unique[dupIndex] = SearchResultNaming.merge(unique[dupIndex], item)
             }
         }
         return unique
@@ -478,9 +481,16 @@ class TrafficAndRoutingService(
                         .joinToString(", ")
                         .ifBlank { shortName }
                 }
+                // A business search often comes back as just the street address; title it
+                // with the place the driver searched for and keep the address underneath.
+                val title = if (SearchResultNaming.isAddressOnly(shortName, displayName)) {
+                    SearchResultNaming.nameFromQuery(query, displayName) ?: shortName
+                } else {
+                    shortName
+                }
                 DestinationSuggestion(
                     displayName = displayName,
-                    shortName = shortName,
+                    shortName = title,
                     lat = lat,
                     lng = lng,
                     distanceMeters = dist
@@ -765,7 +775,7 @@ class TrafficAndRoutingService(
         return try {
             val encoded = URLEncoder.encode(query, "UTF-8")
             val url = buildString {
-                append("https://nominatim.openstreetmap.org/search?format=json&limit=8&q=")
+                append("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&q=")
                 append(encoded)
                 if (nearLat != null && nearLng != null) {
                     val deltaLat = if (bounded) 0.35 else 2.0
@@ -795,10 +805,19 @@ class TrafficAndRoutingService(
                 val results = mutableListOf<DestinationSuggestion>()
                 for (i in 0 until arr.length()) {
                     val obj = arr.getJSONObject(i)
-                    val displayName = obj.optString("display_name")
+                    val fullName = obj.optString("display_name")
                     val lat = obj.optString("lat").toDoubleOrNull() ?: continue
                     val lng = obj.optString("lon").toDoubleOrNull() ?: continue
-                    val shortName = displayName.split(",").take(2).joinToString(", ").trim()
+                    val placeName = obj.optString("name").trim()
+                    val shortName = placeName.ifBlank {
+                        fullName.split(",").take(2).joinToString(", ").trim()
+                    }
+                    // Name on top, the rest of the address underneath.
+                    val displayName = if (placeName.isNotBlank() && fullName.startsWith("$placeName, ")) {
+                        fullName.removePrefix("$placeName, ")
+                    } else {
+                        fullName
+                    }
                     val dist = if (nearLat != null && nearLng != null) {
                         GpsTelemetryManager.haversineMeters(nearLat, nearLng, lat, lng)
                     } else {
