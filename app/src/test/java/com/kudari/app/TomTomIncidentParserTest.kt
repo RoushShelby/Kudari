@@ -1,6 +1,9 @@
 package com.kudari.app
 
+import com.kudari.app.data.LiveTrafficTimeService
 import com.kudari.app.data.TomTomIncidentParser
+import com.kudari.app.data.TomTomRouteSummaryParser
+import com.kudari.app.model.GeoPointData
 import com.kudari.app.model.RoadReportType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -18,7 +21,7 @@ class TomTomIncidentParserTest {
     private val sample = """
         {"incidents":[
           {"type":"Feature","geometry":{"type":"Point","coordinates":[-97.7431,30.2672]},
-           "properties":{"id":"a1","iconCategory":1,"magnitudeOfDelay":3,
+           "properties":{"id":"a1","iconCategory":1,"magnitudeOfDelay":3,"delay":780,
              "events":[{"description":"Accident"}],"from":"6th St","to":"7th St","roadNumbers":["I-35"]}},
           {"type":"Feature","geometry":{"type":"LineString","coordinates":[[-95.36,29.76],[-95.35,29.77]]},
            "properties":{"id":"j1","iconCategory":6,"magnitudeOfDelay":3,
@@ -43,6 +46,8 @@ class TomTomIncidentParserTest {
         assertEquals(-97.7431, crash.lng, 1e-6)
         assertTrue(crash.label.startsWith("Crash • I-35"))
         assertTrue(crash.label.endsWith("(TomTom)"))
+        // TomTom's own delay estimate is kept so the route ETA can use it.
+        assertEquals(780L, crash.delaySeconds)
 
         val jam = markers[1]
         assertEquals(RoadReportType.TRAFFIC_JAM, jam.type)
@@ -53,6 +58,28 @@ class TomTomIncidentParserTest {
         val closure = markers[2]
         assertEquals(RoadReportType.HAZARD, closure.type)
         assertTrue(closure.label.startsWith("Road Closed • Loop 410"))
+        assertEquals(0L, closure.delaySeconds)
+    }
+
+    @Test
+    fun readsLiveTrafficRouteSummary() {
+        val body = """{"routes":[{"summary":{"lengthInMeters":9800,"travelTimeInSeconds":1500,
+            "trafficDelayInSeconds":780}}]}"""
+        val live = TomTomRouteSummaryParser.parse(body)!!
+        assertEquals(1500L, live.travelTimeSeconds)
+        assertEquals(780L, live.trafficDelaySeconds)
+        assertNull(TomTomRouteSummaryParser.parse(""))
+        assertNull(TomTomRouteSummaryParser.parse("{\"routes\":[]}"))
+    }
+
+    @Test
+    fun supportingPointsAreCappedAndKeepBothEnds() {
+        val pts = (0 until 1000).map { GeoPointData(lat = 30.0 + it * 1e-4, lng = -97.0) }
+        val json = org.json.JSONObject(LiveTrafficTimeService.supportingPointsBody(pts))
+        val arr = json.getJSONArray("supportingPoints")
+        assertEquals(LiveTrafficTimeService.MAX_SUPPORTING_POINTS, arr.length())
+        assertEquals(30.0, arr.getJSONObject(0).getDouble("latitude"), 1e-9)
+        assertEquals(pts.last().lat, arr.getJSONObject(arr.length() - 1).getDouble("latitude"), 1e-9)
     }
 
     @Test

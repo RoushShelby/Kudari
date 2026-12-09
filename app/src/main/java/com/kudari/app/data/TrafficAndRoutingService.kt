@@ -856,9 +856,14 @@ class TrafficAndRoutingService(
         destLng: Double,
         activeReports: List<RoadReport> = emptyList(),
         viaPoints: List<GeoPointData> = emptyList(),
-        avoidTolls: Boolean = false
+        avoidTolls: Boolean = false,
+        liveIncidents: List<OsmRoadMarker> = emptyList(),
+        liveTrafficTime: (suspend (slot: Int, points: List<GeoPointData>, freeFlowSeconds: Long) -> LiveTrafficTime?)? = null
     ): Result<List<RouteOption>> =
-        routing.fetchBestRoutes(originLat, originLng, destLat, destLng, activeReports, viaPoints, avoidTolls)
+        routing.fetchBestRoutes(
+            originLat, originLng, destLat, destLng, activeReports, viaPoints, avoidTolls,
+            liveIncidents, liveTrafficTime
+        )
 
     /**
      * Pulls public crowdsourced OpenStreetMap Overpass markers around the driver:
