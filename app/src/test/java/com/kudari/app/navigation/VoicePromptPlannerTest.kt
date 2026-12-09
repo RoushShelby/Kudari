@@ -24,32 +24,52 @@ class VoicePromptPlannerTest {
     )
 
     @Test
-    fun `modern gives a heads-up then a now call, once each`() {
+    fun `calls at 2 miles, half a mile and 500 feet, once each`() {
         val p = VoicePromptPlanner()
-        // 30 mph is about 13.4 m/s: heads-up inside 402 m, now call inside 94 m.
-        assertNull(p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, 900.0), 30.0, false, rally = false))
-        assertEquals(
-            "In a quarter mile, turn left onto Main Street.",
-            p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, 400.0), 30.0, false, rally = false)
-        )
-        assertNull(p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, 300.0), 30.0, false, rally = false))
-        assertEquals(
-            "Turn left onto Main Street.",
-            p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, 90.0), 30.0, false, rally = false)
-        )
-        assertNull(p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, 40.0), 30.0, false, rally = false))
+        fun at(d: Double) = p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, d, cornerAt = 9_000.0), 60.0, false, rally = false)
+        assertNull(at(4_000.0))
+        assertEquals("In 2 miles, turn left onto Main Street.", at(3_215.0))
+        assertNull(at(2_000.0))
+        assertEquals("In half a mile, turn left onto Main Street.", at(800.0))
+        assertNull(at(400.0))
+        assertEquals("In 500 feet, turn left onto Main Street.", at(150.0))
+        assertNull(at(60.0))
+        assertNull(at(10.0))
+    }
+
+    @Test
+    fun `a corner that shows up close only gets the calls still ahead`() {
+        val p = VoicePromptPlanner()
+        fun at(d: Double) = p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, d), 30.0, false, rally = false)
+        assertEquals("In a quarter mile, turn right onto Main Street.", at(400.0))
+        assertNull(at(300.0))
+        assertEquals("In 500 feet, turn right onto Main Street.", at(150.0))
     }
 
     @Test
     fun `rally reads distance, note and what follows`() {
         val p = VoicePromptPlanner()
         val into = PaceNote(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, 90)
-        assertNull(p.next(guidance(PaceNoteGrade.FOUR, PaceDirection.LEFT, 500.0, into = into), 40.0, true, rally = true))
-        assertEquals(
-            "150, 4 left into square right.",
-            p.next(guidance(PaceNoteGrade.FOUR, PaceDirection.LEFT, 152.0, into = into), 40.0, true, rally = true)
+        fun at(d: Double) = p.next(guidance(PaceNoteGrade.FOUR, PaceDirection.LEFT, d, into = into), 40.0, true, rally = true)
+        assertEquals("800 meters, 4 left.", at(790.0))
+        assertNull(at(500.0))
+        assertEquals("150, 4 left into square right.", at(149.0))
+        assertNull(at(100.0))
+    }
+
+    @Test
+    fun `exits are called with the lane and exit number`() {
+        val exit = PaceNoteGuidance(
+            note = PaceNote(PaceNoteGrade.EXIT, PaceDirection.RIGHT, 15, exitNumber = "251"),
+            distanceToTurnMeters = 800.0,
+            roadName = null,
+            destinations = "Hester's Crossing"
         )
-        assertNull(p.next(guidance(PaceNoteGrade.FOUR, PaceDirection.LEFT, 100.0, into = into), 40.0, true, rally = true))
+        assertEquals(
+            "In half a mile, take exit 251 using the right lane toward Hester's Crossing.",
+            VoicePromptPlanner.modernCall(exit, 800.0, false)
+        )
+        assertEquals("Exit using the right lane", exit.note.instruction)
     }
 
     @Test

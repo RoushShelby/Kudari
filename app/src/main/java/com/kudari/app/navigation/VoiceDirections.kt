@@ -25,22 +25,26 @@ enum class VoiceDirectionStyle(val label: String, val example: String) {
 class VoicePromptPlanner {
 
     private var currentKey: String? = null
-    private var earlySpoken = false
-    private var nearSpoken = false
+    /** Highest call stage spoken for the current corner: -1 none, 0 = 2 mi, 1 = half a mile, 2 = 500 ft. */
+    private var spokenStage = -1
     private var wasOffRoute = false
 
     /** Forget every call made so far (a new drive, or directions were switched back on). */
     fun reset() {
         currentKey = null
-        earlySpoken = false
-        nearSpoken = false
+        spokenStage = -1
         wasOffRoute = false
     }
 
     /**
      * Returns the phrase to speak for this GPS fix, or null when nothing new needs saying.
      * Call once per fix while a route is being followed.
+     *
+     * Each corner is announced at up to three points: 2 miles, half a mile and 500 feet out
+     * (3 km, 800 m and 150 m in metric). A corner that first shows up already inside a point
+     * (just after the previous turn, or after a reroute) gets only the calls still ahead of it.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun next(guidance: PaceNoteGuidance?, speedMph: Double, useMetric: Boolean, rally: Boolean): String? {
         if (guidance == null) {
             currentKey = null
@@ -59,50 +63,27 @@ class VoicePromptPlanner {
         val key = "${guidance.note.callout}@${(cornerAt / 25.0).roundToInt()}"
         if (key != currentKey) {
             currentKey = key
-            earlySpoken = false
-            nearSpoken = false
+            spokenStage = -1
         }
 
         val dist = guidance.distanceToTurnMeters
-        val metersPerSecond = speedMph.coerceAtLeast(0.0) * 0.44704
-        return if (rally) nextRally(guidance, dist, metersPerSecond, useMetric) else nextModern(guidance, dist, metersPerSecond, useMetric)
-    }
-
-    private fun nextRally(g: PaceNoteGuidance, dist: Double, mps: Double, useMetric: Boolean): String? {
-        if (nearSpoken) return null
-        val lead = rallyLeadMeters(mps)
-        if (dist > lead) return null
-        nearSpoken = true
-        earlySpoken = true
-        return rallyCall(g, dist, useMetric)
-    }
-
-    private fun nextModern(g: PaceNoteGuidance, dist: Double, mps: Double, useMetric: Boolean): String? {
-        if (nearSpoken) return null
-        val near = modernNearMeters(mps)
-        if (dist <= near) {
-            // A corner that showed up already close (just after starting or a reroute) gets its distance.
-            val withDistance = dist >= 60.0 && !earlySpoken
-            nearSpoken = true
-            earlySpoken = true
-            return modernCall(g, if (withDistance) dist else null, useMetric)
+        val stages = callPointsMeters(useMetric)
+        val stage = stages.indexOfLast { dist <= it }
+        if (stage < 0 || stage <= spokenStage) return null
+        spokenStage = stage
+        val last = stage == stages.lastIndex
+        return if (rally) {
+            rallyCall(guidance, dist, useMetric, finalCall = last)
+        } else {
+            // The last call keeps its distance unless the corner is right there.
+            modernCall(guidance, if (dist >= 40.0) dist else null, useMetric)
         }
-        if (!earlySpoken && dist <= modernEarlyMeters(mps) && dist >= near + 150.0) {
-            earlySpoken = true
-            return modernCall(g, dist, useMetric)
-        }
-        return null
     }
 
     companion object {
-        /** A rally note is read about 9 seconds out, never closer than 120 m or further than 450 m. */
-        fun rallyLeadMeters(mps: Double): Double = (mps * 9.0).coerceIn(120.0, 450.0)
-
-        /** The "now" call: about 7 seconds out, between 70 m and 300 m. */
-        fun modernNearMeters(mps: Double): Double = (mps * 7.0).coerceIn(70.0, 300.0)
-
-        /** The heads-up call: about 30 seconds out, between 400 m and 2 km. */
-        fun modernEarlyMeters(mps: Double): Double = (mps * 30.0).coerceIn(400.0, 2000.0)
+        /** Where calls are made: 2 mi, 0.5 mi and 500 ft, or 3 km, 800 m and 150 m. */
+        fun callPointsMeters(useMetric: Boolean): List<Double> =
+            if (useMetric) listOf(3000.0, 800.0, 150.0) else listOf(3218.7, 804.7, 152.4)
 
         fun modernCall(g: PaceNoteGuidance, distanceMeters: Double?, useMetric: Boolean): String {
             val prefix = distanceMeters?.let { "In ${spokenDistance(it, useMetric)}, " }.orEmpty()
@@ -111,20 +92,25 @@ class VoicePromptPlanner {
             val body = when (g.note.grade) {
                 PaceNoteGrade.FINISH -> if (prefix.isEmpty()) "Your destination is ahead" else "you will arrive at your destination"
                 PaceNoteGrade.START -> if (prefix.isEmpty()) "The stage start is ahead" else "you will reach the stage start"
-                else -> action + (road?.let { " onto $it" } ?: "")
+                else -> action + (road?.let { " onto $it" } ?: g.destinations?.takeIf { it.isNotBlank() }?.let { " toward $it" } ?: "")
             }
             val then = g.intoNote?.takeIf { prefix.isEmpty() }?.let { ", then ${modernAction(it).replaceFirstChar { c -> c.lowercase() }}" }.orEmpty()
             val sentence = prefix + (if (prefix.isEmpty()) body else body.replaceFirstChar { it.lowercase() }) + then
             return sentence.replaceFirstChar { it.uppercase() } + "."
         }
 
-        private fun modernAction(note: PaceNote): String = note.instruction
+        private fun modernAction(note: PaceNote): String = note.spokenInstruction
 
         /** Co-driver phrasing: distance, then the note, then what follows ("150, 4 left into square right"). */
-        fun rallyCall(g: PaceNoteGuidance, distanceMeters: Double, useMetric: Boolean): String {
+        fun rallyCall(g: PaceNoteGuidance, distanceMeters: Double, useMetric: Boolean, finalCall: Boolean = true): String {
             val note = rallyNote(g.note)
-            val into = g.intoNote?.let { " into ${rallyNote(it)}" }.orEmpty()
-            val lead = if (distanceMeters >= 40.0) rallyDistance(distanceMeters, useMetric) + ", " else ""
+            val into = g.intoNote?.takeIf { finalCall }?.let { " into ${rallyNote(it)}" }.orEmpty()
+            val lead = when {
+                distanceMeters < 40.0 -> ""
+                // Early heads-up calls are read like a road sign: "2 miles", "half a mile".
+                !finalCall -> spokenDistance(distanceMeters, useMetric) + ", "
+                else -> rallyDistance(distanceMeters, useMetric) + ", "
+            }
             return (lead + note + into).replaceFirstChar { it.uppercase() } + "."
         }
 
@@ -139,6 +125,7 @@ class VoicePromptPlanner {
                 PaceNoteGrade.FINISH -> "flying finish"
                 PaceNoteGrade.STRAIGHT -> "flat"
                 PaceNoteGrade.KEEP -> "keep $side"
+                PaceNoteGrade.EXIT -> note.exitNumber?.let { "exit $it, $side lane" } ?: "exit $side lane"
                 PaceNoteGrade.ROUNDABOUT -> "roundabout" + (note.roundaboutExit?.let { ", exit $it" } ?: "")
                 PaceNoteGrade.SQUARE -> "square $side"
                 PaceNoteGrade.HAIRPIN -> "hairpin $side"

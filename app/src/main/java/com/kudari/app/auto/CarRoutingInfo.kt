@@ -28,7 +28,11 @@ object CarRoutingInfo {
             }
             setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, iconFor(note))).build())
         }.build()
-        val cue = note.instruction + (guidance.roadName?.takeIf { it.isNotBlank() }?.let { " onto $it" } ?: "")
+        val cue = note.spokenInstruction + (
+            guidance.roadName?.takeIf { it.isNotBlank() }?.let { " onto $it" }
+                ?: guidance.destinations?.takeIf { it.isNotBlank() }?.let { " toward $it" }
+                ?: ""
+            )
         val step = Step.Builder(cue).setManeuver(maneuver).apply {
             guidance.roadName?.takeIf { it.isNotBlank() }?.let { setRoad(it) }
         }.build()
@@ -46,6 +50,8 @@ object CarRoutingInfo {
             PaceNoteGrade.ROUNDABOUT ->
                 if (note.roundaboutExit != null) Maneuver.TYPE_ROUNDABOUT_ENTER_AND_EXIT_CCW
                 else Maneuver.TYPE_ROUNDABOUT_ENTER_CCW
+            PaceNoteGrade.EXIT ->
+                if (note.direction == PaceDirection.LEFT) Maneuver.TYPE_OFF_RAMP_NORMAL_LEFT else Maneuver.TYPE_OFF_RAMP_NORMAL_RIGHT
             PaceNoteGrade.KEEP -> when (note.direction) {
                 PaceDirection.LEFT -> Maneuver.TYPE_KEEP_LEFT
                 PaceDirection.RIGHT -> Maneuver.TYPE_KEEP_RIGHT
