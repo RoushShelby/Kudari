@@ -58,7 +58,8 @@ data class SpeedLimitResult(
     val fromMemory: Boolean = false,
     /**
      * True when the driver is in a parking lot, on a parking aisle, driveway or other service road,
-     * or nowhere near a public road. There is no posted limit there, so none should be shown.
+     * or nowhere near a public road. There is no posted limit there: a lot or service road shows an
+     * estimated 15 mph ([highwayClass] "parking" or "service"), and off road shows none.
      */
     val offRoad: Boolean = false
 ) {
@@ -1793,9 +1794,13 @@ class TrafficAndRoutingService(
         /** Within this distance of a public road a point in a parking lot still counts as on that road. */
         private const val PARKING_LOT_ROAD_MARGIN_METERS = 10.0
 
+        /** Estimated limit shown in parking lots and on parking aisles and driveways. */
+        internal const val PARKING_LOT_ESTIMATE_MPH = 15
+
         private fun offRoadResult(fallbackMph: Int, name: String?, wayId: Long?, highwayClass: String?) =
             SpeedLimitResult(
-                speedLimitMph = fallbackMph,
+                // A parking lot or service road gets a 15 mph estimate; nowhere near a road, no limit.
+                speedLimitMph = if (highwayClass == null) fallbackMph else PARKING_LOT_ESTIMATE_MPH,
                 roadName = name,
                 fromRoadTag = false,
                 wayId = wayId,

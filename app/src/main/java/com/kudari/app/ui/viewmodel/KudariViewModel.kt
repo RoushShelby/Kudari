@@ -92,7 +92,7 @@ data class DriveSessionUiState(
     val activeSpeedLimitMph: Int = 45,
     val activeRoadName: String? = null,
     val speedLimitFromRoadTag: Boolean = false,
-    /** In a parking lot, on a driveway or off road: there is no limit, so none is shown. */
+    /** Off road, away from any road or parking lot: there is no limit, so none is shown. */
     val speedLimitOffRoad: Boolean = false,
     val manualSpeedLimitOverride: Int? = null,
     val speedViolationActive: Boolean = false,
@@ -906,7 +906,7 @@ class KudariViewModel(
         upcoming: Int?
     ): DriveSessionUiState {
         if (limitRes.offRoad) {
-            // Parking lot, driveway or off road: no limit to show or to speed against.
+            // Parking lot or driveway: an estimated 15. Off road: no limit. Neither flags speeding.
             activeWayId = limitRes.wayId
             activeZoneKey = limitRes.zoneKey
             activeHighwayClass = limitRes.highwayClass
@@ -917,7 +917,7 @@ class KudariViewModel(
                 activeSpeedLimitMph = limitRes.speedLimitMph,
                 activeRoadName = limitRes.roadName,
                 speedLimitFromRoadTag = false,
-                speedLimitOffRoad = true,
+                speedLimitOffRoad = limitRes.highwayClass == null,
                 upcomingSpeedLimitMph = null,
                 excessSpeedMph = 0.0,
                 speedViolationActive = false
