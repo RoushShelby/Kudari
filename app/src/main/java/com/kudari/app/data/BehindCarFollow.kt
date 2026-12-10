@@ -43,6 +43,21 @@ class BehindCarFollow(
         /** How long the map waits after the last touch before it goes back behind the car. */
         const val AUTO_RECENTER_IDLE_MS = 3_000L
 
+        /** How long the map controls stay up after tapping the speedometer while cruising. */
+        const val HUD_PEEK_MS = 10_000L
+
+        /**
+         * True when the map should show only the speedometer: the car is moving but no drive was
+         * started, the driver hasn't tapped to bring the controls back, and nothing (search, a
+         * sheet, a panel) is open.
+         */
+        fun speedometerOnly(
+            isDriving: Boolean,
+            carMoving: Boolean,
+            hudPeek: Boolean,
+            overlayOpen: Boolean
+        ): Boolean = !isDriving && carMoving && !hudPeek && !overlayOpen
+
         /**
          * True when the map should snap back behind the car: it isn't following, the driving view
          * is on, nothing is open over the map, no finger is on it, and it hasn't been touched for

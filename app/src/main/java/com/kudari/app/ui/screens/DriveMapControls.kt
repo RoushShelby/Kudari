@@ -610,3 +610,45 @@ internal fun OsmAttributionPill(
         )
     }
 }
+
+/**
+ * The only thing on screen when the car is moving but no drive was started: a big live speed.
+ * Tapping it brings the rest of the map controls back for a little while.
+ */
+@Composable
+internal fun CruiseSpeedometer(
+    currentSpeedMph: Double,
+    useMetric: Boolean,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = kudariShape(16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = kudariShadow(4.dp),
+        modifier = modifier
+            .clickable(onClickLabel = "Show map controls", onClick = onTap)
+            .testTag("cruise_speedometer")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = UnitFormatter.formatSpeedInt(rememberSmoothedTelemetry(currentSpeedMph), useMetric),
+                style = TelemetryNumberStyle.copy(fontSize = 44.sp, lineHeight = 44.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .semantics { contentDescription = liveSpeedSpoken(currentSpeedMph, false, useMetric) }
+                    .testTag("cruise_speed_readout")
+            )
+            Text(
+                text = UnitFormatter.speedUnit(useMetric).uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}

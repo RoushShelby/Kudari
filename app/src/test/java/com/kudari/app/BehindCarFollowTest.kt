@@ -12,6 +12,16 @@ import org.junit.Test
 class BehindCarFollowTest {
 
     @Test
+    fun `speedometer only while moving without a drive and nothing open`() {
+        assertTrue(BehindCarFollow.speedometerOnly(isDriving = false, carMoving = true, hudPeek = false, overlayOpen = false))
+        // Parked, a drive started, the driver tapped to see the controls, or search is open: full HUD.
+        assertFalse(BehindCarFollow.speedometerOnly(isDriving = false, carMoving = false, hudPeek = false, overlayOpen = false))
+        assertFalse(BehindCarFollow.speedometerOnly(isDriving = true, carMoving = true, hudPeek = false, overlayOpen = false))
+        assertFalse(BehindCarFollow.speedometerOnly(isDriving = false, carMoving = true, hudPeek = true, overlayOpen = false))
+        assertFalse(BehindCarFollow.speedometerOnly(isDriving = false, carMoving = true, hudPeek = false, overlayOpen = true))
+    }
+
+    @Test
     fun `driving view turns on when moving and holds through a stop`() {
         val f = BehindCarFollow(releaseAfterStoppedMs = 120_000L)
         assertFalse(f.onSpeed(4.0, 0L))
