@@ -37,7 +37,7 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 - **Map looks**: Minimal (clean screens and a neutral grey map), Rally (stage styling with a dirt-road 3D world map) and Modern (a themed map with 3D buildings), plus satellite imagery.
 - **Interchangeable route lines**: Neon Glow, Speed Heat (green to red by speed), Tactical Dash, Pulse Dots and Twin Rail, in your choice of color and thickness.
 - **Rally pace notes** that turn your route into stage-style callouts for the corners ahead.
-- **Speed limits** shown as a road sign next to your speed, with a warning and an optional haptic buzz when you go over.
+- **Road laws reminder** next to your speed. Speed limits aren't shown, because map data can't give accurate limits for every road.
 - **Imperial or metric** units (mph or km/h).
 - **G meter** showing lateral and longitudinal g-force in real time.
 - **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark.
@@ -113,7 +113,7 @@ Read the full [privacy policy](PRIVACY.md).
 - Satellite imagery: Source: [Esri](https://www.esri.com/), Maxar, Earthstar Geographics, and the GIS User Community
 - Routing by [OSRM](https://project-osrm.org/)
 - Place search by [Nominatim](https://nominatim.org/) and [Photon](https://photon.komoot.io/) (Komoot)
-- Speed limits and road data from the [Overpass API](https://overpass-api.de/)
+- Road data from the [Overpass API](https://overpass-api.de/)
 - Live traffic incidents by [TomTom](https://developer.tomtom.com/traffic-api) (optional)
 - Fonts: [Geist](https://vercel.com/font) and [Saira Condensed](https://fonts.google.com/specimen/Saira+Condensed), both under the SIL Open Font License (see [`licenses/`](licenses))
 - UI design inspired by [shadcn/ui](https://ui.shadcn.com/) (MIT)
@@ -122,7 +122,7 @@ Full details of every library, font and service and its license are in [THIRD_PA
 
 ## Safety
 
-Map data, routes, traffic and speed limits may be inaccurate or out of date. Always obey posted signs, traffic laws and real road conditions, and never interact with your phone while driving. Kudari is for logging and enjoying your drives, not for racing on public roads.
+Map data, routes and traffic may be inaccurate or out of date. Always obey posted signs, traffic laws and real road conditions, and never interact with your phone while driving. Kudari is for logging and enjoying your drives, not for racing on public roads.
 
 ## License
 

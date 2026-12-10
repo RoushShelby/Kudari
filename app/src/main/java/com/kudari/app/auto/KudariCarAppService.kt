@@ -241,7 +241,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 val enriched = fix.point.copy(speedMph = speedMph)
                 prevStandaloneFix = fix.copy(point = enriched)
 
-                if (standaloneLimitJob?.isActive != true) {
+                if (com.kudari.app.model.SpeedLimits.ENABLED && standaloneLimitJob?.isActive != true) {
                     standaloneLimitJob = launch {
                         val res = trafficService.lookupRoadSpeedLimit(
                             lat = enriched.lat,
@@ -268,7 +268,8 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 DriveAutoBridge.updateStandalone { snap ->
                     val limit = snap.activeSpeedLimitMph.toDouble()
                     val excess = (speedMph - limit).coerceAtLeast(0.0)
-                    val violating = speedMph > limit + 1.5
+                    // Speed limits are off: speeding is never flagged.
+                    val violating = com.kudari.app.model.SpeedLimits.ENABLED && speedMph > limit + 1.5
                     var newDist = snap.distanceMeters
                     var newPath = snap.trackedPath
                     if (snap.recordingState == RecordingState.RECORDING) {
