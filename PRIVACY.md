@@ -8,7 +8,7 @@ Kudari has no servers and no accounts of its own. Your drives are stored on your
 
 ## Data stored on your device
 
-Kudari saves the drives you record (route, speed, acceleration, g-force, speed-limit events, trip names), your settings, saved and recent places, speed limits learned on roads you've driven (the road's map id, name and limit), and any profile photo you choose. This data stays in the app's private storage on your phone until you delete it or uninstall the app.
+Kudari saves the drives you record (route, speed, acceleration, g-force, speed-limit events, trip names), your settings, saved and recent places, the last place the map showed your car (so the map opens there next time), and any profile photo you choose. This data stays in the app's private storage on your phone until you delete it or uninstall the app.
 
 ## Location
 
@@ -20,7 +20,7 @@ To draw maps, search for places and calculate routes, Kudari sends the needed co
 
 ## Android backup
 
-Your recorded drives, saved places, learned speed limits and Google account details are excluded from Android's automatic cloud backup to Google. Your app settings may be included in it if you have device backup turned on. A cable or phone-to-phone transfer that you start yourself copies everything, as it does for any app.
+Your recorded drives, saved places, your last map position and Google account details are excluded from Android's automatic cloud backup to Google. Your app settings may be included in it if you have device backup turned on. A cable or phone-to-phone transfer that you start yourself copies everything, as it does for any app.
 
 ## Google sign-in and Google Drive backup (optional)
 
