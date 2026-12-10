@@ -748,7 +748,9 @@ class KudariViewModel(
 
         // Posted OSM speed limit, matched slightly ahead of the GPS fix to cancel out fix latency
         val currentState = _session.value
-        if (currentState.manualSpeedLimitOverride == null && speedLimitLookupJob?.isActive != true) {
+        if (com.kudari.app.model.SpeedLimits.ENABLED &&
+            currentState.manualSpeedLimitOverride == null && speedLimitLookupJob?.isActive != true
+        ) {
             speedLimitLookupJob = viewModelScope.launch {
                 val moving = computedSpeedMph >= 2.0 && computedBearing > 0f
                 val bearingForMatch = if (moving) computedBearing else null
@@ -830,7 +832,8 @@ class KudariViewModel(
         _session.update { state ->
             val limit = state.activeSpeedLimitMph.toDouble()
             val noLimitHere = state.speedLimitOffRoad && state.manualSpeedLimitOverride == null
-            val excess = if (noLimitHere) 0.0 else (computedSpeedMph - limit).coerceAtLeast(0.0)
+            val excess = if (noLimitHere || !com.kudari.app.model.SpeedLimits.ENABLED) 0.0
+                else (computedSpeedMph - limit).coerceAtLeast(0.0)
             // Require 1.5 mph grace tolerance & 2 consecutive GPS ticks to prevent false alarms at zone transitions.
             // Right after the limit drops, give the driver a few seconds to slow down before flagging.
             val inDropGrace = System.currentTimeMillis() < limitDropGraceUntilMs
@@ -838,7 +841,9 @@ class KudariViewModel(
             // guessed from the road type is shown as an estimate and never flags the driver.
             val postedLimit = state.manualSpeedLimitOverride != null ||
                 (state.speedLimitFromRoadTag && !state.speedLimitOffRoad)
-            val rawExceeding = postedLimit && computedSpeedMph > limit + 1.5 && !inDropGrace
+            // Speed limits are off: speeding is never flagged.
+            val rawExceeding = com.kudari.app.model.SpeedLimits.ENABLED &&
+                postedLimit && computedSpeedMph > limit + 1.5 && !inDropGrace
             if (rawExceeding) {
                 consecutiveViolationTicks += 1
             } else {

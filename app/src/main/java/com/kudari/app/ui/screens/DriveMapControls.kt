@@ -357,7 +357,10 @@ internal fun SpeedAndLimitCornerCluster(
             }
         }
 
-        Column(
+        if (!com.kudari.app.model.SpeedLimits.ENABLED) {
+            // Speed limits are off: a reminder takes the sign's place.
+            RoadLawsNotice()
+        } else Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -393,6 +396,30 @@ internal fun SpeedAndLimitCornerCluster(
                 onClick = onTapSpeedLimit
             )
         }
+    }
+}
+
+/** Shown where the speed limit sign used to be: speed limits are off. */
+@Composable
+internal fun RoadLawsNotice(modifier: Modifier = Modifier) {
+    Surface(
+        shape = kudariShape(10.dp),
+        color = Color.White,
+        border = BorderStroke(2.dp, InkPrimary.copy(alpha = 0.35f)),
+        shadowElevation = kudariShadow(4.dp),
+        modifier = modifier
+            .widthIn(max = 112.dp)
+            .semantics(mergeDescendants = true) { contentDescription = com.kudari.app.model.SpeedLimits.ROAD_LAWS_NOTICE }
+            .testTag("road_laws_notice")
+    ) {
+        Text(
+            text = com.kudari.app.model.SpeedLimits.ROAD_LAWS_NOTICE,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 13.sp),
+            fontWeight = FontWeight.Bold,
+            color = InkPrimary,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+        )
     }
 }
 

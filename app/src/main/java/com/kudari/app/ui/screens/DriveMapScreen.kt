@@ -496,7 +496,7 @@ fun DriveMapScreen(
 
             // Sleek Compact Speeding Alert Pill (Top-Center in landscape, below controls in portrait)
             AnimatedVisibility(
-                visible = session.speedViolationActive,
+                visible = com.kudari.app.model.SpeedLimits.ENABLED && session.speedViolationActive,
                 enter = slideInVertically() + fadeIn(),
                 exit = slideOutVertically() + fadeOut(),
                 modifier = Modifier
@@ -1054,7 +1054,7 @@ fun DriveMapScreen(
                         verticalAlignment = Alignment.Bottom
                     ) {
                         OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
-                        SpeedLimitRoadSign(
+                        if (!com.kudari.app.model.SpeedLimits.ENABLED) RoadLawsNotice() else SpeedLimitRoadSign(
                             speedLimitMph = session.activeSpeedLimitMph,
                             estimatedLimit = !session.speedLimitFromRoadTag && session.manualSpeedLimitOverride == null,
                             noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
@@ -1264,7 +1264,7 @@ fun DriveMapScreen(
         }
     }
 
-    if (showSpeedLimitSheet) {
+    if (showSpeedLimitSheet && com.kudari.app.model.SpeedLimits.ENABLED) {
         SpeedLimitAlertSheet(
             manualSpeedLimitOverride = session.manualSpeedLimitOverride,
             activeSpeedLimitMph = session.activeSpeedLimitMph,
