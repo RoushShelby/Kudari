@@ -277,7 +277,7 @@ fun SettingsScreen(
                                 SettingsPage.DRIVING -> listOfNotNull(
                                     if (driverPreferences.useMetricUnits) "km/h" else "mph",
                                     if (driverPreferences.avoidTolls) "No tolls" else null,
-                                    if (driverPreferences.vibrationAlertEnabled) "Speed buzz on" else null
+                                    if (com.kudari.app.model.SpeedLimits.ENABLED && driverPreferences.vibrationAlertEnabled) "Speed buzz on" else null
                                 ).joinToString(" • ")
                                 SettingsPage.APPEARANCE ->
                                     "${if (isDarkThemeActive) "Dark" else "Light"} • ${activeMapStyle.displayName} • ${themeSettings.uiStyle.label}"
@@ -579,7 +579,7 @@ private fun DrivingTelemetryCard(
             SettingsToggleRow(
                 icon = Icons.Rounded.Speed,
                 title = "Metric Units (km/h & km)",
-                description = "Switch speedometer, limits, and trip distances",
+                description = "Switch speedometer and trip distances",
                 checked = driverPreferences.useMetricUnits,
                 onCheckedChange = onUnitsChanged,
                 testTag = "settings_metric_units_switch"
@@ -587,16 +587,19 @@ private fun DrivingTelemetryCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            SettingsToggleRow(
-                icon = Icons.Rounded.Vibration,
-                title = "Haptic Speed Limit Warning",
-                description = "Vibrate briefly when active limit is exceeded",
-                checked = driverPreferences.vibrationAlertEnabled,
-                onCheckedChange = onVibrationChanged,
-                testTag = "settings_haptic_switch"
-            )
+            // Speed limits are off, so there's nothing to warn about.
+            if (com.kudari.app.model.SpeedLimits.ENABLED) {
+                SettingsToggleRow(
+                    icon = Icons.Rounded.Vibration,
+                    title = "Haptic Speed Limit Warning",
+                    description = "Vibrate briefly when active limit is exceeded",
+                    checked = driverPreferences.vibrationAlertEnabled,
+                    onCheckedChange = onVibrationChanged,
+                    testTag = "settings_haptic_switch"
+                )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
 
             // Moved here from the map so the drive screen stays clean.
             SettingsToggleRow(
