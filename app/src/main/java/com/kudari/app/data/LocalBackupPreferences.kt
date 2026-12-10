@@ -45,7 +45,7 @@ data class BackupStorageSettings(
     /** Read turn-by-turn directions out loud while following a route. On by default. */
     val voiceDirectionsEnabled: Boolean = true,
     /** Casual sentences or rally pace notes, independent of the app's look. */
-    val voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.PACE_NOTES,
+    val voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.CASUAL,
     /** Text-to-speech voice picked in Settings > Driving; null uses the phone's default voice. */
     val voiceName: String? = null,
     /** Speech speed, 1.0 is normal. */
@@ -65,6 +65,14 @@ class LocalBackupPreferencesStore(context: Context) {
     val localDriverPreferences: StateFlow<DriverPreferences> = _localDriverPreferences.asStateFlow()
 
     private fun loadBackupSettings(): BackupStorageSettings {
+        // One-time switch to casual directions: rally pace notes were the old default, and a
+        // proper rally voice comes later. Drivers can still pick pace notes in Settings.
+        if (!prefs.getBoolean(KEY_CASUAL_VOICE_APPLIED, false)) {
+            prefs.edit()
+                .putString(KEY_VOICE_STYLE, VoiceDirectionStyle.CASUAL.name)
+                .putBoolean(KEY_CASUAL_VOICE_APPLIED, true)
+                .apply()
+        }
         val rawPath = prefs.getString(KEY_CUSTOM_AVATAR_PATH, null)?.takeIf { path ->
             path.isNotBlank() && File(path).exists()
         }
@@ -296,6 +304,7 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_TIME_STAGES_OVER_LIMIT = "time_stages_over_limit"
         private const val KEY_VOICE_DIRECTIONS = "voice_directions_enabled"
         private const val KEY_VOICE_STYLE = "voice_direction_style"
+        private const val KEY_CASUAL_VOICE_APPLIED = "casual_voice_default_applied"
         private const val KEY_VOICE_NAME = "voice_name"
         private const val KEY_VOICE_RATE = "voice_rate"
         private const val KEY_VOICE_PITCH = "voice_pitch"

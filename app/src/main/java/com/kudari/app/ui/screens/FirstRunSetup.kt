@@ -75,7 +75,7 @@ fun FirstRunSetupScreen(
     var step by rememberSaveable { mutableIntStateOf(0) }
     var look by rememberSaveable { mutableStateOf(SetupLook.RALLY) }
     var colors by rememberSaveable { mutableStateOf(ThemeColorSource.KUDARI) }
-    var voiceStyle by rememberSaveable { mutableStateOf(VoiceDirectionStyle.PACE_NOTES) }
+    var voiceStyle by rememberSaveable { mutableStateOf(VoiceDirectionStyle.CASUAL) }
     val lastStep = 3
 
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize().testTag("first_run_setup")) {

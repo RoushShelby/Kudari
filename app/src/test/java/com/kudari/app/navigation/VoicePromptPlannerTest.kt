@@ -112,9 +112,10 @@ class VoicePromptPlannerTest {
     }
 
     @Test
-    fun `voice style is saved by name and defaults to pace notes`() {
+    fun `voice style is saved by name and defaults to casual`() {
         assertEquals(VoiceDirectionStyle.CASUAL, VoiceDirectionStyle.fromKey("CASUAL"))
-        assertEquals(VoiceDirectionStyle.PACE_NOTES, VoiceDirectionStyle.fromKey(null))
-        assertEquals(VoiceDirectionStyle.PACE_NOTES, VoiceDirectionStyle.fromKey("junk"))
+        assertEquals(VoiceDirectionStyle.PACE_NOTES, VoiceDirectionStyle.fromKey("PACE_NOTES"))
+        assertEquals(VoiceDirectionStyle.CASUAL, VoiceDirectionStyle.fromKey(null))
+        assertEquals(VoiceDirectionStyle.CASUAL, VoiceDirectionStyle.fromKey("junk"))
     }
 }
