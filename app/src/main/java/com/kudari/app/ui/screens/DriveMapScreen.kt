@@ -167,6 +167,11 @@ import android.os.SystemClock
 import com.kudari.app.data.BehindCarFollow
 import com.kudari.app.data.MapTouchClock
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalView
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -274,6 +279,33 @@ fun DriveMapScreen(
     val overlayOpen = showLayersPanel || showSpeedLimitSheet || showReportSheet || tappedPoi != null ||
         searchFocused || showSavedPlaces
     val hasLocation = session.currentLocation != null
+
+    // Driving without pressing Start Drive: hide everything but a big speedometer. Tapping it
+    // brings the controls back for a few seconds.
+    var hudPeek by remember { mutableStateOf(false) }
+    LaunchedEffect(hudPeek, overlayOpen) {
+        if (hudPeek && !overlayOpen) {
+            delay(BehindCarFollow.HUD_PEEK_MS)
+            hudPeek = false
+        }
+    }
+    // Keep the screen awake the whole time the car is moving without a drive (the HUD peeking
+    // included). A started drive keeps it awake on its own, so hand back to that when this ends.
+    val cruising = !isDriving && carMoving
+    val hostView = LocalView.current
+    val driveActiveNow by rememberUpdatedState(isDriving)
+    DisposableEffect(cruising) {
+        if (cruising) hostView.keepScreenOn = true
+        onDispose {
+            if (cruising) hostView.keepScreenOn = driveActiveNow
+        }
+    }
+    val speedometerOnly = BehindCarFollow.speedometerOnly(
+        isDriving = isDriving,
+        carMoving = carMoving,
+        hudPeek = hudPeek,
+        overlayOpen = overlayOpen || session.routePlannerOpen || tappedPoi != null
+    )
     LaunchedEffect(followGps, behindCar, overlayOpen, hasLocation) {
         if (followGps || !behindCar || overlayOpen || !hasLocation) return@LaunchedEffect
         // Count the idle time from now too, so closing a sheet doesn't snap the map straight away.
@@ -537,6 +569,35 @@ fun DriveMapScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .zIndex(3f)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            )
+        } else if (speedometerOnly) {
+            // =========================================================================
+            // CRUISING WITHOUT A DRIVE: just the speedometer (plus the map credit).
+            // Tapping anywhere on the screen brings the controls back.
+            // =========================================================================
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(1f)
+                    .testTag("cruise_tap_to_show_hud")
+                    .pointerInput(Unit) { detectTapGestures { hudPeek = true } }
+            )
+            OsmAttributionPill(
+                isSatellite = mapStyle == MapStyle.SATELLITE,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .zIndex(2f)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            )
+            CruiseSpeedometer(
+                currentSpeedMph = session.currentSpeedMph,
+                useMetric = useMetric,
+                onTap = { hudPeek = true },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .zIndex(3f)
+                    .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             )
         } else {
