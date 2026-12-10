@@ -357,10 +357,8 @@ internal fun SpeedAndLimitCornerCluster(
             }
         }
 
-        if (!com.kudari.app.model.SpeedLimits.ENABLED) {
-            // Speed limits are off: a reminder takes the sign's place.
-            RoadLawsNotice()
-        } else Column(
+        // Speed limits are off: no sign, the live speed sits in the corner on its own.
+        if (com.kudari.app.model.SpeedLimits.ENABLED) Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -399,28 +397,33 @@ internal fun SpeedAndLimitCornerCluster(
     }
 }
 
-/** Shown where the speed limit sign used to be: speed limits are off. */
+/**
+ * Speed limits are off. Instead of a card on the map (one more thing to look at while driving),
+ * the driver agrees to obey the laws of the road now and then, when the app opens.
+ */
 @Composable
-internal fun RoadLawsNotice(modifier: Modifier = Modifier) {
-    Surface(
-        shape = kudariShape(10.dp),
-        color = Color.White,
-        border = BorderStroke(2.dp, InkPrimary.copy(alpha = 0.35f)),
-        shadowElevation = kudariShadow(4.dp),
-        modifier = modifier
-            .widthIn(max = 112.dp)
-            .semantics(mergeDescendants = true) { contentDescription = com.kudari.app.model.SpeedLimits.ROAD_LAWS_NOTICE }
-            .testTag("road_laws_notice")
-    ) {
-        Text(
-            text = com.kudari.app.model.SpeedLimits.ROAD_LAWS_NOTICE,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 13.sp),
-            fontWeight = FontWeight.Bold,
-            color = InkPrimary,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-        )
-    }
+internal fun RoadLawsAgreementDialog(onAgree: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = {},
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ),
+        title = { Text("Drive safely", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Text(
+                "${com.kudari.app.model.SpeedLimits.ROAD_LAWS_NOTICE}. Kudari doesn't show speed limits. " +
+                    "Watch for posted signs, follow traffic laws and road conditions, and don't use your phone while driving."
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = onAgree,
+                modifier = Modifier.testTag("road_laws_agree")
+            ) { Text("I agree", fontWeight = FontWeight.Bold) }
+        },
+        modifier = Modifier.testTag("road_laws_dialog")
+    )
 }
 
 @Composable

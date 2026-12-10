@@ -14,5 +14,6 @@
         <exclude domain="sharedpref" path="kudari_saved_places.xml" />
         <exclude domain="sharedpref" path="kudari_google_account.xml" />
         <exclude domain="sharedpref" path="kudari_known_speed_limits.xml" />
+        <exclude domain="sharedpref" path="kudari_last_location.xml" />
     </cloud-backup>
 </data-extraction-rules>

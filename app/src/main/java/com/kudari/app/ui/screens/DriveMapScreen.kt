@@ -191,11 +191,20 @@ fun DriveMapScreen(
 
     var followGps by remember { mutableStateOf(true) }
     val cameraState = remember {
+        // Open where the car was last seen, not on a default city, while the first GPS fix comes in.
+        val start = session.currentLocation?.let { it.lat to it.lng }
+            ?: com.kudari.app.data.LastLocationStore.get(context)
         MapCameraState(
-            initialLat = session.currentLocation?.lat ?: 37.7749,
-            initialLng = session.currentLocation?.lng ?: -122.4194,
-            initialZoom = 16.6
+            initialLat = start?.first ?: 37.7749,
+            initialLng = start?.second ?: -122.4194,
+            initialZoom = if (start != null) 16.6 else 4.0
         )
+    }
+    // Remember roughly where the car is (to ~100 m) for next launch.
+    val lastLatKey = session.currentLocation?.lat?.let { kotlin.math.round(it * 1000.0) }
+    val lastLngKey = session.currentLocation?.lng?.let { kotlin.math.round(it * 1000.0) }
+    LaunchedEffect(lastLatKey, lastLngKey) {
+        session.currentLocation?.let { com.kudari.app.data.LastLocationStore.save(context, it.lat, it.lng) }
     }
     // 2D top-down vs tilted 3D view with extruded buildings, remembered across launches.
     val mapViewPrefs = remember {
@@ -1054,7 +1063,7 @@ fun DriveMapScreen(
                         verticalAlignment = Alignment.Bottom
                     ) {
                         OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
-                        if (!com.kudari.app.model.SpeedLimits.ENABLED) RoadLawsNotice() else SpeedLimitRoadSign(
+                        if (com.kudari.app.model.SpeedLimits.ENABLED) SpeedLimitRoadSign(
                             speedLimitMph = session.activeSpeedLimitMph,
                             estimatedLimit = !session.speedLimitFromRoadTag && session.manualSpeedLimitOverride == null,
                             noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
@@ -1262,6 +1271,18 @@ fun DriveMapScreen(
                 onSetShowPlaces = setShowPlaces
             )
         }
+    }
+
+    // Every week or so (and on first launch) the driver agrees to obey the laws of the road.
+    var roadLawsAgreedAt by remember { mutableStateOf(mapViewPrefs.getLong("road_laws_agreed_at", 0L)) }
+    if (!com.kudari.app.model.SpeedLimits.ENABLED &&
+        System.currentTimeMillis() - roadLawsAgreedAt > com.kudari.app.model.SpeedLimits.AGREEMENT_INTERVAL_MS
+    ) {
+        RoadLawsAgreementDialog(onAgree = {
+            val now = System.currentTimeMillis()
+            mapViewPrefs.edit().putLong("road_laws_agreed_at", now).apply()
+            roadLawsAgreedAt = now
+        })
     }
 
     if (showSpeedLimitSheet && com.kudari.app.model.SpeedLimits.ENABLED) {
