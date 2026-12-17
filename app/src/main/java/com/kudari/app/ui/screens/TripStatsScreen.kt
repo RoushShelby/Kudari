@@ -112,6 +112,9 @@ fun TripStatsScreen(
     onClearSelectedTrip: () -> Unit,
     onRenameTrip: (String, String) -> Unit,
     onDeleteTrip: (String) -> Unit,
+    /** The driver's current route line style and color, so every list thumbnail follows the palette. */
+    routeLineStyle: RouteLineStyle = RouteLineStyle.NEON_SOLID,
+    routeLineColor: RouteLineColor = RouteLineColor.AMBER,
     modifier: Modifier = Modifier
 ) {
     if (selectedTrip != null) {
@@ -379,6 +382,8 @@ fun TripStatsScreen(
                                                 TripListItemCard(
                                                     trip = trip,
                                                     useMetric = useMetric,
+                                                    lineStyle = routeLineStyle,
+                                                    lineColor = routeLineColor,
                                                     showEndpoints = i + 1 < DriveRules.RECENT_TRIPS_WITH_ENDPOINTS,
                                                     onClick = { onSelectTrip(trip) },
                                                     modifier = Modifier.weight(1f)
@@ -392,6 +397,8 @@ fun TripStatsScreen(
                                         TripListItemCard(
                                             trip = trip,
                                             useMetric = useMetric,
+                                            lineStyle = routeLineStyle,
+                                            lineColor = routeLineColor,
                                             showEndpoints = i + 1 < DriveRules.RECENT_TRIPS_WITH_ENDPOINTS,
                                             onClick = { onSelectTrip(trip) }
                                         )
@@ -410,6 +417,8 @@ fun TripStatsScreen(
 private fun TripListItemCard(
     trip: DriveTrip,
     useMetric: Boolean,
+    lineStyle: RouteLineStyle,
+    lineColor: RouteLineColor,
     onClick: () -> Unit,
     showEndpoints: Boolean = true,
     modifier: Modifier = Modifier
@@ -418,8 +427,8 @@ private fun TripListItemCard(
         val ts = trip.createdAt ?: trip.updatedAt ?: Timestamp.now()
         SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.US).format(ts.toDate())
     }
-    val lineStyle = RouteLineStyle.fromKey(trip.lineStyle)
-    val lineColor = RouteLineColor.fromKey(trip.lineColorKey)
+    // Thumbnails use the current palette, not the style saved with each old trip, so
+    // drives recorded with Speed Heat no longer show green/amber/red in the list.
 
     Surface(
         onClick = onClick,
