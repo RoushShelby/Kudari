@@ -8,7 +8,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+/** Robolectric: the speed limit parser reads Overpass JSON with org.json. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class SpeedLimitRebuildTest {
     @Test fun parsesMaxspeedTags() {
         assertEquals(45, RoadData.parseMaxspeedMph("45 mph"))
