@@ -21,10 +21,12 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.IOException;
 import java.util.Locale;
 
 /**
@@ -45,6 +47,13 @@ public class MainActivity extends Activity implements LocationListener {
 
   private TextView speedView, unitView, gpsView, timeView, distView, avgView, maxView, lastTripView;
   private Button tripButton, unitButton;
+
+  // Map tab.
+  private MapView mapView;
+  private TextView mapSpeedView, mapStatusView;
+  private Button followButton, speedTab, mapTab;
+  private View speedPage, mapPage;
+  private MapData mapData;
 
   private boolean metric;
   private boolean listening;
@@ -72,6 +81,61 @@ public class MainActivity extends Activity implements LocationListener {
     setContentView(buildUi());
     showLastTrip();
     setSpeed(-1);
+    showTab(prefs.getBoolean("map_tab", false));
+    loadMap();
+  }
+
+  /** Reads the bundled offline map on a background thread (a few seconds on old phones). */
+  private void loadMap() {
+    mapStatusView.setText("Loading offline map...");
+    new Thread(new Runnable() {
+      @Override public void run() {
+        MapData m = null;
+        String error = null;
+        try {
+          m = MapData.load(getAssets().open("map.klm"));
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+          error = "Could not load the map: " + e.getClass().getSimpleName();
+        }
+        final MapData loaded = m;
+        final String err = error;
+        runOnUiThread(new Runnable() {
+          @Override public void run() {
+            if (loaded != null) {
+              mapData = loaded;
+              mapView.setMap(loaded);
+              updateMapStatus(lastLat, lastLon);
+            } else {
+              mapStatusView.setText(err);
+            }
+          }
+        });
+      }
+    }, "map-loader").start();
+  }
+
+  private double lastLat = Double.NaN, lastLon;
+
+  private void updateMapStatus(double lat, double lon) {
+    if (mapData == null) return;
+    if (Double.isNaN(lat)) {
+      mapStatusView.setText("Offline map: " + mapData.name);
+    } else if (!mapData.contains(lat, lon)) {
+      mapStatusView.setText("You are outside the offline map (Texas)");
+    } else if (!mapData.inDetail(lat, lon)) {
+      mapStatusView.setText("Main roads only here. Every street is mapped in Austin.");
+    } else {
+      mapStatusView.setText("");
+    }
+    mapStatusView.setVisibility(mapStatusView.getText().length() == 0 ? View.GONE : View.VISIBLE);
+  }
+
+  private void showTab(boolean map) {
+    speedPage.setVisibility(map ? View.GONE : View.VISIBLE);
+    mapPage.setVisibility(map ? View.VISIBLE : View.GONE);
+    speedTab.setEnabled(map);
+    mapTab.setEnabled(!map);
+    prefs.edit().putBoolean("map_tab", map).apply();
   }
 
   @Override protected void onResume() {
@@ -145,6 +209,11 @@ public class MainActivity extends Activity implements LocationListener {
     if (mps >= 0 && mps < 0.5) mps = 0; // GPS jitter while parked
     setSpeed(mps);
 
+    lastLat = loc.getLatitude();
+    lastLon = loc.getLongitude();
+    mapView.setPosition(lastLat, lastLon, loc.getBearing(), loc.hasBearing() && mps > 1);
+    updateMapStatus(lastLat, lastLon);
+
     String acc = loc.hasAccuracy() ? String.format(Locale.US, " (±%d m)", Math.round(loc.getAccuracy())) : "";
     gpsView.setText("GPS locked" + acc);
 
@@ -157,6 +226,7 @@ public class MainActivity extends Activity implements LocationListener {
           if (d >= 3 && mps != 0) tripMeters += d;
         }
         lastTripPoint = loc;
+        mapView.addTrailPoint(loc.getLatitude(), loc.getLongitude());
         if (mps > tripMaxMps) tripMaxMps = mps;
       }
       refreshTrip();
@@ -193,6 +263,7 @@ public class MainActivity extends Activity implements LocationListener {
       tripMeters = 0;
       tripMaxMps = 0;
       lastTripPoint = null;
+      mapView.clearTrail();
       tripButton.setText("Stop trip");
       startGps();
     } else {
@@ -244,8 +315,10 @@ public class MainActivity extends Activity implements LocationListener {
 
   private void setSpeed(double mps) {
     lastMps = mps;
-    speedView.setText(mps < 0 ? "--" : String.valueOf(Math.round(mps * (metric ? MPS_TO_KMH : MPS_TO_MPH))));
+    String v = mps < 0 ? "--" : String.valueOf(Math.round(mps * (metric ? MPS_TO_KMH : MPS_TO_MPH)));
+    speedView.setText(v);
     unitView.setText(metric ? "km/h" : "mph");
+    if (mapSpeedView != null) mapSpeedView.setText(v + (metric ? " km/h" : " mph"));
   }
 
   private String formatSpeedWithUnit(double mps) {
@@ -369,6 +442,107 @@ public class MainActivity extends Activity implements LocationListener {
     ScrollView scroll = new ScrollView(this);
     scroll.setBackgroundColor(0xFF111111);
     scroll.addView(root);
-    return scroll;
+    speedPage = scroll;
+    mapPage = buildMapPage();
+
+    // Tabs: Speed | Map
+    LinearLayout tabs = new LinearLayout(this);
+    tabs.setOrientation(LinearLayout.HORIZONTAL);
+    tabs.setBackgroundColor(0xFF111111);
+    speedTab = new Button(this);
+    speedTab.setText("Speed");
+    mapTab = new Button(this);
+    mapTab.setText("Map");
+    speedTab.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) {
+        showTab(false);
+      }
+    });
+    mapTab.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) {
+        showTab(true);
+      }
+    });
+    tabs.addView(speedTab, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    tabs.addView(mapTab, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+
+    FrameLayout pages = new FrameLayout(this);
+    pages.addView(speedPage, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    pages.addView(mapPage, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+    LinearLayout outer = new LinearLayout(this);
+    outer.setOrientation(LinearLayout.VERTICAL);
+    outer.setBackgroundColor(0xFF111111);
+    outer.addView(tabs, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    outer.addView(pages, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+    return outer;
+  }
+
+  private Button smallButton(String label) {
+    Button b = new Button(this);
+    b.setText(label);
+    b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+    b.setMinWidth(dp(52));
+    return b;
+  }
+
+  private View buildMapPage() {
+    FrameLayout page = new FrameLayout(this);
+    mapView = new MapView(this);
+    page.addView(mapView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+    mapSpeedView = text(30, Color.WHITE, true);
+    mapSpeedView.setBackgroundColor(0xCC000000);
+    mapSpeedView.setPadding(dp(12), dp(4), dp(12), dp(4));
+    FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT);
+    sp.setMargins(dp(8), dp(8), 0, 0);
+    page.addView(mapSpeedView, sp);
+
+    mapStatusView = text(13, Color.WHITE, false);
+    mapStatusView.setBackgroundColor(0xCC000000);
+    mapStatusView.setPadding(dp(8), dp(4), dp(8), dp(4));
+    FrameLayout.LayoutParams st = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+    st.setMargins(0, 0, 0, dp(34));
+    page.addView(mapStatusView, st);
+
+    LinearLayout controls = new LinearLayout(this);
+    controls.setOrientation(LinearLayout.VERTICAL);
+    Button plus = smallButton("+");
+    Button minus = smallButton("-");
+    followButton = smallButton("Me");
+    plus.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) {
+        mapView.zoomIn();
+      }
+    });
+    minus.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) {
+        mapView.zoomOut();
+      }
+    });
+    followButton.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) {
+        mapView.follow();
+      }
+    });
+    followButton.setEnabled(false);
+    mapView.setListener(new MapView.Listener() {
+      @Override public void onFollowChanged(boolean following) {
+        followButton.setEnabled(!following);
+      }
+    });
+    controls.addView(plus);
+    controls.addView(minus);
+    controls.addView(followButton);
+    FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
+    cp.setMargins(0, dp(8), dp(8), 0);
+    page.addView(controls, cp);
+
+    TextView credit = text(11, 0xFFBBBBBB, false);
+    credit.setText("\u00A9 OpenStreetMap contributors");
+    credit.setBackgroundColor(0x99000000);
+    credit.setPadding(dp(6), dp(2), dp(6), dp(2));
+    page.addView(credit, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.RIGHT));
+    return page;
   }
 }

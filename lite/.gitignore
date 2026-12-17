@@ -1,3 +1,5 @@
 build/
 .gradle/
 local.properties
+# Generated in CI by tools/build_map.py
+src/main/assets/map.klm

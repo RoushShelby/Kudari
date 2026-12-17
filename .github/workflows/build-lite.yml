@@ -23,6 +23,38 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      # Offline map: OpenStreetMap roads from the Geofabrik Texas extract. Major roads for the whole
+      # state, every street around Austin. Cached for a week so builds don't re-download 600+ MB.
+      - name: Week number for map cache
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: mapcache
+        with:
+          path: lite/src/main/assets/map.klm
+          key: lite-map-${{ steps.week.outputs.week }}-${{ hashFiles('lite/tools/build_map.py', '.github/workflows/build-lite.yml') }}
+
+      - name: Build offline map
+        if: steps.mapcache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+          mkdir -p /tmp/osm && cd /tmp/osm
+          curl -sSfL --retry 3 -o texas.osm.pbf https://download.geofabrik.de/north-america/us/texas-latest.osm.pbf
+          ls -la texas.osm.pbf
+          osmium tags-filter texas.osm.pbf \
+            w/highway=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link \
+            -o state.osm.pbf
+          # Keep in sync with DETAIL in lite/tools/build_map.py (minLon,minLat,maxLon,maxLat).
+          osmium extract -b -98.05,30.05,-97.45,30.65 texas.osm.pbf -o austin.osm.pbf
+          osmium tags-filter austin.osm.pbf \
+            w/highway=tertiary,tertiary_link,residential,unclassified,living_street \
+            -o city.osm.pbf
+          osmium export state.osm.pbf -f geojsonseq --geometry-types=linestring -o state.geojsonseq
+          osmium export city.osm.pbf -f geojsonseq --geometry-types=linestring -o city.geojsonseq
+          cd "$GITHUB_WORKSPACE"
+          python3 lite/tools/build_map.py /tmp/osm/state.geojsonseq /tmp/osm/city.geojsonseq lite/src/main/assets/map.klm
+
       - name: Build Lite APK
         run: |
           chmod +x gradlew
@@ -32,6 +64,7 @@ jobs:
         run: |
           mkdir -p dist
           cp lite/build/outputs/apk/debug/*.apk "dist/kudari-lite.apk"
+          ls -la lite/src/main/assets/map.klm dist/kudari-lite.apk
 
       - uses: actions/upload-artifact@v4
         with:
