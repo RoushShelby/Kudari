@@ -31,9 +31,9 @@ jobs:
       - name: Name APK
         run: |
           mkdir -p dist
-          cp lite/build/outputs/apk/debug/*.apk "dist/Kudari-Lite-${{ github.run_number }}.apk"
+          cp lite/build/outputs/apk/debug/*.apk "dist/kudari-lite.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: kudari-lite-${{ github.run_number }}
+          name: kudari-lite
           path: dist/
