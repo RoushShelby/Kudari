@@ -39,7 +39,10 @@ class AppContainer private constructor(context: Context) {
     }
 
     /** Speed limits for the phone screen and Android Auto, with road data cached on the phone. */
-    val speedLimitEngine = com.kudari.app.speedlimit.SpeedLimitEngine(context)
+    val speedLimitEngine = com.kudari.app.speedlimit.SpeedLimitEngine(
+        context,
+        com.kudari.app.speedlimit.TomTomSpeedLimits(com.kudari.app.BuildConfig.TOMTOM_API_KEY)
+    )
 
     /** Saved rally stages and their best runs. */
     val stageStore = com.kudari.app.data.StageStore(context)

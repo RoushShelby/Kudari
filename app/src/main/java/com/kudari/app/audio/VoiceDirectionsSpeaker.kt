@@ -213,6 +213,9 @@ class VoiceDirectionsSpeaker(
             return
         }
         stopPlayer()
+        cancelFocusRelease()
+        // Checked before asking for focus: once Kudari holds it, other apps' music is ducked, not off.
+        val otherAudioPlaying = audioManager?.isMusicActive == true
         val focus = requestFocus()
         if (focus != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             // Still play it: a missed corner call is worse than talking over the radio.
@@ -231,7 +234,19 @@ class VoiceDirectionsSpeaker(
             }
             mp.prepare()
             boostVoice(mp)
-            mp.start()
+            // With music playing through Android Auto the car has to switch its speakers over to
+            // the navigation channel before it plays anything from it, and audio sent before that
+            // is dropped. A short direction ("Turn left") fits entirely inside that gap: the music
+            // dips but no words come out. So wait for the car to switch before starting the clip.
+            val leadInMs = if (otherAudioPlaying) LEAD_IN_WITH_MUSIC_MS else LEAD_IN_MS
+            mainHandler.postDelayed({
+                if (player === mp) {
+                    runCatching { mp.start() }.onFailure { e ->
+                        Log.w(TAG, "Couldn't start voice clip", e)
+                        finishClip(mp, file)
+                    }
+                }
+            }, leadInMs)
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't play voice clip, speaking directly", e)
             finishClip(mp, file)
@@ -254,9 +269,22 @@ class VoiceDirectionsSpeaker(
         runCatching { mp.release() }
         if (player === mp) {
             player = null
-            abandonFocus()
+            releaseFocusSoon()
         }
         file.delete()
+    }
+
+    // Focus is let go a moment after the clip ends: the car plays the navigation channel a little
+    // behind the phone, and bringing the music straight back up can swallow the last word.
+    private val releaseFocusRunnable = Runnable { if (player == null) abandonFocus() }
+
+    private fun releaseFocusSoon() {
+        mainHandler.removeCallbacks(releaseFocusRunnable)
+        mainHandler.postDelayed(releaseFocusRunnable, FOCUS_TAIL_MS)
+    }
+
+    private fun cancelFocusRelease() {
+        mainHandler.removeCallbacks(releaseFocusRunnable)
     }
 
     private fun stopPlayer() {
@@ -273,6 +301,7 @@ class VoiceDirectionsSpeaker(
 
     /** Fallback: the speech engine plays the words itself. */
     private fun speakDirect(engine: TextToSpeech, text: String, id: String) {
+        cancelFocusRelease()
         requestFocus()
         val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, DIRECT_PREFIX + id) != TextToSpeech.SUCCESS) {
@@ -281,7 +310,7 @@ class VoiceDirectionsSpeaker(
     }
 
     private fun directFinished() {
-        if (player == null) abandonFocus()
+        if (player == null) releaseFocusSoon()
     }
 
     private fun requestFocus(): Int {
@@ -338,6 +367,7 @@ class VoiceDirectionsSpeaker(
         latestText = null
         tts?.stop()
         stopPlayer()
+        cancelFocusRelease()
         abandonFocus()
     }
 
@@ -354,5 +384,11 @@ class VoiceDirectionsSpeaker(
         const val DIRECT_PREFIX = "direct-"
         /** About +9 dB on the voice clip, on top of the ducked music. */
         const val VOICE_BOOST_MB = 900
+        /** Wait before speaking when nothing else is playing. */
+        const val LEAD_IN_MS = 150L
+        /** Wait before speaking over music, so the car has switched to the navigation channel. */
+        const val LEAD_IN_WITH_MUSIC_MS = 900L
+        /** How long focus is kept after the voice ends. */
+        const val FOCUS_TAIL_MS = 600L
     }
 }
