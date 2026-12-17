@@ -94,7 +94,6 @@ class CarTurnNotifier(private val context: Context) {
                         .setImportance(NotificationManager.IMPORTANCE_HIGH)
                         .build()
                 )
-                .build()
             CarNotificationManager.from(context).notify(NOTIFICATION_ID, notification)
         }.onFailure { e -> Log.w("CarTurnNotifier", "Turn alert skipped: ${e.message}") }
     }
