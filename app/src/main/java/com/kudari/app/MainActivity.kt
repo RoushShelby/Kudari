@@ -117,6 +117,8 @@ import com.kudari.app.model.DriveTrip
 import com.kudari.app.ui.components.SwipeRightToDismiss
 import androidx.compose.material3.Snackbar
 import com.kudari.app.model.RecordingState
+import com.kudari.app.model.RouteLineColor
+import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.tracking.DriveTrackingService
 import com.kudari.app.ui.screens.DriveMapScreen
 import com.kudari.app.ui.screens.FirstRunSetupScreen
@@ -802,7 +804,9 @@ private fun DriveTabBody(
                 onSelectTrip = onSelectTrip,
                 onClearSelectedTrip = onClearSelectedTrip,
                 onRenameTrip = { id, title -> viewModel.renameTrip(id, title) },
-                onDeleteTrip = { id -> viewModel.deleteTrip(id) }
+                onDeleteTrip = { id -> viewModel.deleteTrip(id) },
+                routeLineStyle = RouteLineStyle.fromKey(session.preferences.lineStyle),
+                routeLineColor = RouteLineColor.fromKey(session.preferences.lineColorKey)
             )
 
             DriveTab.SETTINGS -> {
