@@ -1137,6 +1137,7 @@ private fun PoiPinsCanvas(
     val poiTagBgPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
     val poiTagBorderPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE } }
     val iconPainters: Map<PoiCategory, Painter> = PoiCategory.entries.associateWith { rememberVectorPainter(it.icon) }
+    val rallyStyle = com.kudari.app.ui.theme.isRallyUi
 
     Canvas(modifier = modifier) {
         val zoomLevel = cameraState.zoomLevel
@@ -1183,7 +1184,8 @@ private fun PoiPinsCanvas(
                 poiTagBorderPaint = poiTagBorderPaint,
                 iconPainters = iconPainters,
                 poiShadowShapePath = poiShadowShapePath,
-                poiMarkerShapePath = poiMarkerShapePath
+                poiMarkerShapePath = poiMarkerShapePath,
+                rallyStyle = rallyStyle
             )
         }
     }
@@ -1596,7 +1598,8 @@ private fun DrawScope.drawPoiOverlayPass(
     poiTagBorderPaint: Paint,
     iconPainters: Map<PoiCategory, Painter>,
     poiShadowShapePath: Path,
-    poiMarkerShapePath: Path
+    poiMarkerShapePath: Path,
+    rallyStyle: Boolean = true
 ) {
     val maxPois = when {
         zoomLevel >= 15.6 -> 24
@@ -1640,6 +1643,113 @@ private fun DrawScope.drawPoiOverlayPass(
         poiDiamondPath.close()
     }
 
+    fun drawPoiIcon(poi: MapPoiItem, cx: Float, cy: Float, iconPx: Float, tint: Color) {
+        iconPainters[poi.category]?.let { painter ->
+            translate(left = cx - iconPx / 2f, top = cy - iconPx / 2f) {
+                with(painter) {
+                    draw(
+                        size = androidx.compose.ui.geometry.Size(iconPx, iconPx),
+                        colorFilter = ColorFilter.tint(tint)
+                    )
+                }
+            }
+        }
+    }
+
+    // Rally: a route-book stage board. Black diamond marker with a livery-colored edge, and a
+    // chamfered plate with a color bar, the category code in mono and the name in caps.
+    fun drawRallyPoi(
+        nc: android.graphics.Canvas,
+        poi: MapPoiItem,
+        sx: Float,
+        sy: Float,
+        label: String,
+        tagLeft: Float,
+        tagRight: Float,
+        accent: Color
+    ) {
+        val plate = if (isDarkTheme) Color(0xF00B0F17) else Color(0xF5FFFFFF)
+        val ink = if (isDarkTheme) Color(0xFFF4F4F5) else Color(0xFF0B0F17)
+        val cut = 5.dp.toPx()
+        val top = sy - tagHalfH
+        val bottom = sy + tagHalfH
+        // Plate shadow, then plate (cut top-right and bottom-left corners)
+        poiDiamondPath.rewind()
+        poiDiamondPath.moveTo(tagLeft, top + shadowOffY)
+        poiDiamondPath.lineTo(tagRight - cut, top + shadowOffY)
+        poiDiamondPath.lineTo(tagRight, top + cut + shadowOffY)
+        poiDiamondPath.lineTo(tagRight, bottom + shadowOffY)
+        poiDiamondPath.lineTo(tagLeft + cut, bottom + shadowOffY)
+        poiDiamondPath.lineTo(tagLeft, bottom - cut + shadowOffY)
+        poiDiamondPath.close()
+        nc.drawPath(poiDiamondPath, poiShadowPaint)
+        poiDiamondPath.offset(0f, -shadowOffY)
+        poiTagBgPaint.color = plate.toArgb()
+        nc.drawPath(poiDiamondPath, poiTagBgPaint)
+        poiTagBorderPaint.color = accent.copy(alpha = 0.7f).toArgb()
+        nc.drawPath(poiDiamondPath, poiTagBorderPaint)
+        // Livery bar on the left edge
+        poiPinFillPaint.color = accent.toArgb()
+        poiTagRectF.set(tagLeft, top + 2.dp.toPx(), tagLeft + 2.5.dp.toPx(), bottom - cut)
+        nc.drawRect(poiTagRectF, poiPinFillPaint)
+        // Text: CODE in mono + NAME in caps
+        val code = poi.category.rallyCode
+        poiCodePaint.color = accent.toArgb()
+        val textX = tagLeft + tagPadLeft
+        nc.drawText(code, textX, sy + poiCodePx * 0.36f, poiCodePaint)
+        poiLabelPaint.color = ink.toArgb()
+        poiLabelPaint.letterSpacing = 0.04f
+        nc.drawText(label, textX + poiCodePaint.measureText(code) + codeGap, sy + poiTextPx * 0.34f, poiLabelPaint)
+        // Diamond marker
+        setDiamondPath(sx, sy + shadowOffY, diamondR + 0.8f)
+        nc.drawPath(poiDiamondPath, poiShadowPaint)
+        setDiamondPath(sx, sy, diamondR)
+        poiPinFillPaint.color = Color(0xFF0B0F17).toArgb()
+        nc.drawPath(poiDiamondPath, poiPinFillPaint)
+        poiPinBorderPaint.color = accent.toArgb()
+        poiPinBorderPaint.strokeWidth = 2.dp.toPx()
+        nc.drawPath(poiDiamondPath, poiPinBorderPaint)
+        drawPoiIcon(poi, sx, sy, diamondR * 0.95f, accent)
+    }
+
+    // Minimal: quiet and premium. A solid category dot with a crisp ring and a soft shadow, and a
+    // neutral pill label with a hairline border, like a shadcn badge.
+    fun drawMinimalPoi(
+        nc: android.graphics.Canvas,
+        poi: MapPoiItem,
+        sx: Float,
+        sy: Float,
+        label: String,
+        tagLeft: Float,
+        tagRight: Float,
+        accent: Color
+    ) {
+        val pill = if (isDarkTheme) Color(0xF218181B) else Color(0xF7FFFFFF)
+        val hairline = if (isDarkTheme) Color(0xFF3F3F46) else Color(0xFFE4E4E7)
+        val ink = if (isDarkTheme) Color(0xFFFAFAFA) else Color(0xFF18181B)
+        val ring = if (isDarkTheme) Color(0xFF09090B) else Color.White
+        val r = diamondR * 0.9f
+        // Label pill
+        poiTagRectF.set(tagLeft, sy - tagHalfH + shadowOffY, tagRight, sy + tagHalfH + shadowOffY)
+        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiShadowPaint)
+        poiTagRectF.set(tagLeft, sy - tagHalfH, tagRight, sy + tagHalfH)
+        poiTagBgPaint.color = pill.toArgb()
+        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiTagBgPaint)
+        poiTagBorderPaint.color = hairline.toArgb()
+        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiTagBorderPaint)
+        poiLabelPaint.color = ink.toArgb()
+        poiLabelPaint.letterSpacing = 0f
+        nc.drawText(label, tagLeft + tagPadLeft, sy + poiTextPx * 0.34f, poiLabelPaint)
+        // Dot marker: soft shadow, ring, fill, white glyph
+        poiPinFillPaint.color = android.graphics.Color.argb(40, 0, 0, 0)
+        nc.drawCircle(sx, sy + shadowOffY * 1.5f, r + 2.5.dp.toPx(), poiPinFillPaint)
+        poiPinFillPaint.color = ring.toArgb()
+        nc.drawCircle(sx, sy, r + 2.dp.toPx(), poiPinFillPaint)
+        poiPinFillPaint.color = accent.toArgb()
+        nc.drawCircle(sx, sy, r, poiPinFillPaint)
+        drawPoiIcon(poi, sx, sy, r * 1.15f, Color.White)
+    }
+
     fun tryDrawSinglePoi(
         sx: Float,
         sy: Float,
@@ -1651,8 +1761,12 @@ private fun DrawScope.drawPoiOverlayPass(
         val dedupName = poi.name.lowercase(Locale.US)
         if (dedupName in drawnNames) return
 
-        val displayLabel = if (poi.name.length > 19) "${poi.name.take(17).trimEnd()}…" else poi.name
-        val textW = poiLabelPaint.measureText(displayLabel)
+        val shortName = if (poi.name.length > 19) "${poi.name.take(17).trimEnd()}…" else poi.name
+        val displayLabel = if (rallyStyle) shortName.uppercase(Locale.US) else shortName
+        poiLabelPaint.letterSpacing = if (rallyStyle) 0.04f else 0f
+        poiLabelPaint.typeface = if (rallyStyle) RALLY_POI_TYPEFACE else MINIMAL_POI_TYPEFACE
+        val codeW = if (rallyStyle) poiCodePaint.measureText(poi.category.rallyCode) + codeGap else 0f
+        val textW = poiLabelPaint.measureText(displayLabel) + codeW
 
         val tagLeft = sx + diamondR + 3.dp.toPx()
         val labelStartX = tagLeft + tagPadLeft
@@ -1675,35 +1789,10 @@ private fun DrawScope.drawPoiOverlayPass(
         drawnPoiCount += 1
 
         val accentColor = if (isDarkTheme) poi.category.pinColorDark else poi.category.pinColorLight
-
-        // 1. Name label pill beside the marker
-        poiTagRectF.set(tagLeft, sy - tagHalfH + shadowOffY, tagRight, sy + tagHalfH + shadowOffY)
-        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiShadowPaint)
-        poiTagRectF.set(tagLeft, sy - tagHalfH, tagRight, sy + tagHalfH)
-        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiTagBgPaint)
-        poiTagBorderPaint.color = accentColor.copy(alpha = if (isDarkTheme) 0.55f else 0.45f).toArgb()
-        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiTagBorderPaint)
-        nc.drawText(displayLabel, labelStartX, sy + poiTextPx * 0.34f, poiLabelPaint)
-
-        // 2. Category marker: its own shape and color (circle = food, diamond = gas, ...)
-        val shadowPath = poiShapePath(poi.category.shape, sx, sy + shadowOffY, diamondR + 0.5f, poiShadowShapePath).asAndroidPath()
-        nc.drawPath(shadowPath, poiShadowPaint)
-        val shapePath = poiShapePath(poi.category.shape, sx, sy, diamondR, poiMarkerShapePath).asAndroidPath()
-        poiPinFillPaint.color = accentColor.toArgb()
-        nc.drawPath(shapePath, poiPinFillPaint)
-        nc.drawPath(shapePath, poiPinBorderPaint)
-
-        // 3. White category icon inside the marker
-        iconPainters[poi.category]?.let { painter ->
-            val iconPx = diamondR * 1.05f
-            translate(left = sx - iconPx / 2f, top = sy - iconPx / 2f) {
-                with(painter) {
-                    draw(
-                        size = androidx.compose.ui.geometry.Size(iconPx, iconPx),
-                        colorFilter = ColorFilter.tint(Color.White)
-                    )
-                }
-            }
+        if (rallyStyle) {
+            drawRallyPoi(nc, poi, sx, sy, displayLabel, tagLeft, tagRight, accentColor)
+        } else {
+            drawMinimalPoi(nc, poi, sx, sy, displayLabel, tagLeft, tagRight, accentColor)
         }
 
         renderedPoiTargets.add(
@@ -1901,3 +1990,7 @@ private fun worldYToLat(worldY: Double, worldSize: Double): Double {
     val n = PI - 2.0 * PI * worldY / worldSize
     return Math.toDegrees(atan(sinh(n)))
 }
+
+// Lazy: Android typefaces can't be built in plain JVM unit tests that load this file.
+private val RALLY_POI_TYPEFACE: Typeface by lazy { Typeface.create("sans-serif-condensed", Typeface.BOLD) }
+private val MINIMAL_POI_TYPEFACE: Typeface by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }

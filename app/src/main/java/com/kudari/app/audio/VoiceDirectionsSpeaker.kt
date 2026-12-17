@@ -26,7 +26,13 @@ interface VoiceAnnouncer {
 }
 
 /** The driver's voice settings: a voice by engine name (null for the default), speed and pitch. */
-data class VoiceTuning(val voiceName: String? = null, val rate: Float = 1.0f, val pitch: Float = 1.0f)
+data class VoiceTuning(
+    val voiceName: String? = null,
+    val rate: Float = 1.0f,
+    val pitch: Float = 1.0f,
+    /** Pause other audio while talking (transient focus) instead of only ducking it. */
+    val pauseOtherAudio: Boolean = false
+)
 
 /**
  * Reads directions with Android text-to-speech on the navigation audio stream, played by Kudari
@@ -49,14 +55,25 @@ class VoiceDirectionsSpeaker(
         .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
-    private val focusRequest: AudioFocusRequest? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-            .setAudioAttributes(attributes)
-            .setOnAudioFocusChangeListener { }
-            .build()
-    } else {
-        null
-    }
+    // Two focus requests: may-duck (music dips under the voice) and transient (music pauses for
+    // the length of the call). Which one is used follows the driver's setting.
+    private val duckRequest: AudioFocusRequest? = focusRequestFor(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+    private val pauseRequest: AudioFocusRequest? = focusRequestFor(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+    private var heldRequest: AudioFocusRequest? = null
+
+    private fun focusRequestFor(gain: Int): AudioFocusRequest? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            AudioFocusRequest.Builder(gain)
+                .setAudioAttributes(attributes)
+                // Directions always win: never wait for focus or let another app hold it back.
+                .setAcceptsDelayedFocusGain(false)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener { }
+                .build()
+        } else {
+            null
+        }
+    private var enhancer: android.media.audiofx.LoudnessEnhancer? = null
     private val focusListener = AudioManager.OnAudioFocusChangeListener { }
 
     private var tts: TextToSpeech? = null
@@ -213,6 +230,7 @@ class VoiceDirectionsSpeaker(
                 true
             }
             mp.prepare()
+            boostVoice(mp)
             mp.start()
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't play voice clip, speaking directly", e)
@@ -232,6 +250,7 @@ class VoiceDirectionsSpeaker(
     }
 
     private fun finishClip(mp: MediaPlayer, file: File) {
+        if (player === mp) releaseEnhancer()
         runCatching { mp.release() }
         if (player === mp) {
             player = null
@@ -243,6 +262,7 @@ class VoiceDirectionsSpeaker(
     private fun stopPlayer() {
         val mp = player ?: return
         player = null
+        releaseEnhancer()
         runCatching { mp.stop() }
         runCatching { mp.release() }
     }
@@ -254,7 +274,8 @@ class VoiceDirectionsSpeaker(
     /** Fallback: the speech engine plays the words itself. */
     private fun speakDirect(engine: TextToSpeech, text: String, id: String) {
         requestFocus()
-        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null as Bundle?, DIRECT_PREFIX + id) != TextToSpeech.SUCCESS) {
+        val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
+        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, DIRECT_PREFIX + id) != TextToSpeech.SUCCESS) {
             abandonFocus()
         }
     }
@@ -265,22 +286,50 @@ class VoiceDirectionsSpeaker(
 
     private fun requestFocus(): Int {
         val am = audioManager ?: return AudioManager.AUDIOFOCUS_REQUEST_FAILED
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
-            am.requestAudioFocus(focusRequest)
+        val pause = tuning().pauseOtherAudio
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = (if (pause) pauseRequest else duckRequest) ?: return AudioManager.AUDIOFOCUS_REQUEST_FAILED
+            heldRequest?.takeIf { it !== req }?.let { am.abandonAudioFocusRequest(it) }
+            heldRequest = req
+            am.requestAudioFocus(req)
         } else {
             @Suppress("DEPRECATION")
-            am.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            am.requestAudioFocus(
+                focusListener,
+                AudioManager.STREAM_MUSIC,
+                if (pause) AudioManager.AUDIOFOCUS_GAIN_TRANSIENT else AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            )
         }
     }
 
     private fun abandonFocus() {
         val am = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
-            am.abandonAudioFocusRequest(focusRequest)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            heldRequest?.let { am.abandonAudioFocusRequest(it) }
+            heldRequest = null
         } else {
             @Suppress("DEPRECATION")
             am.abandonAudioFocus(focusListener)
         }
+    }
+
+    /**
+     * Lifts the voice clip above the ducked music: Android only lowers other apps a fixed amount,
+     * so the voice itself is made louder (the enhancer limits peaks, so it doesn't clip).
+     */
+    private fun boostVoice(mp: MediaPlayer) {
+        releaseEnhancer()
+        enhancer = runCatching {
+            android.media.audiofx.LoudnessEnhancer(mp.audioSessionId).apply {
+                setTargetGain(VOICE_BOOST_MB)
+                enabled = true
+            }
+        }.onFailure { e -> Log.w(TAG, "Voice boost unavailable: ${e.message}") }.getOrNull()
+    }
+
+    private fun releaseEnhancer() {
+        enhancer?.let { runCatching { it.release() } }
+        enhancer = null
     }
 
     override fun stop() {
@@ -303,5 +352,7 @@ class VoiceDirectionsSpeaker(
     private companion object {
         const val TAG = "VoiceDirections"
         const val DIRECT_PREFIX = "direct-"
+        /** About +9 dB on the voice clip, on top of the ducked music. */
+        const val VOICE_BOOST_MB = 900
     }
 }

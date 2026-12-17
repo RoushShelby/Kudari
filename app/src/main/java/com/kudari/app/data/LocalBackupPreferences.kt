@@ -51,7 +51,15 @@ data class BackupStorageSettings(
     /** Speech speed, 1.0 is normal. */
     val voiceRate: Float = 1.0f,
     /** Voice pitch, 1.0 is normal. */
-    val voicePitch: Float = 1.0f
+    val voicePitch: Float = 1.0f,
+    /** Start a drive when the car starts moving and end it after a long stop. On by default. */
+    val autoDriveDetection: Boolean = true,
+    /** Pause music and podcasts while a direction is read, instead of only lowering them. */
+    val pauseMusicForDirections: Boolean = false,
+    /** How early spoken directions and pace notes come (Very early, Early, Normal, Late). */
+    val calloutTiming: com.kudari.app.navigation.CalloutTiming = com.kudari.app.navigation.CalloutTiming.NORMAL,
+    /** Show the speed limit sign (posted limits, and estimates marked EST). On by default. */
+    val showSpeedLimits: Boolean = true
 )
 
 class LocalBackupPreferencesStore(context: Context) {
@@ -96,7 +104,11 @@ class LocalBackupPreferencesStore(context: Context) {
             voiceDirectionStyle = VoiceDirectionStyle.fromKey(prefs.getString(KEY_VOICE_STYLE, null)),
             voiceName = prefs.getString(KEY_VOICE_NAME, null)?.takeIf { it.isNotBlank() },
             voiceRate = prefs.getFloat(KEY_VOICE_RATE, 1.0f).coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX),
-            voicePitch = prefs.getFloat(KEY_VOICE_PITCH, 1.0f).coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX)
+            voicePitch = prefs.getFloat(KEY_VOICE_PITCH, 1.0f).coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX),
+            autoDriveDetection = prefs.getBoolean(KEY_AUTO_DRIVE, true),
+            pauseMusicForDirections = prefs.getBoolean(KEY_PAUSE_MUSIC, false),
+            calloutTiming = com.kudari.app.navigation.CalloutTiming.fromKey(prefs.getString(KEY_CALLOUT_TIMING, null)),
+            showSpeedLimits = prefs.getBoolean(KEY_SHOW_SPEED_LIMITS, true)
         )
     }
 
@@ -181,6 +193,26 @@ class LocalBackupPreferencesStore(context: Context) {
         val safe = pitch.coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX)
         prefs.edit().putFloat(KEY_VOICE_PITCH, safe).apply()
         _backupSettings.update { it.copy(voicePitch = safe) }
+    }
+
+    fun setPauseMusicForDirections(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PAUSE_MUSIC, enabled).apply()
+        _backupSettings.update { it.copy(pauseMusicForDirections = enabled) }
+    }
+
+    fun setAutoDriveDetection(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_DRIVE, enabled).apply()
+        _backupSettings.update { it.copy(autoDriveDetection = enabled) }
+    }
+
+    fun setCalloutTiming(timing: com.kudari.app.navigation.CalloutTiming) {
+        prefs.edit().putString(KEY_CALLOUT_TIMING, timing.name).apply()
+        _backupSettings.update { it.copy(calloutTiming = timing) }
+    }
+
+    fun setShowSpeedLimits(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_SPEED_LIMITS, enabled).apply()
+        _backupSettings.update { it.copy(showSpeedLimits = enabled) }
     }
 
     fun setShowCurrentSpeedWhileDriving(enabled: Boolean) {
@@ -308,6 +340,10 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_VOICE_NAME = "voice_name"
         private const val KEY_VOICE_RATE = "voice_rate"
         private const val KEY_VOICE_PITCH = "voice_pitch"
+        private const val KEY_AUTO_DRIVE = "auto_drive_detection"
+        private const val KEY_PAUSE_MUSIC = "pause_music_for_directions"
+        private const val KEY_CALLOUT_TIMING = "callout_timing"
+        private const val KEY_SHOW_SPEED_LIMITS = "show_speed_limits"
         /** Range of the speed and pitch sliders. */
         const val VOICE_TUNE_MIN = 0.5f
         const val VOICE_TUNE_MAX = 2.0f

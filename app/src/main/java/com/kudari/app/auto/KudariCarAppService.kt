@@ -129,6 +129,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         // Car unplugged mid-drive: save what was recorded instead of dropping it.
         if (DriveAutoBridge.isStandaloneDriveActive()) stopStandaloneDrive()
         bridgeObserverJob?.cancel()
+        runCatching { turnNotifier.clear() }
         standaloneGpsJob?.cancel()
         standaloneTimerJob?.cancel()
         standaloneLimitJob?.cancel()
@@ -168,6 +169,8 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         }.onFailure { e -> Log.w("KudariCarSession", "Navigation state update failed: ${e.message}") }
     }
 
+    private val turnNotifier by lazy { CarTurnNotifier(carContext) }
+
     private fun startBridgeSync() {
         bridgeObserverJob?.cancel()
         var lastRecordingState: RecordingState = DriveAutoBridge.snapshot.value.recordingState
@@ -178,7 +181,10 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 if (::surfaceRenderer.isInitialized) {
                     surfaceRenderer.updateSnapshot(snap)
                 }
-                setActivelyNavigating(snap.paceNote != null && snap.recordingState != RecordingState.IDLE)
+                val guiding = snap.paceNote != null && snap.recordingState != RecordingState.IDLE
+                setActivelyNavigating(guiding)
+                // Pop the next turn up on the car screen ~0.1 mi out (0.5 mi on freeways).
+                turnNotifier.onGuidance(if (guiding) snap.paceNote else null, snap.currentSpeedMph, snap.useMetricUnits)
                 // Refresh the turn-by-turn card when the next turn changes or gets ~25 m closer,
                 // at most once a second so the host is not flooded with templates.
                 val turnKey = snap.paceNote?.let {
@@ -243,14 +249,22 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
 
                 if (com.kudari.app.model.SpeedLimits.ENABLED && standaloneLimitJob?.isActive != true) {
                     standaloneLimitJob = launch {
-                        val res = trafficService.lookupRoadSpeedLimit(
+                        val reading = com.kudari.app.AppContainer.get(carContext).speedLimitEngine.onFix(
                             lat = enriched.lat,
                             lng = enriched.lng,
-                            fallbackMph = DriveAutoBridge.snapshot.value.activeSpeedLimitMph,
-                            bearingDeg = enriched.bearing
+                            speedMph = speedMph,
+                            bearingDeg = enriched.bearing,
+                            accuracyMeters = fix.accuracyMeters
                         )
-                        if (!DriveAutoBridge.phoneDrivesCar() && res.fromRoadTag) {
-                            DriveAutoBridge.updateStandalone { it.copy(activeSpeedLimitMph = res.speedLimitMph) }
+                        val mph = reading.mph
+                        if (!DriveAutoBridge.phoneDrivesCar() && mph != null) {
+                            DriveAutoBridge.updateStandalone {
+                                it.copy(
+                                    activeSpeedLimitMph = mph,
+                                    speedLimitFromRoadTag = reading.isPostedOrInferred,
+                                    speedLimitOffRoad = false
+                                )
+                            }
                         }
                     }
                 }
@@ -268,8 +282,9 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 DriveAutoBridge.updateStandalone { snap ->
                     val limit = snap.activeSpeedLimitMph.toDouble()
                     val excess = (speedMph - limit).coerceAtLeast(0.0)
-                    // Speed limits are off: speeding is never flagged.
-                    val violating = com.kudari.app.model.SpeedLimits.ENABLED && speedMph > limit + 1.5
+                    // Only a posted limit counts as speeding; estimates never do.
+                    val violating = com.kudari.app.model.SpeedLimits.ENABLED && snap.speedLimitFromRoadTag &&
+                        speedMph > limit + 1.5
                     var newDist = snap.distanceMeters
                     var newPath = snap.trackedPath
                     if (snap.recordingState == RecordingState.RECORDING) {
