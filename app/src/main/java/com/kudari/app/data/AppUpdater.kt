@@ -200,10 +200,10 @@ class AppUpdater(context: Context) {
 
     /**
      * Automatic updates: the start-up pop-up (which also downloads the update on Wi-Fi, so it is one
-     * Install tap away) and the daily notification. On by default. Turned off,
+     * Install tap away) and the daily notification. Off by default; while off,
      * the driver stays on this version until they use "Check for updates" in Settings.
      */
-    fun autoChecksEnabled(): Boolean = prefs().getBoolean(KEY_AUTO, true)
+    fun autoChecksEnabled(): Boolean = prefs().getBoolean(KEY_AUTO, false)
 
     fun setAutoChecksEnabled(enabled: Boolean) {
         prefs().edit().putBoolean(KEY_AUTO, enabled).apply()
