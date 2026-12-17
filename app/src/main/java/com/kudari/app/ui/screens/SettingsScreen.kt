@@ -379,6 +379,15 @@ fun SettingsScreen(
                         )
                     }
                     SettingsPage.ABOUT -> {
+                        item {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { com.kudari.app.ui.components.QuickTour.requestReplay() },
+                                shape = kudariShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("replay_quick_tour_button")
+                            ) { Text("Replay quick tour") }
+                        }
                         item { SafetyPrivacyCreditsCard() }
                         item { DeleteAllDataCard() }
                         item { AppVersionCard() }

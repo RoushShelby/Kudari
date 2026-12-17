@@ -27,6 +27,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -186,12 +187,19 @@ fun AppUpdateCard(modifier: Modifier = Modifier) {
  * the "new update available" pop-up if a newer release exists. One at a time, never stacked.
  */
 @Composable
-fun StartupUpdateDialogs() {
+fun StartupUpdateDialogs(driving: Boolean = false) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var whatsNewDone by remember { mutableStateOf(false) }
-    if (!whatsNewDone) {
-        WhatsNewPrompt(onDone = { whatsNewDone = true })
-    } else {
-        AppUpdatePrompt()
+    var tourDone by remember { mutableStateOf(QuickTour.seen(context)) }
+    val replay by QuickTour.replay.collectAsState()
+    when {
+        !whatsNewDone -> WhatsNewPrompt(onDone = { whatsNewDone = true })
+        // The quick tour comes next, once, and never while driving. Settings can replay it.
+        (!tourDone || replay) && !driving -> QuickTourDialog(onDone = {
+            QuickTour.markSeen(context)
+            tourDone = true
+        })
+        else -> AppUpdatePrompt()
     }
 }
 

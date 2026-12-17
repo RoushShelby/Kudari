@@ -16,8 +16,8 @@ object DriveRules {
     /** How long the "Drive saved" card stays before it hides itself. */
     const val SAVED_CARD_MS = 8_000L
 
-    /** Trips in the list that still show their start and end points. */
-    const val RECENT_TRIPS_WITH_ENDPOINTS = 3
+    /** Trips that still show their start and end points: only the latest drive. */
+    const val RECENT_TRIPS_WITH_ENDPOINTS = 1
 
     /**
      * Keep the screen awake: while a drive runs, while following a route, and while the car is

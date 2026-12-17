@@ -304,6 +304,16 @@ class KudariViewModel(
 
         override fun onCarSessionStarted() {
             resumeSensorsIfPaused()
+            // S8: plugging into Android Auto starts recording when auto start and stop is on.
+            val st = _session.value
+            if (localPrefsStore.backupSettings.value.autoDriveDetection &&
+                st.hasLocationPermission &&
+                st.recordingState == RecordingState.IDLE &&
+                !DriveAutoBridge.isStandaloneDriveActive()
+            ) {
+                startDrive()
+                _session.update { it.copy(autoStartedDrive = true, statusMessage = "Android Auto connected: drive started") }
+            }
         }
     }
 
@@ -1198,6 +1208,9 @@ class KudariViewModel(
         if (!enabled) voiceAnnouncer?.stop()
     }
 
+    /** Where the car went during the running stage, for the best-against-latest replay. */
+    private val stageTrace = ArrayList<com.kudari.app.data.TracePoint>()
+
     private fun updateStageTimer(point: GeoPointData, state: DriveSessionUiState) {
         val start = state.customStart ?: return
         val now = System.currentTimeMillis()
@@ -1206,6 +1219,8 @@ class KudariViewModel(
             if (dStart <= 30.0 && point.speedMph >= 2.0) {
                 val saved = state.customFinish?.let { f -> stageStore?.find(start, f) }
                 ghost = com.kudari.app.data.GhostRun(saved?.bestSplitsMs.orEmpty())
+                stageTrace.clear()
+                stageTrace += com.kudari.app.data.TracePoint(point.lat, point.lng, 0L)
                 stageOverLimitWarned = false
                 _session.update {
                     it.copy(
@@ -1226,6 +1241,7 @@ class KudariViewModel(
             return
         }
         val finish = state.customFinish ?: return
+        stageTrace += com.kudari.app.data.TracePoint(point.lat, point.lng, now - state.stageStartedAtMs)
         val dFinish = GpsTelemetryManager.haversineMeters(point.lat, point.lng, finish.lat, finish.lng)
         if (dFinish <= 30.0 && now - state.stageStartedAtMs > 5_000L) {
             val (timeMs, message) = stageFinish(
@@ -1239,7 +1255,7 @@ class KudariViewModel(
             val splits = ghost?.recordedSplits.orEmpty()
             if (timeMs != null && stageId != null) {
                 val before = state.stageBestMs
-                stageStore?.recordRun(stageId, timeMs, splits)
+                stageStore?.recordRun(stageId, timeMs, splits, stageTrace.toList())
                 finalMessage = when {
                     before == null -> "$message. First time on this stage."
                     timeMs < before -> "$message. New best by ${formatStageTime(before - timeMs)}!"

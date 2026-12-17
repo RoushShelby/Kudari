@@ -24,7 +24,10 @@ data class SavedStage(
     /** Best run: elapsed milliseconds at each [GhostRun.SPLIT_METERS] of distance from the start. */
     val bestSplitsMs: List<Long> = emptyList(),
     val runs: Int = 0,
-    val lastTimeMs: Long? = null
+    val lastTimeMs: Long? = null,
+    /** Where the car was during the best run and the latest run, for the side-by-side replay. */
+    val bestTrace: List<TracePoint> = emptyList(),
+    val lastTrace: List<TracePoint> = emptyList()
 ) {
     /** True when [start] and [finish] are this stage's lines (within [toleranceM]). */
     fun matches(s: GeoPointData, f: GeoPointData, toleranceM: Double = 40.0): Boolean =
@@ -41,6 +44,8 @@ data class SavedStage(
         put("splits", JSONArray().apply { bestSplitsMs.forEach { put(it) } })
         put("runs", runs)
         lastTimeMs?.let { put("last", it) }
+        put("bestTrace", TracePoint.encode(bestTrace))
+        put("lastTrace", TracePoint.encode(lastTrace))
     }
 
     companion object {
@@ -63,7 +68,9 @@ data class SavedStage(
                 bestTimeMs = if (o.has("best")) o.optLong("best") else null,
                 bestSplitsMs = splits,
                 runs = o.optInt("runs"),
-                lastTimeMs = if (o.has("last")) o.optLong("last") else null
+                lastTimeMs = if (o.has("last")) o.optLong("last") else null,
+                bestTrace = TracePoint.decode(o.optJSONArray("bestTrace")),
+                lastTrace = TracePoint.decode(o.optJSONArray("lastTrace"))
             )
         }
 
@@ -102,7 +109,8 @@ class StageStore(context: Context) {
     fun find(start: GeoPointData, finish: GeoPointData): SavedStage? = _stages.value.firstOrNull { it.matches(start, finish) }
 
     /** Records a finished run; returns the stage as updated (new best when faster). */
-    fun recordRun(id: String, timeMs: Long, splitsMs: List<Long>): SavedStage? {
+    fun recordRun(id: String, timeMs: Long, splitsMs: List<Long>, trace: List<TracePoint> = emptyList()): SavedStage? {
+        val kept = TracePoint.thin(trace)
         var updated: SavedStage? = null
         persist(_stages.value.map { s ->
             if (s.id != id) return@map s
@@ -111,7 +119,9 @@ class StageStore(context: Context) {
                 runs = s.runs + 1,
                 lastTimeMs = timeMs,
                 bestTimeMs = if (best) timeMs else s.bestTimeMs,
-                bestSplitsMs = if (best) splitsMs else s.bestSplitsMs
+                bestSplitsMs = if (best) splitsMs else s.bestSplitsMs,
+                bestTrace = if (best) kept else s.bestTrace,
+                lastTrace = kept
             ).also { updated = it }
         })
         return updated
@@ -153,5 +163,50 @@ class GhostRun(private val bestSplitsMs: List<Long>) {
 
     companion object {
         const val SPLIT_METERS = 50.0
+    }
+}
+
+/** One point of a stage run: position and milliseconds since the start line. */
+data class TracePoint(val lat: Double, val lng: Double, val tMs: Long) {
+    companion object {
+        const val MAX_POINTS = 400
+
+        /** Keeps at most [max] points, evenly spread, always with the first and last. */
+        fun thin(points: List<TracePoint>, max: Int = MAX_POINTS): List<TracePoint> {
+            if (points.size <= max) return points
+            val step = (points.size - 1).toDouble() / (max - 1)
+            return (0 until max).map { points[(it * step).toInt().coerceAtMost(points.lastIndex)] }
+        }
+
+        /** Position at [tMs] along [points], between the two points around it. */
+        fun at(points: List<TracePoint>, tMs: Long): TracePoint? {
+            if (points.isEmpty()) return null
+            if (tMs <= points.first().tMs) return points.first()
+            if (tMs >= points.last().tMs) return points.last()
+            var lo = 0
+            var hi = points.lastIndex
+            while (hi - lo > 1) {
+                val mid = (lo + hi) / 2
+                if (points[mid].tMs <= tMs) lo = mid else hi = mid
+            }
+            val a = points[lo]
+            val b = points[hi]
+            val f = if (b.tMs == a.tMs) 0.0 else (tMs - a.tMs).toDouble() / (b.tMs - a.tMs)
+            return TracePoint(a.lat + (b.lat - a.lat) * f, a.lng + (b.lng - a.lng) * f, tMs)
+        }
+
+        fun encode(points: List<TracePoint>): JSONArray = JSONArray().apply {
+            points.forEach { p -> put(JSONArray().put(p.lat).put(p.lng).put(p.tMs)) }
+        }
+
+        fun decode(arr: JSONArray?): List<TracePoint> {
+            if (arr == null) return emptyList()
+            return (0 until arr.length()).mapNotNull { i ->
+                val a = arr.optJSONArray(i) ?: return@mapNotNull null
+                val lat = a.optDouble(0)
+                val lng = a.optDouble(1)
+                if (lat.isNaN() || lng.isNaN()) null else TracePoint(lat, lng, a.optLong(2))
+            }
+        }
     }
 }

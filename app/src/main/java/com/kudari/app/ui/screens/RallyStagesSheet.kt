@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
@@ -68,6 +69,7 @@ fun RallyStagesSheet(
     var newName by rememberSaveable { mutableStateOf("") }
     var renaming by remember { mutableStateOf<SavedStage?>(null) }
     var deleting by remember { mutableStateOf<SavedStage?>(null) }
+    var replaying by remember { mutableStateOf<SavedStage?>(null) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val xml = runCatching {
@@ -254,6 +256,11 @@ fun RallyStagesSheet(
                     IconButton(onClick = { viewModel.loadStage(stage); onClose() }) {
                         Icon(Icons.Rounded.PlayArrow, contentDescription = "Load ${stage.name}")
                     }
+                    if (stage.bestTrace.size >= 2 && stage.lastTrace.size >= 2) {
+                        IconButton(onClick = { replaying = stage }, modifier = Modifier.testTag("stage_replay_${stage.id}")) {
+                            Icon(Icons.Rounded.Compare, contentDescription = "Replay best against latest", modifier = Modifier.size(18.dp))
+                        }
+                    }
                     IconButton(onClick = { renaming = stage }) {
                         Icon(Icons.Rounded.Edit, contentDescription = "Rename", modifier = Modifier.size(18.dp))
                     }
@@ -275,6 +282,7 @@ fun RallyStagesSheet(
         }
     }
 
+    replaying?.let { stage -> StageReplayDialog(stage = stage, onDismiss = { replaying = null }) }
     renaming?.let { stage ->
         var text by remember(stage.id) { mutableStateOf(stage.name) }
         AlertDialog(

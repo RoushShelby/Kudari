@@ -67,9 +67,9 @@ import com.kudari.app.ui.viewmodel.KudariViewModel
 import com.kudari.app.ui.viewmodel.DriveSessionUiState
 
 /**
- * Live traffic on the map: a compact sheet with the nearest alert, per-type counts (tap to
- * filter), one-tap reporting and the nearby list. It replaced the Traffic tab, so the map stays
- * one tap away while driving. Built so a server feed can slot in later without changing the look.
+ * Report on the road: a compact sheet with one-tap reports pinned at the driver's position. The
+ * nearby-alerts list was dropped (drivers found it pointless); alerts still show on the map. Built
+ * so a shared server feed can slot in later without changing the look.
  */
 @Composable
 fun LiveTrafficSheet(
@@ -78,21 +78,7 @@ fun LiveTrafficSheet(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val useMetric = session.preferences.useMetricUnits
-    val originLat = session.currentLocation?.lat
-    val originLng = session.currentLocation?.lng
-    val alerts = remember(session.roadReports, session.osmMarkers, originLat, originLng) {
-        NearbyAlerts.build(session.roadReports, session.osmMarkers, originLat, originLng)
-    }
-    val counts = remember(alerts) { NearbyAlerts.countsByType(alerts) }
-    var filterName by rememberSaveable { mutableStateOf<String?>(null) }
     var reportNote by rememberSaveable { mutableStateOf("") }
-    val filter = filterName?.let { name -> RoadReportType.entries.firstOrNull { it.name == name } }
-    val shown = (if (filter == null) alerts else alerts.filter { it.type == filter }).take(MAX_SHEET_ALERTS)
-    val onToggleFilter: (RoadReportType) -> Unit = { type ->
-        filterName = if (filter == type) null else type.name
-    }
-
     LazyColumn(
         modifier = modifier
             .fillMaxWidth()
@@ -101,16 +87,6 @@ fun LiveTrafficSheet(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(key = "header") { AlertsHeader(onClose = onClose, secondsUntilNext = session.secondsUntilNextUpdate) }
-        item(key = "summary") {
-            AlertSummaryCard(
-                session = session,
-                nearest = alerts.firstOrNull(),
-                counts = counts,
-                filter = filter,
-                useMetric = useMetric,
-                onToggleFilter = onToggleFilter
-            )
-        }
         item(key = "report") {
             ReportGrid(
                 tileHeight = 52.dp,
@@ -119,24 +95,9 @@ fun LiveTrafficSheet(
                 onReport = { type ->
                     viewModel.submitRoadReport(type, reportNote)
                     reportNote = ""
+                    onClose()
                 }
             )
-        }
-        item(key = "list_header") {
-            AlertListHeader(count = shown.size, filter = filter, onClearFilter = { filterName = null })
-        }
-        if (shown.isEmpty()) {
-            item(key = "empty") { NoAlertsCard(filtered = filter != null) }
-        } else {
-            items(shown, key = { it.key }) { alert ->
-                RoadAlertRow(
-                    alert = alert,
-                    useMetric = useMetric,
-                    isOwner = alert.report != null && alert.report.reporterId == session.currentUserId,
-                    onConfirm = { alert.report?.let { viewModel.confirmRoadReport(it.id) } },
-                    onClear = { alert.report?.let { viewModel.resolveRoadReport(it.id) } }
-                )
-            }
         }
         item(key = "sources") { SourcesFootnote() }
     }
@@ -165,7 +126,7 @@ private fun AlertsHeader(onClose: () -> Unit, secondsUntilNext: Int) {
                 )
             }
             Text(
-                text = "Traffic around you",
+                text = "Report on the road",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold
             )
@@ -305,11 +266,6 @@ private fun ReportGrid(
     onReport: (RoadReportType) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = "Report at your location",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
-        )
         OutlinedTextField(
             value = note,
             onValueChange = onNoteChange,
@@ -497,7 +453,7 @@ private fun NoAlertsCard(filtered: Boolean) {
 @Composable
 private fun SourcesFootnote() {
     Text(
-        text = "Alerts come from Kudari drivers and OpenStreetMap. Reports are pinned near your GPS position.",
+        text = "Reports are pinned at your GPS position and stay on this phone. Alerts show on the map.",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp)
