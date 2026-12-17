@@ -1991,5 +1991,6 @@ private fun worldYToLat(worldY: Double, worldSize: Double): Double {
     return Math.toDegrees(atan(sinh(n)))
 }
 
-private val RALLY_POI_TYPEFACE: Typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-private val MINIMAL_POI_TYPEFACE: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+// Lazy: Android typefaces can't be built in plain JVM unit tests that load this file.
+private val RALLY_POI_TYPEFACE: Typeface by lazy { Typeface.create("sans-serif-condensed", Typeface.BOLD) }
+private val MINIMAL_POI_TYPEFACE: Typeface by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }
