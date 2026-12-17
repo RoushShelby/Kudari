@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.kudari.app.model.DriveRules
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +33,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -163,6 +168,7 @@ fun TripStatsScreen(
             }
 
             is UiState.Success -> {
+                var showAllTrips by rememberSaveable { mutableStateOf(false) }
                 val trips = tripsState.data.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
                 val totalDist = trips.sumOf { it.distanceMeters }
                 val totalTime = trips.sumOf { it.durationSeconds }
@@ -344,38 +350,53 @@ fun TripStatsScreen(
                                     }
                                 }
                             }
-                        } else if (isLandscape) {
-                            val pairs = trips.chunked(2)
-                            items(pairs, key = { pair -> pair.joinToString("_") { it.id } }) { rowTrips ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        } else if (trips.size > 1) {
+                            // Only the latest drive shows up front; the rest sit behind "View all".
+                            val olderTrips = trips.drop(1)
+                            item(key = "view_all_toggle") {
+                                OutlinedButton(
+                                    onClick = { showAllTrips = !showAllTrips },
+                                    shape = kudariShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("view_all_trips_button")
                                 ) {
-                                    TripListItemCard(
-                                        trip = rowTrips[0],
-                                        useMetric = useMetric,
-                                        onClick = { onSelectTrip(rowTrips[0]) },
-                                        modifier = Modifier.weight(1f)
+                                    Text(
+                                        text = if (showAllTrips) "Show less" else "View all (${trips.size})",
+                                        fontWeight = FontWeight.SemiBold
                                     )
-                                    if (rowTrips.size > 1) {
-                                        TripListItemCard(
-                                            trip = rowTrips[1],
-                                            useMetric = useMetric,
-                                            onClick = { onSelectTrip(rowTrips[1]) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    } else {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
                                 }
                             }
-                        } else {
-                            items(trips, key = { it.id }) { trip ->
-                                TripListItemCard(
-                                    trip = trip,
-                                    useMetric = useMetric,
-                                    onClick = { onSelectTrip(trip) }
-                                )
+                            if (showAllTrips) {
+                                if (isLandscape) {
+                                    val pairs = olderTrips.withIndex().toList().chunked(2)
+                                    items(pairs, key = { pair -> pair.joinToString("_") { it.value.id } }) { rowTrips ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            rowTrips.forEach { (i, trip) ->
+                                                TripListItemCard(
+                                                    trip = trip,
+                                                    useMetric = useMetric,
+                                                    showEndpoints = i + 1 < DriveRules.RECENT_TRIPS_WITH_ENDPOINTS,
+                                                    onClick = { onSelectTrip(trip) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            if (rowTrips.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(olderTrips, key = { _, trip -> trip.id }) { i, trip ->
+                                        TripListItemCard(
+                                            trip = trip,
+                                            useMetric = useMetric,
+                                            showEndpoints = i + 1 < DriveRules.RECENT_TRIPS_WITH_ENDPOINTS,
+                                            onClick = { onSelectTrip(trip) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -390,6 +411,7 @@ private fun TripListItemCard(
     trip: DriveTrip,
     useMetric: Boolean,
     onClick: () -> Unit,
+    showEndpoints: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val displayDate = remember(trip.createdAt, trip.updatedAt) {
@@ -419,7 +441,8 @@ private fun TripListItemCard(
                 points = trip.parsedRoutePoints(),
                 lineStyle = lineStyle,
                 lineColor = lineColor,
-                modifier = Modifier.size(76.dp)
+                modifier = Modifier.size(76.dp),
+                showEndpoints = showEndpoints
             )
 
             Column(
@@ -500,6 +523,8 @@ private fun TripDetailScreen(
 
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showShareDialog by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     var renameText by remember(trip.title) { mutableStateOf(trip.title) }
     val previewLineStyle = remember(trip.lineStyle) {
         RouteLineStyle.fromKey(trip.lineStyle).let { saved ->
@@ -607,7 +632,16 @@ private fun TripDetailScreen(
                     tripTitle = trip.title.ifBlank { "Recorded Drive" },
                     onBack = onBack,
                     onRenameClick = { showRenameDialog = true },
-                    onDeleteClick = { showDeleteDialog = true }
+                    onDeleteClick = { showDeleteDialog = true },
+                    onShareClick = { showShareDialog = true },
+                    onExportGpx = {
+                        com.kudari.app.ui.components.ShareFiles.shareText(
+                            context,
+                            com.kudari.app.data.GpxCodec.tripToGpx(trip),
+                            com.kudari.app.ui.components.ShareFiles.safeName(trip.title.ifBlank { "kudari-drive" }) + ".gpx",
+                            "application/gpx+xml"
+                        )
+                    }
                 )
 
                 Row(
@@ -705,7 +739,16 @@ private fun TripDetailScreen(
                         tripTitle = trip.title.ifBlank { "Recorded Drive" },
                         onBack = onBack,
                         onRenameClick = { showRenameDialog = true },
-                        onDeleteClick = { showDeleteDialog = true }
+                        onDeleteClick = { showDeleteDialog = true },
+                        onShareClick = { showShareDialog = true },
+                        onExportGpx = {
+                            com.kudari.app.ui.components.ShareFiles.shareText(
+                                context,
+                                com.kudari.app.data.GpxCodec.tripToGpx(trip),
+                                com.kudari.app.ui.components.ShareFiles.safeName(trip.title.ifBlank { "kudari-drive" }) + ".gpx",
+                                "application/gpx+xml"
+                            )
+                        }
                     )
 
                     TripMetricGrid(trip = trip, useMetric = useMetric, compact = false)
@@ -805,6 +848,15 @@ private fun TripDetailScreen(
         )
     }
 
+    if (showShareDialog) {
+        com.kudari.app.ui.components.TripShareDialog(
+            trip = trip,
+            useMetric = useMetric,
+            initialDark = isDarkThemeActive,
+            onDismiss = { showShareDialog = false },
+            onMessage = { msg -> android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show() }
+        )
+    }
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
@@ -835,7 +887,9 @@ private fun TripDetailHeaderBar(
     tripTitle: String,
     onBack: () -> Unit,
     onRenameClick: () -> Unit,
-    onDeleteClick: () -> Unit
+    onDeleteClick: () -> Unit,
+    onShareClick: () -> Unit,
+    onExportGpx: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -871,6 +925,28 @@ private fun TripDetailHeaderBar(
             }
         }
         Row {
+            IconButton(
+                onClick = onShareClick,
+                modifier = Modifier.testTag("share_trip_card_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.IosShare,
+                    contentDescription = "Share trip card",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            IconButton(
+                onClick = onExportGpx,
+                modifier = Modifier.testTag("export_trip_gpx_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FileDownload,
+                    contentDescription = "Export GPX",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
             IconButton(
                 onClick = onRenameClick,
                 modifier = Modifier.testTag("rename_trip_button")

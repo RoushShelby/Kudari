@@ -1836,6 +1836,15 @@ class KudariViewModel(
         _session.update { it.copy(statusMessage = null) }
     }
 
+    /** Shows a short message in the snackbar. */
+    fun showMessage(message: String) {
+        _session.update { it.copy(statusMessage = message) }
+    }
+
+    fun setCalloutTiming(timing: com.kudari.app.navigation.CalloutTiming) {
+        localPrefsStore.setCalloutTiming(timing)
+    }
+
     // --- Customization Actions (Interchangeable Route Line & Map Styles) ---
 
     fun updatePreferences(transform: (DriverPreferences) -> DriverPreferences) {

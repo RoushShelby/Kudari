@@ -78,6 +78,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -477,12 +479,40 @@ private fun KudariShell(
     // "What's new" after an update, then (sideloaded installs) the new-update pop-up.
     StartupUpdateDialogs()
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    // The bottom tab bar hides on the map while driving (a drive running, or faster than 5 mph)
+    // and comes back for a few seconds when the screen is touched.
+    var navPeekAtMs by remember { mutableStateOf(0L) }
+    var navPeeking by remember { mutableStateOf(false) }
+    LaunchedEffect(navPeekAtMs) {
+        if (navPeekAtMs > 0L) {
+            navPeeking = true
+            delay(DriveRules.NAV_BAR_PEEK_MS)
+            navPeeking = false
+        }
+    }
+    val hideTabs = activeTab == DriveTab.DRIVE && DriveRules.hideBottomBar(
+        driveActive = driveActive,
+        speedMph = session.currentSpeedMph,
+        peeking = navPeeking
+    )
+    val currentHideTabs by rememberUpdatedState(hideTabs)
+    val peekOnTouch = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                if (event.type == androidx.compose.ui.input.pointer.PointerEventType.Press && currentHideTabs) {
+                    navPeekAtMs = System.currentTimeMillis()
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().then(peekOnTouch)) {
         val useNavRail = maxWidth >= 560.dp || (maxWidth > maxHeight && maxHeight < 500.dp)
 
         if (useNavRail) {
             Row(modifier = Modifier.fillMaxSize()) {
-                NavigationRail(
+                if (!hideTabs) NavigationRail(
                     containerColor = MaterialTheme.colorScheme.surface,
                     modifier = Modifier
                         .fillMaxHeight()
@@ -516,7 +546,7 @@ private fun KudariShell(
                         )
                     }
                 }
-                VerticalDivider(
+                if (!hideTabs) VerticalDivider(
                     thickness = 1.dp,
                     color = MaterialTheme.colorScheme.outlineVariant
                 )
@@ -590,6 +620,11 @@ private fun KudariShell(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     val tabs = DriveTab.entries
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !hideTabs,
+                        enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top) + androidx.compose.animation.fadeIn(),
+                        exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top) + androidx.compose.animation.fadeOut()
+                    ) {
                     if (!isRallyUi) {
                         Column {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -642,6 +677,7 @@ private fun KudariShell(
                             if (tab != DriveTab.STATS) selectedTrip = null
                         }
                     )
+                    }
                 }
             ) { innerPadding ->
                 DriveTabBody(
