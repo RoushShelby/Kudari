@@ -67,6 +67,9 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.MusicOff
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Vibration
@@ -587,8 +590,33 @@ private fun DrivingTelemetryCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+            val drivePrefs = com.kudari.app.AppContainer.get(androidx.compose.ui.platform.LocalContext.current).backupPrefsStore
+            val driveSettings by drivePrefs.backupSettings.collectAsStateWithLifecycle()
+
+            SettingsToggleRow(
+                icon = Icons.Rounded.AutoMode,
+                title = "Auto start and stop drives",
+                description = "Start recording once you're clearly driving, and save after 5 minutes parked",
+                checked = driveSettings.autoDriveDetection,
+                onCheckedChange = { drivePrefs.setAutoDriveDetection(it) },
+                testTag = "settings_auto_drive_switch"
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsToggleRow(
+                icon = Icons.Rounded.Speed,
+                title = "Show speed limits",
+                description = "Posted limits from OpenStreetMap; EST marks a guess from the road type",
+                checked = driveSettings.showSpeedLimits,
+                onCheckedChange = { drivePrefs.setShowSpeedLimits(it) },
+                testTag = "settings_show_speed_limits_switch"
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
             // Speed limits are off, so there's nothing to warn about.
-            if (com.kudari.app.model.SpeedLimits.ENABLED) {
+            if (driveSettings.showSpeedLimits) {
                 SettingsToggleRow(
                     icon = Icons.Rounded.Vibration,
                     title = "Haptic Speed Limit Warning",
@@ -622,6 +650,15 @@ private fun DrivingTelemetryCard(
                 testTag = "voice_directions_switch"
             )
 
+            SettingsToggleRow(
+                icon = Icons.Rounded.MusicOff,
+                title = "Pause music for directions",
+                description = "Off: music drops low and the voice is boosted. On: music pauses while a direction is read",
+                checked = driveSettings.pauseMusicForDirections,
+                onCheckedChange = { drivePrefs.setPauseMusicForDirections(it) },
+                testTag = "settings_pause_music_switch"
+            )
+
             // Voice style is its own choice, not tied to the Rally or Minimal look.
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -651,6 +688,52 @@ private fun DrivingTelemetryCard(
                 }
                 Text(
                     text = voiceDirectionStyle.example,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // How early turn calls and pace notes come.
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "CALLOUT TIMING",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(kudariShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, kudariShape(8.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    com.kudari.app.navigation.CalloutTiming.entries.forEach { timing ->
+                        val selected = driveSettings.calloutTiming == timing
+                        Surface(
+                            onClick = { drivePrefs.setCalloutTiming(timing) },
+                            shape = kudariShape(6.dp),
+                            color = if (selected) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
+                            border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_callout_${timing.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = timing.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "How far before each turn or corner its call comes. Rally stages use it too.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

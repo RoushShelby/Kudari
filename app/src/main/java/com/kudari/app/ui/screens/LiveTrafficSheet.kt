@@ -35,7 +35,7 @@ import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,15 +67,15 @@ import com.kudari.app.ui.viewmodel.KudariViewModel
 import com.kudari.app.ui.viewmodel.DriveSessionUiState
 
 /**
- * The Traffic tab: a live list of road alerts around the driver (driver reports plus mapped
- * cameras and hazards from OpenStreetMap), nearest first, with one-tap reporting.
- * Route planning lives on the map, so it is not repeated here.
+ * Live traffic on the map: a compact sheet with the nearest alert, per-type counts (tap to
+ * filter), one-tap reporting and the nearby list. It replaced the Traffic tab, so the map stays
+ * one tap away while driving. Built so a server feed can slot in later without changing the look.
  */
 @Composable
-fun TrafficRoutingScreen(
+fun LiveTrafficSheet(
     session: DriveSessionUiState,
     viewModel: KudariViewModel,
-    onOpenMap: () -> Unit,
+    onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val useMetric = session.preferences.useMetricUnits
@@ -86,13 +86,42 @@ fun TrafficRoutingScreen(
     }
     val counts = remember(alerts) { NearbyAlerts.countsByType(alerts) }
     var filterName by rememberSaveable { mutableStateOf<String?>(null) }
+    var reportNote by rememberSaveable { mutableStateOf("") }
     val filter = filterName?.let { name -> RoadReportType.entries.firstOrNull { it.name == name } }
-    val shown = if (filter == null) alerts else alerts.filter { it.type == filter }
+    val shown = (if (filter == null) alerts else alerts.filter { it.type == filter }).take(MAX_SHEET_ALERTS)
     val onToggleFilter: (RoadReportType) -> Unit = { type ->
         filterName = if (filter == type) null else type.name
     }
 
-    val alertList: LazyListScope.() -> Unit = {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("live_traffic_sheet"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "header") { AlertsHeader(onClose = onClose, secondsUntilNext = session.secondsUntilNextUpdate) }
+        item(key = "summary") {
+            AlertSummaryCard(
+                session = session,
+                nearest = alerts.firstOrNull(),
+                counts = counts,
+                filter = filter,
+                useMetric = useMetric,
+                onToggleFilter = onToggleFilter
+            )
+        }
+        item(key = "report") {
+            ReportGrid(
+                tileHeight = 52.dp,
+                note = reportNote,
+                onNoteChange = { reportNote = it.take(140) },
+                onReport = { type ->
+                    viewModel.submitRoadReport(type, reportNote)
+                    reportNote = ""
+                }
+            )
+        }
         item(key = "list_header") {
             AlertListHeader(count = shown.size, filter = filter, onClearFilter = { filterName = null })
         }
@@ -111,107 +140,40 @@ fun TrafficRoutingScreen(
         }
         item(key = "sources") { SourcesFootnote() }
     }
-
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-    ) {
-        val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 500.dp)
-
-        if (isLandscape) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(0.45f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    AlertsHeader(onOpenMap = onOpenMap)
-                    AlertSummaryCard(
-                        session = session,
-                        nearest = alerts.firstOrNull(),
-                        counts = counts,
-                        filter = filter,
-                        useMetric = useMetric,
-                        onToggleFilter = onToggleFilter
-                    )
-                    ReportGrid(tileHeight = 76.dp, onReport = { viewModel.submitRoadReport(it, "") })
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(0.55f)
-                        .fillMaxHeight(),
-                    contentPadding = PaddingValues(bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    content = alertList
-                )
-            }
-        } else {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .widthIn(max = 640.dp),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    item(key = "header") { AlertsHeader(onOpenMap = onOpenMap) }
-                    item(key = "summary") {
-                        AlertSummaryCard(
-                            session = session,
-                            nearest = alerts.firstOrNull(),
-                            counts = counts,
-                            filter = filter,
-                            useMetric = useMetric,
-                            onToggleFilter = onToggleFilter
-                        )
-                    }
-                    item(key = "report") {
-                        ReportGrid(tileHeight = 84.dp, onReport = { viewModel.submitRoadReport(it, "") })
-                    }
-                    alertList()
-                }
-            }
-        }
-    }
 }
 
+private const val MAX_SHEET_ALERTS = 12
+
 @Composable
-private fun AlertsHeader(onOpenMap: () -> Unit) {
+private fun AlertsHeader(onClose: () -> Unit, secondsUntilNext: Int) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(HyperMint)
+                )
+                Text(
+                    text = "LIVE · next update 0:${secondsUntilNext.coerceIn(0, 59).toString().padStart(2, '0')}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Text(
-                text = "AROUND YOU, LIVE",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "Road Alerts",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
+                text = "Traffic around you",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold
             )
         }
-        OutlinedButton(
-            onClick = onOpenMap,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-            modifier = Modifier.testTag("traffic_open_map")
-        ) {
-            Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Map")
-        }
+        TextButton(
+            onClick = onClose,
+            modifier = Modifier.testTag("traffic_close")
+        ) { Text("Done") }
     }
 }
 
@@ -336,12 +298,26 @@ private fun AlertSummaryCard(
 
 /** One-tap reporting: a two-column grid of the report types, each pinned at the driver's GPS spot. */
 @Composable
-private fun ReportGrid(tileHeight: Dp, onReport: (RoadReportType) -> Unit) {
+private fun ReportGrid(
+    tileHeight: Dp,
+    note: String,
+    onNoteChange: (String) -> Unit,
+    onReport: (RoadReportType) -> Unit
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Report something",
+            text = "Report at your location",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold
+        )
+        OutlinedTextField(
+            value = note,
+            onValueChange = onNoteChange,
+            placeholder = { Text("Note (optional)", style = MaterialTheme.typography.bodySmall) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodySmall,
+            shape = kudariShape(10.dp),
+            modifier = Modifier.fillMaxWidth()
         )
         com.kudari.app.model.EnforcementAlerts.visibleTypes().chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -382,7 +358,7 @@ private fun ReportTile(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            AlertTypeBadge(type = type, size = 36.dp)
+            AlertTypeBadge(type = type, size = 28.dp)
             Column {
                 Text(
                     text = type.displayName,
@@ -395,7 +371,7 @@ private fun ReportTile(
                     text = type.hint,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }

@@ -829,7 +829,9 @@ fun RoutePreviewCanvas(
     lineStyle: RouteLineStyle,
     lineColor: RouteLineColor,
     speedLimitMph: Double = 45.0,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Start and end dots; only the most recent drives show them, so the list stays calm. */
+    showEndpoints: Boolean = true
 ) {
     val previewBg = MaterialTheme.colorScheme.surfaceVariant
     val previewGrid = MaterialTheme.colorScheme.outlineVariant
@@ -883,8 +885,10 @@ fun RoutePreviewCanvas(
             speedLimitMph = speedLimitMph
         )
 
-        drawCircle(color = HyperMint, radius = 4.5.dp.toPx(), center = mapped.first().first)
-        drawCircle(color = SignalCrimson, radius = 4.5.dp.toPx(), center = mapped.last().first)
+        if (showEndpoints) {
+            drawCircle(color = HyperMint, radius = 4.5.dp.toPx(), center = mapped.first().first)
+            drawCircle(color = SignalCrimson, radius = 4.5.dp.toPx(), center = mapped.last().first)
+        }
     }
 }
 

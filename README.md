@@ -37,10 +37,12 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 - **Map looks**: Minimal (clean screens and a neutral grey map), Rally (stage styling with a dirt-road 3D world map) and Modern (a themed map with 3D buildings), plus satellite imagery.
 - **Interchangeable route lines**: Neon Glow, Speed Heat (green to red by speed), Tactical Dash, Pulse Dots and Twin Rail, in your choice of color and thickness.
 - **Rally pace notes** that turn your route into stage-style callouts for the corners ahead.
-- **Road laws reminder** next to your speed. Speed limits aren't shown, because map data can't give accurate limits for every road.
+- **Speed limits** from OpenStreetMap, matched to the road you're on by position, heading and continuity. Untagged pieces of a road take its posted limit; anything else is marked EST as a guess from the road type. Can be turned off in Settings.
+- **Rally stages**: long-press a start and a finish, save the stage, and every corner is called like real pace notes. Callouts can come Very early, Early, Normal or Late. Each run is timed against a ghost of your best, and going 3 mph over a posted limit for 20 seconds ends the run.
+- **Auto start and stop**: a drive starts once you're clearly driving and saves after five minutes parked.
 - **Imperial or metric** units (mph or km/h).
 - **G meter** showing lateral and longitudinal g-force in real time.
-- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark.
+- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. Typos are forgiven ("McDonnalds" finds McDonald's).
 - **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute.
 - **Background recording** that keeps tracking with the screen off.
 
@@ -48,6 +50,9 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 - **Trip stats**: distance, elapsed time, max and average speed, and speeding graphs.
 - **Replays** that redraw a trip on the map, with a scrubber you can drag to any point.
 - **Rename and delete** any trip.
+- **Share card**: save or share a picture of a trip in four styles, light or dark.
+- **GPX export and import** for trips and rally stages.
+- Drives under 10 seconds or 50 m aren't saved.
 
 ### Make it yours
 - **First-launch setup** to pick your theme before your first drive.

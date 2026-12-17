@@ -272,13 +272,25 @@ object PaceNoteGrader {
  */
 class RouteProgressTracker(
     val routePoints: List<GeoPointData>,
-    maneuvers: List<RouteManeuver>
+    maneuvers: List<RouteManeuver>,
+    /**
+     * Rally stage mode: also call every corner found in the road's shape ([StageCorners]), not only
+     * the router's junction turns.
+     */
+    stageCorners: Boolean = false
 ) {
     private val cumulative = DoubleArray(routePoints.size)
     val totalMeters: Double
     private var lastIndex = 0
-    private val gradedNotes: List<Pair<RouteManeuver, PaceNote>> =
-        maneuvers.mapNotNull { m -> PaceNoteGrader.grade(m)?.let { m to it } }
+    private val gradedNotes: List<Pair<RouteManeuver, PaceNote>> = run {
+        val router = maneuvers.mapNotNull { m -> PaceNoteGrader.grade(m)?.let { m to it } }
+        if (!stageCorners) {
+            router
+        } else {
+            val extra = StageCorners.asManeuverNotes(routePoints, router.map { it.first.distanceFromStartMeters })
+            (router + extra).sortedBy { it.first.distanceFromStartMeters }
+        }
+    }
 
     init {
         var acc = 0.0

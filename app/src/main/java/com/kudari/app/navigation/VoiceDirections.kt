@@ -44,8 +44,14 @@ class VoicePromptPlanner {
      * (3 km, 800 m and 150 m in metric). A corner that first shows up already inside a point
      * (just after the previous turn, or after a reroute) gets only the calls still ahead of it.
      */
-    @Suppress("UNUSED_PARAMETER")
-    fun next(guidance: PaceNoteGuidance?, speedMph: Double, useMetric: Boolean, rally: Boolean): String? {
+    fun next(
+        guidance: PaceNoteGuidance?,
+        speedMph: Double,
+        useMetric: Boolean,
+        rally: Boolean,
+        timing: CalloutTiming = CalloutTiming.NORMAL,
+        nowMs: Long = System.currentTimeMillis()
+    ): String? {
         if (guidance == null) {
             currentKey = null
             wasOffRoute = false
@@ -67,20 +73,54 @@ class VoicePromptPlanner {
         }
 
         val dist = guidance.distanceToTurnMeters
-        val stages = callPointsMeters(useMetric)
-        val stage = stages.indexOfLast { dist <= it }
-        if (stage < 0 || stage <= spokenStage) return null
-        spokenStage = stage
-        val last = stage == stages.lastIndex
-        return if (rally) {
+        val stages = callStages(useMetric, speedMph, timing)
+        // Deepest call point already reached; earlier ones that were skipped stay unsaid.
+        val reached = stages.lastOrNull { dist <= it.second } ?: return null
+        val level = reached.first
+        if (level <= spokenStage) return null
+        spokenStage = level
+        val last = level == FINAL_LEVEL
+        val phrase = if (rally) {
             rallyCall(guidance, dist, useMetric, finalCall = last)
         } else {
             // The last call keeps its distance unless the corner is right there.
             modernCall(guidance, if (dist >= 40.0) dist else null, useMetric)
         }
+        // A reroute that lands on the same corner must not read the same call twice in a row.
+        if (phrase == lastPhrase && nowMs - lastPhraseAtMs < REPEAT_WINDOW_MS) return null
+        lastPhrase = phrase
+        lastPhraseAtMs = nowMs
+        return phrase
     }
 
+    private var lastPhrase: String? = null
+    private var lastPhraseAtMs = 0L
+
     companion object {
+        private const val FINAL_LEVEL = 2
+        private const val REPEAT_WINDOW_MS = 45_000L
+
+        /**
+         * Call points for the current speed, as (level, meters) pairs from farthest to nearest:
+         * level 0 is the early heads-up (only at highway speed), 1 the main call, 2 the final call.
+         * At speed the final call comes [CalloutTiming.leadSeconds] of travel ahead of the corner
+         * instead of at a fixed 500 feet, so fast drivers aren't told too late.
+         */
+        fun callStages(useMetric: Boolean, speedMph: Double, timing: CalloutTiming): List<Pair<Int, Double>> {
+            val base = callPointsMeters(useMetric)
+            val speedMs = speedMph.coerceAtLeast(0.0) * 0.44704
+            val final = maxOf(base[2] * timing.scale, speedMs * timing.leadSeconds).coerceAtMost(450.0)
+            val main = maxOf(base[1] * timing.scale, speedMs * timing.leadSeconds * 4.0)
+                .coerceAtMost(1_700.0)
+                .coerceAtLeast(final + 150.0)
+            val early = (base[0] * timing.scale).coerceAtLeast(main + 500.0)
+            return buildList {
+                if (speedMph >= 40.0) add(0 to early)
+                add(1 to main)
+                add(FINAL_LEVEL to final)
+            }
+        }
+
         /** Where calls are made: 2 mi, 0.5 mi and 500 ft, or 3 km, 800 m and 150 m. */
         fun callPointsMeters(useMetric: Boolean): List<Double> =
             if (useMetric) listOf(3000.0, 800.0, 150.0) else listOf(3218.7, 804.7, 152.4)
