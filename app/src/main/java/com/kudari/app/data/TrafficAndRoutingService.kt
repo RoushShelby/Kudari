@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -93,7 +94,14 @@ class TrafficAndRoutingService(
     @Volatile
     private var lastCorridorErrorMs: Long = 0L
     private val osmMarkersCache = ConcurrentHashMap<String, List<OsmRoadMarker>>()
-    private val nearbyPoisCache = ConcurrentHashMap<String, List<MapPoiItem>>()
+    // Places per ~3 km grid cell, most recently used kept; older cells fall out so memory stays flat
+    // on long drives.
+    private val nearbyPoisCache = java.util.Collections.synchronizedMap(
+        object : LinkedHashMap<String, List<MapPoiItem>>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<MapPoiItem>>?): Boolean = size > 48
+        }
+    )
+    private val poiCellsInFlight = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var poiRetryAfterMs = 0L
     private val localityCache = ConcurrentHashMap<String, String>()
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -194,38 +202,57 @@ class TrafficAndRoutingService(
 
         publish(onMap)
 
+        // A likely typo ("mcdonnalds") is searched as typed and as corrected ("McDonald's"),
+        // since the online services only find exact spellings.
+        val corrected = FuzzyPlaceMatcher.correction(trimmed, LocalPlaceIndex.knownNames(nearLat, nearLng))
+        val queries = listOfNotNull(trimmed, corrected).distinct()
+        if (corrected != null) publish(LocalPlaceIndex.search(corrected, nearLat, nearLng))
+
         coroutineScope {
-            if (nearLat != null && nearLng != null) {
-                launch {
-                    publish(boundedLookup(2500L) {
-                        queryAndroidGeocoder(
-                            query = trimmed,
-                            nearLat = nearLat,
-                            nearLng = nearLng,
-                            localCity = localityCache[cellKey]?.ifBlank { null },
-                            bounded = true
-                        )
-                    })
+            for (q in queries) {
+                if (nearLat != null && nearLng != null) {
+                    launch {
+                        publish(boundedLookup(2500L) {
+                            queryAndroidGeocoder(
+                                query = q,
+                                nearLat = nearLat,
+                                nearLng = nearLng,
+                                localCity = localityCache[cellKey]?.ifBlank { null },
+                                bounded = true
+                            )
+                        })
+                    }
                 }
-                // Warm the locality cache for later searches without delaying this one.
-                if (!localityCache.containsKey(cellKey)) {
-                    searchIoScope.launch { resolveLocalLocality(nearLat, nearLng) }
+                // Nearby and wider Photon run side by side instead of one after the other, so a
+                // place just outside the local box doesn't wait on the first answer.
+                launch { publish(boundedLookup(3000L) { queryPhoton(q, nearLat, nearLng, bounded = nearLat != null) }) }
+                if (nearLat != null) {
+                    launch { publish(boundedLookup(3000L) { queryPhoton(q, nearLat, nearLng, bounded = false) }) }
                 }
             }
-            launch {
-                val local = boundedLookup(3000L) { queryPhoton(trimmed, nearLat, nearLng, bounded = nearLat != null) }
-                publish(local)
-                // Few nearby hits: widen Photon right away (still fast) rather than at the end.
-                if (nearLat != null && local.size < 3) {
-                    publish(boundedLookup(3000L) { queryPhoton(trimmed, nearLat, nearLng, bounded = false) })
-                }
+            // Warm the locality cache for later searches without delaying this one.
+            if (nearLat != null && nearLng != null && !localityCache.containsKey(cellKey)) {
+                searchIoScope.launch { resolveLocalLocality(nearLat, nearLng) }
             }
             if (fullSearch) {
-                launch {
-                    publish(boundedLookup(4000L) { queryNominatim(trimmed, nearLat, nearLng, bounded = nearLat != null) })
+                for (q in queries) {
+                    launch {
+                        publish(boundedLookup(4000L) { queryNominatim(q, nearLat, nearLng, bounded = nearLat != null) })
+                    }
                 }
-                if (nearLat != null && nearLng != null && trimmed.length >= 3) {
-                    launch { publish(boundedLookup(4500L) { queryOverpassNearbyPlaces(trimmed, nearLat, nearLng) }) }
+            }
+            // Live OpenStreetMap lookup by name: on a full search, and while typing when the fast
+            // sources found little nearby (new or small local businesses are often only there).
+            if (nearLat != null && nearLng != null && trimmed.length >= 3) {
+                launch {
+                    if (!fullSearch) {
+                        delay(900L)
+                        val nearbyHits = synchronized(collected) {
+                            collected.count { (it.distanceMeters ?: Double.MAX_VALUE) < 25_000.0 }
+                        }
+                        if (nearbyHits >= 3 || trimmed.length < 4) return@launch
+                    }
+                    publish(boundedLookup(4500L) { queryOverpassNearbyPlaces(corrected ?: trimmed, nearLat, nearLng) })
                 }
             }
         }
@@ -593,22 +620,17 @@ class TrafficAndRoutingService(
                 .replace(Regex("\\s+"), ".*")
             if (safePattern.length < 3) return emptyList()
 
+            // Named businesses and places only (not every street called "Main"), 20 km around.
             val overpassQl = String.format(
                 Locale.US,
-                "[out:json][timeout:4];(" +
-                    "nwr(around:25000,%.5f,%.5f)[\"name\"~\"%s\",i];" +
-                    "nwr(around:25000,%.5f,%.5f)[\"brand\"~\"%s\",i];" +
+                "[out:json][timeout:5];(" +
+                    "nwr(around:20000,%.5f,%.5f)[\"name\"~\"%s\",i][~\"^(amenity|shop|tourism|leisure|office|craft|healthcare)$\"~\".\"];" +
+                    "nwr(around:20000,%.5f,%.5f)[\"brand\"~\"%s\",i];" +
                     ");out center 15;",
                 nearLat, nearLng, safePattern,
                 nearLat, nearLng, safePattern
             )
-            val encoded = URLEncoder.encode(overpassQl, "UTF-8")
-            val request = Request.Builder()
-                .url("https://overpass-api.de/api/interpreter?data=$encoded")
-                .header("User-Agent", AppIdentity.USER_AGENT)
-                .build()
-
-            searchClient.newCall(request).execute().use { response ->
+            overpassCall(searchClient, overpassQl) { response ->
                 if (!response.isSuccessful) return emptyList()
                 val root = JSONObject(response.body?.string().orEmpty())
                 val elements = root.optJSONArray("elements") ?: return emptyList()
@@ -661,6 +683,41 @@ class TrafficAndRoutingService(
             emptyList()
         }
     }
+
+    /**
+     * Runs an Overpass query, trying the next public mirror when one is busy or down, so a single
+     * overloaded server doesn't stall search, places and road alerts.
+     */
+    private inline fun <T> overpassCall(
+        http: OkHttpClient,
+        ql: String,
+        onResponse: (okhttp3.Response) -> T
+    ): T {
+        val encoded = URLEncoder.encode(ql, "UTF-8")
+        var lastError: Exception? = null
+        for ((i, base) in OVERPASS_MIRRORS.withIndex()) {
+            if (i > 0 && System.currentTimeMillis() < overpassMirrorSkipUntil[base] ?: 0L) continue
+            val request = Request.Builder()
+                .url("$base?data=$encoded")
+                .header("User-Agent", AppIdentity.USER_AGENT)
+                .build()
+            try {
+                val response = http.newCall(request).execute()
+                if (response.isSuccessful || i == OVERPASS_MIRRORS.lastIndex) {
+                    return response.use(onResponse)
+                }
+                response.close()
+                overpassMirrorSkipUntil[base] = System.currentTimeMillis() + 60_000L
+            } catch (e: Exception) {
+                e.rethrowIfCancellation()
+                lastError = e
+                overpassMirrorSkipUntil[base] = System.currentTimeMillis() + 60_000L
+            }
+        }
+        throw lastError ?: java.io.IOException("Overpass unavailable")
+    }
+
+    private val overpassMirrorSkipUntil = ConcurrentHashMap<String, Long>()
 
     private fun queryPhoton(
         query: String,
@@ -956,9 +1013,16 @@ class TrafficAndRoutingService(
      * stores, repair shops, fuel stations, supermarkets, pharmacies, hardware stores) to supplement
      * vector-tile POIs with brand-new and detailed local businesses.
      */
+    /** Grid cell (about 3 km) holding [lat],[lng]; places are fetched and cached per cell. */
+    fun poiCellKey(lat: Double, lng: Double): String =
+        "${kotlin.math.floor(lat / POI_CELL_DEG).toLong()}_${kotlin.math.floor(lng / POI_CELL_DEG).toLong()}"
+
+    /** Cached places for the cell at [lat],[lng], or null when it hasn't been fetched yet. */
+    fun cachedPois(lat: Double, lng: Double): List<MapPoiItem>? = nearbyPoisCache[poiCellKey(lat, lng)]
+
     suspend fun fetchNearbyMapPois(lat: Double, lng: Double): Result<List<MapPoiItem>> =
         withContext(Dispatchers.IO) {
-            val cellKey = String.format(Locale.US, "%.2f_%.2f", lat, lng)
+            val cellKey = poiCellKey(lat, lng)
             nearbyPoisCache[cellKey]?.let { return@withContext Result.success(it) }
             // This runs on every GPS fix; after a failure (Overpass is often busy or rate limits
             // us) wait a bit instead of retrying every second. The map also reads places from its
@@ -966,23 +1030,25 @@ class TrafficAndRoutingService(
             if (System.currentTimeMillis() < poiRetryAfterMs) {
                 return@withContext Result.failure(Exception("Overpass POI lookup backing off"))
             }
+            if (!poiCellsInFlight.add(cellKey)) {
+                return@withContext Result.failure(Exception("Places for this area are already loading"))
+            }
 
             try {
+                // Query around the cell's centre so one answer covers the whole cell, and the
+                // same cell is never fetched twice however the driver moves inside it.
+                val cLat = (kotlin.math.floor(lat / POI_CELL_DEG) + 0.5) * POI_CELL_DEG
+                val cLng = (kotlin.math.floor(lng / POI_CELL_DEG) + 0.5) * POI_CELL_DEG
                 val query = String.format(
                     Locale.US,
-                    "[out:json][timeout:6];(" +
-                        "nwr(around:2800,%.5f,%.5f)[\"name\"][\"amenity\"~\"^(restaurant|fast_food|cafe|bakery|bar|pub|ice_cream|fuel|charging_station|car_wash|pharmacy|hospital|clinic)$\"];" +
-                        "nwr(around:3200,%.5f,%.5f)[\"name\"][\"shop\"~\"^(car_parts|car_repair|tyres|car|motorcycle|supermarket|convenience|grocery|hardware|doityourself|department_store|mall|electronics)$\"];" +
-                        ");out center 75;",
-                    lat, lng, lat, lng
+                    "[out:json][timeout:8];(" +
+                        "nwr(around:2600,%.5f,%.5f)[\"name\"][\"amenity\"~\"^(restaurant|fast_food|cafe|bakery|bar|pub|ice_cream|fuel|charging_station|car_wash|pharmacy|hospital|clinic)$\"];" +
+                        "nwr(around:2600,%.5f,%.5f)[\"name\"][\"shop\"~\"^(car_parts|car_repair|tyres|car|motorcycle|supermarket|convenience|grocery|hardware|doityourself|department_store|mall|electronics)$\"];" +
+                        ");out center 150;",
+                    cLat, cLng, cLat, cLng
                 )
-                val encoded = URLEncoder.encode(query, "UTF-8")
-                val request = Request.Builder()
-                    .url("https://overpass-api.de/api/interpreter?data=$encoded")
-                    .header("User-Agent", AppIdentity.USER_AGENT)
-                    .build()
 
-                client.newCall(request).execute().use { response ->
+                overpassCall(client, query) { response ->
                     if (!response.isSuccessful) {
                         poiRetryAfterMs = System.currentTimeMillis() + POI_RETRY_DELAY_MS
                         return@withContext Result.failure(Exception("Overpass POI HTTP ${response.code}"))
@@ -1043,6 +1109,8 @@ class TrafficAndRoutingService(
                 poiRetryAfterMs = System.currentTimeMillis() + POI_RETRY_DELAY_MS
                 Log.d("TrafficRouting", "Nearby OSM POIs skipped: ${e.message}")
                 Result.failure(e)
+            } finally {
+                poiCellsInFlight.remove(cellKey)
             }
         }
 
@@ -1485,7 +1553,14 @@ class TrafficAndRoutingService(
     )
 
     companion object {
-        private const val POI_RETRY_DELAY_MS = 90_000L
+        private const val POI_RETRY_DELAY_MS = 45_000L
+        /** Size of the grid cells places are fetched in: about 3.3 km north to south. */
+        internal const val POI_CELL_DEG = 0.03
+        internal val OVERPASS_MIRRORS = listOf(
+            "https://overpass-api.de/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter"
+        )
         private const val TOMTOM_MIN_INTERVAL_MS = 3_000L
 
         /** Way id plus the direction of travel along it, since a road can have a different limit each way. */

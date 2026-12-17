@@ -44,11 +44,9 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.filled.AutoGraph
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Traffic
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -111,6 +109,8 @@ import com.kudari.app.data.SavedPlacesStore
 import com.kudari.app.data.MapTileCache
 import com.kudari.app.data.ProfileAvatarMode
 import com.kudari.app.data.TrafficAndRoutingService
+import com.kudari.app.model.DriveRules
+import kotlinx.coroutines.delay
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.ui.components.SwipeRightToDismiss
 import androidx.compose.material3.Snackbar
@@ -119,7 +119,6 @@ import com.kudari.app.tracking.DriveTrackingService
 import com.kudari.app.ui.screens.DriveMapScreen
 import com.kudari.app.ui.screens.FirstRunSetupScreen
 import com.kudari.app.ui.screens.SettingsScreen
-import com.kudari.app.ui.screens.TrafficRoutingScreen
 import com.kudari.app.ui.screens.TripStatsScreen
 import com.kudari.app.ui.components.RallyBottomBar
 import com.kudari.app.ui.components.RallyNavItem
@@ -135,6 +134,8 @@ import com.kudari.app.ui.viewmodel.KudariViewModel
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep map tiles and other caches within about 200 MB.
+        com.kudari.app.data.StorageBudget.apply(this)
         val themeStore = ThemePreferencesStore(applicationContext)
         val backupPrefsStore = AppContainer.get(this).backupPrefsStore
         // Sideloaded installs: check once a day for a new release and notify.
@@ -194,7 +195,6 @@ private enum class DriveTab(
     val testTag: String
 ) {
     DRIVE(R.string.nav_drive, Icons.Filled.Navigation, Icons.Outlined.Navigation, "nav_tab_drive"),
-    TRAFFIC(R.string.nav_traffic, Icons.Filled.Traffic, Icons.Outlined.Traffic, "nav_tab_traffic"),
     STATS(R.string.nav_stats, Icons.Filled.AutoGraph, Icons.Outlined.AutoGraph, "nav_tab_stats"),
     SETTINGS(R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_settings")
 }
@@ -285,7 +285,10 @@ private fun KudariShell(
                     currentUserId = currentUserId,
                     savedPlacesStore = SavedPlacesStore(app),
                     saveScope = AppContainer.get(app).appScope,
-                    voiceAnnouncer = AppContainer.get(app).voiceSpeaker
+                    voiceAnnouncer = AppContainer.get(app).voiceSpeaker,
+                    speedLimitEngine = AppContainer.get(app).speedLimitEngine,
+                    stageStore = AppContainer.get(app).stageStore,
+                    placeIndexFile = AppContainer.get(app).placeIndexFile
                 )
             }
         }
@@ -351,16 +354,44 @@ private fun KudariShell(
     // GPS and the drive tick running while it is off.
     val driveActive = session.recordingState != RecordingState.IDLE
     val hostView = LocalView.current
+    // One owner for keeping the screen awake (it used to be set in two places that undid each
+    // other): a running drive, a route being followed, or moving in the last five minutes.
+    val navigatingNow = session.selectedDestination != null && session.routeOptions.isNotEmpty()
+    var lastMovingAtMs by remember { mutableStateOf(0L) }
+    var awakeClock by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(session.currentSpeedMph) {
+        if (session.currentSpeedMph > DriveRules.MOVING_MPH) lastMovingAtMs = System.currentTimeMillis()
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            awakeClock = System.currentTimeMillis()
+        }
+    }
+    val keepAwake = DriveRules.keepScreenAwake(
+        driveActive = driveActive,
+        navigating = navigatingNow,
+        lastMovingAtMs = lastMovingAtMs,
+        nowMs = maxOf(awakeClock, lastMovingAtMs)
+    )
+    DisposableEffect(keepAwake) {
+        val window = (context as? ComponentActivity)?.window
+        if (keepAwake) {
+            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            hostView.keepScreenOn = true
+        } else {
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            hostView.keepScreenOn = false
+        }
+        onDispose { }
+    }
     DisposableEffect(driveActive) {
         if (driveActive) {
-            hostView.keepScreenOn = true
             DriveTrackingService.start(context.applicationContext)
         } else {
-            hostView.keepScreenOn = false
             DriveTrackingService.stop(context.applicationContext)
         }
         onDispose {
-            hostView.keepScreenOn = false
             // Leaving the app for good ends the drive's view model, so end the service with it.
             // (A rotation or other config change also disposes, but must not stop tracking.)
             if ((context as? ComponentActivity)?.isFinishing == true) {
@@ -716,14 +747,7 @@ private fun DriveTabBody(
                 viewModel = viewModel,
                 isDarkThemeActive = isDarkThemeActive,
                 onRequestLocationPermission = onRequestLocation,
-                onOpenTrafficTab = { onSwitchTab(DriveTab.TRAFFIC) },
                 onInspectSavedTrip = onSelectTrip
-            )
-
-            DriveTab.TRAFFIC -> TrafficRoutingScreen(
-                session = session,
-                viewModel = viewModel,
-                onOpenMap = { onSwitchTab(DriveTab.DRIVE) }
             )
 
             DriveTab.STATS -> TripStatsScreen(

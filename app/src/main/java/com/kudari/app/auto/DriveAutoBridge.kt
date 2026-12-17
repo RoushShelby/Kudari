@@ -29,6 +29,8 @@ data class AutoTelemetrySnapshot(
     val activeSpeedLimitMph: Int = 45,
     /** In a parking lot or off road: no limit is shown. */
     val speedLimitOffRoad: Boolean = false,
+    /** The limit is posted (or carried from the same road), not an estimate. */
+    val speedLimitFromRoadTag: Boolean = false,
     val speedViolationActive: Boolean = false,
     val distanceMeters: Double = 0.0,
     val elapsedSeconds: Long = 0L,
@@ -110,6 +112,7 @@ object DriveAutoBridge {
             currentSpeedMph = state.currentSpeedMph,
             activeSpeedLimitMph = state.activeSpeedLimitMph,
             speedLimitOffRoad = state.speedLimitOffRoad && state.manualSpeedLimitOverride == null,
+            speedLimitFromRoadTag = state.speedLimitFromRoadTag || state.manualSpeedLimitOverride != null,
             speedViolationActive = state.speedViolationActive,
             distanceMeters = state.distanceMeters,
             elapsedSeconds = state.elapsedSeconds,

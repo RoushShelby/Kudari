@@ -11,6 +11,7 @@ import com.kudari.app.model.EnforcementAlerts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * One copy of the app-wide stores, shared by the phone UI and the Android Auto session, so both
@@ -32,7 +33,17 @@ class AppContainer private constructor(context: Context) {
         VoiceTuning(voiceName = s.voiceName, rate = s.voiceRate, pitch = s.voicePitch)
     }
 
+    /** Speed limits for the phone screen and Android Auto, with road data cached on the phone. */
+    val speedLimitEngine = com.kudari.app.speedlimit.SpeedLimitEngine(context)
+
+    /** Saved rally stages and their best runs. */
+    val stageStore = com.kudari.app.data.StageStore(context)
+
+    /** Where places seen on the map are kept between launches, for instant offline search. */
+    val placeIndexFile = java.io.File(context.filesDir, "place-index.tsv")
+
     init {
+        appScope.launch(Dispatchers.IO) { com.kudari.app.data.LocalPlaceIndex.load(placeIndexFile) }
         val tm = context.getSystemService(TelephonyManager::class.java)
         val country = listOfNotNull(tm?.simCountryIso, tm?.networkCountryIso, java.util.Locale.getDefault().country)
             .firstOrNull { it.isNotBlank() }

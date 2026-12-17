@@ -181,7 +181,6 @@ fun DriveMapScreen(
     viewModel: KudariViewModel,
     isDarkThemeActive: Boolean,
     onRequestLocationPermission: () -> Unit,
-    onOpenTrafficTab: () -> Unit,
     onInspectSavedTrip: (DriveTrip) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -300,15 +299,7 @@ fun DriveMapScreen(
     }
     // Keep the screen awake the whole time the car is moving without a drive (the HUD peeking
     // included). A started drive keeps it awake on its own, so hand back to that when this ends.
-    val cruising = !isDriving && carMoving
-    val hostView = LocalView.current
-    val driveActiveNow by rememberUpdatedState(isDriving)
-    DisposableEffect(cruising) {
-        if (cruising) hostView.keepScreenOn = true
-        onDispose {
-            if (cruising) hostView.keepScreenOn = driveActiveNow
-        }
-    }
+    // Keeping the screen awake is handled in one place, in MainActivity (DriveRules.keepScreenAwake).
     val speedometerOnly = BehindCarFollow.speedometerOnly(
         isDriving = isDriving,
         carMoving = carMoving,

@@ -243,14 +243,22 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
 
                 if (com.kudari.app.model.SpeedLimits.ENABLED && standaloneLimitJob?.isActive != true) {
                     standaloneLimitJob = launch {
-                        val res = trafficService.lookupRoadSpeedLimit(
+                        val reading = com.kudari.app.AppContainer.get(carContext).speedLimitEngine.onFix(
                             lat = enriched.lat,
                             lng = enriched.lng,
-                            fallbackMph = DriveAutoBridge.snapshot.value.activeSpeedLimitMph,
-                            bearingDeg = enriched.bearing
+                            speedMph = speedMph,
+                            bearingDeg = enriched.bearing,
+                            accuracyMeters = fix.accuracyMeters
                         )
-                        if (!DriveAutoBridge.phoneDrivesCar() && res.fromRoadTag) {
-                            DriveAutoBridge.updateStandalone { it.copy(activeSpeedLimitMph = res.speedLimitMph) }
+                        val mph = reading.mph
+                        if (!DriveAutoBridge.phoneDrivesCar() && mph != null) {
+                            DriveAutoBridge.updateStandalone {
+                                it.copy(
+                                    activeSpeedLimitMph = mph,
+                                    speedLimitFromRoadTag = reading.isPostedOrInferred,
+                                    speedLimitOffRoad = false
+                                )
+                            }
                         }
                     }
                 }
@@ -268,8 +276,9 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 DriveAutoBridge.updateStandalone { snap ->
                     val limit = snap.activeSpeedLimitMph.toDouble()
                     val excess = (speedMph - limit).coerceAtLeast(0.0)
-                    // Speed limits are off: speeding is never flagged.
-                    val violating = com.kudari.app.model.SpeedLimits.ENABLED && speedMph > limit + 1.5
+                    // Only a posted limit counts as speeding; estimates never do.
+                    val violating = com.kudari.app.model.SpeedLimits.ENABLED && snap.speedLimitFromRoadTag &&
+                        speedMph > limit + 1.5
                     var newDist = snap.distanceMeters
                     var newPath = snap.trackedPath
                     if (snap.recordingState == RecordingState.RECORDING) {
