@@ -1,6 +1,6 @@
 # Kudari Privacy Policy
 
-_Last updated: December 7, 2026_
+_Last updated: December 17, 2026_
 
 ## Summary
 
@@ -16,7 +16,11 @@ Kudari uses your device's location while you drive to show your position, record
 
 ## Map, search and routing services
 
-To draw maps, search for places and calculate routes, Kudari sends the needed coordinates or search text to public mapping services: OpenStreetMap tiles and Nominatim, Humanitarian OSM Team tiles (hosted by OpenStreetMap France), OpenFreeMap, Esri ArcGIS map tiles, Photon (Komoot), OSRM routing, and the Overpass API. To show live crashes, jams and closures, Kudari also sends the map area around you to the TomTom Traffic API. These requests do not include your name or Google account. Each service has its own privacy policy.
+To draw maps, search for places and calculate routes, Kudari sends the needed coordinates or search text to public mapping services: OpenStreetMap tiles and Nominatim, Humanitarian OSM Team tiles (hosted by OpenStreetMap France), OpenFreeMap, Esri ArcGIS map tiles, Photon (Komoot), OSRM routing, Valhalla routing (a public server run by FOSSGIS), and the Overpass API. To show live crashes, jams and closures, Kudari also sends the map area around you to the TomTom Traffic API. These requests do not include your name or Google account. Each service has its own privacy policy.
+
+## Update checks
+
+Kudari checks GitHub (api.github.com) for a newer Kudari release, and downloads the APK from GitHub if you choose to update. These requests include the Kudari version you are running and your IP address, as any web request does. They do not include your location or your drives.
 
 ## Android backup
 
