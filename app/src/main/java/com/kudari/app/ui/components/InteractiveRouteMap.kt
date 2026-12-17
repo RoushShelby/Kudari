@@ -712,12 +712,50 @@ fun InteractiveRouteMap(
                     val tapSlopPx = 8.dp.toPx()
                     val pinHitRadiusPx = 30.dp.toPx()
                     val labelHitHalfHeightPx = 18.dp.toPx()
+                    // Multi-tap zoom: double tap zooms in one level, triple tap zooms out one level.
+                    // The double-tap zoom waits out the double-tap window so a third tap can turn
+                    // it into a zoom out instead of zooming in and then back out.
+                    val multiTapSlopPx = 40.dp.toPx()
+                    val multiTapWindowMs = viewConfiguration.doubleTapTimeoutMillis
+                    var tapCount = 0
+                    var lastTapUpMs = 0L
+                    var lastTapPos = Offset.Zero
+                    var pendingDoubleTap: Job? = null
+                    var tapZoomJob: Job? = null
+                    fun animateTapZoom(at: Offset, levels: Double) {
+                        val w = size.width.toFloat()
+                        val h = size.height.toFloat()
+                        // While following the car, zoom around the screen center and keep following.
+                        val anchor = if (followGpsState.value) Offset(w / 2f, h / 2f) else at
+                        tapZoomJob?.cancel()
+                        tapZoomJob = scope.launch {
+                            val durationNs = 260_000_000L
+                            var startNs = 0L
+                            var applied = 0.0
+                            while (isActive && applied != levels) {
+                                withFrameNanos { frameNs ->
+                                    if (startNs == 0L) startNs = frameNs
+                                    val t = ((frameNs - startNs).toDouble() / durationNs).coerceIn(0.0, 1.0)
+                                    val eased = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+                                    val target = levels * eased
+                                    val before = cameraState.zoomLevel
+                                    cameraState.applyGesture(bridge, anchor, anchor, target - applied, 0.0, w, h)
+                                    applied = if (t >= 1.0 || (cameraState.zoomLevel == before && target != applied)) {
+                                        levels
+                                    } else {
+                                        target
+                                    }
+                                }
+                            }
+                        }
+                    }
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         onMapTouchState.value(true)
                         val downPos = down.position
                         flingJob?.cancel()
                         flingJob = null
+                        tapZoomJob?.cancel()
                         val w = size.width.toFloat()
                         val h = size.height.toFloat()
                         val screenCenter = Offset(w / 2f, h / 2f)
@@ -827,10 +865,38 @@ fun InteractiveRouteMap(
                             if (event.changes.none { it.pressed }) break
                         }
 
+                        if (longPressFired || didMove || didMultiTouch) {
+                            // Anything but a clean tap ends a double/triple tap sequence.
+                            pendingDoubleTap?.cancel()
+                            pendingDoubleTap = null
+                            tapCount = 0
+                        }
                         if (longPressFired) {
                             // Long press handled: no tap, no fling.
                         } else if (!didMove && !didMultiTouch) {
-                            // Hit-test visible POI pins & labels for one-tap routing
+                            val inSequence = tapCount > 0 &&
+                                lastEventMs - lastTapUpMs <= multiTapWindowMs &&
+                                hypot(downPos.x - lastTapPos.x, downPos.y - lastTapPos.y) <= multiTapSlopPx
+                            tapCount = if (inSequence) tapCount + 1 else 1
+                            lastTapUpMs = lastEventMs
+                            lastTapPos = downPos
+                            when (tapCount) {
+                                2 -> {
+                                    pendingDoubleTap?.cancel()
+                                    pendingDoubleTap = scope.launch {
+                                        delay(multiTapWindowMs)
+                                        tapCount = 0
+                                        animateTapZoom(downPos, 1.0)
+                                    }
+                                }
+                                3 -> {
+                                    pendingDoubleTap?.cancel()
+                                    pendingDoubleTap = null
+                                    tapCount = 0
+                                    animateTapZoom(downPos, -1.0)
+                                }
+                            }
+                            // Hit-test visible POI pins & labels for one-tap routing (first tap only)
                             var bestTarget: RenderedPoiTarget? = null
                             var bestDist = Float.MAX_VALUE
                             for (i in 0 until renderedPoiTargets.size) {
@@ -846,7 +912,7 @@ fun InteractiveRouteMap(
                                     }
                                 }
                             }
-                            if (bestTarget != null) {
+                            if (bestTarget != null && tapCount == 1) {
                                 onPoiTappedState.value(bestTarget.poi)
                             }
                         } else if (didMultiTouch) {
