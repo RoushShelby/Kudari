@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import com.kudari.app.ui.theme.kudariShape
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.Timestamp
 import com.kudari.app.model.UnitFormatter
