@@ -39,6 +39,7 @@ Kudari does not bundle map data. It requests it at runtime from these services, 
 | [Nominatim](https://nominatim.org/) | Place search | [Nominatim Usage Policy](https://operations.osmfoundation.org/policies/nominatim/) |
 | [Photon](https://photon.komoot.io/) by Komoot | Place search | Data © OpenStreetMap contributors |
 | [OSRM](https://project-osrm.org/) | Driving routes | [OSRM demo server terms](https://github.com/Project-OSRM/osrm-backend/wiki/Demo-server) |
+| [Valhalla](https://valhalla.github.io/valhalla/) (public server run by FOSSGIS) | Driving routes, including avoid tolls | Data © OpenStreetMap contributors; subject to the FOSSGIS server's usage terms |
 | [Overpass API](https://overpass-api.de/) (overpass-api.de, overpass.kumi.systems) | Speed limits and road markers | Data © OpenStreetMap contributors |
 | [TomTom Traffic API](https://developer.tomtom.com/traffic-api) (optional) | Live traffic incidents | © TomTom, [TomTom terms](https://www.tomtom.com/legal/) |
 | [Google Drive API](https://developers.google.com/drive) (optional) | Trip backup | [Google APIs Terms of Service](https://developers.google.com/terms) |
