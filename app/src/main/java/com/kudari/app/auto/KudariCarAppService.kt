@@ -129,6 +129,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         // Car unplugged mid-drive: save what was recorded instead of dropping it.
         if (DriveAutoBridge.isStandaloneDriveActive()) stopStandaloneDrive()
         bridgeObserverJob?.cancel()
+        runCatching { turnNotifier.clear() }
         standaloneGpsJob?.cancel()
         standaloneTimerJob?.cancel()
         standaloneLimitJob?.cancel()
@@ -168,6 +169,8 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         }.onFailure { e -> Log.w("KudariCarSession", "Navigation state update failed: ${e.message}") }
     }
 
+    private val turnNotifier by lazy { CarTurnNotifier(carContext) }
+
     private fun startBridgeSync() {
         bridgeObserverJob?.cancel()
         var lastRecordingState: RecordingState = DriveAutoBridge.snapshot.value.recordingState
@@ -178,7 +181,10 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 if (::surfaceRenderer.isInitialized) {
                     surfaceRenderer.updateSnapshot(snap)
                 }
-                setActivelyNavigating(snap.paceNote != null && snap.recordingState != RecordingState.IDLE)
+                val guiding = snap.paceNote != null && snap.recordingState != RecordingState.IDLE
+                setActivelyNavigating(guiding)
+                // Pop the next turn up on the car screen ~0.1 mi out (0.5 mi on freeways).
+                turnNotifier.onGuidance(if (guiding) snap.paceNote else null, snap.currentSpeedMph, snap.useMetricUnits)
                 // Refresh the turn-by-turn card when the next turn changes or gets ~25 m closer,
                 // at most once a second so the host is not flooded with templates.
                 val turnKey = snap.paceNote?.let {

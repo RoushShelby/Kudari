@@ -68,6 +68,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.MusicOff
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Timeline
@@ -647,6 +648,15 @@ private fun DrivingTelemetryCard(
                 checked = voiceDirectionsEnabled,
                 onCheckedChange = onVoiceDirectionsChanged,
                 testTag = "voice_directions_switch"
+            )
+
+            SettingsToggleRow(
+                icon = Icons.Rounded.MusicOff,
+                title = "Pause music for directions",
+                description = "Off: music drops low and the voice is boosted. On: music pauses while a direction is read",
+                checked = driveSettings.pauseMusicForDirections,
+                onCheckedChange = { drivePrefs.setPauseMusicForDirections(it) },
+                testTag = "settings_pause_music_switch"
             )
 
             // Voice style is its own choice, not tied to the Rally or Minimal look.

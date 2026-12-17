@@ -30,7 +30,12 @@ class AppContainer private constructor(context: Context) {
     /** One voice for directions, shared by the drive screen and the Settings voice picker. */
     val voiceSpeaker = VoiceDirectionsSpeaker(context) {
         val s = backupPrefsStore.backupSettings.value
-        VoiceTuning(voiceName = s.voiceName, rate = s.voiceRate, pitch = s.voicePitch)
+        VoiceTuning(
+            voiceName = s.voiceName,
+            rate = s.voiceRate,
+            pitch = s.voicePitch,
+            pauseOtherAudio = s.pauseMusicForDirections
+        )
     }
 
     /** Speed limits for the phone screen and Android Auto, with road data cached on the phone. */

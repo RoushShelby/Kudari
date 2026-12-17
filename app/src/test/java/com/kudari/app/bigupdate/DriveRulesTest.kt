@@ -77,3 +77,20 @@ class DriveRulesTest {
         assertEquals(AutoDriveDetector.Action.START, again)
     }
 }
+
+class TurnAlertPlannerTest {
+    @Test fun streetTurnsAlertAtATenthOfAMileOnce() {
+        val p = com.kudari.app.auto.TurnAlertPlanner()
+        assertFalse(p.shouldAlert("a", 300.0, 30.0, isExit = false))
+        assertTrue(p.shouldAlert("a", 150.0, 30.0, isExit = false))
+        assertFalse(p.shouldAlert("a", 100.0, 30.0, isExit = false))
+        assertTrue(p.shouldAlert("b", 120.0, 25.0, isExit = false))
+    }
+
+    @Test fun freewayTurnsAlertAtHalfAMile() {
+        val p = com.kudari.app.auto.TurnAlertPlanner()
+        assertTrue(p.shouldAlert("x", 780.0, 65.0, isExit = false))
+        assertTrue(p.shouldAlert("y", 700.0, 20.0, isExit = true))
+        assertFalse(p.shouldAlert("z", 900.0, 70.0, isExit = false))
+    }
+}
