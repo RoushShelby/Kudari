@@ -1,0 +1,39 @@
+name: Build Kudari Lite (old phones)
+
+# Kudari Lite is a separate tiny test app for Android 4.0.3+ (see lite/). It is never released;
+# the APK is only uploaded as a workflow artifact for sideloading.
+on:
+  pull_request:
+    paths:
+      - 'lite/**'
+      - '.github/workflows/build-lite.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Build Lite APK
+        run: |
+          chmod +x gradlew
+          ./gradlew -p lite assembleDebug
+
+      - name: Name APK
+        run: |
+          mkdir -p dist
+          cp lite/build/outputs/apk/debug/*.apk "dist/Kudari-Lite-${{ github.run_number }}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kudari-lite-${{ github.run_number }}
+          path: dist/
