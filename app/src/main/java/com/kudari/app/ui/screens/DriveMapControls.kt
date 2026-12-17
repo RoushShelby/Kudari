@@ -430,7 +430,10 @@ internal fun RoadLawsAgreementDialog(onAgree: () -> Unit) {
 internal fun StageTimerPill(
     startedAtMs: Long?,
     lastStageTimeMs: Long?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    ghostDeltaMs: Long? = null,
+    bestMs: Long? = null,
+    overLimitSeconds: Int = 0
 ) {
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(startedAtMs) {
@@ -452,13 +455,51 @@ internal fun StageTimerPill(
         shadowElevation = kudariShadow(4.dp),
         modifier = modifier.testTag("stage_timer_pill")
     ) {
-        Text(
-            text = text,
-            style = TelemetryNumberStyle.copy(fontSize = 18.sp, lineHeight = 20.sp),
-            color = if (running) HyperMint else Color.White,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = text,
+                style = TelemetryNumberStyle.copy(fontSize = 18.sp, lineHeight = 20.sp),
+                color = if (running) HyperMint else Color.White
+            )
+            // Live gap to the best run: green ahead, red behind.
+            if (running && ghostDeltaMs != null) {
+                val ahead = ghostDeltaMs <= 0L
+                Text(
+                    text = (if (ahead) "-" else "+") + formatGhostDelta(kotlin.math.abs(ghostDeltaMs)),
+                    style = TelemetryNumberStyle.copy(fontSize = 15.sp, lineHeight = 18.sp),
+                    color = if (ahead) HyperMint else SignalCrimson,
+                    modifier = Modifier.testTag("ghost_delta")
+                )
+            } else if (!running && bestMs != null) {
+                Text(
+                    text = "BEST ${formatStageTime(bestMs)}",
+                    style = TelemetryNumberStyle.copy(fontSize = 13.sp, lineHeight = 16.sp),
+                    color = Color(0xFFA1A1AA)
+                )
+            }
+            if (running && overLimitSeconds > 0) {
+                Text(
+                    text = "OVER ${overLimitSeconds}s",
+                    style = TelemetryNumberStyle.copy(fontSize = 13.sp, lineHeight = 16.sp),
+                    color = SignalCrimson
+                )
+            }
+        }
     }
+}
+
+/** Gap to the ghost: "1.4" under a minute, "1:02.3" above. */
+internal fun formatGhostDelta(ms: Long): String {
+    val tenths = (ms / 100L)
+    val minutes = tenths / 600L
+    val secTenths = tenths % 600L
+    val sec = secTenths / 10L
+    val t = secTenths % 10L
+    return if (minutes > 0) "$minutes:${sec.toString().padStart(2, '0')}.$t" else "$sec.$t"
 }
 
 /** What TalkBack reads for the speed limit sign, e.g. "Speed limit 45 mph, over the limit". */
