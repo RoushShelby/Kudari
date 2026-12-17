@@ -55,6 +55,7 @@ class TrafficAndRoutingService(
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
     private val osmMarkersCache = ConcurrentHashMap<String, List<OsmRoadMarker>>()
+    @Volatile private var osmMarkersRetryAt = 0L
     // Places per ~3 km grid cell, most recently used kept; older cells fall out so memory stays flat
     // on long drives.
     private val nearbyPoisCache = java.util.Collections.synchronizedMap(
@@ -879,6 +880,11 @@ class TrafficAndRoutingService(
         withContext(Dispatchers.IO) {
             val cellKey = String.format(Locale.US, "%.2f_%.2f", lat, lng)
             osmMarkersCache[cellKey]?.let { return@withContext Result.success(it) }
+            // After a failure, wait before asking Overpass again: retrying on every GPS fix used up
+            // the phone's Overpass allowance and starved the speed limit road data.
+            if (System.currentTimeMillis() < osmMarkersRetryAt) {
+                return@withContext Result.failure(Exception("Overpass resting after a failure"))
+            }
 
             try {
                 val query = String.format(
@@ -900,6 +906,7 @@ class TrafficAndRoutingService(
 
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
+                        osmMarkersRetryAt = System.currentTimeMillis() + OSM_MARKERS_RETRY_MS
                         return@withContext Result.failure(Exception("Overpass HTTP ${response.code}"))
                     }
                     val root = JSONObject(response.body?.string().orEmpty())
@@ -952,6 +959,7 @@ class TrafficAndRoutingService(
                 }
             } catch (e: Exception) {
                 e.rethrowIfCancellation()
+                osmMarkersRetryAt = System.currentTimeMillis() + OSM_MARKERS_RETRY_MS
                 Log.d("TrafficRouting", "Public OSM crowdsourced markers skipped: ${e.message}")
                 Result.failure(e)
             }
@@ -1073,6 +1081,9 @@ class TrafficAndRoutingService(
             "https://overpass.private.coffee/api/interpreter"
         )
         /** True when an Overpass "remark" reports that the query failed (timeout, out of memory). */
+        /** Wait this long after a failed camera and hazard lookup before trying Overpass again. */
+        const val OSM_MARKERS_RETRY_MS = 2 * 60 * 1000L
+
         internal fun isOverpassError(remark: String?): Boolean {
             if (remark.isNullOrBlank()) return false
             val r = remark.lowercase(Locale.US)
