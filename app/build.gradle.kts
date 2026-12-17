@@ -120,17 +120,13 @@ dependencies {
   implementation(libs.maplibre.android)
   // Daily background check for a new Kudari release (built-in updater notification).
   implementation(libs.androidx.work.runtime.ktx)
-  implementation(libs.converter.moshi)
   // Google sign-in + Drive authorization (Google Identity Services). Firebase was removed.
   implementation(libs.play.services.auth)
   implementation(libs.kotlinx.coroutines.play.services)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  implementation(libs.logging.interceptor)
-  implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.play.services.location)
-  implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
@@ -145,5 +141,4 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
-  "ksp"(libs.moshi.kotlin.codegen)
 }

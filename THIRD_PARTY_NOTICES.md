@@ -9,7 +9,7 @@ Kudari is built on open source software, open map data and public web services. 
 | [Android Jetpack (AndroidX)](https://developer.android.com/jetpack/androidx): Activity, Compose UI, Material 3, Material Icons, Core, Lifecycle, Room, DataStore, Car App Library | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Kotlin standard library](https://kotlinlang.org/) and [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [MapLibre Native for Android](https://github.com/maplibre/maplibre-native) | [BSD 2-Clause License](https://github.com/maplibre/maplibre-native/blob/main/LICENSE.md) |
-| [OkHttp](https://square.github.io/okhttp/), [Retrofit](https://square.github.io/retrofit/), [Moshi](https://github.com/square/moshi) (Square) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| [OkHttp](https://square.github.io/okhttp/) (Square) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Coil](https://coil-kt.github.io/coil/) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Google Play services](https://developers.google.com/android/guides/overview): Auth, Location | [Android Software Development Kit License](https://developer.android.com/studio/terms) and [Google APIs Terms of Service](https://developers.google.com/terms) |
 
