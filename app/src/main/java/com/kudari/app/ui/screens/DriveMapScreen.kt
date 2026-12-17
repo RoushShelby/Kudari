@@ -98,6 +98,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
@@ -245,6 +246,11 @@ fun DriveMapScreen(
     var showSpeedLimitSheet by remember { mutableStateOf(false) }
     var showReportSheet by remember { mutableStateOf(false) }
     var showStagesSheet by remember { mutableStateOf(false) }
+    // S11: searching mid-drive. Typing opens only when stopped, or once the driver says a
+    // passenger is typing; saved and recent places can be picked any time.
+    var driveSearchRequested by remember { mutableStateOf(false) }
+    var passengerMode by remember { mutableStateOf(false) }
+    var askPassenger by remember { mutableStateOf(false) }
     var shareTrip by remember { mutableStateOf<DriveTrip?>(null) }
     var tappedPoi by remember { mutableStateOf<MapPoiItem?>(null) }
     var searchFocused by remember { mutableStateOf(false) }
@@ -255,6 +261,12 @@ fun DriveMapScreen(
     val lineColor = RouteLineColor.fromKey(session.preferences.lineColorKey)
     val useMetric = session.preferences.useMetricUnits
     val isDriving = session.recordingState != RecordingState.IDLE
+    LaunchedEffect(isDriving) {
+        if (!isDriving) {
+            driveSearchRequested = false
+            passengerMode = false
+        }
+    }
 
     // Behind-the-car view: on while a drive records, and whenever the car is actually moving, so
     // driving with the map open (no drive recording) still gets it. Stays on through stops.
@@ -388,6 +400,7 @@ fun DriveMapScreen(
         val driveSearchVisible = isDriving && (
             session.recordingState == RecordingState.PAUSED ||
                 (stoppedNow && session.selectedDestination == null) ||
+                driveSearchRequested && (stoppedNow || passengerMode) ||
                 searchFocused || session.destinationSuggestions.isNotEmpty()
             )
 
@@ -474,7 +487,8 @@ fun DriveMapScreen(
                         .padding(
                             top = if (isLandscape) 10.dp else 62.dp,
                             start = if (isLandscape) 150.dp else 12.dp,
-                            end = if (isLandscape) 72.dp else 12.dp
+                            // Clear of the map buttons down the right edge.
+                            end = 68.dp
                         )
                         .widthIn(max = 520.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -506,6 +520,14 @@ fun DriveMapScreen(
                         onFocusChange = { searchFocused = it },
                         onOpenDirections = { }
                     )
+                    if (session.destinationSuggestions.isEmpty() &&
+                        (session.favoritePlaces.isNotEmpty() || session.homePlace != null)
+                    ) {
+                        TextButton(
+                            onClick = { showSavedPlaces = true },
+                            modifier = Modifier.testTag("drive_saved_places_button")
+                        ) { Text("Saved places") }
+                    }
                     session.searchCorrection?.let { corrected ->
                         if (session.destinationSuggestions.isNotEmpty()) SearchCorrectionNote(corrected)
                     }
@@ -518,6 +540,7 @@ fun DriveMapScreen(
                             isFavorite = { place -> session.favoritePlaces.any { SavedPlacesStore.samePlace(it, place) } },
                             onToggleFavorite = { viewModel.toggleFavorite(it) },
                             onSelect = { suggestion ->
+                                driveSearchRequested = false
                                 viewModel.selectPlace(suggestion)
                                 focusManager.clearFocus()
                                 keyboardController?.hide()
@@ -561,6 +584,27 @@ fun DriveMapScreen(
                     testTag = "report_incident_fab",
                     onClick = { showReportSheet = true }
                 )
+                // New directions mid-drive: saved and recent places any time, typing when safe.
+                ShadcnMapIconButton(
+                    icon = Icons.Rounded.Search,
+                    contentDescription = "Search for a place",
+                    highlighted = driveSearchVisible,
+                    size = 44.dp,
+                    testTag = "drive_search_button",
+                    onClick = {
+                        if (driveSearchVisible) {
+                            driveSearchRequested = false
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            viewModel.dismissDestinationSuggestions()
+                        } else if (stoppedNow || passengerMode) {
+                            driveSearchRequested = true
+                        } else {
+                            askPassenger = true
+                        }
+                    }
+                )
+
                 // Voice directions mute, only while following a route.
                 if (session.paceNote != null && session.selectedDestination != null) {
                     val voiceOn = session.voiceDirectionsEnabled
@@ -1346,7 +1390,7 @@ fun DriveMapScreen(
         }
         // Saved places side bar (bookmark button)
         SavedPlacesSidebar(
-            visible = showSavedPlaces && !isDriving,
+            visible = showSavedPlaces,
             home = session.homePlace,
             favorites = session.favoritePlaces,
             onSelect = { place ->
@@ -1408,6 +1452,29 @@ fun DriveMapScreen(
             activeSpeedLimitMph = session.activeSpeedLimitMph,
             onSelectManualSpeedLimit = { limit -> viewModel.setManualSpeedLimit(limit) },
             onDismiss = { showSpeedLimitSheet = false }
+        )
+    }
+
+    if (askPassenger) {
+        AlertDialog(
+            onDismissRequest = { askPassenger = false },
+            title = { Text("Typing while moving") },
+            text = {
+                Text("Search opens while moving only for a passenger. The driver can pick a saved or recent place, or search once stopped.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    passengerMode = true
+                    driveSearchRequested = true
+                    askPassenger = false
+                }) { Text("I'm a passenger") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    askPassenger = false
+                    showSavedPlaces = true
+                }) { Text("Saved places") }
+            }
         )
     }
 
