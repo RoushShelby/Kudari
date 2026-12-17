@@ -15,6 +15,14 @@ object SpeedLimits {
 
     const val ROAD_LAWS_NOTICE = "Please obey the laws of the road"
 
+    /**
+     * True when the limit on the sign is a real one worth recording: limits are on and it is a
+     * manual override or a posted (or same-road inferred) limit on the road the car is on. The
+     * default limit, an off-road "--" and an EST. guess are not.
+     */
+    fun isKnown(fromRoadTag: Boolean, offRoad: Boolean, manualOverride: Boolean): Boolean =
+        ENABLED && (manualOverride || (fromRoadTag && !offRoad))
+
     /** How often the driver is asked to agree to obey the laws of the road. */
     const val AGREEMENT_INTERVAL_MS = 7L * 24 * 60 * 60 * 1000
 }

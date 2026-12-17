@@ -175,6 +175,13 @@ data class DriveSessionUiState(
 ) {
     /** A rally stage is set: both a start line and a finish line. */
     val stageMode: Boolean get() = customStart != null && customFinish != null
+
+    /** The sign shows a real limit (not the default, an off-road "--" or an EST. guess). */
+    fun hasKnownSpeedLimit(): Boolean = com.kudari.app.model.SpeedLimits.isKnown(
+        fromRoadTag = speedLimitFromRoadTag,
+        offRoad = speedLimitOffRoad,
+        manualOverride = manualSpeedLimitOverride != null
+    )
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1369,7 +1376,8 @@ class KudariViewModel(
                         speedLimitMph = state.activeSpeedLimitMph.toDouble(),
                         accelerationMs2 = state.currentAccelMs2,
                         lateralG = state.currentLateralG,
-                        longitudinalG = state.currentLongitudinalG
+                        longitudinalG = state.currentLongitudinalG,
+                        limitKnown = state.hasKnownSpeedLimit()
                     )
                     _session.update {
                         it.copy(
@@ -1674,7 +1682,8 @@ class KudariViewModel(
                     speedLimitMph = state.activeSpeedLimitMph.toDouble(),
                     accelerationMs2 = state.currentAccelMs2,
                     lateralG = state.currentLateralG,
-                    longitudinalG = state.currentLongitudinalG
+                    longitudinalG = state.currentLongitudinalG,
+                    limitKnown = state.hasKnownSpeedLimit()
                 )
             )
         }

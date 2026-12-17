@@ -1,5 +1,9 @@
 package com.kudari.app.bigupdate
 
+import com.kudari.app.data.encodeSpeedSamplesJson
+import com.kudari.app.data.parseSpeedSamplesJson
+import com.kudari.app.model.SpeedLimits
+import com.kudari.app.model.SpeedSample
 import com.kudari.app.speedlimit.LimitSource
 import com.kudari.app.speedlimit.RoadTileStore
 import com.kudari.app.speedlimit.SpeedLimitEngine
@@ -64,5 +68,54 @@ class SpeedLimitBackupTest {
         val tt = TomTomSpeedLimits("")
         assertNull(tt.current(30.5, -97.8, 0.0, 0L))
         assertTrue(TomTomSpeedLimits.metersBetween(30.5, -97.8, 30.51, -97.8) in 1_100.0..1_120.0)
+    }
+
+    @Test fun tomTomCorrectsALimitBorrowedFromTheSameRoad() {
+        val engine = SpeedLimitEngine(null)
+        // OpenStreetMap only has 35 on the next piece of Westinghouse; TomTom has 45 posted here.
+        val inferred = SpeedLimitReading(35, LimitSource.INFERRED, "Westinghouse Road", 9L, "secondary")
+        val answer = TomTomSpeedLimits.Answer(45, "Westinghouse Rd", 30.6, -97.7, 90.0, 0L)
+        val combined = engine.combine(inferred, answer)
+        assertEquals(45, combined.mph)
+        assertEquals(LimitSource.POSTED, combined.source)
+        assertEquals("Westinghouse Road", combined.roadName)
+
+        // TomTom's last answer is for the road the car just turned off: keep the borrowed limit.
+        assertEquals(inferred, engine.combine(inferred, answer.copy(street = "Inner Loop")))
+        // No street name to compare, or nothing to add: keep it too.
+        assertEquals(inferred, engine.combine(inferred, answer.copy(street = null)))
+        assertEquals(inferred, engine.combine(inferred, answer.copy(mph = 35)))
+
+        assertTrue(engine.sameStreet("W Westinghouse Rd", "Westinghouse Road"))
+        assertFalse(engine.sameStreet("Main St", null))
+    }
+
+    @Test fun samplesRememberWhetherTheLimitWasKnown() {
+        val samples = listOf(
+            SpeedSample(1L, 40.0, 45.0, 0.0),
+            SpeedSample(2L, 50.0, 45.0, 0.0, limitKnown = false)
+        )
+        val back = parseSpeedSamplesJson(encodeSpeedSamplesJson(samples))
+        assertEquals(listOf(true, false), back.map { it.limitKnown })
+        // Older trips have no flag and read as known, as before.
+        assertTrue(parseSpeedSamplesJson("""[{"t":1,"speed":30,"limit":45}]""").single().limitKnown)
+        assertFalse(SpeedSample.fromMap(samples[1].toFirestoreMap()).limitKnown)
+        assertTrue(SpeedSample.fromMap(mapOf("t" to 1, "speed" to 30.0, "limit" to 45.0)).limitKnown)
+    }
+
+    @Test fun onlyRealLimitsCountAsKnown() {
+        val was = SpeedLimits.enabled
+        try {
+            SpeedLimits.enabled = true
+            assertTrue(SpeedLimits.isKnown(fromRoadTag = true, offRoad = false, manualOverride = false))
+            assertTrue(SpeedLimits.isKnown(fromRoadTag = false, offRoad = false, manualOverride = true))
+            assertFalse(SpeedLimits.isKnown(fromRoadTag = false, offRoad = false, manualOverride = false))
+            assertFalse(SpeedLimits.isKnown(fromRoadTag = true, offRoad = true, manualOverride = false))
+            // Limits switched off (as on Dec 10 to 16): nothing is known, the default is not a limit.
+            SpeedLimits.enabled = false
+            assertFalse(SpeedLimits.isKnown(fromRoadTag = true, offRoad = false, manualOverride = true))
+        } finally {
+            SpeedLimits.enabled = was
+        }
     }
 }

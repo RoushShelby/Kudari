@@ -334,7 +334,12 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                             elapsedSeconds = nextElapsed,
                             speedMph = snap.currentSpeedMph,
                             speedLimitMph = snap.activeSpeedLimitMph.toDouble(),
-                            accelerationMs2 = 0.0
+                            accelerationMs2 = 0.0,
+                            limitKnown = com.kudari.app.model.SpeedLimits.isKnown(
+                                fromRoadTag = snap.speedLimitFromRoadTag,
+                                offRoad = snap.speedLimitOffRoad,
+                                manualOverride = false
+                            )
                         )
                     )
                     if (standaloneSamples.size > 3600) standaloneSamples.removeAt(0)
@@ -442,7 +447,12 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                                 elapsedSeconds = snap.elapsedSeconds.coerceAtLeast(1L),
                                 speedMph = snap.currentSpeedMph,
                                 speedLimitMph = snap.activeSpeedLimitMph.toDouble(),
-                                accelerationMs2 = 0.0
+                                accelerationMs2 = 0.0,
+                                limitKnown = com.kudari.app.model.SpeedLimits.isKnown(
+                                    fromRoadTag = snap.speedLimitFromRoadTag,
+                                    offRoad = snap.speedLimitOffRoad,
+                                    manualOverride = false
+                                )
                             )
                         )
                     },
