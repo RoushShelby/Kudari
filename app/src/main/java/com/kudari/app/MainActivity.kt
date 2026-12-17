@@ -477,7 +477,9 @@ private fun KudariShell(
     }
 
     // "What's new" after an update, then (sideloaded installs) the new-update pop-up.
-    StartupUpdateDialogs()
+    StartupUpdateDialogs(
+        driving = session.recordingState != RecordingState.IDLE || session.currentSpeedMph > DriveRules.MOVING_MPH
+    )
 
     // The bottom tab bar hides on the map while driving (a drive running, or faster than 5 mph)
     // and comes back for a few seconds when the screen is touched.
