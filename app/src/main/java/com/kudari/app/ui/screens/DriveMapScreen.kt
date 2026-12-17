@@ -107,6 +107,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -237,15 +238,15 @@ fun DriveMapScreen(
         mapViewPrefs.edit().putBoolean("three_d", map3d).apply()
     }
     var recenterNonce by remember { mutableIntStateOf(0) }
-    var showLayersPanel by remember { mutableStateOf(false) }
+    var showLayersPanel by rememberSaveable { mutableStateOf(false) }
     // Portrait layout guard: the right-edge map buttons slide up so they never sit under the
     // bottom dock (whose height changes with route choices, road name and UI style).
     var dockTopPx by remember { mutableFloatStateOf(Float.MAX_VALUE) }
     var controlsNaturalTopPx by remember { mutableFloatStateOf(0f) }
     var controlsNaturalBottomPx by remember { mutableFloatStateOf(0f) }
-    var showSpeedLimitSheet by remember { mutableStateOf(false) }
-    var showReportSheet by remember { mutableStateOf(false) }
-    var showStagesSheet by remember { mutableStateOf(false) }
+    var showSpeedLimitSheet by rememberSaveable { mutableStateOf(false) }
+    var showReportSheet by rememberSaveable { mutableStateOf(false) }
+    var showStagesSheet by rememberSaveable { mutableStateOf(false) }
     // S11: searching mid-drive. Typing opens only when stopped, or once the driver says a
     // passenger is typing; saved and recent places can be picked any time.
     var driveSearchRequested by remember { mutableStateOf(false) }
@@ -254,7 +255,7 @@ fun DriveMapScreen(
     var shareTrip by remember { mutableStateOf<DriveTrip?>(null) }
     var tappedPoi by remember { mutableStateOf<MapPoiItem?>(null) }
     var searchFocused by remember { mutableStateOf(false) }
-    var showSavedPlaces by remember { mutableStateOf(false) }
+    var showSavedPlaces by rememberSaveable { mutableStateOf(false) }
 
     val mapStyle = MapStyle.fromKey(session.preferences.mapStyle)
     val lineStyle = RouteLineStyle.fromKey(session.preferences.lineStyle)
