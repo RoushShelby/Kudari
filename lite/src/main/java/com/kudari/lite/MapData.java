@@ -2,6 +2,7 @@ package com.kudari.lite;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -325,6 +326,7 @@ final class MapData {
       bldTiles.clear();
       queued.clear();
       loadQueue.clear();
+      lastPois = null;
       // After running short once, keep fewer tiles from now on.
       maxTiles = Math.max(4, maxTiles * 2 / 3);
       maxBuildingTiles = Math.max(1, maxBuildingTiles / 2);
@@ -335,6 +337,7 @@ final class MapData {
   /** Drops cached tiles without lowering the cache size (the app went to the background). */
   void releaseTiles() {
     synchronized (this) {
+      lastPois = null;
       tiles.clear();
       bldTiles.clear();
       queued.clear();
@@ -948,6 +951,355 @@ final class MapData {
       }
     });
     while (out.size() > max) out.remove(out.size() - 1);
+    return out;
+  }
+
+  // ---------- Search by area, typos and sound ----------
+
+  /** What a search found, and a line saying how it read the query ("Showing H-E-B near Georgetown"). */
+  static final class Results {
+    final ArrayList<Place> places = new ArrayList<Place>();
+    String note;
+  }
+
+  /** Real metres between a place and (x, y). */
+  float metresTo(Place p, float x, float y) {
+    return (float) Math.hypot(p.x - x, p.y - y) * cosAt(p.y);
+  }
+
+  /**
+   * Search that understands "heb georgetown" and "gas in round rock": when the last words name a
+   * town, that town is found first and the place is looked for around it, nearest to its middle
+   * first. Without a town, names that are misspelled or sound alike are looked for near
+   * (nearX, nearY) when the exact search finds little.
+   */
+  Results smartSearch(String query, int max, float nearX, float nearY) {
+    boolean explicitOnlyHint = false;
+    Results res = new Results();
+    ArrayList<Place> base = search(query, max, nearX, nearY);
+    if (base.isEmpty()) {
+      // "buc-ees" for Buc-ee's: the index also has every name without its punctuation.
+      String plain = query.replaceAll("[^\\p{L}\\p{N}\\s]", "");
+      if (!plain.equals(query)) base = search(plain, max, nearX, nearY);
+    }
+    int[] kinds = SearchText.kindsFor(query);
+    if (kinds != null) base.clear(); // "gas" means gas stations, not names that start with "gas"
+    else explicitOnlyHint = !base.isEmpty();
+    // A name found as typed ("olive garden") is only split at "in", "near" or a comma, so
+    // "garden" is never taken for a town.
+    boolean explicitOnly = explicitOnlyHint;
+    ArrayList<SearchText.Split> splits = SearchText.splits(query);
+    // Town names as typed first; only then allow a typo in the town ("georgtown").
+    for (int pass = 0; pass < 2; pass++) {
+      int tried = 0;
+      for (SearchText.Split s : splits) {
+        if (explicitOnly && !s.explicit) continue;
+        if (++tried > (pass == 0 ? 4 : 2)) break;
+        Place town = findTown(s.area, nearX, nearY, s.explicit ? Float.MAX_VALUE : 400000f, pass == 1);
+        if (town == null) continue;
+        ArrayList<Place> inTown = placesAround(s.place, town.x, town.y);
+        if (inTown.isEmpty()) continue;
+        // "heb" reads as "H-E-B" and "starbuks" as "Starbucks" when that is what was found.
+        String want = SearchText.normalize(s.place);
+        String label = SearchText.matchTier(s.place, inTown.get(0).name) == 1 ? inTown.get(0).name : s.place;
+        for (Place p : inTown) {
+          if (SearchText.normalize(p.name).equals(want)) {
+            label = p.name;
+            break;
+          }
+        }
+        res.note = "Showing " + label + " near " + town.name;
+        addUnique(res.places, inTown, max);
+        addUnique(res.places, base, max);
+        return res;
+      }
+    }
+    res.places.addAll(base);
+    if (kinds != null && !Float.isNaN(nearX)) {
+      addUnique(res.places, fuzzyAround(query, nearX, nearY, 15000f, true), max);
+      if (!res.places.isEmpty()) res.note = "Showing " + query.trim().toLowerCase(java.util.Locale.US) + " near you";
+      return res;
+    }
+    if (base.size() < 5 && SearchText.normalize(query).length() >= 4 && !Float.isNaN(nearX)) {
+      ArrayList<Place> close = fuzzyAround(query, nearX, nearY, 15000f, false);
+      int before = res.places.size();
+      addUnique(res.places, close, max);
+      if (before == 0 && !res.places.isEmpty()) res.note = "No exact match. Showing close matches nearby";
+    }
+    return res;
+  }
+
+  /** Adds places from more that aren't already in out (same name within about 150 m). */
+  private void addUnique(ArrayList<Place> out, ArrayList<Place> more, int max) {
+    for (Place p : more) {
+      if (out.size() >= max) return;
+      boolean dup = false;
+      for (Place o : out) {
+        if (o.name != null && o.name.equals(p.name) && metresTo(o, p.x, p.y) < 150) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup) out.add(p);
+    }
+  }
+
+  /**
+   * The town, area or neighbourhood called area (small typos allowed), nearest to (nearX, nearY)
+   * when several share the name, or null when none is within maxM.
+   */
+  Place findTown(String area, float nearX, float nearY, float maxM, boolean allowTypo) {
+    ArrayList<Place> towns = new ArrayList<Place>();
+    String low = area.trim().toLowerCase(java.util.Locale.US);
+    if (!allowTypo) {
+      collectTowns(low, 400, area, towns);
+    } else if (SearchText.normalize(area).length() >= 5 && low.length() >= 3) {
+      collectTowns(low.substring(0, 3), 2500, area, towns); // "georgtown" still finds Georgetown
+    }
+    Place best = null;
+    float bestScore = Float.MAX_VALUE;
+    for (Place t : towns) {
+      float d = Float.isNaN(nearX) ? 0 : metresTo(t, nearX, nearY);
+      if (d > maxM) continue;
+      // Nearest first; a city or town wins over a neighbourhood of the same name close by.
+      float score = d + (t.kind >= 3 ? 20000 : 0) + t.kind;
+      if (score < bestScore) {
+        bestScore = score;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  private void collectTowns(String prefixText, int limit, String typed, ArrayList<Place> out) {
+    try {
+      byte[] prefix = prefixText.getBytes("UTF-8");
+      int lo = firstWithPrefix(prefix);
+      for (int i = lo; i < searchCount && i < lo + limit; i++) {
+        byte[] buf = entryBytes(i);
+        Reader r = new Reader(buf);
+        int len = r.varint();
+        if (!startsWith(buf, r.pos, len, prefix)) break;
+        r.pos += len;
+        int nameIdx = r.varint();
+        int kind = buf[r.pos++] & 0xFF;
+        if (kind > 5) continue;
+        int la = r.varint(), lon = r.varint();
+        String nm = name(nameIdx);
+        if (nm == null || !SearchText.areaNameMatches(typed, nm)) continue;
+        Place p = new Place();
+        p.name = nm;
+        p.kind = kind;
+        p.y = (float) projY(minLat + la * Q);
+        p.x = (float) projX(minLon + lon * Q);
+        out.add(p);
+      }
+    } catch (IOException e) {
+      // what we have
+    }
+  }
+
+  private int firstWithPrefix(byte[] prefix) throws IOException {
+    int lo = 0, hi = searchCount;
+    while (lo < hi) {
+      int mid = (lo + hi) >>> 1;
+      if (compareKeyAt(mid, prefix) < 0) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  private byte[] entryBytes(int i) throws IOException {
+    byte[] b = new byte[4];
+    src.read(searchIndexOff + 4L * i, b, 4);
+    long pos = searchBlobOff + readInt(b, 0);
+    byte[] buf = new byte[(int) Math.max(1, Math.min(300, fileEnd - pos))];
+    src.read(pos, buf, buf.length);
+    return buf;
+  }
+
+  private static boolean startsWith(byte[] buf, int at, int len, byte[] prefix) {
+    if (len < prefix.length) return false;
+    for (int k = 0; k < prefix.length; k++) if (buf[at + k] != prefix[k]) return false;
+    return true;
+  }
+
+  /**
+   * Places called place around (x, y): streets and places from the search index within 30 km,
+   * plus places of interest within 15 km whose names are misspelled or sound alike. Best fit
+   * first, then nearest to (x, y).
+   */
+  private ArrayList<Place> placesAround(String place, float x, float y) {
+    ArrayList<Place> found = new ArrayList<Place>();
+    String full = SearchText.expandAbbreviations(place); // "main st" -> "main street"
+    if (SearchText.kindsFor(place) == null) {
+      for (Place p : search(place, 200, x, y)) {
+        if (metresTo(p, x, y) <= 30000 && SearchText.matchTier(full, p.name) >= 0) found.add(p);
+      }
+    }
+    ArrayList<Place> close = fuzzyAround(full, x, y, 15000f, true);
+    addUnique(found, close, 400);
+    sortByFit(found, full, x, y);
+    while (found.size() > 60) found.remove(found.size() - 1);
+    return found;
+  }
+
+  private void sortByFit(ArrayList<Place> list, final String place, final float x, final float y) {
+    final String want = SearchText.normalize(place);
+    final boolean street = SearchText.looksLikeStreet(place);
+    final HashMap<String, Integer> tiers = new HashMap<String, Integer>();
+    for (Place p : list) if (!tiers.containsKey(p.name)) tiers.put(p.name, SearchText.matchTier(place, p.name));
+    java.util.Collections.sort(list, new java.util.Comparator<Place>() {
+      @Override public int compare(Place a, Place b) {
+        int c = tiers.get(a.name) - tiers.get(b.name);
+        return c != 0 ? c : Float.compare(cost(a), cost(b));
+      }
+
+      // The place itself ("H-E-B") before its car wash or pharmacy next door.
+      private float cost(Place p) {
+        return metresTo(p, x, y) + (SearchText.normalize(p.name).equals(want) ? 0 : 800)
+            + (street && p.kind != 9 ? 5000 : 0);
+      }
+    });
+  }
+
+  /**
+   * Places of interest within radiusM of (x, y) whose names fit query, including typos and names
+   * that sound alike. With anyFit false, only those the plain search could not have found.
+   */
+  private ArrayList<Place> fuzzyAround(String query, float x, float y, float radiusM, boolean anyFit) {
+    ArrayList<Place> out = new ArrayList<Place>();
+    String q = SearchText.normalize(query);
+    if (q.length() < 2) return out;
+    String qSound = SearchText.soundKey(q);
+    int[] kinds = SearchText.kindsFor(query);
+    NearbyPois pois = nearbyPois(x, y, radiusM);
+    HashMap<Integer, Integer> tierByName = new HashMap<Integer, Integer>();
+    for (int i = 0; i < pois.count; i++) {
+      int n = pois.name[i];
+      if (kinds != null) {
+        if (!SearchText.contains(kinds, pois.kind[i])) continue;
+        Place p = new Place();
+        p.name = name(n);
+        p.kind = pois.kind[i];
+        p.x = pois.x[i];
+        p.y = pois.y[i];
+        if (metresTo(p, x, y) <= radiusM) out.add(p);
+        continue;
+      }
+      Integer tier = tierByName.get(n);
+      if (tier == null) {
+        SearchText.NameInfo info = pois.info(this, n);
+        tier = info == null ? -1 : SearchText.tier(q, qSound, info);
+        if (!anyFit && tier >= 0 && SearchText.score(q, info.norm, qSound, info.sound) >= 0.85) tier = -1;
+        tierByName.put(n, tier);
+      }
+      if (tier < 0) continue;
+      Place p = new Place();
+      p.name = name(n);
+      p.kind = pois.kind[i];
+      p.x = pois.x[i];
+      p.y = pois.y[i];
+      if (metresTo(p, x, y) <= radiusM) out.add(p);
+    }
+    sortByFit(out, query, x, y);
+    while (out.size() > 300) out.remove(out.size() - 1);
+    return out;
+  }
+
+  /** Places of interest of the tiles around a spot: name, kind and position only. */
+  private static final class NearbyPois {
+    int key = Integer.MIN_VALUE, count;
+    int[] name = new int[0];
+    byte[] kind = new byte[0];
+    float[] x = new float[0], y = new float[0];
+    // Names prepared for matching, kept while the search stays in this area.
+    private final HashMap<Integer, SearchText.NameInfo> infos = new HashMap<Integer, SearchText.NameInfo>();
+
+    synchronized SearchText.NameInfo info(MapData m, int n) {
+      SearchText.NameInfo i = infos.get(n);
+      if (i == null && !infos.containsKey(n)) {
+        String nm = m.name(n);
+        i = nm == null || nm.length() == 0 ? null : new SearchText.NameInfo(nm);
+        infos.put(n, i);
+      }
+      return i;
+    }
+
+    void add(int n, byte k, float px, float py) {
+      if (count == name.length) {
+        int cap = Math.max(256, count * 2);
+        name = java.util.Arrays.copyOf(name, cap);
+        kind = java.util.Arrays.copyOf(kind, cap);
+        x = java.util.Arrays.copyOf(x, cap);
+        y = java.util.Arrays.copyOf(y, cap);
+      }
+      name[count] = n;
+      kind[count] = k;
+      x[count] = px;
+      y[count] = py;
+      count++;
+    }
+  }
+
+  private NearbyPois lastPois;
+
+  /**
+   * Reads the places of interest of the tiles within radiusM of (x, y) without keeping their roads,
+   * so a search doesn't push the map's tiles out of memory. The last area is reused while typing.
+   */
+  private NearbyPois nearbyPois(float x, float y, float radiusM) {
+    int key = tileRow(latOf(y)) * cols + tileCol(lonOf(x));
+    key = key * 64 + (int) (radiusM / 1000);
+    synchronized (this) {
+      if (lastPois != null && lastPois.key == key) return lastPois;
+    }
+    // The lock is only held to look at the tile cache, so drawing isn't held up by the reads.
+    NearbyPois out = new NearbyPois();
+    for (int t : tilesAround(x, y, radiusM)) {
+      if (!tileHasData(t)) continue;
+      Layer l;
+      synchronized (this) {
+        l = tiles.get(t);
+      }
+      if (l != null) {
+        for (int i = 0; i < l.poiCount; i++) out.add(l.poiName[i], l.poiKind[i], l.poiX[i], l.poiY[i]);
+        continue;
+      }
+      try {
+        byte[] b = new byte[tileLen[t]];
+        src.read(tileDataOff + (tileOff[t] & 0xFFFFFFFFL), b, b.length);
+        Reader r = new Reader(b);
+        int n = r.varint();
+        for (int w = 0; w < n; w++) {
+          r.pos += 3;
+          r.varint();
+          int count = r.varint();
+          for (int i = 0; i < count; i++) {
+            r.skipVarint();
+            r.skipVarint();
+            r.skipVarint();
+          }
+        }
+        int pc = r.varint();
+        for (int i = 0; i < pc; i++) {
+          int nm = r.varint();
+          int la = r.varint(), lo = r.varint();
+          out.add(nm, b[r.pos++], (float) projX(minLon + lo * Q), (float) projY(minLat + la * Q));
+        }
+      } catch (IOException e) {
+        // skip this tile; not remembered, so the next search tries again
+        key = Integer.MIN_VALUE;
+      } catch (RuntimeException e) {
+        key = Integer.MIN_VALUE;
+      }
+    }
+    out.key = key;
+    if (key != Integer.MIN_VALUE) {
+      synchronized (this) {
+        lastPois = out;
+      }
+    }
     return out;
   }
 

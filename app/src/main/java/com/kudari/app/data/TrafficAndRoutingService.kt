@@ -115,7 +115,8 @@ class TrafficAndRoutingService(
         query: String,
         nearLat: Double?,
         nearLng: Double?,
-        fullSearch: Boolean
+        fullSearch: Boolean,
+        onArea: ((AreaSearch.Match) -> Unit)? = null
     ): Flow<List<DestinationSuggestion>> = channelFlow {
         val trimmed = query.trim()
         if (trimmed.length < 2) {
@@ -132,19 +133,54 @@ class TrafficAndRoutingService(
         // missed by the online services.
         val onMap = LocalPlaceIndex.search(trimmed, nearLat, nearLng)
         synchronized(searchCache) { searchCache[cacheKey] }?.let {
-            send(deduplicateAndSortByDistance(onMap + it, nearLat, nearLng).take(8))
+            val area = areaForQuery[cacheKey]
+            if (area != null) {
+                // Already ordered with the named town's places first.
+                onArea?.invoke(area)
+                send(it)
+            } else {
+                send(deduplicateAndSortByDistance(onMap + it, nearLat, nearLng).take(8))
+            }
             return@channelFlow
         }
 
         val collected = java.util.Collections.synchronizedList(mutableListOf<DestinationSuggestion>())
+        // Results searched around a town the driver named ("heb georgetown"): these come first.
+        val areaCollected = java.util.Collections.synchronizedList(mutableListOf<DestinationSuggestion>())
+        val areaMatch = java.util.concurrent.atomic.AtomicReference<AreaSearch.Match?>(null)
         val emitLock = kotlinx.coroutines.sync.Mutex()
-        suspend fun publish(batch: List<DestinationSuggestion>) {
+
+        val areaReported = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun rankedInArea(): List<DestinationSuggestion> {
+            val m = areaMatch.get() ?: return emptyList()
+            return AreaSearch.rankInArea(
+                synchronized(areaCollected) { areaCollected.toList() },
+                m.area,
+                listOf(m.place, m.placeLabel).distinct(),
+                nearLat,
+                nearLng
+            )
+        }
+
+        fun combined(): List<DestinationSuggestion> {
+            val general = deduplicateAndSortByDistance(synchronized(collected) { collected.toList() }, nearLat, nearLng)
+            val inArea = rankedInArea()
+            return if (inArea.isEmpty()) general.take(8) else dedupeInOrder(inArea + general).take(8)
+        }
+
+        suspend fun publish(batch: List<DestinationSuggestion>, inArea: Boolean = false) {
             if (batch.isEmpty()) return
             emitLock.lock()
             try {
-                collected.addAll(batch)
-                val snapshot = synchronized(collected) { collected.toList() }
-                send(deduplicateAndSortByDistance(snapshot, nearLat, nearLng).take(8))
+                if (inArea) areaCollected.addAll(batch) else collected.addAll(batch)
+                // Say "H-E-B near Georgetown" only once something was actually found there.
+                val m = areaMatch.get()
+                if (inArea && m != null && rankedInArea().isNotEmpty() && areaReported.compareAndSet(false, true)) {
+                    areaForQuery[cacheKey] = m
+                    onArea?.invoke(m)
+                }
+                send(combined())
             } finally {
                 emitLock.unlock()
             }
@@ -155,10 +191,28 @@ class TrafficAndRoutingService(
         // A likely typo ("mcdonnalds") is searched as typed and as corrected ("McDonald's"),
         // since the online services only find exact spellings.
         val corrected = FuzzyPlaceMatcher.correction(trimmed, LocalPlaceIndex.knownNames(nearLat, nearLng))
-        val queries = listOfNotNull(trimmed, corrected).distinct()
+        val queries = listOfNotNull(trimmed, corrected, FuzzyPlaceMatcher.canonicalBrand(trimmed)).distinct()
         if (corrected != null) publish(LocalPlaceIndex.search(corrected, nearLat, nearLng))
 
         coroutineScope {
+            // "heb georgetown": find Georgetown first, then look for H-E-B around it.
+            if (trimmed.contains(' ') || trimmed.contains(',')) {
+                // A name the driver may have typed whole ("olive garden") is only split at "in",
+                // "near" or a comma, so "garden" is never taken for a town.
+                val wholeIsAPlace = onMap.any { AreaSearch.matchTier(trimmed, it.shortName) == 0 } ||
+                    FuzzyPlaceMatcher.COMMON_BRANDS.any {
+                        LocalPlaceIndex.normalize(it).startsWith(LocalPlaceIndex.normalize(trimmed))
+                    }
+                launch {
+                    val match = withTimeoutOrNull(3500L) {
+                        searchIoScope.async {
+                            runCatching { resolveAreaQuery(trimmed, nearLat, nearLng, wholeIsAPlace) }.getOrNull()
+                        }.await()
+                    } ?: return@launch
+                    areaMatch.set(match)
+                    searchAroundArea(match, fullSearch) { batch -> publish(batch, inArea = true) }
+                }
+            }
             for (q in queries) {
                 if (nearLat != null && nearLng != null) {
                     launch {
@@ -207,10 +261,194 @@ class TrafficAndRoutingService(
             }
         }
 
-        val final = deduplicateAndSortByDistance(synchronized(collected) { collected.toList() }, nearLat, nearLng).take(8)
+        val final = combined()
         if (final.isNotEmpty()) synchronized(searchCache) { searchCache[cacheKey] = final }
         send(final)
     }
+
+    /** The town found for a recent "place + town" query, so a cached answer still shows it. */
+    private val areaForQuery = ConcurrentHashMap<String, AreaSearch.Match>()
+
+    /** Towns already looked up, by typed name and the driver's rough position. */
+    private val areaCache = ConcurrentHashMap<String, AreaSearch.Area>()
+    private val areaMisses = ConcurrentHashMap<String, Long>()
+
+    /**
+     * Reads [query] as "place + town" ("heb georgetown", "taco bell in round rock") when its last
+     * words name a real town or area, nearest to the driver when several share the name.
+     * Null when no reading names a town.
+     */
+    private suspend fun resolveAreaQuery(
+        query: String,
+        nearLat: Double?,
+        nearLng: Double?,
+        explicitOnly: Boolean
+    ): AreaSearch.Match? {
+        for (split in AreaSearch.splits(query).take(4)) {
+            if (explicitOnly && !split.explicit) continue
+            val area = lookUpArea(split.area, nearLat, nearLng, split.explicit) ?: continue
+            val place = split.place
+            val label = FuzzyPlaceMatcher.canonicalBrand(place)
+                ?: FuzzyPlaceMatcher.correction(place, LocalPlaceIndex.knownNames(area.lat, area.lng))
+                ?: place
+            return AreaSearch.Match(place = place, placeLabel = label, area = area)
+        }
+        return null
+    }
+
+    private suspend fun lookUpArea(name: String, nearLat: Double?, nearLng: Double?, explicit: Boolean): AreaSearch.Area? {
+        val cell = if (nearLat != null && nearLng != null) {
+            String.format(Locale.US, "%.0f_%.0f", nearLat * 2, nearLng * 2)
+        } else {
+            "none"
+        }
+        val key = "${LocalPlaceIndex.normalize(name)}|$cell"
+        areaCache[key]?.let { return it }
+        if (System.currentTimeMillis() < (areaMisses[key] ?: 0L)) return null
+        // A town the driver didn't mark with "in" or a comma must be within a few hours' drive,
+        // so a word like "garden" in "olive garden" doesn't send the search across the country.
+        val maxMeters = if (explicit || nearLat == null) Double.MAX_VALUE else 400_000.0
+        val found = findTownWithPhoton(name, nearLat, nearLng, maxMeters)
+            ?: findTownWithGeocoder(name, nearLat, nearLng, maxMeters)
+        if (found != null) {
+            areaCache[key] = found
+        } else {
+            areaMisses[key] = System.currentTimeMillis() + 10 * 60_000L
+        }
+        return found
+    }
+
+    private val townValues = setOf(
+        "city", "town", "village", "hamlet", "suburb", "neighbourhood", "quarter", "borough", "locality", "municipality"
+    )
+
+    private fun findTownWithPhoton(name: String, nearLat: Double?, nearLng: Double?, maxMeters: Double): AreaSearch.Area? {
+        return try {
+            val url = buildString {
+                append("https://photon.komoot.io/api/?q=")
+                append(URLEncoder.encode(name, "UTF-8"))
+                append("&limit=8&lang=en&osm_tag=place")
+                if (nearLat != null && nearLng != null) {
+                    append(String.format(Locale.US, "&lat=%.5f&lon=%.5f&location_bias_scale=0.5", nearLat, nearLng))
+                }
+            }
+            val request = Request.Builder().url(url).header("User-Agent", AppIdentity.USER_AGENT).build()
+            searchClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val features = JSONObject(response.body?.string().orEmpty()).optJSONArray("features") ?: return null
+                var best: AreaSearch.Area? = null
+                var bestMeters = Double.MAX_VALUE
+                for (i in 0 until features.length()) {
+                    val feat = features.optJSONObject(i) ?: continue
+                    val props = feat.optJSONObject("properties") ?: continue
+                    if (props.optString("osm_key") != "place" || props.optString("osm_value") !in townValues) continue
+                    val townName = props.optString("name").trim()
+                    if (!AreaSearch.areaNameMatches(name, townName)) continue
+                    val coords = feat.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+                    if (coords.length() < 2) continue
+                    val lng = coords.optDouble(0)
+                    val lat = coords.optDouble(1)
+                    val meters = if (nearLat != null && nearLng != null) {
+                        GpsTelemetryManager.haversineMeters(nearLat, nearLng, lat, lng)
+                    } else {
+                        i.toDouble()
+                    }
+                    if (meters > maxMeters) continue
+                    if (meters < bestMeters) {
+                        bestMeters = meters
+                        best = AreaSearch.Area(townName, lat, lng)
+                    }
+                }
+                best
+            }
+        } catch (e: Exception) {
+            e.rethrowIfCancellation()
+            Log.d("TrafficRouting", "Town lookup skipped: ${e.message}")
+            null
+        }
+    }
+
+    private suspend fun findTownWithGeocoder(name: String, nearLat: Double?, nearLng: Double?, maxMeters: Double): AreaSearch.Area? {
+        val ctx = appContext ?: return null
+        if (!Geocoder.isPresent()) return null
+        return runCatching {
+            val geocoder = Geocoder(ctx, Locale.getDefault())
+            val state = if (nearLat != null && nearLng != null) {
+                resolveLocalLocality(nearLat, nearLng)?.substringAfter(", ", "")?.ifBlank { null }
+            } else {
+                null
+            }
+            val addresses = if (nearLat != null && nearLng != null) {
+                forwardGeocodeCompat(
+                    geocoder,
+                    listOfNotNull(name, state).joinToString(", "),
+                    5,
+                    (nearLat - 4.0).coerceIn(-85.0, 85.0),
+                    (nearLng - 5.0).coerceIn(-180.0, 180.0),
+                    (nearLat + 4.0).coerceIn(-85.0, 85.0),
+                    (nearLng + 5.0).coerceIn(-180.0, 180.0)
+                )
+            } else {
+                forwardGeocodeCompat(geocoder, name, 5, -85.0, -180.0, 85.0, 180.0)
+            }
+            addresses.asSequence()
+                .filter { it.hasLatitude() && it.hasLongitude() }
+                .mapNotNull { a ->
+                    val town = listOfNotNull(a.locality, a.subLocality, a.featureName)
+                        .firstOrNull { AreaSearch.areaNameMatches(name, it) } ?: return@mapNotNull null
+                    // A street called "Georgetown St" is not the town of Georgetown.
+                    if (!a.thoroughfare.isNullOrBlank() && a.locality?.let { AreaSearch.areaNameMatches(name, it) } != true) {
+                        return@mapNotNull null
+                    }
+                    val meters = if (nearLat != null && nearLng != null) {
+                        GpsTelemetryManager.haversineMeters(nearLat, nearLng, a.latitude, a.longitude)
+                    } else {
+                        0.0
+                    }
+                    if (meters > maxMeters) null else Triple(town, a, meters)
+                }
+                .minByOrNull { it.third }
+                ?.let { (town, a, _) -> AreaSearch.Area(town, a.latitude, a.longitude) }
+        }.getOrNull()
+    }
+
+    /**
+     * Looks for [match]'s place around its town with every source, as typed and in its usual
+     * spelling ("heb" and "H-E-B"), and hands each batch to [publish].
+     */
+    private suspend fun searchAroundArea(
+        match: AreaSearch.Match,
+        fullSearch: Boolean,
+        publish: suspend (List<DestinationSuggestion>) -> Unit
+    ) {
+        coroutineScope {
+            val lat = match.area.lat
+            val lng = match.area.lng
+            val radius = AreaSearch.AREA_RADIUS_METERS
+            val placeQueries = listOf(match.place, match.placeLabel).distinct()
+            for (q in placeQueries) publish(LocalPlaceIndex.search(q, lat, lng, maxMeters = radius, limit = 8))
+            for (q in placeQueries) {
+                launch {
+                    publish(boundedLookup(2500L) {
+                        queryAndroidGeocoder(q, lat, lng, localCity = match.area.name, bounded = true)
+                    })
+                }
+                launch { publish(boundedLookup(3000L) { queryPhoton(q, lat, lng, bounded = true) }) }
+                if (fullSearch) {
+                    launch { publish(boundedLookup(4000L) { queryNominatim(q, lat, lng, bounded = true) }) }
+                }
+            }
+            // Live OpenStreetMap by name and brand: the most reliable source for chains in a town.
+            if (LocalPlaceIndex.normalize(match.place).length >= 3) {
+                launch {
+                    if (!fullSearch) delay(700L)
+                    publish(boundedLookup(4500L) { queryOverpassNearbyPlaces(match.place, lat, lng) })
+                }
+            }
+            Unit
+        }
+    }
+
     @Volatile
     private var prefetchInFlight = false
 
@@ -340,8 +578,13 @@ class TrafficAndRoutingService(
             raw
         }
 
+        return dedupeInOrder(withDist)
+    }
+
+    /** Drops repeats of the same spot, keeping the first one (with the best name of the two). */
+    private fun dedupeInOrder(items: List<DestinationSuggestion>): List<DestinationSuggestion> {
         val unique = mutableListOf<DestinationSuggestion>()
-        for (item in withDist) {
+        for (item in items) {
             val dupIndex = unique.indexOfFirst { existing ->
                 val metersApart = GpsTelemetryManager.haversineMeters(
                     existing.lat, existing.lng, item.lat, item.lng
@@ -564,11 +807,7 @@ class TrafficAndRoutingService(
         nearLng: Double
     ): List<DestinationSuggestion> {
         return try {
-            val safePattern = query
-                .replace(Regex("[^\\p{L}\\p{N}\\s'&-]+"), " ")
-                .trim()
-                .replace(Regex("\\s+"), ".*")
-            if (safePattern.length < 3) return emptyList()
+            val safePattern = OverpassNamePattern.of(query) ?: return emptyList()
 
             // Named businesses and places only (not every street called "Main"), 20 km around.
             val overpassQl = String.format(
