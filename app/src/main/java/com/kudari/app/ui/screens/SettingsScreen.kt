@@ -1826,7 +1826,7 @@ internal enum class SettingsPage(val title: String, val blurb: String, val icon:
     DRIVING("Driving", "Speed display, units, alerts and tolls", Icons.Rounded.Speed, "settings_menu_driving"),
     APPEARANCE("Appearance", "Light or dark, map style, UI style and colors", Icons.Rounded.Palette, "settings_menu_appearance"),
     BACKUP("Backup & account", "Google sign-in and Drive backup", Icons.Rounded.CloudDone, "settings_menu_backup"),
-    ABOUT("About & legal", "Safety, privacy, map credits and version", Icons.Rounded.Info, "settings_menu_about"),
+    ABOUT("About & Updates", "Safety, privacy, map credits and version", Icons.Rounded.Info, "settings_menu_about"),
     FUN("Fun settings", "Route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
 }
 
