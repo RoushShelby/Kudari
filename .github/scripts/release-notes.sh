@@ -14,13 +14,24 @@
 #     changes can have several such lines: each becomes its own item, and each one that starts
 #     like a fix ("Fix ...", "Fixed ...") goes under Bug fixes.
 # Commits that only touch docs, Markdown files or .github/ are left out as well.
+#
+# Two apps share this repository, and each release lists only its own app's changes:
+#   - Main app (default): changes under lite/ don't count, so a Lite-only pull request is left out.
+#   - Kudari Lite (NOTES_FOR=lite, NOTES_RANGE=<from>..<to>): only changes under lite/ count, over
+#     the given range. A "Lite note: <text>" line is used before "Release note:" lines, so a pull
+#     request can word its Lite item separately or give Lite a note when the main app gets none.
 set -euo pipefail
 
 out="${1:?usage: release-notes.sh <output-file>}"
 repo="${GITHUB_REPOSITORY:-RoushShelby/Kudari}"
 
-prev="$(git describe --tags --abbrev=0 --match 'v1.0.*' HEAD^ 2>/dev/null || true)"
-if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD~1..HEAD"; fi
+notes_for="${NOTES_FOR:-app}"
+if [ "$notes_for" = "lite" ]; then
+  range="${NOTES_RANGE:?NOTES_RANGE is needed for Lite notes}"
+else
+  prev="$(git describe --tags --abbrev=0 --match 'v1.0.*' HEAD^ 2>/dev/null || true)"
+  if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD~1..HEAD"; fi
+fi
 echo "Release notes for $range" >&2
 
 features=()
@@ -34,12 +45,13 @@ pr_suffix='\(#([0-9]+)\)$'
 while read -r sha; do
   [ -n "$sha" ] || continue
 
-  # Skip commits that change nothing a tester can see.
+  # Skip commits that change nothing a tester of this app can see.
   visible=false
   while read -r f; do
     case "$f" in
       ""|docs/*|.github/*|*.md|LICENSE) ;;
-      *) visible=true ;;
+      lite/*) [ "$notes_for" = "lite" ] && visible=true ;;
+      *) [ "$notes_for" = "lite" ] || visible=true ;;
     esac
   done < <(git diff-tree --no-commit-id --name-only -r "$sha")
   $visible || continue
@@ -52,7 +64,13 @@ while read -r sha; do
     pr="${BASH_REMATCH[1]}"
     if json="$(gh api "repos/$repo/pulls/$pr" 2>/dev/null)"; then
       labels="$(jq -r '[.labels[].name | ascii_downcase] | join(",")' <<<"$json")"
-      mapfile -t notes < <(jq -r '.body // ""' <<<"$json" | tr -d '\r' | sed -n 's/^[[:space:]]*[Rr]elease note:[[:space:]]*//p' | sed '/^[[:space:]]*$/d')
+      body="$(jq -r '.body // ""' <<<"$json" | tr -d '\r')"
+      if [ "$notes_for" = "lite" ]; then
+        mapfile -t notes < <(sed -n 's/^[[:space:]]*[Ll]ite note:[[:space:]]*//p' <<<"$body" | sed '/^[[:space:]]*$/d')
+      fi
+      if [ ${#notes[@]} -eq 0 ]; then
+        mapfile -t notes < <(sed -n 's/^[[:space:]]*[Rr]elease note:[[:space:]]*//p' <<<"$body" | sed '/^[[:space:]]*$/d')
+      fi
     fi
     title="$(sed -E 's/[[:space:]]*\(#[0-9]+\)$//' <<<"$title")"
   fi
