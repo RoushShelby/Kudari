@@ -199,9 +199,9 @@ class AppUpdater(context: Context) {
     fun wasPromptDismissed(versionCode: Int): Boolean = prefs().getInt(KEY_DISMISSED, 0) >= versionCode
 
     /**
-     * Automatic updates: the start-up pop-up (which also downloads the update on Wi-Fi, so it is one
-     * Install tap away) and the daily notification. Off by default; while off,
-     * the driver stays on this version until they use "Check for updates" in Settings.
+     * Automatic updates: the start-up pop-up downloads the update on Wi-Fi, so it is one Install tap
+     * away, and a daily notification says when one is out. Off by default; while off, the pop-up still
+     * shows a new version but downloads nothing until the driver taps Download.
      */
     fun autoChecksEnabled(): Boolean = prefs().getBoolean(KEY_AUTO, false)
 

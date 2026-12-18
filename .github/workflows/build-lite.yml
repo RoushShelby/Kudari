@@ -3,7 +3,7 @@ name: Build Kudari Lite (old phones)
 # Kudari Lite is a separate tiny test app for Android 4.0.3+ (see lite/). It is kept out of the
 # main v1.0.x releases on purpose: the main app's updater installs the first .apk it finds on the
 # latest release, so a Lite APK there could be offered to phones as a Kudari update. Lite goes to
-# its own lite-test pre-release instead, from pull requests and from main after a merge.
+# its own Lite pre-release instead (tag v1.1.0-lite.<run number>), from pull requests and from main after a merge.
 on:
   push:
     branches: [ main ]
@@ -87,17 +87,31 @@ jobs:
           name: kudari-lite
           path: dist/
 
-      # A direct download link that needs no GitHub sign-in or unzipping:
-      # https://github.com/RoushShelby/Kudari/releases/download/lite-test/kudari-lite.apk
-      # It is a pre-release with a non-v1.0 tag, so the main app's updater and release notes ignore it.
-      - name: Publish to the lite-test pre-release
+      # The newest Lite build is a pre-release at the top of the Releases page, tagged v1.1.0-lite.<run number>,
+      # with kudari-lite.apk attached: a direct download that needs no GitHub sign-in or unzipping.
+      # GitHub orders releases by day and then by version number, with tags that aren't version numbers
+      # last, so "lite-27" and "v9-lite-28" both landed below that day's v1.0.N releases. A version
+      # above every v1.0.N, with a "-lite" suffix, sorts first.
+      # Each build gets its own tag, and older Lite releases are deleted, so only the newest one shows.
+      # The main app's updater and release notes ignore it: GitHub's /releases/latest skips
+      # pre-releases, AppUpdater and ReleaseHistory skip pre-releases and any tag with a suffix,
+      # and release-notes.sh only looks at v1.0.* tags.
+      - name: Publish the Lite pre-release
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          FROM: ${{ github.event.pull_request.number && format('pull request {0}', github.event.pull_request.number) || github.ref_name }}
+          TAG: v1.1.0-lite.${{ github.run_number }}
         run: |
-          if ! gh release view lite-test >/dev/null 2>&1; then
-            gh release create lite-test --prerelease --target "${{ github.event.pull_request.head.sha || github.sha }}" \
-              --title "Kudari Lite (test build for Android 4.0+ phones)" \
-              --notes "Separate test app for old phones. Not the main Kudari app, and not an update for it. Download kudari-lite.apk below."
-          fi
-          gh release upload lite-test dist/kudari-lite.apk --clobber
+          built="$(TZ=America/Chicago date '+%b %-d, %-I:%M %p %Z')"
+          printf '%s\n\n%s\n' \
+            "Separate test app for old phones. Not the main Kudari app, and not an update for it. Download kudari-lite.apk below." \
+            "Built ${built} from ${FROM} (commit ${SHA:0:7})." > lite-notes.md
+          gh release create "$TAG" dist/kudari-lite.apk --prerelease --target "$SHA" \
+            --title "Kudari Lite test build (${built})" \
+            --notes-file lite-notes.md
+          # Remove the older Lite releases and their tags (also the earlier lite-test and lite-<run> ones).
+          gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '.[].tag_name' |
+            grep -E '^(v9-)?lite-|^v1\.1\.0-lite\.' | grep -vx "$TAG" |
+            while read -r old; do gh release delete "$old" --cleanup-tag --yes || true; done
