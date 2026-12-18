@@ -262,8 +262,9 @@ class SpeedLimitEngine(
             )
         }
         val tt = tomTom
-        if (tt == null || !tt.isEnabled || osm.isPostedOrInferred) return@withContext osm
-        // OpenStreetMap has no signed limit here (or its road data couldn't be loaded): ask TomTom.
+        if (tt == null || !tt.isEnabled || osm.source == LimitSource.POSTED) return@withContext osm
+        // OpenStreetMap has no signed limit on this piece (it is only borrowed from the next piece of
+        // the same road, or missing, or the road data couldn't be loaded): ask TomTom.
         val roadDataLoaded = store.hasTileAt(lat, lng)
         // Matched off road in loaded data (parking lot, driveway) at low speed: nothing to ask.
         if (roadDataLoaded && osm.source == LimitSource.NONE && speedMph < 15.0) return@withContext osm
@@ -275,9 +276,24 @@ class SpeedLimitEngine(
 
     /** Picks what to show from the OpenStreetMap reading and TomTom's latest answer. */
     internal fun combine(osm: SpeedLimitReading, answer: TomTomSpeedLimits.Answer?): SpeedLimitReading {
-        if (osm.isPostedOrInferred) return osm
+        if (osm.source == LimitSource.POSTED) return osm
         val mph = answer?.mph ?: return osm
+        if (osm.source == LimitSource.INFERRED) {
+            // A limit borrowed from a connected piece of the same road is wrong wherever the limit
+            // changes partway along it and only one piece carries a tag. TomTom's posted limit for
+            // this spot wins, but only when TomTom is talking about the same street: right after a
+            // turn its last answer can still be for the road the car just left.
+            if (mph == osm.mph || !sameStreet(osm.roadName, answer.street)) return osm
+        }
         return SpeedLimitReading(mph, LimitSource.POSTED, osm.roadName ?: answer.street, osm.wayId, osm.highway)
+    }
+
+    /** "Westinghouse Road" and "Westinghouse Rd" are the same street; a missing name never matches. */
+    internal fun sameStreet(a: String?, b: String?): Boolean {
+        val x = a?.let(RoadData::normalizeName).orEmpty()
+        val y = b?.let(RoadData::normalizeName).orEmpty()
+        if (x.isEmpty() || y.isEmpty()) return false
+        return x == y || (minOf(x.length, y.length) >= 4 && (x.contains(y) || y.contains(x)))
     }
 
     fun reset() = synchronized(lock) { tracker.reset() }

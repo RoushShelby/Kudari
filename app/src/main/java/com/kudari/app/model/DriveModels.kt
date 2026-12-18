@@ -377,16 +377,24 @@ data class SpeedSample(
     val speedLimitMph: Double,
     val accelerationMs2: Double,
     val lateralG: Double = 0.0,
-    val longitudinalG: Double = 0.0
+    val longitudinalG: Double = 0.0,
+    /**
+     * False when no real limit was known for this second (limits off, off road, or only a guess
+     * from the road type). [speedLimitMph] then holds whatever the sign showed, often the default,
+     * and must not be read as the limit: stats and graphs skip it.
+     */
+    val limitKnown: Boolean = true
 ) {
-    fun toFirestoreMap(): Map<String, Any> = mapOf(
-        "t" to elapsedSeconds,
-        "speed" to speedMph,
-        "limit" to speedLimitMph,
-        "accel" to accelerationMs2,
-        "latG" to lateralG,
-        "lonG" to longitudinalG
-    )
+    fun toFirestoreMap(): Map<String, Any> = buildMap<String, Any> {
+        put("t", elapsedSeconds)
+        put("speed", speedMph)
+        put("limit", speedLimitMph)
+        put("accel", accelerationMs2)
+        put("latG", lateralG)
+        put("lonG", longitudinalG)
+        // Only written when false, so older trips and backups read as known, as they always did.
+        if (!limitKnown) put("limitKnown", false)
+    }
 
     companion object {
         fun fromMap(map: Map<*, *>): SpeedSample = SpeedSample(
@@ -395,7 +403,8 @@ data class SpeedSample(
             speedLimitMph = (map["limit"] as? Number)?.toDouble() ?: 45.0,
             accelerationMs2 = (map["accel"] as? Number)?.toDouble() ?: 0.0,
             lateralG = (map["latG"] as? Number)?.toDouble() ?: 0.0,
-            longitudinalG = (map["lonG"] as? Number)?.toDouble() ?: 0.0
+            longitudinalG = (map["lonG"] as? Number)?.toDouble() ?: 0.0,
+            limitKnown = map["limitKnown"] as? Boolean ?: true
         )
     }
 }

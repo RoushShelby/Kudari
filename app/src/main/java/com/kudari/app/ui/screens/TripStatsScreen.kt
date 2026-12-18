@@ -547,7 +547,7 @@ private fun TripDetailScreen(
     val lineColor = RouteLineColor.fromKey(trip.lineColorKey)
     val initialMapStyle = remember(trip.mapStyle) { MapStyle.fromKey(trip.mapStyle) }
     val avgLimitMph = remember(samples) {
-        if (samples.isNotEmpty()) samples.map { it.speedLimitMph }.average() else 45.0
+        samples.filter { it.limitKnown }.map { it.speedLimitMph }.takeIf { it.isNotEmpty() }?.average() ?: 45.0
     }
 
     val defaultInspectIdx = remember(samples) {

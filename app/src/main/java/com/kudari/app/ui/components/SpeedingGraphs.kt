@@ -208,7 +208,7 @@ fun SpeedProfileGraph(
             val inspected = samples.getOrNull(safeIndex)
             val inspectedG = gForceTimeline.getOrNull(safeIndex)
             if (inspected != null) {
-                val isOver = inspected.speedMph > inspected.speedLimitMph + 0.5
+                val isOver = inspected.limitKnown && inspected.speedMph > inspected.speedLimitMph + 0.5
                 Surface(
                     shape = kudariShape(8.dp),
                     color = if (isOver) MaterialTheme.colorScheme.errorContainer
@@ -238,7 +238,11 @@ fun SpeedProfileGraph(
                                 color = if (isOver) SignalCrimson else primaryAccent
                             )
                             Text(
-                                text = "Limit: ${UnitFormatter.formatSpeedInt(inspected.speedLimitMph, useMetric)} ${UnitFormatter.speedUnit(useMetric)}",
+                                text = if (inspected.limitKnown) {
+                                    "Limit: ${UnitFormatter.formatSpeedInt(inspected.speedLimitMph, useMetric)} ${UnitFormatter.speedUnit(useMetric)}"
+                                } else {
+                                    "Limit: --"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SolarAmber
                             )
@@ -284,7 +288,7 @@ fun SpeedProfileGraph(
                 }
             } else {
                 val maxSpeedVal = max(
-                    samples.maxOf { max(it.speedMph, it.speedLimitMph) } * 1.15,
+                    samples.maxOf { if (it.limitKnown) max(it.speedMph, it.speedLimitMph) else it.speedMph } * 1.15,
                     40.0
                 )
                 val gridColor = MaterialTheme.colorScheme.outlineVariant
@@ -354,20 +358,24 @@ fun SpeedProfileGraph(
                         val areaPath = Path()
                         val limitPath = Path()
 
+                        var limitPenDown = false
                         samples.forEachIndexed { idx, s ->
                             val x = xFor(idx)
                             val ySpeed = yFor(s.speedMph)
-                            val yLimit = yFor(s.speedLimitMph)
                             if (idx == 0) {
                                 speedLinePath.moveTo(x, ySpeed)
                                 areaPath.moveTo(x, padTop + chartH)
                                 areaPath.lineTo(x, ySpeed)
-                                limitPath.moveTo(x, yLimit)
                             } else {
                                 speedLinePath.lineTo(x, ySpeed)
                                 areaPath.lineTo(x, ySpeed)
-                                limitPath.lineTo(x, yLimit)
                             }
+                            // The limit line has gaps where no limit was known.
+                            if (s.limitKnown) {
+                                val yLimit = yFor(s.speedLimitMph)
+                                if (limitPenDown) limitPath.lineTo(x, yLimit) else limitPath.moveTo(x, yLimit)
+                            }
+                            limitPenDown = s.limitKnown
                         }
 
                         if (samples.size >= 2) {
@@ -392,7 +400,9 @@ fun SpeedProfileGraph(
                             for (i in 1 until samples.size) {
                                 val prev = samples[i - 1]
                                 val curr = samples[i]
-                                if (prev.speedMph > prev.speedLimitMph || curr.speedMph > curr.speedLimitMph) {
+                                if (prev.limitKnown && curr.limitKnown &&
+                                    (prev.speedMph > prev.speedLimitMph || curr.speedMph > curr.speedLimitMph)
+                                ) {
                                     val x1 = xFor(i - 1)
                                     val x2 = xFor(i)
                                     vPath.apply {
@@ -423,8 +433,8 @@ fun SpeedProfileGraph(
                                 val curr = samples[i]
                                 val p1 = Offset(xFor(i - 1), yFor(prev.speedMph))
                                 val p2 = Offset(xFor(i), yFor(curr.speedMph))
-                                val c1 = speedHeatmapColor(prev.speedMph, prev.speedLimitMph)
-                                val c2 = speedHeatmapColor(curr.speedMph, curr.speedLimitMph)
+                                val c1 = if (prev.limitKnown) speedHeatmapColor(prev.speedMph, prev.speedLimitMph) else primaryAccent
+                                val c2 = if (curr.limitKnown) speedHeatmapColor(curr.speedMph, curr.speedLimitMph) else primaryAccent
                                 drawLine(
                                     brush = Brush.linearGradient(listOf(c1, c2), start = p1, end = p2),
                                     start = p1,
@@ -753,10 +763,12 @@ fun SpeedComplianceDistribution(
     samples: List<SpeedSample>,
     modifier: Modifier = Modifier
 ) {
-    val total = samples.size.coerceAtLeast(1)
-    val safeCount = samples.count { it.speedMph <= it.speedLimitMph - 3.0 }
-    val cautionCount = samples.count { it.speedMph > it.speedLimitMph - 3.0 && it.speedMph <= it.speedLimitMph + 0.5 }
-    val overCount = samples.count { it.speedMph > it.speedLimitMph + 0.5 }
+    // Only seconds with a real limit count; the rest say nothing about keeping to it.
+    val known = samples.filter { it.limitKnown }
+    val total = known.size.coerceAtLeast(1)
+    val safeCount = known.count { it.speedMph <= it.speedLimitMph - 3.0 }
+    val cautionCount = known.count { it.speedMph > it.speedLimitMph - 3.0 && it.speedMph <= it.speedLimitMph + 0.5 }
+    val overCount = known.count { it.speedMph > it.speedLimitMph + 0.5 }
 
     val safePct = (safeCount * 100f / total)
     val cautionPct = (cautionCount * 100f / total)
