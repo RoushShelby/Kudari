@@ -190,7 +190,8 @@ class Pois(osmium.SimpleHandler):
         return None
 
     def node(self, n):
-        name = n.tags.get("name")
+        # Many chain stores carry only a brand tag (McDonald's, Shell, H-E-B), so use it as the name.
+        name = n.tags.get("name") or n.tags.get("brand")
         if not name:
             return
         kind = self._kind(n.tags)
@@ -198,7 +199,7 @@ class Pois(osmium.SimpleHandler):
             self.items.append((name, *quant(n.location.lat, n.location.lon), kind))
 
     def way(self, w):
-        name = w.tags.get("name")
+        name = w.tags.get("name") or w.tags.get("brand")
         if not name:
             return
         kind = self._kind(w.tags)

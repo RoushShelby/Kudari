@@ -164,6 +164,66 @@ public class MainActivity extends Activity implements LocationListener {
     CrashLog.showIfNew(this);
   }
 
+  /**
+   * The map file inside the APK. It keeps the asset's file descriptor alive for as long as the
+   * map is in use: when the descriptor was a local, Android closed it once it was garbage
+   * collected (often while the app sat in the background), and from then on every street,
+   * building and place read failed, leaving only the main roads loaded at start-up. If a read
+   * still fails, the file is opened again once and the read retried.
+   */
+  static final class AssetSource implements MapData.Source {
+    private final Context context;
+    private android.content.res.AssetFileDescriptor afd;
+    private java.io.FileInputStream in;
+    private java.nio.channels.FileChannel ch;
+    private long base;
+    final long length;
+
+    AssetSource(Context c) throws IOException {
+      context = c;
+      open();
+      length = afd.getLength();
+    }
+
+    private synchronized void open() throws IOException {
+      afd = context.getAssets().openFd("map.klm");
+      in = new java.io.FileInputStream(afd.getFileDescriptor());
+      ch = in.getChannel();
+      base = afd.getStartOffset();
+    }
+
+    private synchronized java.nio.channels.FileChannel channel() {
+      return ch;
+    }
+
+    @Override public void read(long pos, byte[] dst, int len) throws IOException {
+      try {
+        readFrom(channel(), pos, dst, len);
+      } catch (IOException e) {
+        synchronized (this) {
+          try {
+            in.close();
+          } catch (IOException ignored) {
+          }
+          try {
+            afd.close();
+          } catch (IOException ignored) {
+          }
+          open();
+        }
+        readFrom(channel(), pos, dst, len);
+      }
+    }
+
+    private void readFrom(java.nio.channels.FileChannel c, long pos, byte[] dst, int len) throws IOException {
+      java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(dst, 0, len);
+      long p = base + pos;
+      while (buf.hasRemaining()) {
+        if (c.read(buf, p + buf.position()) < 0) throw new IOException("End of map file");
+      }
+    }
+  }
+
   /** Reads the bundled offline map on a background thread (a few seconds on old phones). */
   private void loadMap() {
     mapStatusView.setText("Loading the offline map...");
@@ -173,19 +233,8 @@ public class MainActivity extends Activity implements LocationListener {
         MapData m = null;
         String error = null;
         try {
-          final android.content.res.AssetFileDescriptor afd = getAssets().openFd("map.klm");
-          final java.nio.channels.FileChannel ch = new java.io.FileInputStream(afd.getFileDescriptor()).getChannel();
-          final long base = afd.getStartOffset();
-          m = MapData.open(new MapData.Source() {
-            @Override public void read(long pos, byte[] dst, int len) throws IOException {
-              java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(dst, 0, len);
-              long p = base + pos;
-              while (buf.hasRemaining()) {
-                int k = ch.read(buf, p + buf.position());
-                if (k < 0) throw new IOException("End of map file");
-              }
-            }
-          }, afd.getLength());
+          AssetSource source = new AssetSource(getApplicationContext());
+          m = MapData.open(source, source.length);
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
           error = "Could not load the map: " + e.getClass().getSimpleName();
         }
@@ -243,6 +292,8 @@ public class MainActivity extends Activity implements LocationListener {
     super.onResume();
     resumed = true;
     startGps();
+    // Map areas may have been let go while the app was in the background; load them again.
+    if (mapData != null) mapView.refresh();
     handler.removeCallbacks(ticker);
     handler.post(ticker);
     updateGMeter();
@@ -264,6 +315,7 @@ public class MainActivity extends Activity implements LocationListener {
     if (tripRunning) stopTrip(false);
     if (tts != null) tts.shutdown();
     tts = null;
+    if (mapData != null) mapData.close();
   }
 
   @Override public void onTrimMemory(int level) {
