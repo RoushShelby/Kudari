@@ -117,7 +117,19 @@ public class MainActivity extends Activity implements LocationListener {
         MapData m = null;
         String error = null;
         try {
-          m = MapData.load(getAssets().open("map.klm"));
+          final android.content.res.AssetFileDescriptor afd = getAssets().openFd("map.klm");
+          final java.nio.channels.FileChannel ch = new java.io.FileInputStream(afd.getFileDescriptor()).getChannel();
+          final long base = afd.getStartOffset();
+          m = MapData.open(new MapData.Source() {
+            @Override public void read(long pos, byte[] dst, int len) throws IOException {
+              java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(dst, 0, len);
+              long p = base + pos;
+              while (buf.hasRemaining()) {
+                int k = ch.read(buf, p + buf.position());
+                if (k < 0) throw new IOException("End of map file");
+              }
+            }
+          }, afd.getLength());
         } catch (IOException | RuntimeException | OutOfMemoryError e) {
           error = "Could not load the map: " + e.getClass().getSimpleName();
         }
@@ -146,8 +158,6 @@ public class MainActivity extends Activity implements LocationListener {
       mapStatusView.setText("Offline map: " + mapData.name);
     } else if (!mapData.contains(lat, lon)) {
       mapStatusView.setText("You are outside the offline map (Texas)");
-    } else if (!mapData.inDetail(lat, lon)) {
-      mapStatusView.setText("Main roads only here. Every street is mapped in Austin.");
     } else {
       mapStatusView.setText("");
     }
@@ -723,7 +733,7 @@ public class MainActivity extends Activity implements LocationListener {
       MapData.Snap snap = mapData.nearestRoad(x, y, 25, heading, MapData.CLASSES - 1);
       if (snap != null) way = snap.way;
     }
-    showSpeedLimit(way >= 0 ? mapData.waySpeed[way] & 0xFF : 0);
+    showSpeedLimit(way >= 0 ? mapData.mph(way) : 0);
     setSpeed(mps);
   }
 
@@ -771,6 +781,8 @@ public class MainActivity extends Activity implements LocationListener {
           }
         } catch (OutOfMemoryError e) {
           error = "Not enough memory to plan this route";
+        } catch (Router.TooLongException e) {
+          error = "That trip is too long to plan on this phone. Try a closer stop first.";
         } catch (RuntimeException e) {
           error = "Routing failed: " + e.getClass().getSimpleName();
         }
@@ -835,34 +847,61 @@ public class MainActivity extends Activity implements LocationListener {
       Toast.makeText(this, "The map is still loading", Toast.LENGTH_SHORT).show();
       return;
     }
-    final String[] kinds = {"city", "town", "village", "area", "neighborhood"};
     LinearLayout box = new LinearLayout(this);
     box.setOrientation(LinearLayout.VERTICAL);
     box.setPadding(dp(12), dp(8), dp(12), 0);
     final EditText query = new EditText(this);
-    query.setHint("Town or Austin neighborhood");
+    query.setHint("Town, street, or place (gas, food...)");
     query.setSingleLine(true);
     box.addView(query);
+    final TextView hint = text(13, 0xFF999999, false);
+    hint.setText("Type a few letters. Nearest matches show first.");
+    box.addView(hint);
     final ListView list = new ListView(this);
-    final ArrayList<Integer> hits = new ArrayList<Integer>();
+    final ArrayList<MapData.Place> hits = new ArrayList<MapData.Place>();
     final ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, new ArrayList<String>());
     list.setAdapter(adapter);
     box.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
+    final int[] seq = new int[1];
+    final float nearX = Double.isNaN(lastLat) ? Float.NaN : (float) mapData.projX(lastLon);
+    final float nearY = Double.isNaN(lastLat) ? Float.NaN : (float) mapData.projY(lastLat);
     final Runnable filter = new Runnable() {
       @Override public void run() {
-        String q = query.getText().toString().trim().toLowerCase(Locale.US);
-        hits.clear();
-        adapter.clear();
-        // Starts-with matches first, then contains; at most 60.
-        for (int pass = 0; pass < 2 && hits.size() < 60; pass++) {
-          for (int i = 0; i < mapData.placeCount && hits.size() < 60; i++) {
-            String n = mapData.names[mapData.placeName[i]].toLowerCase(Locale.US);
-            boolean starts = n.startsWith(q);
-            if (pass == 0 ? starts : (!starts && n.contains(q))) hits.add(i);
-          }
+        final String q = query.getText().toString();
+        final int my = ++seq[0];
+        if (q.trim().length() < 2) {
+          hits.clear();
+          adapter.clear();
+          adapter.notifyDataSetChanged();
+          return;
         }
-        for (int i : hits) adapter.add(mapData.names[mapData.placeName[i]] + "  (" + kinds[mapData.placeKind[i]] + ")");
-        adapter.notifyDataSetChanged();
+        hint.setText("Searching...");
+        new Thread(new Runnable() {
+          @Override public void run() {
+            final ArrayList<MapData.Place> found = mapData.search(q, 60, nearX, nearY);
+            runOnUiThread(new Runnable() {
+              @Override public void run() {
+                if (my != seq[0]) return; // a newer search is running
+                hits.clear();
+                hits.addAll(found);
+                adapter.clear();
+                for (MapData.Place p : found) {
+                  StringBuilder sb = new StringBuilder(p.name);
+                  String kind = MapData.kindLabel(p.kind);
+                  if (kind.length() > 0) sb.append("  \u00B7 ").append(kind);
+                  if (p.context != null && !p.context.equals(p.name)) sb.append(", ").append(p.context);
+                  if (!Float.isNaN(nearX)) {
+                    float m = (float) Math.hypot(p.x - nearX, p.y - nearY) * mapData.cosAt(p.y);
+                    sb.append("  (").append(Navigator.distanceText(m, metric)).append(")");
+                  }
+                  adapter.add(sb.toString());
+                }
+                adapter.notifyDataSetChanged();
+                hint.setText(found.isEmpty() ? "No matches" : "Tap one for directions");
+              }
+            });
+          }
+        }, "search").start();
       }
     };
     query.addTextChangedListener(new TextWatcher() {
@@ -882,10 +921,10 @@ public class MainActivity extends Activity implements LocationListener {
         .create();
     list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
       @Override public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-        int p = hits.get(position);
+        MapData.Place p = hits.get(position);
         dialog.dismiss();
         showTab(true);
-        startRouteTo(mapData.placeX[p], mapData.placeY[p], mapData.names[mapData.placeName[p]]);
+        startRouteTo(p.x, p.y, p.name);
       }
     });
     dialog.show();

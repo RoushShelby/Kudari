@@ -31,7 +31,7 @@ final class Navigator {
   }
 
   private String nameOf(int way) {
-    String s = m.wayLabel(way);
+    String s = m.label(way);
     return s == null ? "" : s;
   }
 
@@ -115,7 +115,7 @@ final class Navigator {
       float t = len2 == 0 ? 0 : ((x - ax) * dx + (y - ay) * dy) / len2;
       if (t < 0) t = 0;
       else if (t > 1) t = 1;
-      float d = (float) Math.hypot(x - ax - t * dx, y - ay - t * dy) * m.wayCos[r.segWay[i]];
+      float d = (float) Math.hypot(x - ax - t * dx, y - ay - t * dy) * m.cos(r.segWay[i]);
       if (d < best) {
         best = d;
         bestI = i;

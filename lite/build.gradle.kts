@@ -14,6 +14,11 @@ android {
     versionName = "lite-0.1"
   }
 
+  // The offline map is read in pieces straight from the APK, which needs it stored uncompressed.
+  androidResources {
+    noCompress += "klm"
+  }
+
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_1_8
     targetCompatibility = JavaVersion.VERSION_1_8
