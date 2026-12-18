@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
@@ -17,6 +18,9 @@ final class MapView extends View {
 
   interface Listener {
     void onFollowChanged(boolean following);
+
+    /** Long press on the map, in projected metres. */
+    void onLongPress(float x, float y);
   }
 
   // Smallest zoom (px per metre) at which each road class is drawn: motorway .. residential.
@@ -37,6 +41,13 @@ final class MapView extends View {
   private final Paint scaleText = new Paint(Paint.ANTI_ALIAS_FLAG);
   private final Path arrow = new Path();
   private final ScaleGestureDetector scaleDetector;
+  private final GestureDetector gestureDetector;
+  private final Paint routePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final Paint destPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private Router.Route route;
+  private int routeFrom;  // first route point still ahead
+  private boolean hasDest;
+  private float destX, destY;
   private final float density;
 
   private float[] seg = new float[8192];
@@ -69,7 +80,11 @@ final class MapView extends View {
     road.setStrokeCap(Paint.Cap.ROUND);
     trailPaint.setStyle(Paint.Style.STROKE);
     trailPaint.setStrokeCap(Paint.Cap.ROUND);
-    trailPaint.setColor(0xFF3DA9FF);
+    trailPaint.setColor(0xFFB388FF);
+    routePaint.setStyle(Paint.Style.STROKE);
+    routePaint.setStrokeCap(Paint.Cap.ROUND);
+    routePaint.setColor(0xDD00C2FF);
+    destPaint.setColor(0xFFFF3B30);
     trailPaint.setStrokeWidth(4 * density);
     dot.setColor(0xFF3DA9FF);
     dotRing.setColor(Color.WHITE);
@@ -81,6 +96,49 @@ final class MapView extends View {
         return true;
       }
     });
+    gestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+      @Override public void onLongPress(MotionEvent e) {
+        if (map == null || scaleDetector.isInProgress() || dragging) return;
+        float x = cx + (e.getX() - getWidth() / 2f) / scale;
+        float y = cy + (e.getY() - getHeight() / 2f) / scale;
+        if (listener != null) listener.onLongPress(x, y);
+      }
+    });
+  }
+
+  void setRoute(Router.Route r) {
+    route = r;
+    routeFrom = 0;
+    invalidate();
+  }
+
+  void setRouteProgress(int segIdx) {
+    routeFrom = segIdx;
+  }
+
+  void setDestination(boolean has, float x, float y) {
+    hasDest = has;
+    destX = x;
+    destY = y;
+    invalidate();
+  }
+
+  /** Zooms so the whole route fits on screen. */
+  void showWholeRoute() {
+    if (route == null || getWidth() == 0) return;
+    float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+    for (int i = 0; i < route.size; i++) {
+      minX = Math.min(minX, route.x[i]);
+      maxX = Math.max(maxX, route.x[i]);
+      minY = Math.min(minY, route.y[i]);
+      maxY = Math.max(maxY, route.y[i]);
+    }
+    setFollowing(false);
+    cx = (minX + maxX) / 2;
+    cy = (minY + maxY) / 2;
+    float sx = getWidth() * 0.8f / Math.max(1, maxX - minX), sy = getHeight() * 0.7f / Math.max(1, maxY - minY);
+    scale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.min(sx, sy)));
+    invalidate();
   }
 
   void setListener(Listener l) {
@@ -181,6 +239,7 @@ final class MapView extends View {
 
   @Override public boolean onTouchEvent(MotionEvent e) {
     scaleDetector.onTouchEvent(e);
+    gestureDetector.onTouchEvent(e);
     switch (e.getActionMasked()) {
       case MotionEvent.ACTION_DOWN:
         lastX = e.getX();
@@ -222,6 +281,29 @@ final class MapView extends View {
     int w = getWidth(), h = getHeight();
     float halfW = w / 2f, halfH = h / 2f;
     if (map != null) drawRoads(c, w, h, halfW, halfH);
+
+    // Route ahead.
+    if (route != null && route.size >= 2) {
+      routePaint.setStrokeWidth(Math.max(5 * density, 14 * scale));
+      int k = 0;
+      ensureSeg(4096);
+      for (int i = Math.max(0, routeFrom); i + 1 < route.size; i++) {
+        if (k + 4 > seg.length) {
+          c.drawLines(seg, 0, k, routePaint);
+          k = 0;
+        }
+        seg[k++] = (route.x[i] - cx) * scale + halfW;
+        seg[k++] = (route.y[i] - cy) * scale + halfH;
+        seg[k++] = (route.x[i + 1] - cx) * scale + halfW;
+        seg[k++] = (route.y[i + 1] - cy) * scale + halfH;
+      }
+      if (k > 0) c.drawLines(seg, 0, k, routePaint);
+    }
+    if (hasDest) {
+      float dx = (destX - cx) * scale + halfW, dy = (destY - cy) * scale + halfH;
+      c.drawCircle(dx, dy, 10 * density, dotRing);
+      c.drawCircle(dx, dy, 7.5f * density, destPaint);
+    }
 
     // Trip trail.
     if (trailLen >= 4) {

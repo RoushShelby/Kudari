@@ -33,7 +33,7 @@ jobs:
         id: mapcache
         with:
           path: lite/src/main/assets/map.klm
-          key: lite-map-${{ steps.week.outputs.week }}-${{ hashFiles('lite/tools/build_map.py', '.github/workflows/build-lite.yml') }}
+          key: lite-map-v3-${{ steps.week.outputs.week }}-${{ hashFiles('lite/tools/build_map.py') }}
 
       - name: Build offline map
         if: steps.mapcache.outputs.cache-hit != 'true'
@@ -50,10 +50,11 @@ jobs:
           osmium tags-filter austin.osm.pbf \
             w/highway=tertiary,tertiary_link,residential,unclassified,living_street \
             -o city.osm.pbf
-          osmium export state.osm.pbf -f geojsonseq --geometry-types=linestring -o state.geojsonseq
-          osmium export city.osm.pbf -f geojsonseq --geometry-types=linestring -o city.geojsonseq
+          # Towns statewide; neighbourhoods around Austin (the script keeps only those in its detail box).
+          osmium tags-filter texas.osm.pbf n/place=city,town,village,suburb,neighbourhood -o places.osm.pbf
           cd "$GITHUB_WORKSPACE"
-          python3 lite/tools/build_map.py /tmp/osm/state.geojsonseq /tmp/osm/city.geojsonseq lite/src/main/assets/map.klm
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet osmium
+          /tmp/venv/bin/python lite/tools/build_map.py /tmp/osm/state.osm.pbf /tmp/osm/city.osm.pbf /tmp/osm/places.osm.pbf lite/src/main/assets/map.klm
 
       - name: Build Lite APK
         run: |

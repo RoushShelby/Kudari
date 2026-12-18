@@ -2,6 +2,18 @@ package com.kudari.lite;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.graphics.drawable.GradientDrawable;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
+import android.widget.ListView;
+import android.widget.Toast;
+import java.util.ArrayList;
+import java.util.Date;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -54,6 +66,18 @@ public class MainActivity extends Activity implements LocationListener {
   private Button followButton, speedTab, mapTab;
   private View speedPage, mapPage;
   private MapData mapData;
+
+  // Speed limit and navigation.
+  private TextView limitView, mapLimitView, navLineView;
+  private View navBanner, navBottom;
+  private TextView navArrowView, navDistView, navTextView, navSummaryView;
+  private Router router;
+  private Navigator nav;
+  private boolean routing, pendingRoute, arrivedShown;
+  private float destX, destY;
+  private String destName;
+  private long lastRerouteMs;
+  private int speedLimitMph;
 
   private boolean metric;
   private boolean listening;
@@ -213,6 +237,7 @@ public class MainActivity extends Activity implements LocationListener {
     lastLon = loc.getLongitude();
     mapView.setPosition(lastLat, lastLon, loc.getBearing(), loc.hasBearing() && mps > 1);
     updateMapStatus(lastLat, lastLon);
+    onFixForNavigation(loc, mps);
 
     String acc = loc.hasAccuracy() ? String.format(Locale.US, " (±%d m)", Math.round(loc.getAccuracy())) : "";
     gpsView.setText("GPS locked" + acc);
@@ -319,6 +344,10 @@ public class MainActivity extends Activity implements LocationListener {
     speedView.setText(v);
     unitView.setText(metric ? "km/h" : "mph");
     if (mapSpeedView != null) mapSpeedView.setText(v + (metric ? " km/h" : " mph"));
+    boolean over = speedLimitMph > 0 && mps >= 0 && mps * MPS_TO_MPH > speedLimitMph + 0.5;
+    int color = over ? 0xFFFF4A3D : Color.WHITE;
+    speedView.setTextColor(color);
+    if (mapSpeedView != null) mapSpeedView.setTextColor(color);
   }
 
   private String formatSpeedWithUnit(double mps) {
@@ -397,6 +426,17 @@ public class MainActivity extends Activity implements LocationListener {
 
     unitView = text(22, 0xFFAAAAAA, false);
     root.addView(unitView);
+
+    limitView = limitSign(26);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    lp.gravity = Gravity.CENTER_HORIZONTAL;
+    lp.topMargin = dp(8);
+    root.addView(limitView, lp);
+
+    navLineView = text(16, 0xFF7FD8FF, true);
+    navLineView.setPadding(0, dp(8), 0, 0);
+    navLineView.setVisibility(View.GONE);
+    root.addView(navLineView);
 
     LinearLayout stats = new LinearLayout(this);
     stats.setOrientation(LinearLayout.VERTICAL);
@@ -491,25 +531,54 @@ public class MainActivity extends Activity implements LocationListener {
     mapView = new MapView(this);
     page.addView(mapView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+    LinearLayout top = new LinearLayout(this);
+    top.setOrientation(LinearLayout.VERTICAL);
+
+    // Next turn banner.
+    LinearLayout banner = new LinearLayout(this);
+    banner.setOrientation(LinearLayout.HORIZONTAL);
+    banner.setBackgroundColor(0xEE0B3D5C);
+    banner.setPadding(dp(10), dp(6), dp(10), dp(6));
+    banner.setGravity(Gravity.CENTER_VERTICAL);
+    navArrowView = text(38, Color.WHITE, true);
+    navArrowView.setMinWidth(dp(56));
+    banner.addView(navArrowView);
+    LinearLayout bannerText = new LinearLayout(this);
+    bannerText.setOrientation(LinearLayout.VERTICAL);
+    navDistView = text(24, Color.WHITE, true);
+    navDistView.setGravity(Gravity.LEFT);
+    navTextView = text(16, Color.WHITE, false);
+    navTextView.setGravity(Gravity.LEFT);
+    bannerText.addView(navDistView);
+    bannerText.addView(navTextView);
+    banner.addView(bannerText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    banner.setVisibility(View.GONE);
+    navBanner = banner;
+    top.addView(banner, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+    LinearLayout row = new LinearLayout(this);
+    row.setOrientation(LinearLayout.HORIZONTAL);
+    row.setPadding(dp(8), dp(8), dp(8), 0);
+
+    LinearLayout left = new LinearLayout(this);
+    left.setOrientation(LinearLayout.VERTICAL);
     mapSpeedView = text(30, Color.WHITE, true);
     mapSpeedView.setBackgroundColor(0xCC000000);
     mapSpeedView.setPadding(dp(12), dp(4), dp(12), dp(4));
-    FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.LEFT);
-    sp.setMargins(dp(8), dp(8), 0, 0);
-    page.addView(mapSpeedView, sp);
-
-    mapStatusView = text(13, Color.WHITE, false);
-    mapStatusView.setBackgroundColor(0xCC000000);
-    mapStatusView.setPadding(dp(8), dp(4), dp(8), dp(4));
-    FrameLayout.LayoutParams st = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
-    st.setMargins(0, 0, 0, dp(34));
-    page.addView(mapStatusView, st);
+    left.addView(mapSpeedView);
+    mapLimitView = limitSign(18);
+    LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    mlp.topMargin = dp(6);
+    left.addView(mapLimitView, mlp);
+    row.addView(left);
+    row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
 
     LinearLayout controls = new LinearLayout(this);
     controls.setOrientation(LinearLayout.VERTICAL);
     Button plus = smallButton("+");
     Button minus = smallButton("-");
     followButton = smallButton("Me");
+    Button find = smallButton("Find");
     plus.setOnClickListener(new View.OnClickListener() {
       @Override public void onClick(View v) {
         mapView.zoomIn();
@@ -525,24 +594,300 @@ public class MainActivity extends Activity implements LocationListener {
         mapView.follow();
       }
     });
+    find.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) {
+        showSearch();
+      }
+    });
     followButton.setEnabled(false);
     mapView.setListener(new MapView.Listener() {
       @Override public void onFollowChanged(boolean following) {
         followButton.setEnabled(!following);
       }
+
+      @Override public void onLongPress(final float x, final float y) {
+        new AlertDialog.Builder(MainActivity.this)
+            .setMessage("Get directions to this spot?")
+            .setPositiveButton("Go", new DialogInterface.OnClickListener() {
+              @Override public void onClick(DialogInterface d, int which) {
+                startRouteTo(x, y, "Dropped pin");
+              }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+      }
     });
     controls.addView(plus);
     controls.addView(minus);
     controls.addView(followButton);
-    FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT);
-    cp.setMargins(0, dp(8), dp(8), 0);
-    page.addView(controls, cp);
+    controls.addView(find);
+    row.addView(controls);
+    top.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    page.addView(top, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+    // Bottom: status line, trip summary with End, map credit.
+    LinearLayout bottom = new LinearLayout(this);
+    bottom.setOrientation(LinearLayout.VERTICAL);
+    mapStatusView = text(13, Color.WHITE, false);
+    mapStatusView.setBackgroundColor(0xCC000000);
+    mapStatusView.setPadding(dp(8), dp(4), dp(8), dp(4));
+    bottom.addView(mapStatusView, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+    LinearLayout nb = new LinearLayout(this);
+    nb.setOrientation(LinearLayout.HORIZONTAL);
+    nb.setGravity(Gravity.CENTER_VERTICAL);
+    nb.setBackgroundColor(0xEE111111);
+    nb.setPadding(dp(10), dp(2), dp(4), dp(2));
+    navSummaryView = text(17, Color.WHITE, true);
+    navSummaryView.setGravity(Gravity.LEFT);
+    nb.addView(navSummaryView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    Button end = smallButton("End");
+    end.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) {
+        endRoute();
+      }
+    });
+    nb.addView(end);
+    nb.setVisibility(View.GONE);
+    navBottom = nb;
+    bottom.addView(nb, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
     TextView credit = text(11, 0xFFBBBBBB, false);
     credit.setText("\u00A9 OpenStreetMap contributors");
     credit.setBackgroundColor(0x99000000);
     credit.setPadding(dp(6), dp(2), dp(6), dp(2));
-    page.addView(credit, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.RIGHT));
+    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    clp.gravity = Gravity.RIGHT;
+    bottom.addView(credit, clp);
+    page.addView(bottom, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
     return page;
+  }
+
+  // ---------- Speed limit ----------
+
+  private TextView limitSign(float sp) {
+    TextView t = text(sp, Color.BLACK, true);
+    GradientDrawable bg = new GradientDrawable();
+    bg.setColor(Color.WHITE);
+    bg.setStroke(dp(3), Color.BLACK);
+    bg.setCornerRadius(dp(6));
+    t.setBackgroundDrawable(bg);
+    t.setPadding(dp(10), dp(4), dp(10), dp(4));
+    t.setGravity(Gravity.CENTER);
+    t.setVisibility(View.GONE);
+    return t;
+  }
+
+  private void showSpeedLimit(int mph) {
+    speedLimitMph = mph;
+    String label = mph <= 0 ? "" : "LIMIT\n" + (metric ? Math.round(mph * 1.609344) : mph);
+    for (TextView t : new TextView[] {limitView, mapLimitView}) {
+      t.setText(label);
+      t.setVisibility(mph > 0 ? View.VISIBLE : View.GONE);
+    }
+  }
+
+  // ---------- Navigation ----------
+
+  private void onFixForNavigation(Location loc, double mps) {
+    if (mapData == null) return;
+    float x = (float) mapData.projX(loc.getLongitude()), y = (float) mapData.projY(loc.getLatitude());
+    float heading = loc.hasBearing() && mps > 2 ? loc.getBearing() : -1;
+
+    if (pendingRoute) {
+      pendingRoute = false;
+      computeRoute(false);
+    }
+
+    int way = -1;
+    if (nav != null) {
+      nav.update(x, y);
+      mapView.setRouteProgress(nav.segIdx);
+      if (nav.offRouteM < 30) way = nav.wayHere;
+      if (nav.arrived() && !arrivedShown) {
+        arrivedShown = true;
+        Toast.makeText(this, "You have arrived", Toast.LENGTH_LONG).show();
+        handler.postDelayed(new Runnable() {
+          @Override public void run() {
+            if (arrivedShown) endRoute();
+          }
+        }, 15000);
+      } else if (!arrivedShown && nav.offCount >= 3 && !routing && System.currentTimeMillis() - lastRerouteMs > 10000) {
+        lastRerouteMs = System.currentTimeMillis();
+        navTextView.setText("Rerouting...");
+        computeRoute(true);
+      }
+      updateNavUi();
+    }
+    if (way < 0) {
+      MapData.Snap snap = mapData.nearestRoad(x, y, 25, heading, MapData.CLASSES - 1);
+      if (snap != null) way = snap.way;
+    }
+    showSpeedLimit(way >= 0 ? mapData.waySpeed[way] & 0xFF : 0);
+    setSpeed(mps);
+  }
+
+  private void startRouteTo(float x, float y, String name) {
+    if (mapData == null) return;
+    destX = x;
+    destY = y;
+    destName = name;
+    arrivedShown = false;
+    mapView.setDestination(true, x, y);
+    navBanner.setVisibility(View.VISIBLE);
+    navBottom.setVisibility(View.VISIBLE);
+    navArrowView.setText("");
+    navDistView.setText(name);
+    navSummaryView.setText("");
+    if (Double.isNaN(lastLat)) {
+      pendingRoute = true;
+      navTextView.setText("Waiting for GPS to plan the route...");
+    } else {
+      computeRoute(false);
+    }
+  }
+
+  private void computeRoute(final boolean reroute) {
+    if (routing || mapData == null || Double.isNaN(lastLat)) return;
+    routing = true;
+    if (!reroute) navTextView.setText("Planning route...");
+    final float sx = (float) mapData.projX(lastLon), sy = (float) mapData.projY(lastLat);
+    final float heading = lastTripPoint != null && lastTripPoint.hasBearing() && lastMps > 2 ? lastTripPoint.getBearing() : -1;
+    final float dx = destX, dy = destY;
+    final MapData m = mapData;
+    new Thread(new Runnable() {
+      @Override public void run() {
+        String error = null;
+        Router.Route r = null;
+        try {
+          if (router == null) router = new Router(m);
+          MapData.Snap from = m.nearestRoad(sx, sy, 300, heading, MapData.CLASSES - 1);
+          MapData.Snap to = m.nearestRoad(dx, dy, 1500, -1, MapData.CLASSES - 1);
+          if (from == null) error = "No mapped road near you";
+          else if (to == null) error = "No mapped road near the destination";
+          else {
+            r = router.route(from, to);
+            if (r == null) error = "No route found";
+          }
+        } catch (OutOfMemoryError e) {
+          error = "Not enough memory to plan this route";
+        } catch (RuntimeException e) {
+          error = "Routing failed: " + e.getClass().getSimpleName();
+        }
+        final Router.Route route = r;
+        final String err = error;
+        runOnUiThread(new Runnable() {
+          @Override public void run() {
+            routing = false;
+            if (destName == null) return; // ended meanwhile
+            if (route == null) {
+              navTextView.setText(err);
+              return;
+            }
+            nav = new Navigator(mapData, route);
+            mapView.setRoute(route);
+            if (!Double.isNaN(lastLat)) {
+              nav.update((float) mapData.projX(lastLon), (float) mapData.projY(lastLat));
+            }
+            updateNavUi();
+            if (!reroute) {
+              mapView.showWholeRoute();
+              handler.postDelayed(new Runnable() {
+                @Override public void run() {
+                  if (nav != null) mapView.follow();
+                }
+              }, 5000);
+            }
+          }
+        });
+      }
+    }, "router").start();
+  }
+
+  private void endRoute() {
+    nav = null;
+    destName = null;
+    pendingRoute = false;
+    arrivedShown = false;
+    mapView.setRoute(null);
+    mapView.setDestination(false, 0, 0);
+    navBanner.setVisibility(View.GONE);
+    navBottom.setVisibility(View.GONE);
+    navLineView.setVisibility(View.GONE);
+  }
+
+  private void updateNavUi() {
+    if (nav == null) return;
+    Navigator.Maneuver next = nav.next();
+    String dist = Navigator.distanceText(Math.max(0, next.atM - nav.alongM), metric);
+    navArrowView.setText(next.arrow);
+    navDistView.setText(dist);
+    navTextView.setText(next.text);
+    float sec = nav.remainingSec();
+    String eta = android.text.format.DateFormat.getTimeFormat(this).format(new Date(System.currentTimeMillis() + (long) (sec * 1000)));
+    navSummaryView.setText(Navigator.durationText(sec) + " \u00B7 " + Navigator.distanceText(nav.remainingM(), metric) + " \u00B7 " + eta);
+    navLineView.setText("In " + dist + ": " + next.text);
+    navLineView.setVisibility(View.VISIBLE);
+  }
+
+  private void showSearch() {
+    if (mapData == null) {
+      Toast.makeText(this, "The map is still loading", Toast.LENGTH_SHORT).show();
+      return;
+    }
+    final String[] kinds = {"city", "town", "village", "area", "neighborhood"};
+    LinearLayout box = new LinearLayout(this);
+    box.setOrientation(LinearLayout.VERTICAL);
+    box.setPadding(dp(12), dp(8), dp(12), 0);
+    final EditText query = new EditText(this);
+    query.setHint("Town or Austin neighborhood");
+    query.setSingleLine(true);
+    box.addView(query);
+    final ListView list = new ListView(this);
+    final ArrayList<Integer> hits = new ArrayList<Integer>();
+    final ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, new ArrayList<String>());
+    list.setAdapter(adapter);
+    box.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
+    final Runnable filter = new Runnable() {
+      @Override public void run() {
+        String q = query.getText().toString().trim().toLowerCase(Locale.US);
+        hits.clear();
+        adapter.clear();
+        // Starts-with matches first, then contains; at most 60.
+        for (int pass = 0; pass < 2 && hits.size() < 60; pass++) {
+          for (int i = 0; i < mapData.placeCount && hits.size() < 60; i++) {
+            String n = mapData.names[mapData.placeName[i]].toLowerCase(Locale.US);
+            boolean starts = n.startsWith(q);
+            if (pass == 0 ? starts : (!starts && n.contains(q))) hits.add(i);
+          }
+        }
+        for (int i : hits) adapter.add(mapData.names[mapData.placeName[i]] + "  (" + kinds[mapData.placeKind[i]] + ")");
+        adapter.notifyDataSetChanged();
+      }
+    };
+    query.addTextChangedListener(new TextWatcher() {
+      @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+
+      @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+
+      @Override public void afterTextChanged(Editable e) {
+        filter.run();
+      }
+    });
+    filter.run();
+    final AlertDialog dialog = new AlertDialog.Builder(this)
+        .setTitle("Directions to")
+        .setView(box)
+        .setNegativeButton("Cancel", null)
+        .create();
+    list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+      @Override public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+        int p = hits.get(position);
+        dialog.dismiss();
+        showTab(true);
+        startRouteTo(mapData.placeX[p], mapData.placeY[p], mapData.names[mapData.placeName[p]]);
+      }
+    });
+    dialog.show();
   }
 }
