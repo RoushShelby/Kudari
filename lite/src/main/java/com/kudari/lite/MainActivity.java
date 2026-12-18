@@ -105,6 +105,7 @@ public class MainActivity extends Activity implements LocationListener {
 
   @Override protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    CrashLog.install(this);
     locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
     prefs = getSharedPreferences("lite", MODE_PRIVATE);
     metric = prefs.getBoolean("metric", false);
@@ -116,6 +117,7 @@ public class MainActivity extends Activity implements LocationListener {
     setSpeed(-1);
     showTab(prefs.getBoolean("map_tab", false));
     loadMap();
+    CrashLog.showIfNew(this);
   }
 
   /** Reads the bundled offline map on a background thread (a few seconds on old phones). */
@@ -543,6 +545,28 @@ public class MainActivity extends Activity implements LocationListener {
     return outer;
   }
 
+  /** A rounded search field look-alike; tapping it opens search. */
+  private TextView searchBar() {
+    TextView t = new TextView(this);
+    t.setText("\u2315  Search places, streets, towns");
+    t.setTextColor(0xFFB8C0CA);
+    t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+    t.setGravity(Gravity.CENTER_VERTICAL);
+    t.setPadding(dp(16), 0, dp(16), 0);
+    t.setSingleLine(true);
+    GradientDrawable bg = new GradientDrawable();
+    bg.setColor(0xF21E242C);
+    bg.setStroke(Math.max(1, dp(1)), 0xFF2E3640);
+    bg.setCornerRadius(dp(24));
+    t.setBackgroundDrawable(bg);
+    t.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) {
+        showSearch();
+      }
+    });
+    return t;
+  }
+
   private Button smallButton(String label) {
     Button b = new Button(this);
     b.setText(label);
@@ -581,6 +605,12 @@ public class MainActivity extends Activity implements LocationListener {
     navBanner = banner;
     top.addView(banner, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
+    // Search sits at the top of the map, where people look for it.
+    TextView search = searchBar();
+    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+    slp.setMargins(dp(8), dp(8), dp(8), 0);
+    top.addView(search, slp);
+
     LinearLayout row = new LinearLayout(this);
     row.setOrientation(LinearLayout.HORIZONTAL);
     row.setPadding(dp(8), dp(8), dp(8), 0);
@@ -603,7 +633,6 @@ public class MainActivity extends Activity implements LocationListener {
     Button plus = smallButton("+");
     Button minus = smallButton("-");
     followButton = smallButton("Me");
-    Button find = smallButton("Find");
     plus.setOnClickListener(new View.OnClickListener() {
       @Override public void onClick(View v) {
         mapView.zoomIn();
@@ -617,11 +646,6 @@ public class MainActivity extends Activity implements LocationListener {
     followButton.setOnClickListener(new View.OnClickListener() {
       @Override public void onClick(View v) {
         mapView.follow();
-      }
-    });
-    find.setOnClickListener(new View.OnClickListener() {
-      @Override public void onClick(View v) {
-        showSearch();
       }
     });
     followButton.setEnabled(false);
@@ -649,7 +673,6 @@ public class MainActivity extends Activity implements LocationListener {
     controls.addView(plus);
     controls.addView(minus);
     controls.addView(followButton);
-    controls.addView(find);
     row.addView(controls);
     top.addView(row, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
     page.addView(top, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
@@ -944,7 +967,9 @@ public class MainActivity extends Activity implements LocationListener {
       updateNavUi();
     }
     if (way < 0) {
-      MapData.Snap snap = mapData.nearestRoad(x, y, 25, heading, MapData.CLASSES - 1);
+      // Only roads already in memory: reading a tile here would stall the screen (and could run
+      // it out of memory). The map asks the loader for anything missing.
+      MapData.Snap snap = mapData.nearestRoad(x, y, 25, heading, MapData.CLASSES - 1, true);
       if (snap != null) way = snap.way;
     }
     showSpeedLimit(way >= 0 ? mapData.mph(way) : 0);
@@ -1000,7 +1025,7 @@ public class MainActivity extends Activity implements LocationListener {
           error = "Not enough memory to plan this route";
         } catch (Router.TooLongException e) {
           error = "That trip is too long to plan on this phone. Try a closer stop first.";
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
           error = "Routing failed: " + e.getClass().getSimpleName();
         }
         final Router.Route route = r;
@@ -1095,7 +1120,14 @@ public class MainActivity extends Activity implements LocationListener {
         hint.setText("Searching...");
         new Thread(new Runnable() {
           @Override public void run() {
-            final ArrayList<MapData.Place> found = mapData.search(q, 60, nearX, nearY);
+            if (my != seq[0]) return; // typed again before this one started
+            ArrayList<MapData.Place> result;
+            try {
+              result = mapData.search(q, 60, nearX, nearY);
+            } catch (Throwable e) {
+              result = new ArrayList<MapData.Place>();
+            }
+            final ArrayList<MapData.Place> found = result;
             runOnUiThread(new Runnable() {
               @Override public void run() {
                 if (my != seq[0]) return; // a newer search is running
@@ -1127,12 +1159,14 @@ public class MainActivity extends Activity implements LocationListener {
       @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
 
       @Override public void afterTextChanged(Editable e) {
-        filter.run();
+        // Wait for a short pause in typing instead of searching on every letter.
+        handler.removeCallbacks(filter);
+        handler.postDelayed(filter, 250);
       }
     });
     filter.run();
     final AlertDialog dialog = new AlertDialog.Builder(this)
-        .setTitle("Directions to")
+        .setTitle("Search")
         .setView(box)
         .setNegativeButton("Cancel", null)
         .create();

@@ -318,6 +318,28 @@ final class MapData {
     return maxTiles;
   }
 
+  /** Drops every cached tile; called when memory runs short. The view reloads what it needs. */
+  void trimMemory() {
+    synchronized (this) {
+      tiles.clear();
+      bldTiles.clear();
+      queued.clear();
+      loadQueue.clear();
+      // After running short once, keep fewer tiles from now on.
+      maxTiles = Math.max(4, maxTiles * 2 / 3);
+      maxBuildingTiles = Math.max(1, maxBuildingTiles / 2);
+    }
+    System.gc();
+  }
+
+  /** Forgets queued loads the view no longer needs (it asks again for what is still on screen). */
+  void clearQueue() {
+    synchronized (this) {
+      loadQueue.clear();
+      queued.clear();
+    }
+  }
+
   int maxBuildingTiles() {
     return maxBuildingTiles;
   }
@@ -524,9 +546,9 @@ final class MapData {
               } catch (InterruptedException e) {
                 return;
               } catch (OutOfMemoryError e) {
+                trimMemory();
+              } catch (RuntimeException e) {
                 synchronized (MapData.this) {
-                  tiles.clear();
-                  bldTiles.clear();
                   queued.clear();
                 }
               }
@@ -719,10 +741,13 @@ final class MapData {
     float distM;      // real metres from the query point
   }
 
-  private float bestScore;
-  private Snap best;
+  /** Best match so far of one nearestRoad call (so calls on different threads never share it). */
+  private static final class Search {
+    float bestScore = Float.MAX_VALUE;
+    Snap best;
+  }
 
-  private void testWay(Layer l, int w, float x, float y, float maxM, float cos, float headingDeg) {
+  private void testWay(Search q, Layer l, int w, float x, float y, float maxM, float cos, float headingDeg) {
     float[] px = l.px, py = l.py;
     int s = l.start[w], e = l.start[w + 1] - 1;
     int flags = l.flags[w];
@@ -742,9 +767,10 @@ final class MapData {
         else if ((flags & ONEWAY_BACK) != 0) diff = 180 - diff;
         score += diff * 0.25f;
       }
-      if (score < bestScore) {
-        bestScore = score;
-        if (best == null) best = new Snap();
+      if (score < q.bestScore) {
+        q.bestScore = score;
+        Snap best = q.best;
+        if (best == null) best = q.best = new Snap();
         best.way = refOf(l, w);
         best.seg = i - s;
         best.t = t;
@@ -760,9 +786,16 @@ final class MapData {
    * headingDeg >= 0, roads pointing another way score worse, so a fix between two parallel roads
    * picks the one you drive along. Reads tiles as needed.
    */
-  synchronized Snap nearestRoad(float x, float y, float maxM, float headingDeg, int maxClass) {
-    best = null;
-    bestScore = Float.MAX_VALUE;
+  Snap nearestRoad(float x, float y, float maxM, float headingDeg, int maxClass) {
+    return nearestRoad(x, y, maxM, headingDeg, maxClass, false);
+  }
+
+  /**
+   * As above; with loadedOnly, tiles that are not in memory are queued for the background loader
+   * instead of read now, so the UI thread never waits on the file or allocates a tile.
+   */
+  Snap nearestRoad(float x, float y, float maxM, float headingDeg, int maxClass, boolean loadedOnly) {
+    Search q = new Search();
     float cos = cosAt(y);
     float maxMerc = maxM / cos;
     int gx0 = clamp((int) ((x - maxMerc) / cellSize), gridW), gx1 = clamp((int) ((x + maxMerc) / cellSize), gridW);
@@ -774,25 +807,27 @@ final class MapData {
           if (l.cls[w] > maxClass) continue;
           int b = w * 4;
           if (l.box[b] > x + maxMerc || l.box[b + 2] < x - maxMerc || l.box[b + 1] > y + maxMerc || l.box[b + 3] < y - maxMerc) continue;
-          testWay(l, w, x, y, maxM, cos, headingDeg);
+          testWay(q, l, w, x, y, maxM, cos, headingDeg);
         }
       }
     }
     if (maxClass > MAJOR_MAX_CLASS) {
       for (int id : tilesAround(x, y, maxM + 500)) {
         if (!tileHasData(id)) continue;
-        Layer t = tile(id);
+        Layer t = loadedOnly ? tileIfLoaded(id) : tile(id);
+        if (t == null) {
+          requestTile(id);
+          continue;
+        }
         for (int w = 0; w < t.wayCount; w++) {
           if (t.cls[w] > maxClass) continue;
           int b = w * 4;
           if (t.box[b] > x + maxMerc || t.box[b + 2] < x - maxMerc || t.box[b + 1] > y + maxMerc || t.box[b + 3] < y - maxMerc) continue;
-          testWay(t, w, x, y, maxM, cos, headingDeg);
+          testWay(q, t, w, x, y, maxM, cos, headingDeg);
         }
       }
     }
-    Snap s = best;
-    best = null;
-    return s;
+    return q.best;
   }
 
   /** Compass bearing in degrees of a projected direction (y grows south). */
@@ -952,15 +987,26 @@ final class MapData {
 
     // Size the caches from the memory Android gives this app (largeHeap): a busy city road tile is
     // a few MB in memory, a dense building tile about 3 MB.
-    long maxMb = Runtime.getRuntime().maxMemory() / (1024 * 1024);
-    m.maxTiles = maxMb >= 128 ? 16 : (maxMb >= 64 ? 10 : 6);
-    m.maxBuildingTiles = maxMb >= 128 ? 6 : (maxMb >= 64 ? 4 : 2);
-
     byte[] mb = new byte[(int) (m.tileIndexOff - m.majorOff)];
     src.read(m.majorOff, mb, mb.length);
     m.major = m.parseLayer(new Reader(mb), -1);
+    mb = null;
     m.buildGrid();
+    m.sizeCaches();
     return m;
+  }
+
+  /**
+   * Sizes the tile caches from the memory left once the main roads are loaded (about 40 MB for
+   * Texas). A busy road tile is up to about 1.2 MB in memory and a dense building tile about 2 MB;
+   * most are far smaller. Roads get a quarter of what is left, buildings a tenth.
+   */
+  private void sizeCaches() {
+    Runtime rt = Runtime.getRuntime();
+    long used = rt.totalMemory() - rt.freeMemory();
+    double freeMb = (rt.maxMemory() - used) / (1024.0 * 1024.0);
+    maxTiles = (int) Math.max(4, Math.min(16, freeMb * 0.25 / 1.2));
+    maxBuildingTiles = (int) Math.max(1, Math.min(6, freeMb * 0.10 / 2.0));
   }
 
   private void buildGrid() {
