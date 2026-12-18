@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import com.kudari.app.ui.theme.kudariShape
 import com.kudari.app.ui.theme.kudariIconShape
 import com.kudari.app.ui.theme.isRallyUi
@@ -347,6 +348,21 @@ fun DriveMapScreen(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 500.dp)
         val screenWidth = maxWidth
+        // The Pause / Stop box is measured so the turn card and the search bar sit below it in
+        // portrait and beside it in landscape, whatever the font size or screen. Fallbacks are its
+        // usual size, used until the first measure.
+        val layoutDensity = LocalDensity.current
+        var capsuleWidthPx by remember { mutableIntStateOf(0) }
+        var capsuleHeightPx by remember { mutableIntStateOf(0) }
+        val capsuleWidth = with(layoutDensity) { if (capsuleWidthPx > 0) capsuleWidthPx.toDp() else 190.dp }
+        val capsuleHeight = with(layoutDensity) { if (capsuleHeightPx > 0) capsuleHeightPx.toDp() else 54.dp }
+        // Below the Pause / Stop box (portrait) or right of it (landscape), with an even 8 dp gap,
+        // and clear of the map buttons down the right edge (44 dp buttons + 12 dp margins).
+        val topCardTop = if (isLandscape) DRIVE_EDGE_PADDING else DRIVE_EDGE_PADDING + capsuleHeight + DRIVE_GAP
+        val topCardStart = if (isLandscape) 12.dp + capsuleWidth + DRIVE_GAP else 12.dp
+        val topCardEnd = DRIVE_RIGHT_COLUMN_CLEARANCE
+        var paceBannerHeightPx by remember { mutableIntStateOf(0) }
+        val paceBannerHeight = with(layoutDensity) { paceBannerHeightPx.toDp() }
 
         // 1. Full-bleed Interactive Map Canvas
         InteractiveRouteMap(
@@ -399,11 +415,27 @@ fun DriveMapScreen(
         // with no route (after ending navigation). It stays open while being typed in.
         val stoppedNow = session.currentSpeedMph < STOPPED_FOR_SEARCH_MPH
         val driveSearchVisible = isDriving && (
-            session.recordingState == RecordingState.PAUSED ||
+            (session.recordingState == RecordingState.PAUSED && (stoppedNow || passengerMode)) ||
                 (stoppedNow && session.selectedDestination == null) ||
                 driveSearchRequested && (stoppedNow || passengerMode) ||
                 searchFocused || session.destinationSuggestions.isNotEmpty()
             )
+        // Search opened while stopped closes when the car pulls away, so the driver can't keep
+        // typing once moving. The passenger question comes up, so a passenger can carry on.
+        val closeSearchNow = isDriving && com.kudari.app.model.DriveRules.closeDriveSearch(
+            searchOpen = driveSearchRequested || searchFocused || session.destinationSuggestions.isNotEmpty(),
+            passengerMode = passengerMode,
+            speedMph = session.currentSpeedMph
+        )
+        LaunchedEffect(closeSearchNow) {
+            if (closeSearchNow) {
+                driveSearchRequested = false
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                viewModel.dismissDestinationSuggestions()
+                askPassenger = true
+            }
+        }
 
         // Rally pace note for the next corner (turn, distance to it, road name)
         val paceNote = session.paceNote
@@ -414,14 +446,12 @@ fun DriveMapScreen(
                 useMetric = useMetric,
                 rerouting = session.rerouting,
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
+                    .align(if (isLandscape) Alignment.TopStart else Alignment.TopCenter)
                     .zIndex(4f)
                     .statusBarsPadding()
-                    .padding(
-                        top = if (isLandscape) 8.dp else 62.dp,
-                        start = if (isLandscape) 72.dp else 12.dp,
-                        end = if (isLandscape) 72.dp else 12.dp
-                    )
+                    .padding(top = topCardTop, start = topCardStart, end = topCardEnd)
+                    .widthIn(max = 520.dp)
+                    .onSizeChanged { paceBannerHeightPx = it.height }
             )
         }
 
@@ -476,21 +506,20 @@ fun DriveMapScreen(
                     .align(Alignment.TopStart)
                     .zIndex(3f)
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING)
+                    .onSizeChanged {
+                        capsuleWidthPx = it.width
+                        capsuleHeightPx = it.height
+                    }
             )
 
             if (driveSearchVisible) {
                 Column(
                     modifier = Modifier
-                        .align(Alignment.TopCenter)
+                        .align(if (isLandscape) Alignment.TopStart else Alignment.TopCenter)
                         .zIndex(5f)
                         .statusBarsPadding()
-                        .padding(
-                            top = if (isLandscape) 10.dp else 62.dp,
-                            start = if (isLandscape) 150.dp else 12.dp,
-                            // Clear of the map buttons down the right edge.
-                            end = 68.dp
-                        )
+                        .padding(top = topCardTop, start = topCardStart, end = topCardEnd)
                         .widthIn(max = 520.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -524,10 +553,18 @@ fun DriveMapScreen(
                     if (session.destinationSuggestions.isEmpty() &&
                         (session.favoritePlaces.isNotEmpty() || session.homePlace != null)
                     ) {
-                        TextButton(
-                            onClick = { showSavedPlaces = true },
-                            modifier = Modifier.testTag("drive_saved_places_button")
-                        ) { Text("Saved places") }
+                        // On its own pill, so it reads as a button and not as loose text on the map.
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shadowElevation = 4.dp
+                        ) {
+                            TextButton(
+                                onClick = { showSavedPlaces = true },
+                                modifier = Modifier.testTag("drive_saved_places_button")
+                            ) { Text("Saved places") }
+                        }
                     }
                     session.searchCorrection?.let { corrected ->
                         if (session.destinationSuggestions.isNotEmpty()) SearchCorrectionNote(corrected)
@@ -562,8 +599,8 @@ fun DriveMapScreen(
                     .align(Alignment.TopEnd)
                     .zIndex(3f)
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING),
+                verticalArrangement = Arrangement.spacedBy(DRIVE_GAP)
             ) {
                 MapLocateButton(
                     cameraState = cameraState,
@@ -630,14 +667,13 @@ fun DriveMapScreen(
                     .zIndex(2f)
                     .statusBarsPadding()
                     .padding(
-                        top = when {
-                            session.paceNote != null && session.selectedDestination != null ->
-                                if (isLandscape) 104.dp else 160.dp
-                            isLandscape -> 10.dp
-                            else -> 66.dp
+                        top = if (session.paceNote != null && session.selectedDestination != null && paceBannerHeightPx > 0) {
+                            topCardTop + paceBannerHeight + DRIVE_GAP
+                        } else {
+                            topCardTop
                         },
-                        start = 16.dp,
-                        end = 16.dp
+                        start = if (isLandscape) topCardStart else 16.dp,
+                        end = topCardEnd
                     )
             ) {
                 SpeedViolationPill(
@@ -647,14 +683,18 @@ fun DriveMapScreen(
                 )
             }
 
-            // Bottom-Left: trip info box while navigating, above the OSM attribution
+            // Bottom-Left: the OSM attribution, then the trip info box while navigating, so the
+            // trip box's bottom lines up with the speed signs in the opposite corner. Both corners
+            // stay above the gesture bar.
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .zIndex(3f)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
                 if (showTripBox && activeRoute != null) {
                     val remainingMeters = paceNote?.remainingMeters?.takeIf { it > 0.0 }
                         ?: activeRoute.distanceMeters
@@ -678,7 +718,6 @@ fun DriveMapScreen(
                         )
                     )
                 }
-                OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
             }
 
             // Bottom-Right Corner: Current Speed (toggleable in Settings) + Speed Limit Sign
@@ -695,7 +734,8 @@ fun DriveMapScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .zIndex(3f)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING)
             )
         } else if (speedometerOnly) {
             // =========================================================================
@@ -1521,6 +1561,12 @@ fun DriveMapScreen(
 
 /** Below this speed the driver counts as stopped and can search for new directions mid-drive. */
 private const val STOPPED_FOR_SEARCH_MPH = 3.0
+
+/** Drive screen spacing: from the screen edges, and between neighbouring boxes. */
+private val DRIVE_EDGE_PADDING = 10.dp
+private val DRIVE_GAP = 8.dp
+/** Room for the map button column on the right: 44 dp buttons with 12 dp on each side. */
+private val DRIVE_RIGHT_COLUMN_CLEARANCE = 68.dp
 
 @Composable
 private fun SearchCorrectionNote(corrected: String) {

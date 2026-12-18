@@ -93,4 +93,15 @@ class TurnAlertPlannerTest {
         assertTrue(p.shouldAlert("y", 700.0, 20.0, isExit = true))
         assertFalse(p.shouldAlert("z", 900.0, 70.0, isExit = false))
     }
+
+    @Test fun openDriveSearchClosesWhenTheCarPullsAway() {
+        // Stopped or creeping at a light: stays open.
+        assertFalse(DriveRules.closeDriveSearch(searchOpen = true, passengerMode = false, speedMph = 0.0))
+        assertFalse(DriveRules.closeDriveSearch(searchOpen = true, passengerMode = false, speedMph = 4.0))
+        // Driving off: closes.
+        assertTrue(DriveRules.closeDriveSearch(searchOpen = true, passengerMode = false, speedMph = 12.0))
+        // A passenger can keep typing, and a closed search has nothing to close.
+        assertFalse(DriveRules.closeDriveSearch(searchOpen = true, passengerMode = true, speedMph = 40.0))
+        assertFalse(DriveRules.closeDriveSearch(searchOpen = false, passengerMode = false, speedMph = 40.0))
+    }
 }
