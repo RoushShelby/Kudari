@@ -332,6 +332,16 @@ final class MapData {
     System.gc();
   }
 
+  /** Drops cached tiles without lowering the cache size (the app went to the background). */
+  void releaseTiles() {
+    synchronized (this) {
+      tiles.clear();
+      bldTiles.clear();
+      queued.clear();
+      loadQueue.clear();
+    }
+  }
+
   /** Forgets queued loads the view no longer needs (it asks again for what is still on screen). */
   void clearQueue() {
     synchronized (this) {
