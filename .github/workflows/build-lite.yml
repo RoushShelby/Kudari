@@ -1,8 +1,15 @@
 name: Build Kudari Lite (old phones)
 
-# Kudari Lite is a separate tiny test app for Android 4.0.3+ (see lite/). It is never released;
-# the APK is only uploaded as a workflow artifact for sideloading.
+# Kudari Lite is a separate tiny test app for Android 4.0.3+ (see lite/). It is kept out of the
+# main v1.0.x releases on purpose: the main app's updater installs the first .apk it finds on the
+# latest release, so a Lite APK there could be offered to phones as a Kudari update. Lite goes to
+# its own lite-test pre-release instead, from pull requests and from main after a merge.
 on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'lite/**'
+      - '.github/workflows/build-lite.yml'
   pull_request:
     paths:
       - 'lite/**'
@@ -84,7 +91,7 @@ jobs:
       # https://github.com/RoushShelby/Kudari/releases/download/lite-test/kudari-lite.apk
       # It is a pre-release with a non-v1.0 tag, so the main app's updater and release notes ignore it.
       - name: Publish to the lite-test pre-release
-        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
