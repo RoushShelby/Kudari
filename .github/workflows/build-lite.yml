@@ -35,12 +35,19 @@ jobs:
           path: lite/src/main/assets/map.klm
           key: lite-map-v4-${{ steps.week.outputs.week }}-${{ hashFiles('lite/tools/build_map.py') }}
 
+      # The raw Texas extract is cached too, since download.geofabrik.de sometimes refuses runners.
+      - uses: actions/cache@v4
+        if: steps.mapcache.outputs.cache-hit != 'true'
+        with:
+          path: /tmp/osm/texas.osm.pbf
+          key: texas-pbf-${{ steps.week.outputs.week }}
+
       - name: Build offline map
         if: steps.mapcache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
           mkdir -p /tmp/osm && cd /tmp/osm
-          curl -sSfL --retry 6 --retry-all-errors --retry-delay 30 -o texas.osm.pbf https://download.geofabrik.de/north-america/us/texas-latest.osm.pbf
+          [ -s texas.osm.pbf ] || curl -sSfL --retry 6 --retry-all-errors --retry-delay 30 -o texas.osm.pbf https://download.geofabrik.de/north-america/us/texas-latest.osm.pbf
           ls -la texas.osm.pbf
           osmium tags-filter texas.osm.pbf \
             w/highway=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link,residential,unclassified,living_street,service \
