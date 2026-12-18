@@ -6,22 +6,24 @@ Inputs are OpenStreetMap .pbf files made in CI with osmium from the Geofabrik Te
   roads.osm.pbf   every drivable road (motorway .. residential, plus public service roads)
   pois.osm.pbf    named places of interest (fuel, food, shops, hotels, hospitals, ...)
   places.osm.pbf  cities, towns, villages, hamlets, suburbs, neighbourhoods
+  buildings.osm.pbf  building outlines (closed ways tagged building=*)
 
     pip install osmium numpy
-    python3 lite/tools/build_map.py roads.osm.pbf pois.osm.pbf places.osm.pbf lite/src/main/assets/map.klm
+    python3 lite/tools/build_map.py roads.osm.pbf pois.osm.pbf places.osm.pbf buildings.osm.pbf lite/src/main/assets/map.klm
 
 Map data (c) OpenStreetMap contributors, ODbL. The app shows that credit on the map.
 
 The phone cannot hold every road in memory, so the file is split:
   - major roads (motorway .. secondary) for the whole state, loaded at start;
-  - minor roads (tertiary, residential, service) and places of interest in 0.1 degree tiles,
-    read on demand;
+  - minor roads (tertiary, residential, service, dirt/ranch tracks) and places of interest in
+    0.1 degree tiles, read on demand;
+  - building outlines in their own 0.1 degree tiles, read only when zoomed in to street level;
   - names and a sorted search index, read on demand.
 
 File format (fixed fields big-endian, the rest varints):
-  "KLM4", utf area name, double minLat minLon maxLat maxLon tileDeg, int cols rows junctionCount
-  nameCount searchCount, long namesIndexOff namesBlobOff majorOff tileIndexOff tileDataOff
-  searchIndexOff searchBlobOff
+  "KLM5", utf area name, double minLat minLon maxLat maxLon tileDeg, int cols rows junctionCount
+  nameCount searchCount buildingCount, long namesIndexOff namesBlobOff majorOff tileIndexOff
+  tileDataOff searchIndexOff searchBlobOff bldIndexOff bldDataOff
   names index:  int offset into the names blob per name; blob: varint length + UTF-8
   major:        varint wayCount, ways (see WAY)
   tile index:   per tile (row-major, row 0 = south): int offset from tileDataOff, int length
@@ -32,6 +34,12 @@ File format (fixed fields big-endian, the rest varints):
   search index: int offset into the search blob per entry, sorted by key
   search entry: varint keyLength + key (lower case UTF-8), varint name, byte kind, varint lat,
                 varint lon, varint contextName + 1 (nearest town, 0 = none)
+  building index: per tile (row-major): int offset from bldDataOff, int length
+  building tile: varint count, BCELLS*BCELLS varint counts per cell (row-major, row 0 = south),
+                then buildings sorted by cell: first point as zigzag deltas (lat, lon in 1e-5 degrees)
+                from the previous building's first point (the tile's south-west corner for the
+                first), varint extra point count, zigzag deltas for each extra point. Rings are
+                closed implicitly (the first point is not repeated).
   WAY: byte class, byte flags (1 one way forward, 2 one way backward), byte mph (0 unknown),
        varint name + 1, varint pointCount, points: lat, lon in 1e-5 degrees above minLat / minLon
        (first absolute, then zigzag deltas), each followed by varint junctionId + 1 (0 = none)
@@ -63,10 +71,15 @@ CLASSES = {
     "tertiary": 4, "tertiary_link": 4,
     "residential": 5, "unclassified": 5, "living_street": 5,
     "service": 6,
+    # Dirt, gravel and ranch roads, and roads nobody has classified yet. Drawn only when zoomed in,
+    # and left out of directions unless the user turns them on in Settings.
+    "track": 7, "road": 7,
 }
 # Service roads that are not worth routing on or drawing.
 SKIP_SERVICE = {"parking_aisle", "driveway", "drive-through", "emergency_access", "private"}
-TOL = [6.0, 6.0, 8.0, 8.0, 4.0, 3.5, 3.0]
+TOL = [6.0, 6.0, 8.0, 8.0, 4.0, 3.5, 3.0, 4.0]
+# Roads closed to cars.
+NO_ACCESS = {"private", "no", "agricultural", "forestry"}
 
 PLACE_KIND = {"city": 0, "town": 1, "village": 2, "hamlet": 3, "suburb": 4, "neighbourhood": 5}
 STREET_KIND = 9
@@ -123,7 +136,9 @@ class Roads(osmium.SimpleHandler):
         cls = CLASSES.get(hw)
         if cls is None:
             return
-        if t.get("area") == "yes" or t.get("access") in ("private", "no"):
+        if t.get("area") == "yes" or t.get("access") in NO_ACCESS:
+            return
+        if t.get("motor_vehicle") in NO_ACCESS or t.get("motorcar") in NO_ACCESS or t.get("vehicle") in NO_ACCESS:
             return
         if cls == 6 and t.get("service") in SKIP_SERVICE:
             return
@@ -211,6 +226,150 @@ class Places(osmium.SimpleHandler):
             self.items.append((name, *quant(lat, lon), kind))
 
 
+# Buildings: each tile is split into BCELLS x BCELLS cells so the app only walks the cells on screen.
+BCELLS = 16
+BLD_MIN_M2 = 15.0     # skip sheds and tiny outbuildings
+BLD_TOL_M = 1.0       # outline simplification
+BLD_MAX_SPAN = 3000   # 1e-5 degrees (about 3 km); anything bigger is a mapping error
+BLD_MAX_POINTS = 64
+
+
+class Buildings(osmium.SimpleHandler):
+    """Streams building outlines into flat arrays (millions of them, so no object per building)."""
+
+    def __init__(self):
+        super().__init__()
+        self.tile = array("i")
+        self.cell = array("h")
+        self.la0 = array("i")
+        self.lo0 = array("i")
+        self.off = array("q")
+        self.npts = array("h")
+        self.blob = bytearray()  # per building: varint extra count, zigzag deltas
+        self.skipped_small = 0
+        self.points = 0
+
+    def way(self, w):
+        b = w.tags.get("building")
+        if not b or b == "no" or len(w.nodes) < 4:
+            return
+        la, lo = [], []
+        for n in w.nodes:
+            if not n.location.valid():
+                return
+            a, c = quant(n.location.lat, n.location.lon)
+            if la and a == la[-1] and c == lo[-1]:
+                continue
+            la.append(a)
+            lo.append(c)
+        if len(la) >= 2 and la[0] == la[-1] and lo[0] == lo[-1]:
+            la.pop()
+            lo.pop()
+        n = len(la)
+        if n < 3:
+            return
+        if max(la) - min(la) > BLD_MAX_SPAN or max(lo) - min(lo) > BLD_MAX_SPAN:
+            return
+        lat_m = 111320.0 * Q
+        lon_m = lat_m * math.cos(math.radians(MIN_LAT + la[0] * Q))
+        area = 0.0
+        for i in range(n):
+            j = i + 1 if i + 1 < n else 0
+            area += lo[i] * la[j] - lo[j] * la[i]
+        if abs(area) * 0.5 * lat_m * lon_m < BLD_MIN_M2:
+            self.skipped_small += 1
+            return
+        if n > 4:
+            # Douglas-Peucker on the ring, split at the point farthest from the first.
+            xs = [v * lon_m for v in lo] + [lo[0] * lon_m]
+            ys = [v * lat_m for v in la] + [la[0] * lat_m]
+            far = max(range(n), key=lambda i: (xs[i] - xs[0]) ** 2 + (ys[i] - ys[0]) ** 2)
+            fixed = [False] * (n + 1)
+            fixed[far] = True
+            keep = [i for i in simplify(xs, ys, BLD_TOL_M, fixed) if i < n]
+            if len(keep) < 3:
+                return
+            if len(keep) > BLD_MAX_POINTS:
+                step = len(keep) / BLD_MAX_POINTS
+                keep = [keep[int(k * step)] for k in range(BLD_MAX_POINTS)]
+            la = [la[i] for i in keep]
+            lo = [lo[i] for i in keep]
+            n = len(la)
+        t = tile_of(la[0], lo[0])
+        row, col = divmod(t, COLS)
+        cr = min(max((la[0] - row * TILE_Q) * BCELLS // TILE_Q, 0), BCELLS - 1)
+        cc = min(max((lo[0] - col * TILE_Q) * BCELLS // TILE_Q, 0), BCELLS - 1)
+        self.tile.append(t)
+        self.cell.append(cr * BCELLS + cc)
+        self.la0.append(la[0])
+        self.lo0.append(lo[0])
+        self.off.append(len(self.blob))
+        self.npts.append(n)
+        out = self.blob
+        varint(n - 1, out)
+        for k in range(1, n):
+            varint(zigzag(la[k] - la[k - 1]), out)
+            varint(zigzag(lo[k] - lo[k - 1]), out)
+        self.points += n
+
+
+def write_buildings(B):
+    """Returns (index, data, stats) for the building section."""
+    count = len(B.tile)
+    index = bytearray()
+    data = bytearray()
+    if count == 0:
+        index += struct.pack(">ii", 0, 0) * (COLS * ROWS)
+        return index, data, (0, 0, 0, 0)
+    tile = np.frombuffer(B.tile, dtype=np.int32)
+    cell = np.frombuffer(B.cell, dtype=np.int16)
+    la0 = np.frombuffer(B.la0, dtype=np.int32)
+    lo0 = np.frombuffer(B.lo0, dtype=np.int32)
+    order = np.lexsort((lo0, la0, cell, tile))
+    off = B.off
+    blob = B.blob
+    ends = array("q", off[1:])
+    ends.append(len(blob))
+    order_l = order.tolist()
+    tiles_sorted = tile[order].tolist()
+    biggest_bytes = biggest_count = biggest_points = 0
+    i = 0
+    pos = 0
+    for t in range(COLS * ROWS):
+        if i >= count or tiles_sorted[i] != t:
+            index += struct.pack(">ii", 0, 0)
+            continue
+        j = i
+        while j < count and tiles_sorted[j] == t:
+            j += 1
+        row, col = divmod(t, COLS)
+        start = len(data)
+        varint(j - i, data)
+        counts = [0] * (BCELLS * BCELLS)
+        pts = 0
+        for k in order_l[i:j]:
+            counts[B.cell[k]] += 1
+            pts += B.npts[k]
+        biggest_points = max(biggest_points, pts)
+        for c in counts:
+            varint(c, data)
+        pla, plo = row * TILE_Q, col * TILE_Q
+        for k in order_l[i:j]:
+            a, c = B.la0[k], B.lo0[k]
+            varint(zigzag(a - pla), data)
+            varint(zigzag(c - plo), data)
+            pla, plo = a, c
+            data += blob[off[k]:ends[k]]
+        length = len(data) - start
+        index += struct.pack(">ii", start, length)
+        if length > biggest_bytes:
+            biggest_bytes = length
+        if j - i > biggest_count:
+            biggest_count = j - i
+        i = j
+    return index, data, (count, biggest_count, biggest_bytes, biggest_points)
+
+
 def simplify(xs, ys, tol, fixed):
     """Douglas-Peucker over metres, always keeping indices where fixed[i]. Returns kept indices."""
     n = len(xs)
@@ -283,7 +442,7 @@ def write_way(out, cls, flags, mph, name_ref, la, lo, jid):
         pla, plo = la[k], lo[k]
 
 
-def main(roads_path, pois_path, places_path, out_path):
+def main(roads_path, pois_path, places_path, buildings_path, out_path):
     print("Reading roads...", flush=True)
     R = Roads()
     R.apply_file(roads_path, locations=True, idx="flex_mem")
@@ -293,6 +452,10 @@ def main(roads_path, pois_path, places_path, out_path):
     PL = Places()
     PL.apply_file(places_path)
     print(f"  {len(P.items)} places of interest, {len(PL.items)} towns", flush=True)
+    print("Reading buildings...", flush=True)
+    B = Buildings()
+    B.apply_file(buildings_path, locations=True, idx="flex_mem")
+    print(f"  {len(B.tile)} buildings ({B.points} points), {B.skipped_small} under {BLD_MIN_M2:.0f} m2 skipped", flush=True)
 
     # Minor roads are cut where they leave a tile, so each piece lives in one tile (its last point may
     # sit just over the edge). Cut points become junctions so the pieces stay connected for routing.
@@ -480,18 +643,23 @@ def main(roads_path, pois_path, places_path, out_path):
         varint(lo, search_blob)
         varint(ctx, search_blob)
 
-    head = bytearray(b"KLM4")
+    print("Writing buildings...", flush=True)
+    bld_index, bld_data, bstats = write_buildings(B)
+    del B
+
+    head = bytearray(b"KLM5")
     an = AREA_NAME.encode("utf-8")
     head += struct.pack(">H", len(an)) + an
     head += struct.pack(">ddddd", MIN_LAT, MIN_LON, MAX_LAT, MAX_LON, TILE_DEG)
-    head += struct.pack(">iiiii", COLS, ROWS, junction_count, len(names), len(entries))
-    header_len = len(head) + 7 * 8
-    sections = [names_index, names_blob, major_sec, tile_index, tile_data, search_index, search_blob]
+    head += struct.pack(">iiiiii", COLS, ROWS, junction_count, len(names), len(entries), bstats[0])
+    header_len = len(head) + 9 * 8
+    sections = [names_index, names_blob, major_sec, tile_index, tile_data, search_index, search_blob,
+                bld_index, bld_data]
     offs, pos = [], header_len
     for sec in sections:
         offs.append(pos)
         pos += len(sec)
-    head += struct.pack(">7q", *offs)
+    head += struct.pack(">9q", *offs)
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     with open(out_path, "wb") as f:
         f.write(head)
@@ -501,8 +669,16 @@ def main(roads_path, pois_path, places_path, out_path):
     print(f"{AREA_NAME}: {len(pieces)} road pieces ({with_limit} ways with speed limits), "
           f"{junction_count} junctions, {len(names)} names, {len(P.items)} places of interest, "
           f"{len(PL.items)} towns, major {len(major_sec) / 1e6:.1f} MB, tiles {len(tile_data) / 1e6:.1f} MB, "
-          f"search {len(search_blob) / 1e6:.1f} MB, total {os.path.getsize(out_path) / 1e6:.1f} MB")
+          f"search {len(search_blob) / 1e6:.1f} MB, buildings {len(bld_data) / 1e6:.1f} MB, "
+          f"total {os.path.getsize(out_path) / 1e6:.1f} MB")
+    by_class = [0] * 8
+    for c in R.cls:
+        by_class[c] += 1
+    print(f"Roads by class (motorway .. track): {by_class}")
+    biggest_road_tile = max((len(b) for b in tiles_ways.values()), default=0)
+    print(f"Biggest road tile {biggest_road_tile / 1e6:.2f} MB; biggest building tile {bstats[1]} buildings, "
+          f"{bstats[3]} points, {bstats[2] / 1e6:.2f} MB on disk, about {(bstats[3] * 4 + bstats[1] * 4) / 1e6:.1f} MB in the app")
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:5])
+    main(*sys.argv[1:6])

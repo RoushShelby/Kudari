@@ -28,6 +28,9 @@ final class Router {
 
   private final MapData m;
 
+  /** Whether dirt and ranch roads (class 7) may be used. Off by default: many are gated or private. */
+  volatile boolean useTracks;
+
   // Search state per visited junction, found through an open-addressing hash.
   private int[] hashKeys = new int[1 << 16];
   private int[] hashVals = new int[1 << 16];
@@ -142,6 +145,7 @@ final class Router {
     final int[] curState = new int[1];
     MapData.OccVisitor visitor = new MapData.OccVisitor() {
       @Override public void visit(MapData.Layer l, int w, int g) {
+        if (!useTracks && l.cls[w] == MapData.CLASS_TRACK) return;
         int s = curState[0];
         float gj = sG[s];
         int flags = l.flags[w];

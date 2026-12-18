@@ -12,7 +12,8 @@ import java.util.concurrent.LinkedBlockingDeque;
  *
  * Major roads are loaded at start. Minor roads and places of interest live in 0.1 degree tiles that
  * are read on demand and kept in a small cache; names and the search index are read on demand too,
- * so the app fits an old phone's memory. Roads are stored in flat arrays ({@link Layer}) rather
+ * so the app fits an old phone's memory. Building outlines live in their own tiles, read only when
+ * zoomed in to street level and kept in an even smaller cache. Roads are stored in flat arrays ({@link Layer}) rather
  * than an object per road, which matters on Dalvik.
  *
  * Coordinates are projected to Web Mercator metres from the map's north-west corner, y growing
@@ -30,15 +31,19 @@ final class MapData {
     void onTileLoaded();
   }
 
-  static final int CLASSES = 7;
+  static final int CLASSES = 8;
+  /** Dirt, gravel and ranch roads. */
+  static final int CLASS_TRACK = 7;
   static final int MAJOR_MAX_CLASS = 3;
   static final int ONEWAY_FWD = 1, ONEWAY_BACK = 2;
   static final int KIND_STREET = 9;
   private static final double R = 6378137.0;
   private static final double Q = 1e-5;
-  private static final int MAX_TILES = 16;
+  /** Tiles kept in memory; set from the phone's memory limit when the map opens. */
+  private int maxTiles = 16, maxBuildingTiles = 4;
+  static final int BCELLS = 16;
   // Speeds used for routing when a road has no posted limit, mph by class.
-  static final int[] DEFAULT_MPH = {65, 55, 45, 40, 35, 25, 10};
+  static final int[] DEFAULT_MPH = {65, 55, 45, 40, 35, 25, 10, 10};
 
   /** Labels for place kinds (index = kind). Keep in sync with build_map.py. */
   static final String[] KIND_LABELS = {
@@ -47,6 +52,75 @@ final class MapData {
       "store", "hardware", "pharmacy", "hospital", "police", "fire station", "bank", "post office",
       "hotel", "attraction", "park", "school", "worship", "parking", "car service", "cinema",
       "airport", "library"};
+
+  /** Place groups the user can turn on and off in Settings. */
+  static final String[] GROUP_LABELS = {
+      "Gas, charging and car service", "Food and drink", "Health and emergency", "Shopping",
+      "Hotels, parks and sights", "Banks, schools, worship and other"};
+
+  /** Group of a place kind (10+), or -1 for towns and streets. */
+  static int groupOf(int kind) {
+    switch (kind) {
+      case 10: case 11: case 32: return 0;
+      case 12: case 13: case 14: case 15: return 1;
+      case 20: case 21: case 22: case 23: return 2;
+      case 16: case 17: case 18: case 19: return 3;
+      case 26: case 27: case 28: case 33: case 34: return 4;
+      default: return kind >= 10 ? 5 : -1;
+    }
+  }
+
+  /** One letter drawn on a place's map dot. */
+  static String glyphOf(int kind) {
+    switch (kind) {
+      case 10: return "G";  // gas
+      case 11: return "E";  // EV charging
+      case 32: return "C";  // car service / wash
+      case 12: return "R";  // restaurant
+      case 13: return "F";  // fast food
+      case 14: return "C";  // cafe
+      case 15: return "B";  // bar
+      case 20: return "+";  // pharmacy
+      case 21: return "H";  // hospital
+      case 22: return "P";  // police
+      case 23: return "F";  // fire
+      case 16: case 17: return "S"; // grocery, convenience
+      case 18: return "S";
+      case 19: return "T";  // hardware
+      case 26: return "H";  // hotel
+      case 27: return "A";  // attraction, museum
+      case 28: return "P";  // park
+      case 33: return "M";  // movies
+      case 34: return "A";  // airport
+      case 24: return "$";
+      case 25: return "M";  // post office
+      case 29: return "S";  // school
+      case 30: return "W";  // worship
+      case 31: return "P";  // parking
+      case 35: return "L";  // library
+      default: return "";
+    }
+  }
+
+  /** Building outlines of one tile, in half-metre steps around the tile's projected centre. */
+  static final class Buildings {
+    int id = -1;
+    int count;
+    float ox, oy;         // projected centre of the tile
+    short[] x, y;         // points, 0.5 m units from (ox, oy)
+    int[] start;          // count + 1 offsets into x / y
+    int[] cellStart;      // BCELLS * BCELLS + 1 offsets into the buildings, row 0 = south
+    float[] cellBox;      // projected minX, minY, maxX, maxY per cell (empty cells: inverted box)
+
+    static final Buildings EMPTY = new Buildings();
+
+    static {
+      EMPTY.x = EMPTY.y = new short[0];
+      EMPTY.start = new int[1];
+      EMPTY.cellStart = new int[BCELLS * BCELLS + 1];
+      EMPTY.cellBox = new float[0];
+    }
+  }
 
   /** Roads (and for tiles, places of interest) in flat arrays. */
   static final class Layer {
@@ -105,8 +179,10 @@ final class MapData {
   private final Source src;
   String name;
   double minLat, minLon, maxLat, maxLon, tileDeg;
-  int cols, rows, junctionCount, nameCount, searchCount;
+  int cols, rows, junctionCount, nameCount, searchCount, buildingCount;
   private long namesIndexOff, namesBlobOff, majorOff, tileIndexOff, tileDataOff, searchIndexOff, searchBlobOff;
+  private long bldIndexOff, bldDataOff;
+  private int[] bldOff, bldLen;
   private long fileEnd;
   private int[] tileOff, tileLen;
   private double originX, originY;
@@ -228,9 +304,136 @@ final class MapData {
 
   private final LinkedHashMap<Integer, Layer> tiles = new LinkedHashMap<Integer, Layer>(32, 0.75f, true) {
     @Override protected boolean removeEldestEntry(Map.Entry<Integer, Layer> e) {
-      return size() > MAX_TILES;
+      return size() > maxTiles;
     }
   };
+
+  private final LinkedHashMap<Integer, Buildings> bldTiles = new LinkedHashMap<Integer, Buildings>(8, 0.75f, true) {
+    @Override protected boolean removeEldestEntry(Map.Entry<Integer, Buildings> e) {
+      return size() > maxBuildingTiles;
+    }
+  };
+
+  int maxTiles() {
+    return maxTiles;
+  }
+
+  int maxBuildingTiles() {
+    return maxBuildingTiles;
+  }
+
+  boolean buildingsHaveData(int id) {
+    return bldLen != null && id >= 0 && id < bldLen.length && bldLen[id] > 0;
+  }
+
+  /** Building tile if cached, else null (tiles without buildings come back as EMPTY). */
+  synchronized Buildings buildingsIfLoaded(int id) {
+    if (!buildingsHaveData(id)) return Buildings.EMPTY;
+    return bldTiles.get(id);
+  }
+
+  /** Reads a building tile now (call off the UI thread). */
+  Buildings buildings(int id) {
+    if (!buildingsHaveData(id)) return Buildings.EMPTY;
+    synchronized (this) {
+      Buildings b = bldTiles.get(id);
+      if (b != null) return b;
+    }
+    Buildings b;
+    try {
+      byte[] raw = new byte[bldLen[id]];
+      src.read(bldDataOff + (bldOff[id] & 0xFFFFFFFFL), raw, raw.length);
+      b = parseBuildings(new Reader(raw), id);
+    } catch (IOException e) {
+      b = Buildings.EMPTY;
+    }
+    synchronized (this) {
+      Buildings old = bldTiles.get(id);
+      if (old != null) return old;
+      bldTiles.put(id, b);
+    }
+    return b;
+  }
+
+  /**
+   * Building outlines of one tile. Mercator y is close to quadratic in latitude across a 0.1 degree
+   * tile (error well under a centimetre), which saves a log and a tan per point on an old phone.
+   */
+  private Buildings parseBuildings(Reader r, int id) {
+    int row = id / cols, col = id % cols;
+    double lat0 = minLat + row * tileDeg, lon0 = minLon + col * tileDeg;
+    int baseLa = (int) Math.round((lat0 - minLat) / Q), baseLo = (int) Math.round((lon0 - minLon) / Q);
+    int half = (int) Math.round(tileDeg / Q / 2);
+    int cLa = baseLa + half, cLo = baseLo + half;
+    double latC = minLat + cLa * Q;
+    Buildings b = new Buildings();
+    b.id = id;
+    b.ox = (float) projX(minLon + cLo * Q);
+    b.oy = (float) projY(latC);
+    double phi = Math.toRadians(latC), sec = 1 / Math.cos(phi);
+    double ay = R * sec, by = 0.5 * R * sec * Math.tan(phi);
+    double kx = R * Math.toRadians(Q);
+    double qRad = Math.toRadians(Q);
+
+    int n = r.varint();
+    int cells = BCELLS * BCELLS;
+    b.count = n;
+    b.cellStart = new int[cells + 1];
+    for (int c = 0; c < cells; c++) b.cellStart[c + 1] = b.cellStart[c] + r.varint();
+    // Pass 1: count points.
+    int begin = r.pos, points = 0;
+    for (int i = 0; i < n; i++) {
+      r.skipVarint();
+      r.skipVarint();
+      int extra = r.varint();
+      points += extra + 1;
+      for (int k = 0; k < extra * 2; k++) r.skipVarint();
+    }
+    r.pos = begin;
+    b.x = new short[points];
+    b.y = new short[points];
+    b.start = new int[n + 1];
+    b.cellBox = new float[cells * 4];
+    for (int c = 0; c < cells; c++) {
+      b.cellBox[c * 4] = b.cellBox[c * 4 + 1] = Float.MAX_VALUE;
+      b.cellBox[c * 4 + 2] = b.cellBox[c * 4 + 3] = -Float.MAX_VALUE;
+    }
+    int p = 0, la0 = baseLa, lo0 = baseLo, cell = 0;
+    for (int i = 0; i < n; i++) {
+      while (cell < cells - 1 && i >= b.cellStart[cell + 1]) cell++;
+      b.start[i] = p;
+      la0 += r.zigzag();
+      lo0 += r.zigzag();
+      int la = la0, lo = lo0;
+      int extra = r.varint();
+      for (int k = 0; k <= extra; k++) {
+        if (k > 0) {
+          la += r.zigzag();
+          lo += r.zigzag();
+        }
+        double d = (la - cLa) * qRad;
+        float sx = (float) ((lo - cLo) * kx);
+        float sy = (float) -(ay * d + by * d * d);
+        b.x[p] = (short) Math.round(sx * 2);
+        b.y[p] = (short) Math.round(sy * 2);
+        p++;
+        int cb = cell * 4;
+        float px = b.ox + b.x[p - 1] * 0.5f, py = b.oy + b.y[p - 1] * 0.5f;
+        if (px < b.cellBox[cb]) b.cellBox[cb] = px;
+        if (py < b.cellBox[cb + 1]) b.cellBox[cb + 1] = py;
+        if (px > b.cellBox[cb + 2]) b.cellBox[cb + 2] = px;
+        if (py > b.cellBox[cb + 3]) b.cellBox[cb + 3] = py;
+      }
+    }
+    b.start[n] = p;
+    return b;
+  }
+
+  /** Asks the background loader for a building tile. */
+  void requestBuildings(int id) {
+    if (!buildingsHaveData(id)) return;
+    enqueue(-id - 1, bldTiles.containsKey(id));
+  }
 
   int tileCol(double lon) {
     return clamp((int) Math.floor((lon - minLon) / tileDeg), cols);
@@ -296,16 +499,23 @@ final class MapData {
   /** Asks the background loader for a tile; the listener hears when it is ready. */
   void requestTile(int id) {
     if (!tileHasData(id)) return;
+    enqueue(id, false);
+  }
+
+  /** Queues a road tile (key >= 0) or building tile (key = -id - 1) for the loader thread. */
+  private void enqueue(int key, boolean loadedAlready) {
     synchronized (this) {
-      if (tiles.containsKey(id) || queued.contains(id)) return;
-      queued.add(id);
+      if (key >= 0 ? tiles.containsKey(key) : loadedAlready) return;
+      if (queued.contains(key)) return;
+      queued.add(key);
       if (loader == null) {
         loader = new Thread(new Runnable() {
           @Override public void run() {
             while (true) {
               try {
                 int t = loadQueue.takeFirst();
-                tile(t);
+                if (t >= 0) tile(t);
+                else buildings(-t - 1);
                 synchronized (MapData.this) {
                   queued.remove(t);
                 }
@@ -316,6 +526,7 @@ final class MapData {
               } catch (OutOfMemoryError e) {
                 synchronized (MapData.this) {
                   tiles.clear();
+                  bldTiles.clear();
                   queued.clear();
                 }
               }
@@ -326,7 +537,7 @@ final class MapData {
         loader.start();
       }
     }
-    loadQueue.addFirst(id); // newest first: the view the user is looking at now
+    loadQueue.addFirst(key); // newest first: the view the user is looking at now
   }
 
   /** Reads roads (and for tiles, places of interest) into flat arrays. Two passes: count, then fill. */
@@ -693,7 +904,7 @@ final class MapData {
     m.fileEnd = fileLength;
     byte[] h = new byte[512];
     src.read(0, h, (int) Math.min(h.length, fileLength));
-    if (h[0] != 'K' || h[1] != 'L' || h[2] != 'M' || h[3] != '4') throw new IOException("Not a map file");
+    if (h[0] != 'K' || h[1] != 'L' || h[2] != 'M' || h[3] != '5') throw new IOException("Not a map file");
     Reader r = new Reader(h);
     r.pos = 4;
     int nameLen = r.u16();
@@ -709,6 +920,7 @@ final class MapData {
     m.junctionCount = r.s32();
     m.nameCount = r.s32();
     m.searchCount = r.s32();
+    m.buildingCount = r.s32();
     m.namesIndexOff = r.s64();
     m.namesBlobOff = r.s64();
     m.majorOff = r.s64();
@@ -716,6 +928,8 @@ final class MapData {
     m.tileDataOff = r.s64();
     m.searchIndexOff = r.s64();
     m.searchBlobOff = r.s64();
+    m.bldIndexOff = r.s64();
+    m.bldDataOff = r.s64();
     m.originX = R * Math.toRadians(m.minLon);
     m.originY = R * Math.log(Math.tan(Math.PI / 4 + Math.toRadians(m.maxLat) / 2));
 
@@ -728,6 +942,19 @@ final class MapData {
       m.tileOff[i] = readInt(ti, i * 8);
       m.tileLen[i] = readInt(ti, i * 8 + 4);
     }
+    src.read(m.bldIndexOff, ti, ti.length);
+    m.bldOff = new int[nt];
+    m.bldLen = new int[nt];
+    for (int i = 0; i < nt; i++) {
+      m.bldOff[i] = readInt(ti, i * 8);
+      m.bldLen[i] = readInt(ti, i * 8 + 4);
+    }
+
+    // Size the caches from the memory Android gives this app (largeHeap): a busy city road tile is
+    // a few MB in memory, a dense building tile about 3 MB.
+    long maxMb = Runtime.getRuntime().maxMemory() / (1024 * 1024);
+    m.maxTiles = maxMb >= 128 ? 16 : (maxMb >= 64 ? 10 : 6);
+    m.maxBuildingTiles = maxMb >= 128 ? 6 : (maxMb >= 64 ? 4 : 2);
 
     byte[] mb = new byte[(int) (m.tileIndexOff - m.majorOff)];
     src.read(m.majorOff, mb, mb.length);

@@ -23,7 +23,7 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      # Offline map: OpenStreetMap roads, places of interest and towns for all of Texas, from the
+      # Offline map: OpenStreetMap roads, buildings, places of interest and towns for all of Texas, from the
       # Geofabrik extract. Cached for a week so builds don't re-download and process 700+ MB.
       - name: Week number for map cache
         id: week
@@ -33,7 +33,7 @@ jobs:
         id: mapcache
         with:
           path: lite/src/main/assets/map.klm
-          key: lite-map-v4-${{ steps.week.outputs.week }}-${{ hashFiles('lite/tools/build_map.py') }}
+          key: lite-map-v5-${{ steps.week.outputs.week }}-${{ hashFiles('lite/tools/build_map.py', '.github/workflows/build-lite.yml') }}
 
       # The raw Texas extract is cached too, since download.geofabrik.de sometimes refuses runners.
       - uses: actions/cache@v4
@@ -50,7 +50,7 @@ jobs:
           [ -s texas.osm.pbf ] || curl -sSfL --retry 6 --retry-all-errors --retry-delay 30 -o texas.osm.pbf https://download.geofabrik.de/north-america/us/texas-latest.osm.pbf
           ls -la texas.osm.pbf
           osmium tags-filter texas.osm.pbf \
-            w/highway=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link,residential,unclassified,living_street,service \
+            w/highway=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link,residential,unclassified,living_street,service,track,road \
             -o roads.osm.pbf
           osmium tags-filter texas.osm.pbf \
             nw/amenity=fuel,charging_station,restaurant,fast_food,cafe,bar,pub,pharmacy,hospital,clinic,police,fire_station,bank,atm,post_office,school,university,college,place_of_worship,parking,car_wash,cinema,library \
@@ -58,10 +58,11 @@ jobs:
             nw/tourism=hotel,motel,museum,attraction nw/leisure=park nw/aeroway=aerodrome \
             -o pois.osm.pbf
           osmium tags-filter texas.osm.pbf n/place=city,town,village,hamlet,suburb,neighbourhood -o places.osm.pbf
+          osmium tags-filter texas.osm.pbf w/building -o buildings.osm.pbf
           ls -la *.osm.pbf
           cd "$GITHUB_WORKSPACE"
           python3 -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet osmium numpy
-          /tmp/venv/bin/python lite/tools/build_map.py /tmp/osm/roads.osm.pbf /tmp/osm/pois.osm.pbf /tmp/osm/places.osm.pbf lite/src/main/assets/map.klm
+          /tmp/venv/bin/python lite/tools/build_map.py /tmp/osm/roads.osm.pbf /tmp/osm/pois.osm.pbf /tmp/osm/places.osm.pbf /tmp/osm/buildings.osm.pbf lite/src/main/assets/map.klm
 
       - name: Build Lite APK
         run: |

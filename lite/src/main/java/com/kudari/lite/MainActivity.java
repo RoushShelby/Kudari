@@ -7,7 +7,12 @@ import android.content.DialogInterface;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.app.ActivityManager;
 import android.widget.AdapterView;
+import android.widget.CheckBox;
+import android.widget.CompoundButton;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.ListView;
@@ -58,13 +63,15 @@ public class MainActivity extends Activity implements LocationListener {
   private final Handler handler = new Handler();
 
   private TextView speedView, unitView, gpsView, timeView, distView, avgView, maxView, lastTripView;
-  private Button tripButton, unitButton;
+  private Button tripButton;
 
   // Map tab.
   private MapView mapView;
   private TextView mapSpeedView, mapStatusView;
-  private Button followButton, speedTab, mapTab;
-  private View speedPage, mapPage;
+  private Button followButton, speedTab, mapTab, settingsTab;
+  private View speedPage, mapPage, settingsPage;
+  private TextView memoryView;
+  private int warnMarginMph;
   private MapData mapData;
 
   // Speed limit and navigation.
@@ -98,11 +105,13 @@ public class MainActivity extends Activity implements LocationListener {
 
   @Override protected void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
-    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
     prefs = getSharedPreferences("lite", MODE_PRIVATE);
     metric = prefs.getBoolean("metric", false);
+    warnMarginMph = prefs.getInt("warn_margin", 0);
+    applyKeepScreenOn(prefs.getBoolean("keep_screen", true));
     setContentView(buildUi());
+    applyMapSettings();
     showLastTrip();
     setSpeed(-1);
     showTab(prefs.getBoolean("map_tab", false));
@@ -165,11 +174,19 @@ public class MainActivity extends Activity implements LocationListener {
   }
 
   private void showTab(boolean map) {
-    speedPage.setVisibility(map ? View.GONE : View.VISIBLE);
-    mapPage.setVisibility(map ? View.VISIBLE : View.GONE);
-    speedTab.setEnabled(map);
-    mapTab.setEnabled(!map);
-    prefs.edit().putBoolean("map_tab", map).apply();
+    showPage(map ? 1 : 0);
+  }
+
+  /** 0 Speed, 1 Map, 2 Settings. The app reopens on Speed or Map, whichever was last. */
+  private void showPage(int page) {
+    speedPage.setVisibility(page == 0 ? View.VISIBLE : View.GONE);
+    mapPage.setVisibility(page == 1 ? View.VISIBLE : View.GONE);
+    settingsPage.setVisibility(page == 2 ? View.VISIBLE : View.GONE);
+    speedTab.setEnabled(page != 0);
+    mapTab.setEnabled(page != 1);
+    settingsTab.setEnabled(page != 2);
+    if (page < 2) prefs.edit().putBoolean("map_tab", page == 1).apply();
+    else refreshMemoryInfo();
   }
 
   @Override protected void onResume() {
@@ -354,7 +371,7 @@ public class MainActivity extends Activity implements LocationListener {
     speedView.setText(v);
     unitView.setText(metric ? "km/h" : "mph");
     if (mapSpeedView != null) mapSpeedView.setText(v + (metric ? " km/h" : " mph"));
-    boolean over = speedLimitMph > 0 && mps >= 0 && mps * MPS_TO_MPH > speedLimitMph + 0.5;
+    boolean over = speedLimitMph > 0 && mps >= 0 && mps * MPS_TO_MPH > speedLimitMph + warnMarginMph + 0.5;
     int color = over ? 0xFFFF4A3D : Color.WHITE;
     speedView.setTextColor(color);
     if (mapSpeedView != null) mapSpeedView.setTextColor(color);
@@ -467,18 +484,6 @@ public class MainActivity extends Activity implements LocationListener {
     });
     root.addView(tripButton, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(64)));
 
-    unitButton = new Button(this);
-    unitButton.setText("Switch mph / km/h");
-    unitButton.setOnClickListener(new View.OnClickListener() {
-      @Override public void onClick(View v) {
-        metric = !metric;
-        prefs.edit().putBoolean("metric", metric).apply();
-        setSpeed(lastMps);
-        refreshTrip();
-        showLastTrip();
-      }
-    });
-    root.addView(unitButton, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
     lastTripView = text(14, 0xFF999999, false);
     lastTripView.setPadding(0, dp(12), 0, 0);
@@ -494,8 +499,9 @@ public class MainActivity extends Activity implements LocationListener {
     scroll.addView(root);
     speedPage = scroll;
     mapPage = buildMapPage();
+    settingsPage = buildSettingsPage();
 
-    // Tabs: Speed | Map
+    // Tabs: Speed | Map | Settings
     LinearLayout tabs = new LinearLayout(this);
     tabs.setOrientation(LinearLayout.HORIZONTAL);
     tabs.setBackgroundColor(0xFF111111);
@@ -513,12 +519,21 @@ public class MainActivity extends Activity implements LocationListener {
         showTab(true);
       }
     });
+    settingsTab = new Button(this);
+    settingsTab.setText("Settings");
+    settingsTab.setOnClickListener(new View.OnClickListener() {
+      @Override public void onClick(View v) {
+        showPage(2);
+      }
+    });
     tabs.addView(speedTab, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
     tabs.addView(mapTab, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+    tabs.addView(settingsTab, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
 
     FrameLayout pages = new FrameLayout(this);
     pages.addView(speedPage, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     pages.addView(mapPage, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    pages.addView(settingsPage, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
     LinearLayout outer = new LinearLayout(this);
     outer.setOrientation(LinearLayout.VERTICAL);
@@ -626,6 +641,10 @@ public class MainActivity extends Activity implements LocationListener {
             .setNegativeButton("Cancel", null)
             .show();
       }
+
+      @Override public void onPlaceTap(String name, int kind, final float x, final float y) {
+        showPlace(name, kind, x, y);
+      }
     });
     controls.addView(plus);
     controls.addView(minus);
@@ -671,6 +690,201 @@ public class MainActivity extends Activity implements LocationListener {
     bottom.addView(credit, clp);
     page.addView(bottom, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
     return page;
+  }
+
+  // ---------- Settings ----------
+
+  private void applyKeepScreenOn(boolean on) {
+    if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+  }
+
+  private void applyMapSettings() {
+    mapView.setShowBuildings(prefs.getBoolean("show_buildings", true));
+    mapView.setShowTracks(prefs.getBoolean("show_tracks", true));
+    for (int g = 0; g < MapData.GROUP_LABELS.length; g++) mapView.setPoiGroup(g, prefs.getBoolean("poi_g" + g, true));
+  }
+
+  private TextView sectionTitle(LinearLayout parent, String label) {
+    TextView t = text(15, 0xFFFF6A00, true);
+    t.setText(label);
+    t.setGravity(Gravity.LEFT);
+    t.setPadding(0, dp(18), 0, dp(4));
+    parent.addView(t);
+    return t;
+  }
+
+  private TextView note(LinearLayout parent, String s) {
+    TextView t = text(13, 0xFF999999, false);
+    t.setText(s);
+    t.setGravity(Gravity.LEFT);
+    t.setPadding(dp(4), 0, 0, dp(6));
+    parent.addView(t);
+    return t;
+  }
+
+  private interface Toggle {
+    void set(boolean on);
+  }
+
+  private CheckBox check(LinearLayout parent, String label, final String key, boolean def, final Toggle then) {
+    CheckBox cb = new CheckBox(this);
+    cb.setText(label);
+    cb.setTextColor(Color.WHITE);
+    cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+    cb.setChecked(prefs.getBoolean(key, def));
+    cb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+      @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+        prefs.edit().putBoolean(key, on).apply();
+        if (then != null) then.set(on);
+      }
+    });
+    parent.addView(cb);
+    return cb;
+  }
+
+  private RadioGroup choice(LinearLayout parent, String[] labels, int selected, final RadioGroup.OnCheckedChangeListener l) {
+    RadioGroup g = new RadioGroup(this);
+    g.setOrientation(RadioGroup.VERTICAL);
+    for (int i = 0; i < labels.length; i++) {
+      RadioButton rb = new RadioButton(this);
+      rb.setId(1000 + i);
+      rb.setText(labels[i]);
+      rb.setTextColor(Color.WHITE);
+      rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+      g.addView(rb);
+    }
+    g.check(1000 + selected);
+    g.setOnCheckedChangeListener(l);
+    parent.addView(g);
+    return g;
+  }
+
+  private View buildSettingsPage() {
+    LinearLayout root = new LinearLayout(this);
+    root.setOrientation(LinearLayout.VERTICAL);
+    root.setPadding(dp(16), dp(4), dp(16), dp(24));
+
+    sectionTitle(root, "Units");
+    choice(root, new String[] {"Miles (mph)", "Kilometres (km/h)"}, metric ? 1 : 0, new RadioGroup.OnCheckedChangeListener() {
+      @Override public void onCheckedChanged(RadioGroup g, int id) {
+        metric = id == 1001;
+        prefs.edit().putBoolean("metric", metric).apply();
+        setSpeed(lastMps);
+        showSpeedLimit(speedLimitMph);
+        refreshTrip();
+        showLastTrip();
+        updateNavUi();
+      }
+    });
+
+    sectionTitle(root, "Speed warning");
+    note(root, "Your speed turns red when you go over the posted limit by:");
+    int[] margins = {0, 5, 10};
+    int sel = 0;
+    for (int i = 0; i < margins.length; i++) if (margins[i] == warnMarginMph) sel = i;
+    choice(root, new String[] {"Any amount", "More than 5 mph", "More than 10 mph"}, sel, new RadioGroup.OnCheckedChangeListener() {
+      @Override public void onCheckedChanged(RadioGroup g, int id) {
+        warnMarginMph = new int[] {0, 5, 10}[id - 1000];
+        prefs.edit().putInt("warn_margin", warnMarginMph).apply();
+        setSpeed(lastMps);
+      }
+    });
+
+    sectionTitle(root, "Places on the map");
+    note(root, "Gas, food and health show at normal driving zoom; the rest show a little closer in. Tap a place for directions.");
+    for (int g = 0; g < MapData.GROUP_LABELS.length; g++) {
+      final int group = g;
+      check(root, MapData.GROUP_LABELS[g], "poi_g" + g, true, new Toggle() {
+        @Override public void set(boolean on) {
+          mapView.setPoiGroup(group, on);
+        }
+      });
+    }
+
+    sectionTitle(root, "Map");
+    check(root, "Building outlines (street level)", "show_buildings", true, new Toggle() {
+      @Override public void set(boolean on) {
+        mapView.setShowBuildings(on);
+      }
+    });
+    check(root, "Dirt and ranch roads", "show_tracks", true, new Toggle() {
+      @Override public void set(boolean on) {
+        mapView.setShowTracks(on);
+      }
+    });
+    check(root, "Use dirt and ranch roads for directions", "route_tracks", false, null);
+    note(root, "Off by default: many are gated or private even when the map doesn't say so.");
+
+    sectionTitle(root, "Screen");
+    check(root, "Keep the screen on", "keep_screen", true, new Toggle() {
+      @Override public void set(boolean on) {
+        applyKeepScreenOn(on);
+      }
+    });
+
+    sectionTitle(root, "Memory");
+    memoryView = text(14, 0xFFCCCCCC, false);
+    memoryView.setGravity(Gravity.LEFT);
+    root.addView(memoryView);
+
+    TextView about = text(12, 0xFF777777, false);
+    about.setGravity(Gravity.LEFT);
+    about.setPadding(0, dp(18), 0, 0);
+    about.setText("Kudari Lite test build \u00B7 Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT
+        + ")\nMap data \u00A9 OpenStreetMap contributors, ODbL");
+    root.addView(about);
+
+    ScrollView scroll = new ScrollView(this);
+    scroll.setBackgroundColor(0xFF111111);
+    scroll.addView(root);
+    return scroll;
+  }
+
+  /** What the app uses now against what Android allows it, so the 1 GB phone can be checked. */
+  private void refreshMemoryInfo() {
+    if (memoryView == null) return;
+    Runtime rt = Runtime.getRuntime();
+    long mb = 1024 * 1024;
+    long used = (rt.totalMemory() - rt.freeMemory()) / mb, max = rt.maxMemory() / mb;
+    StringBuilder sb = new StringBuilder();
+    sb.append("App memory in use: ").append(used).append(" MB of ").append(max).append(" MB allowed");
+    ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+    if (am != null) {
+      ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+      am.getMemoryInfo(mi);
+      sb.append("\nPhone memory free: ").append(mi.availMem / mb).append(" MB");
+      if (Build.VERSION.SDK_INT >= 16) sb.append(" of ").append(mi.totalMem / mb).append(" MB");
+      if (mi.lowMemory) sb.append(" (low)");
+    }
+    if (mapData != null) {
+      sb.append("\nMap areas kept in memory: up to ").append(mapData.maxTiles()).append(" for roads, ")
+          .append(mapData.maxBuildingTiles()).append(" for buildings");
+      sb.append(String.format(Locale.US, "\nOffline map: %s, %,d buildings", mapData.name, mapData.buildingCount));
+    }
+    memoryView.setText(sb.toString());
+  }
+
+  private void showPlace(final String name, int kind, final float x, final float y) {
+    StringBuilder msg = new StringBuilder();
+    String label = MapData.kindLabel(kind);
+    if (label.length() > 0) msg.append(Character.toUpperCase(label.charAt(0))).append(label.substring(1));
+    if (mapData != null && !Double.isNaN(lastLat)) {
+      float px = (float) mapData.projX(lastLon), py = (float) mapData.projY(lastLat);
+      float m = (float) Math.hypot(x - px, y - py) * mapData.cosAt(y);
+      if (msg.length() > 0) msg.append(" \u00B7 ");
+      msg.append(Navigator.distanceText(m, metric)).append(" away");
+    }
+    new AlertDialog.Builder(this)
+        .setTitle(name == null || name.length() == 0 ? "Place" : name)
+        .setMessage(msg.toString())
+        .setPositiveButton("Directions", new DialogInterface.OnClickListener() {
+          @Override public void onClick(DialogInterface d, int which) {
+            startRouteTo(x, y, name);
+          }
+        })
+        .setNegativeButton("Close", null)
+        .show();
   }
 
   // ---------- Speed limit ----------
@@ -765,14 +979,17 @@ public class MainActivity extends Activity implements LocationListener {
     final float heading = lastTripPoint != null && lastTripPoint.hasBearing() && lastMps > 2 ? lastTripPoint.getBearing() : -1;
     final float dx = destX, dy = destY;
     final MapData m = mapData;
+    final boolean useTracks = prefs.getBoolean("route_tracks", false);
     new Thread(new Runnable() {
       @Override public void run() {
         String error = null;
         Router.Route r = null;
         try {
           if (router == null) router = new Router(m);
-          MapData.Snap from = m.nearestRoad(sx, sy, 300, heading, MapData.CLASSES - 1);
-          MapData.Snap to = m.nearestRoad(dx, dy, 1500, -1, MapData.CLASSES - 1);
+          router.useTracks = useTracks;
+          int maxClass = useTracks ? MapData.CLASS_TRACK : MapData.CLASS_TRACK - 1;
+          MapData.Snap from = m.nearestRoad(sx, sy, 300, heading, maxClass);
+          MapData.Snap to = m.nearestRoad(dx, dy, 1500, -1, maxClass);
           if (from == null) error = "No mapped road near you";
           else if (to == null) error = "No mapped road near the destination";
           else {

@@ -21,16 +21,23 @@ final class MapView extends View {
 
     /** Long press on the map, in projected metres. */
     void onLongPress(float x, float y);
+
+    /** Tap on a place of interest. */
+    void onPlaceTap(String name, int kind, float x, float y);
   }
 
-  // Smallest zoom (px per metre) at which each road class is drawn: motorway .. residential.
-  private static final float[] MIN_SCALE = {0f, 0f, 0.0015f, 0.006f, 0.04f, 0.08f, 0.3f};
-  private static final float POI_SCALE = 0.35f, POI_LABEL_SCALE = 0.7f;
+  // Smallest zoom (px per metre) at which each road class is drawn: motorway .. service, track.
+  private static final float[] MIN_SCALE = {0f, 0f, 0.0015f, 0.006f, 0.04f, 0.08f, 0.3f, 0.15f};
+  // Places of interest: the main kinds (gas, food, health) show from the default driving zoom, the
+  // rest a little closer in, names closer still. Dots and names never overlap each other.
+  private static final float POI_MAIN_SCALE = 0.08f, POI_ALL_SCALE = 0.2f, POI_LABEL_SCALE = 0.4f;
+  // Buildings: street level only, so at most a few building tiles are ever needed.
+  private static final float BUILDING_SCALE = 0.45f;
   // Road width in metres, so roads grow as you zoom in, with a minimum in pixels.
-  private static final float[] WIDTH_M = {16f, 14f, 12f, 10f, 8f, 6f, 4f};
-  private static final float[] MIN_PX = {2.2f, 2f, 1.6f, 1.3f, 1f, 1f, 0.8f};
+  private static final float[] WIDTH_M = {16f, 14f, 12f, 10f, 8f, 6f, 4f, 3.5f};
+  private static final float[] MIN_PX = {2.2f, 2f, 1.6f, 1.3f, 1f, 1f, 0.8f, 0.8f};
   private static final int[] COLOR = {
-      0xFFFF8A3D, 0xFFFFB14D, 0xFFE8D27A, 0xFFBDBDBD, 0xFF9A9A9A, 0xFF6E6E6E, 0xFF4E4E4E};
+      0xFFFF8A3D, 0xFFFFB14D, 0xFFE8D27A, 0xFFBDBDBD, 0xFF9A9A9A, 0xFF6E6E6E, 0xFF4E4E4E, 0xFF7A6548};
   private static final float MIN_ZOOM = 0.0002f;
   private static final float MAX_ZOOM = 4f;
 
@@ -73,6 +80,25 @@ final class MapView extends View {
   private float lastX, lastY;
   private boolean dragging;
 
+  // Settings.
+  private boolean showTracks = true, showBuildings = true;
+  private final boolean[] poiGroups = {true, true, true, true, true, true};
+
+  void setShowTracks(boolean on) {
+    showTracks = on;
+    invalidate();
+  }
+
+  void setShowBuildings(boolean on) {
+    showBuildings = on;
+    invalidate();
+  }
+
+  void setPoiGroup(int group, boolean on) {
+    poiGroups[group] = on;
+    invalidate();
+  }
+
   MapView(Context context) {
     super(context);
     density = context.getResources().getDisplayMetrics().density;
@@ -98,6 +124,10 @@ final class MapView extends View {
       }
     });
     gestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+      @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+        return tapPlace(e.getX(), e.getY());
+      }
+
       @Override public void onLongPress(MotionEvent e) {
         if (map == null || scaleDetector.isInProgress() || dragging) return;
         float x = cx + (e.getX() - getWidth() / 2f) / scale;
@@ -285,6 +315,7 @@ final class MapView extends View {
 
   @Override protected void onDraw(Canvas c) {
     int w = getWidth(), h = getHeight();
+    drawnCount = 0;
     float halfW = w / 2f, halfH = h / 2f;
     if (map != null) drawRoads(c, w, h, halfW, halfH);
 
@@ -406,8 +437,11 @@ final class MapView extends View {
     }
 
     // Draw minor roads first so major roads sit on top.
+    if (showBuildings && scale >= BUILDING_SCALE) drawBuildings(c, left, top, right, bottom, halfW, halfH);
+
     for (int cls = MapData.CLASSES - 1; cls >= 0; cls--) {
       if (scale < MIN_SCALE[cls]) continue;
+      if (cls == MapData.CLASS_TRACK && !showTracks) continue;
       road.setColor(COLOR[cls]);
       road.setStrokeWidth(Math.max(MIN_PX[cls] * density, WIDTH_M[cls] * scale));
       segCount = 0;
@@ -439,36 +473,206 @@ final class MapView extends View {
       if (segCount > 0) c.drawLines(seg, 0, segCount, road);
     }
 
-    // Places of interest.
-    if (scale >= POI_SCALE) {
-      poiText.setColor(0xFFE0E0E0);
-      poiText.setTextSize(11 * density);
-      poiText.setShadowLayer(2 * density, 0, 0, Color.BLACK);
-      boolean labels = scale >= POI_LABEL_SCALE;
-      for (MapData.Layer t : visibleTiles) {
-        for (int i = 0; i < t.poiCount; i++) {
-          float x = t.poiX[i], y = t.poiY[i];
-          if (x < left || x > right || y < top || y > bottom) continue;
-          float sx = (x - cx) * scale + halfW, sy = (y - cy) * scale + halfH;
-          poiPaint.setColor(poiColor(t.poiKind[i]));
-          c.drawCircle(sx, sy, 4.5f * density, poiPaint);
-          if (labels) {
-            String n = map.name(t.poiName[i]);
-            if (n != null) c.drawText(n, sx + 7 * density, sy + 4 * density, poiText);
+    if (scale >= POI_MAIN_SCALE) drawPlaces(c, w, h, left, top, right, bottom, halfW, halfH);
+  }
+
+  // ---------- Buildings ----------
+
+  private final Paint buildingPaint = new Paint();
+  private final java.util.ArrayList<MapData.Buildings> visibleBuildings = new java.util.ArrayList<MapData.Buildings>();
+
+  private void drawBuildings(Canvas c, float left, float top, float right, float bottom, float halfW, float halfH) {
+    int c0 = map.tileCol(map.lonOf(left)), c1 = map.tileCol(map.lonOf(right));
+    int r0 = map.tileRow(map.latOf(bottom)), r1 = map.tileRow(map.latOf(top));
+    int n = (c1 - c0 + 1) * (r1 - r0 + 1);
+    if (n > 12) return;
+    // Nearest tiles to the middle of the screen first, no more than the cache holds (so a big
+    // screen never makes the phone read the same tiles over and over).
+    int[] ids = new int[n];
+    float[] dist = new float[n];
+    double midLat = map.latOf(cy), midLon = map.lonOf(cx);
+    int kk = 0;
+    for (int r = r0; r <= r1; r++) {
+      for (int cc = c0; cc <= c1; cc++) {
+        ids[kk] = r * map.cols + cc;
+        double tl = map.minLat + (r + 0.5) * map.tileDeg, tn = map.minLon + (cc + 0.5) * map.tileDeg;
+        dist[kk] = (float) (Math.abs(tl - midLat) + Math.abs(tn - midLon));
+        kk++;
+      }
+    }
+    for (int a = 1; a < n; a++) {
+      for (int b = a; b > 0 && dist[b] < dist[b - 1]; b--) {
+        float td = dist[b];
+        dist[b] = dist[b - 1];
+        dist[b - 1] = td;
+        int ti = ids[b];
+        ids[b] = ids[b - 1];
+        ids[b - 1] = ti;
+      }
+    }
+    visibleBuildings.clear();
+    int max = Math.min(n, map.maxBuildingTiles());
+    for (int a = 0; a < max; a++) {
+      int id = ids[a];
+      if (!map.buildingsHaveData(id)) continue;
+      MapData.Buildings b = map.buildingsIfLoaded(id);
+      if (b == null) map.requestBuildings(id);
+      else visibleBuildings.add(b);
+    }
+    if (visibleBuildings.isEmpty()) return;
+    buildingPaint.setColor(scale >= 1.2f ? 0xFF4A5260 : 0xFF3A414C);
+    buildingPaint.setStrokeWidth(Math.max(1f, density * 0.8f));
+    segCount = 0;
+    int cells = MapData.BCELLS * MapData.BCELLS;
+    for (MapData.Buildings b : visibleBuildings) {
+      float[] box = b.cellBox;
+      short[] xs = b.x, ys = b.y;
+      // Screen x of point p = ((ox + x/2) - cx) * scale + halfW = x * hs + bx.
+      float hs = scale * 0.5f;
+      float bx = (b.ox - cx) * scale + halfW, by = (b.oy - cy) * scale + halfH;
+      for (int cell = 0; cell < cells; cell++) {
+        int k = cell * 4;
+        if (box[k] > right || box[k + 2] < left || box[k + 1] > bottom || box[k + 3] < top) continue;
+        for (int i = b.cellStart[cell]; i < b.cellStart[cell + 1]; i++) {
+          int s0 = b.start[i], e = b.start[i + 1];
+          float fx = xs[s0] * hs + bx, fy = ys[s0] * hs + by;
+          if (fx < -400 || fy < -400 || fx > halfW * 2 + 400 || fy > halfH * 2 + 400) continue;
+          if (segCount + 4 * (e - s0) > seg.length) {
+            if (segCount > 0) c.drawLines(seg, 0, segCount, buildingPaint);
+            segCount = 0;
+            ensureSeg(4 * (e - s0));
+          }
+          float px = fx, py = fy;
+          for (int p = s0 + 1; p <= e; p++) {
+            float qx = p < e ? xs[p] * hs + bx : fx, qy = p < e ? ys[p] * hs + by : fy;
+            seg[segCount++] = px;
+            seg[segCount++] = py;
+            seg[segCount++] = qx;
+            seg[segCount++] = qy;
+            px = qx;
+            py = qy;
           }
         }
       }
     }
+    if (segCount > 0) c.drawLines(seg, 0, segCount, buildingPaint);
+    segCount = 0;
+  }
+
+  // ---------- Places of interest ----------
+
+  private static final int MAX_DRAWN = 400, MAX_LABELS = 40;
+  private final float[] drawnX = new float[MAX_DRAWN], drawnY = new float[MAX_DRAWN];
+  private final MapData.Layer[] drawnLayer = new MapData.Layer[MAX_DRAWN];
+  private final int[] drawnIdx = new int[MAX_DRAWN];
+  private int drawnCount;
+  private boolean[] occupied = new boolean[0];
+  private final float[] labelBox = new float[MAX_LABELS * 4];
+
+  private void drawPlaces(Canvas c, int w, int h, float left, float top, float right, float bottom, float halfW, float halfH) {
+    float cell = 20 * density, r = 7.5f * density;
+    int gw = (int) (w / cell) + 1, gh = (int) (h / cell) + 1;
+    if (occupied.length < gw * gh) occupied = new boolean[gw * gh];
+    else java.util.Arrays.fill(occupied, 0, gw * gh, false);
+    drawnCount = 0;
+    int labels = 0;
+    boolean all = scale >= POI_ALL_SCALE, withLabels = scale >= POI_LABEL_SCALE;
+    poiText.setColor(0xFFE8E8E8);
+    poiText.setTextSize(11 * density);
+    poiText.setShadowLayer(2 * density, 0, 0, Color.BLACK);
+    glyph.setColor(Color.WHITE);
+    glyph.setTextSize(10 * density);
+    glyph.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+    glyph.setTextAlign(Paint.Align.CENTER);
+    dotRing.setStyle(Paint.Style.FILL);
+    // Pass 0: gas, food, health (what a driver looks for). Pass 1: everything else.
+    for (int pass = 0; pass < 2 && drawnCount < MAX_DRAWN; pass++) {
+      if (pass == 1 && !all) break;
+      for (MapData.Layer t : visibleTiles) {
+        for (int i = 0; i < t.poiCount && drawnCount < MAX_DRAWN; i++) {
+          int kind = t.poiKind[i];
+          int g = MapData.groupOf(kind);
+          if (g < 0 || !poiGroups[g] || (g <= 2) != (pass == 0)) continue;
+          float x = t.poiX[i], y = t.poiY[i];
+          if (x < left || x > right || y < top || y > bottom) continue;
+          float sx = (x - cx) * scale + halfW, sy = (y - cy) * scale + halfH;
+          int gx = (int) (sx / cell), gy = (int) (sy / cell);
+          if (gx < 0 || gy < 0 || gx >= gw || gy >= gh || occupied[gy * gw + gx]) continue;
+          occupied[gy * gw + gx] = true;
+          c.drawCircle(sx, sy, r + density, dotRing);
+          poiPaint.setColor(poiColor(kind));
+          c.drawCircle(sx, sy, r, poiPaint);
+          c.drawText(MapData.glyphOf(kind), sx, sy + 3.5f * density, glyph);
+          drawnX[drawnCount] = sx;
+          drawnY[drawnCount] = sy;
+          drawnLayer[drawnCount] = t;
+          drawnIdx[drawnCount] = i;
+          drawnCount++;
+        }
+      }
+    }
+    if (!withLabels) return;
+    for (int d = 0; d < drawnCount && labels < MAX_LABELS; d++) {
+      String n = map.name(drawnLayer[d].poiName[drawnIdx[d]]);
+      if (n == null || n.length() == 0) continue;
+      if (n.length() > 28) n = n.substring(0, 27) + "\u2026";
+      float lx = drawnX[d] + r + 3 * density, ly = drawnY[d] + 4 * density;
+      float lw = poiText.measureText(n), lt = ly - 11 * density, lb = ly + 3 * density;
+      if (lx + lw > w) continue;
+      boolean clash = false;
+      for (int k = 0; k < labels && !clash; k++) {
+        int b = k * 4;
+        clash = lx < labelBox[b + 2] && lx + lw > labelBox[b] && lt < labelBox[b + 3] && lb > labelBox[b + 1];
+      }
+      // Do not write over other places' dots either.
+      for (int o = 0; o < drawnCount && !clash; o++) {
+        if (o == d) continue;
+        clash = drawnX[o] + r > lx && drawnX[o] - r < lx + lw && drawnY[o] + r > lt && drawnY[o] - r < lb;
+      }
+      if (clash) continue;
+      int b = labels * 4;
+      labelBox[b] = lx;
+      labelBox[b + 1] = lt;
+      labelBox[b + 2] = lx + lw;
+      labelBox[b + 3] = lb;
+      labels++;
+      c.drawText(n, lx, ly, poiText);
+    }
+  }
+
+  private final Paint glyph = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+  /** Opens the place under a tap, if any. */
+  private boolean tapPlace(float x, float y) {
+    if (listener == null || map == null) return false;
+    float best = 26 * density;
+    best *= best;
+    int pick = -1;
+    for (int d = 0; d < drawnCount; d++) {
+      float dx = drawnX[d] - x, dy = drawnY[d] - y, d2 = dx * dx + dy * dy;
+      if (d2 < best) {
+        best = d2;
+        pick = d;
+      }
+    }
+    if (pick < 0) return false;
+    MapData.Layer t = drawnLayer[pick];
+    int i = drawnIdx[pick];
+    if (i >= t.poiCount) return false;
+    listener.onPlaceTap(map.name(t.poiName[i]), t.poiKind[i], t.poiX[i], t.poiY[i]);
+    return true;
   }
 
   private static int poiColor(int kind) {
     switch (kind) {
-      case 10: case 11: case 32: return 0xFF4CAF50;          // fuel, charging, car service
-      case 12: case 13: case 14: case 15: return 0xFFFF9800; // food and drink
-      case 20: case 21: return 0xFFF44336;                   // pharmacy, hospital
-      case 22: case 23: return 0xFF2196F3;                   // police, fire
-      case 26: return 0xFF9C27B0;                            // hotel
-      default: return 0xFFBDBDBD;
+      case 10: case 11: case 32: return 0xFF2E9E44;          // fuel, charging, car service
+      case 12: case 13: case 14: case 15: return 0xFFE8820C; // food and drink
+      case 20: case 21: return 0xFFE53935;                   // pharmacy, hospital
+      case 22: case 23: return 0xFF1E73D8;                   // police, fire
+      case 16: case 17: case 18: case 19: return 0xFF00897B; // shopping
+      case 26: case 27: case 33: case 34: return 0xFF8E44AD; // hotel, sights, cinema, airport
+      case 28: return 0xFF558B2F;                            // park
+      default: return 0xFF6D7680;
     }
   }
 
