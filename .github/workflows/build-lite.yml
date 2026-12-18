@@ -3,7 +3,7 @@ name: Build Kudari Lite (old phones)
 # Kudari Lite is a separate tiny test app for Android 4.0.3+ (see lite/). It is kept out of the
 # main v1.0.x releases on purpose: the main app's updater installs the first .apk it finds on the
 # latest release, so a Lite APK there could be offered to phones as a Kudari update. Lite goes to
-# its own lite-test pre-release instead, from pull requests and from main after a merge.
+# its own pre-release instead (tag v1.1.0-lite.<run number>), from pull requests and from main after a merge.
 on:
   push:
     branches: [ main ]
@@ -71,7 +71,31 @@ jobs:
           python3 -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet osmium numpy
           /tmp/venv/bin/python lite/tools/build_map.py /tmp/osm/roads.osm.pbf /tmp/osm/pois.osm.pbf /tmp/osm/places.osm.pbf /tmp/osm/buildings.osm.pbf lite/src/main/assets/map.klm
 
+      # One fixed signing key, so a new Lite build installs over the old one. It is the same
+      # DEBUG_KEYSTORE_BASE64 secret the main app uses (Lite has its own app id, so the two never
+      # replace each other). Builds that publish a release stop if it is missing; only a pull
+      # request from a fork, which publishes nothing, falls back to a throwaway key.
+      - name: Restore signing key
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/lite.keystore"
+          elif [ "$FORK_PR" = "true" ]; then
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret not set; using a throwaway key for this fork build."
+            keytool -genkey -keystore "$RUNNER_TEMP/lite.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "::error::DEBUG_KEYSTORE_BASE64 secret not set. Refusing to publish a Lite build that cannot install over the last one."
+            exit 1
+          fi
+          keytool -list -v -keystore "$RUNNER_TEMP/lite.keystore" -alias androiddebugkey -storepass android | grep -E "SHA256:"
+
       - name: Build Lite APK
+        env:
+          LITE_KEYSTORE_PATH: ${{ runner.temp }}/lite.keystore
+          # Matches the release tag (v1.1.0-lite.<run number>) and keeps every build newer than the last.
+          LITE_BUILD_NUMBER: ${{ github.run_number }}
         run: |
           chmod +x gradlew
           ./gradlew -p lite assembleDebug
@@ -81,6 +105,9 @@ jobs:
           mkdir -p dist
           cp lite/build/outputs/apk/debug/*.apk "dist/kudari-lite.apk"
           ls -la lite/src/main/assets/map.klm dist/kudari-lite.apk
+          # The signing certificate, to compare with the key restored above.
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          "$apksigner" verify --print-certs dist/kudari-lite.apk | grep -E "SHA-256"
 
       - uses: actions/upload-artifact@v4
         with:
