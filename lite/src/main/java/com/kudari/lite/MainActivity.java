@@ -1279,7 +1279,7 @@ public class MainActivity extends Activity implements LocationListener {
       }
     });
 
-    LinearLayout warn = section(root, "Speed warning");
+    LinearLayout warn = section(root, "Speed Warning");
     note(warn, "Your speed turns red when you go over the posted limit by:");
     int[] margins = {0, 5, 10};
     int sel = 0;
@@ -1322,7 +1322,7 @@ public class MainActivity extends Activity implements LocationListener {
     dir.addView(clearHome, ui.cardParams(4));
     note(dir, "Set Home from a place's card, or by pressing and holding the map.");
 
-    LinearLayout places = section(root, "Places on the map");
+    LinearLayout places = section(root, "Places on the Map");
     note(places, "Gas, food and health show at normal driving zoom; the rest show a little closer in. Tap a place for directions.");
     for (int g = 0; g < MapData.GROUP_LABELS.length; g++) {
       final int group = g;
@@ -1345,7 +1345,7 @@ public class MainActivity extends Activity implements LocationListener {
       }
     });
 
-    LinearLayout screen = section(root, "Drive screen");
+    LinearLayout screen = section(root, "Drive Screen");
     check(screen, "Keep the screen on", "keep_screen", true, new Toggle() {
       @Override public void set(boolean on) {
         applyKeepScreenOn(on);

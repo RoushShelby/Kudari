@@ -1821,13 +1821,13 @@ private fun ProfilePictureDialog(
     )
 }
 
-/** The top-level Settings menus. Fun settings holds the tinkering options, kept out of the way. */
+/** The top-level Settings menus. Fun Settings holds the tinkering options, kept out of the way. */
 internal enum class SettingsPage(val title: String, val blurb: String, val icon: ImageVector, val testTag: String) {
     DRIVING("Driving", "Speed display, units, alerts and tolls", Icons.Rounded.Speed, "settings_menu_driving"),
     APPEARANCE("Appearance", "Light or dark, map style, UI style and colors", Icons.Rounded.Palette, "settings_menu_appearance"),
-    BACKUP("Backup & account", "Google sign-in and Drive backup", Icons.Rounded.CloudDone, "settings_menu_backup"),
+    BACKUP("Backup & Account", "Google sign-in and Drive backup", Icons.Rounded.CloudDone, "settings_menu_backup"),
     ABOUT("About & Updates", "Safety, privacy, map credits and version", Icons.Rounded.Info, "settings_menu_about"),
-    FUN("Fun settings", "Route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
+    FUN("Fun Settings", "Route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
 }
 
 @Composable
