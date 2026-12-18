@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -142,35 +143,40 @@ fun PaceNoteSign(
         PaceNoteGrade.STRAIGHT, PaceNoteGrade.KEEP, PaceNoteGrade.EXIT -> ""
         else -> note.grade.label
     }
+    // A short call ("Sq", "6", "R2") sits in the sign's lower-left corner. The square shrinks
+    // toward the upper right to leave that corner free, so the call never lands on the arrow.
+    val shortCall = label.isNotEmpty() && label.length <= 2
     Box(modifier = modifier.size(size)) {
         Canvas(modifier = Modifier.size(size)) {
             val w = this.size.width
             val inset = w * 0.1f
-            val boxSize = w - inset * 2
+            val boxSize = if (shortCall) w * 0.74f else w - inset * 2
+            val left = if (shortCall) w - boxSize - w * 0.04f else inset
+            val top = if (shortCall) w * 0.04f else inset
             val stroke = w * 0.065f
             // A slight forward lean, like a sign painted on a rally co-driver's screen.
             rotate(degrees = -5f) {
                 drawRoundRect(
                     color = Color(0xFF2A1618).copy(alpha = 0.92f),
-                    topLeft = Offset(inset, inset),
+                    topLeft = Offset(left, top),
                     size = Size(boxSize, boxSize),
                     cornerRadius = CornerRadius(boxSize * 0.2f)
                 )
                 drawRoundRect(
                     color = accent,
-                    topLeft = Offset(inset, inset),
+                    topLeft = Offset(left, top),
                     size = Size(boxSize, boxSize),
                     cornerRadius = CornerRadius(boxSize * 0.2f),
                     style = Stroke(width = stroke)
                 )
-                fun map(p: Pair<Float, Float>) = Offset(inset + p.first * boxSize, inset + p.second * boxSize)
+                fun map(p: Pair<Float, Float>) = Offset(left + p.first * boxSize, top + p.second * boxSize)
                 when (note.grade) {
                     PaceNoteGrade.FINISH -> {
                         // Chequered flag block
                         val cells = 4
                         val cell = boxSize * 0.5f / cells
-                        val ox = inset + boxSize * 0.25f
-                        val oy = inset + boxSize * 0.22f
+                        val ox = left + boxSize * 0.25f
+                        val oy = top + boxSize * 0.22f
                         for (r in 0 until 3) for (c in 0 until cells) {
                             drawRect(
                                 color = if ((r + c) % 2 == 0) Color.White else Color(0xFF18181B),
@@ -182,8 +188,8 @@ fun PaceNoteSign(
                     PaceNoteGrade.START -> {
                         drawLine(
                             color = Color(0xFF22E06B),
-                            start = Offset(inset + boxSize * 0.2f, inset + boxSize * 0.42f),
-                            end = Offset(inset + boxSize * 0.8f, inset + boxSize * 0.42f),
+                            start = Offset(left + boxSize * 0.2f, top + boxSize * 0.42f),
+                            end = Offset(left + boxSize * 0.8f, top + boxSize * 0.42f),
                             strokeWidth = stroke * 1.2f,
                             cap = StrokeCap.Round
                         )
@@ -230,11 +236,15 @@ fun PaceNoteSign(
         }
         if (label.isNotEmpty()) {
             val isWord = label.length > 2
+            // Sized from the sign, not the phone's font size setting, so it keeps its place.
+            val density = LocalDensity.current
+            val fontSize = with(density) { (size * if (isWord) 0.17f else 0.30f).toSp() }
+            val lineHeight = with(density) { (size * if (isWord) 0.19f else 0.32f).toSp() }
             Text(
                 text = label,
                 style = TextStyle(
-                    fontSize = if (isWord) (size.value * 0.17f).sp else (size.value * 0.36f).sp,
-                    lineHeight = if (isWord) (size.value * 0.19f).sp else (size.value * 0.38f).sp,
+                    fontSize = fontSize,
+                    lineHeight = lineHeight,
                     fontWeight = FontWeight.Black,
                     fontStyle = FontStyle.Italic,
                     color = Color.White,
