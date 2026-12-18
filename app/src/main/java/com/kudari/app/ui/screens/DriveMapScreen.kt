@@ -683,14 +683,18 @@ fun DriveMapScreen(
                 )
             }
 
-            // Bottom-Left: trip info box while navigating, above the OSM attribution
+            // Bottom-Left: the OSM attribution, then the trip info box while navigating, so the
+            // trip box's bottom lines up with the speed signs in the opposite corner. Both corners
+            // stay above the gesture bar.
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .zIndex(3f)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
                 if (showTripBox && activeRoute != null) {
                     val remainingMeters = paceNote?.remainingMeters?.takeIf { it > 0.0 }
                         ?: activeRoute.distanceMeters
@@ -714,7 +718,6 @@ fun DriveMapScreen(
                         )
                     )
                 }
-                OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
             }
 
             // Bottom-Right Corner: Current Speed (toggleable in Settings) + Speed Limit Sign
@@ -731,7 +734,8 @@ fun DriveMapScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .zIndex(3f)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING)
             )
         } else if (speedometerOnly) {
             // =========================================================================
