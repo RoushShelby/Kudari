@@ -37,7 +37,7 @@ final class MapView extends View {
   private static final float[] MIN_SCALE = {0f, 0f, 0.0015f, 0.006f, 0.04f, 0.08f, 0.3f, 0.15f};
   // Places of interest: the main kinds (gas, food, health) show from the default driving zoom, the
   // rest a little closer in, names closer still. Dots and names never overlap each other.
-  private static final float POI_MAIN_SCALE = 0.08f, POI_ALL_SCALE = 0.2f, POI_LABEL_SCALE = 0.4f;
+  private static final float POI_MAIN_SCALE = 0.08f, POI_ALL_SCALE = 0.2f, POI_LABEL_SCALE = 0.1f;
   // Buildings: street level only, so at most a few building tiles are ever needed.
   private static final float BUILDING_SCALE = 0.45f;
   // Road width in metres, so roads grow as you zoom in, with a minimum in pixels.
@@ -364,6 +364,11 @@ final class MapView extends View {
   @Override protected void onDetachedFromWindow() {
     super.onDetachedFromWindow();
     renderer.stop();
+  }
+
+  /** Redraws the map from the data, loading what is missing (after coming back to the app). */
+  void refresh() {
+    markDirty();
   }
 
   private void markDirty() {
@@ -887,7 +892,9 @@ final class MapView extends View {
       }
     }
     if (!withLabels) return;
-    for (int d = 0; d < drawnCount && labels < MAX_LABELS; d++) {
+    // Names show at normal driving zoom; fewer of them until zoomed in, to keep frames quick.
+    int maxLabels = scale >= 0.4f ? MAX_LABELS : MAX_LABELS / 2;
+    for (int d = 0; d < drawnCount && labels < maxLabels; d++) {
       String n = map.name(drawnLayer[d].poiName[drawnIdx[d]]);
       if (n == null || n.length() == 0) continue;
       if (n.length() > 28) n = n.substring(0, 27) + "\u2026";

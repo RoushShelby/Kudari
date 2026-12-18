@@ -294,7 +294,7 @@ final class MapData {
       src.read(pos + r.pos, str, len);
       s = new String(str, "UTF-8");
     } catch (IOException e) {
-      s = "";
+      return ""; // not cached, so the next look tries again
     }
     nameCache.put(idx, s);
     return s;
@@ -342,6 +342,17 @@ final class MapData {
     }
   }
 
+  /** Stops the background loader for good (the screen that owned this map is gone). */
+  void close() {
+    synchronized (this) {
+      if (loader != null) loader.interrupt();
+      loader = null;
+      loadQueue.clear();
+      queued.clear();
+    }
+    tileListener = null;
+  }
+
   /** Forgets queued loads the view no longer needs (it asks again for what is still on screen). */
   void clearQueue() {
     synchronized (this) {
@@ -377,7 +388,8 @@ final class MapData {
       src.read(bldDataOff + (bldOff[id] & 0xFFFFFFFFL), raw, raw.length);
       b = parseBuildings(new Reader(raw), id);
     } catch (IOException e) {
-      b = Buildings.EMPTY;
+      // Not cached: an empty tile kept here would hide this area's buildings for good.
+      return Buildings.EMPTY;
     }
     synchronized (this) {
       Buildings old = bldTiles.get(id);
@@ -498,7 +510,8 @@ final class MapData {
       src.read(tileDataOff + (tileOff[id] & 0xFFFFFFFFL), b, b.length);
       t = parseLayer(new Reader(b), id);
     } catch (IOException e) {
-      t = Layer.EMPTY;
+      // Not cached: an empty tile kept here would hide this area's streets and places for good.
+      return Layer.EMPTY;
     }
     synchronized (this) {
       Layer old = tiles.get(id);
