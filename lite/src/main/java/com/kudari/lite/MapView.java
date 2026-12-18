@@ -24,7 +24,7 @@ final class MapView extends View {
   }
 
   // Smallest zoom (px per metre) at which each road class is drawn: motorway .. residential.
-  private static final float[] MIN_SCALE = {0f, 0f, 0.0015f, 0.006f, 0.025f, 0.08f, 0.3f};
+  private static final float[] MIN_SCALE = {0f, 0f, 0.0015f, 0.006f, 0.04f, 0.08f, 0.3f};
   private static final float POI_SCALE = 0.35f, POI_LABEL_SCALE = 0.7f;
   // Road width in metres, so roads grow as you zoom in, with a minimum in pixels.
   private static final float[] WIDTH_M = {16f, 14f, 12f, 10f, 8f, 6f, 4f};
@@ -153,7 +153,7 @@ final class MapView extends View {
         postInvalidate();
       }
     });
-    stamp = new int[m.wayCount];
+    stamp = new int[m.major.wayCount];
     if (hasFixLatLon) {
       posX = (float) m.projX(fixLon);
       posY = (float) m.projY(fixLat);
@@ -354,15 +354,17 @@ final class MapView extends View {
   private int segCount;
   private final Paint poiPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
   private final Paint poiText = new Paint(Paint.ANTI_ALIAS_FLAG);
-  private final java.util.ArrayList<MapData.Tile> visibleTiles = new java.util.ArrayList<MapData.Tile>();
+  private final java.util.ArrayList<MapData.Layer> visibleTiles = new java.util.ArrayList<MapData.Layer>();
 
   /** Adds the on-screen segments of one road to the batch, drawing the batch when it fills up. */
-  private void addWay(Canvas c, float[] p, float halfW, float halfH) {
-    float px = (p[0] - cx) * scale + halfW, py = (p[1] - cy) * scale + halfH;
-    for (int i = 2; i < p.length; i += 2) {
-      float qx = (p[i] - cx) * scale + halfW, qy = (p[i + 1] - cy) * scale + halfH;
+  private void addWay(Canvas c, MapData.Layer l, int w, float halfW, float halfH) {
+    float[] xs = l.px, ys = l.py;
+    int s = l.start[w], e = l.start[w + 1];
+    float px = (xs[s] - cx) * scale + halfW, py = (ys[s] - cy) * scale + halfH;
+    for (int i = s + 1; i < e; i++) {
+      float qx = (xs[i] - cx) * scale + halfW, qy = (ys[i] - cy) * scale + halfH;
       // Skip segments shorter than a pixel when zoomed out.
-      if (Math.abs(qx - px) + Math.abs(qy - py) < 1.2f && i + 2 < p.length) continue;
+      if (Math.abs(qx - px) + Math.abs(qy - py) < 1.2f && i + 1 < e) continue;
       if (segCount + 4 > seg.length) {
         c.drawLines(seg, 0, segCount, road);
         segCount = 0;
@@ -395,7 +397,7 @@ final class MapView extends View {
           for (int cc = c0; cc <= c1; cc++) {
             int id = r * map.cols + cc;
             if (!map.tileHasData(id)) continue;
-            MapData.Tile t = map.tileIfLoaded(id);
+            MapData.Layer t = map.tileIfLoaded(id);
             if (t == null) map.requestTile(id);
             else visibleTiles.add(t);
           }
@@ -411,25 +413,26 @@ final class MapView extends View {
       segCount = 0;
       if (cls <= MapData.MAJOR_MAX_CLASS) {
         frame++;
+        MapData.Layer mj = map.major;
         for (int gy = gy0; gy <= gy1; gy++) {
           for (int gx = gx0; gx <= gx1; gx++) {
             int[] ways = map.cells[gy * map.gridW + gx];
             for (int way : ways) {
-              if (map.wayClass[way] != cls || stamp[way] == frame) continue;
+              if (mj.cls[way] != cls || stamp[way] == frame) continue;
               stamp[way] = frame;
               int b = way * 4;
-              if (map.wayBox[b] > right || map.wayBox[b + 2] < left || map.wayBox[b + 1] > bottom || map.wayBox[b + 3] < top) continue;
-              addWay(c, map.wayPts[way], halfW, halfH);
+              if (mj.box[b] > right || mj.box[b + 2] < left || mj.box[b + 1] > bottom || mj.box[b + 3] < top) continue;
+              addWay(c, mj, way, halfW, halfH);
             }
           }
         }
       } else {
-        for (MapData.Tile t : visibleTiles) {
+        for (MapData.Layer t : visibleTiles) {
           for (int way = 0; way < t.wayCount; way++) {
             if (t.cls[way] != cls) continue;
             int b = way * 4;
             if (t.box[b] > right || t.box[b + 2] < left || t.box[b + 1] > bottom || t.box[b + 3] < top) continue;
-            addWay(c, t.pts[way], halfW, halfH);
+            addWay(c, t, way, halfW, halfH);
           }
         }
       }
@@ -442,7 +445,7 @@ final class MapView extends View {
       poiText.setTextSize(11 * density);
       poiText.setShadowLayer(2 * density, 0, 0, Color.BLACK);
       boolean labels = scale >= POI_LABEL_SCALE;
-      for (MapData.Tile t : visibleTiles) {
+      for (MapData.Layer t : visibleTiles) {
         for (int i = 0; i < t.poiCount; i++) {
           float x = t.poiX[i], y = t.poiY[i];
           if (x < left || x > right || y < top || y > bottom) continue;

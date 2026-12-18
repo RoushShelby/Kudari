@@ -2,7 +2,6 @@ package com.kudari.lite;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -13,10 +12,11 @@ import java.util.concurrent.LinkedBlockingDeque;
  *
  * Major roads are loaded at start. Minor roads and places of interest live in 0.1 degree tiles that
  * are read on demand and kept in a small cache; names and the search index are read on demand too,
- * so the app fits an old phone's memory.
+ * so the app fits an old phone's memory. Roads are stored in flat arrays ({@link Layer}) rather
+ * than an object per road, which matters on Dalvik.
  *
  * Coordinates are projected to Web Mercator metres from the map's north-west corner, y growing
- * south. Mercator metres are stretched by 1/cos(latitude); {@link #cos(int)} gives real metres.
+ * south. Mercator metres are stretched by 1/cos(latitude); {@link #cosAt(float)} gives real metres.
  *
  * A road is named by a "way ref": a major road's index (0 or more), or for a tile road
  * -(tileId << 17 | index) - 1.
@@ -36,7 +36,7 @@ final class MapData {
   static final int KIND_STREET = 9;
   private static final double R = 6378137.0;
   private static final double Q = 1e-5;
-  private static final int MAX_TILES = 40;
+  private static final int MAX_TILES = 16;
   // Speeds used for routing when a road has no posted limit, mph by class.
   static final int[] DEFAULT_MPH = {65, 55, 45, 40, 35, 25, 10};
 
@@ -48,23 +48,71 @@ final class MapData {
       "hotel", "attraction", "park", "school", "worship", "parking", "car service", "cinema",
       "airport", "library"};
 
+  /** Roads (and for tiles, places of interest) in flat arrays. */
+  static final class Layer {
+    int id = -1;          // tile id, -1 for the major layer
+    int wayCount;
+    byte[] cls, flags, speed;
+    int[] name;           // name index, -1 = none
+    int[] start;          // wayCount + 1 offsets into px / py
+    float[] px, py;
+    int[] jStart;         // wayCount + 1 offsets into jPt / jId
+    int[] jPt, jId;       // junction points: point index within the way, junction id
+    int[] occ;            // indices into jPt / jId, sorted by junction id
+    float[] box;          // minX, minY, maxX, maxY per way
+    int poiCount;
+    int[] poiName;
+    float[] poiX, poiY;
+    byte[] poiKind;
+    int[] crossJ, crossT; // junctions here that roads stored in tile crossT end at, sorted by junction
+
+    int count(int w) {
+      return start[w + 1] - start[w];
+    }
+
+    /** The way that owns junction entry g (binary search on jStart). */
+    int wayOfJ(int g) {
+      int lo = 0, hi = wayCount - 1;
+      while (lo < hi) {
+        int mid = (lo + hi + 1) >>> 1;
+        if (jStart[mid] <= g) lo = mid;
+        else hi = mid - 1;
+      }
+      return lo;
+    }
+
+    /** First index in occ whose junction id is j, or -1. */
+    int firstOcc(int j) {
+      int lo = 0, hi = occ.length;
+      while (lo < hi) {
+        int mid = (lo + hi) >>> 1;
+        if (jId[occ[mid]] < j) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo < occ.length && jId[occ[lo]] == j ? lo : -1;
+    }
+
+    static final Layer EMPTY = new Layer();
+
+    static {
+      EMPTY.cls = EMPTY.flags = EMPTY.speed = EMPTY.poiKind = new byte[0];
+      EMPTY.name = EMPTY.jPt = EMPTY.jId = EMPTY.occ = EMPTY.poiName = EMPTY.crossJ = EMPTY.crossT = new int[0];
+      EMPTY.start = EMPTY.jStart = new int[1];
+      EMPTY.px = EMPTY.py = EMPTY.box = EMPTY.poiX = EMPTY.poiY = new float[0];
+    }
+  }
+
   private final Source src;
   String name;
   double minLat, minLon, maxLat, maxLon, tileDeg;
   int cols, rows, junctionCount, nameCount, searchCount;
   private long namesIndexOff, namesBlobOff, majorOff, tileIndexOff, tileDataOff, searchIndexOff, searchBlobOff;
+  private long fileEnd;
   private int[] tileOff, tileLen;
   private double originX, originY;
 
-  // Major roads (in memory).
-  int wayCount;
-  byte[] wayClass, wayFlags, waySpeed;
-  int[] wayName;       // name index, -1 = none
-  float[][] wayPts;    // x0, y0, x1, y1, ...
-  int[][] wayJunc;     // per point: junction id, or -1
-  float[] wayBox;      // minX, minY, maxX, maxY per way
-  float[] wayCos;
-  private int[] occJ, occWay, occPt; // junction occurrences on major roads, sorted by junction
+  /** Major roads, always in memory. */
+  Layer major;
 
   // Grid index over major roads.
   float cellSize;
@@ -93,6 +141,7 @@ final class MapData {
     return Math.toDegrees(2 * Math.atan(Math.exp((originY - y) / R)) - Math.PI / 2);
   }
 
+  /** Real metres per Mercator metre at projected y. */
   float cosAt(float y) {
     return (float) Math.cos(Math.toRadians(latOf(y)));
   }
@@ -111,55 +160,37 @@ final class MapData {
 
   // ---------- Way refs ----------
 
-  static boolean isMajor(int ref) {
-    return ref >= 0;
-  }
-
   static int tileRef(int tileId, int local) {
     return -((tileId << 17) | local) - 1;
   }
 
-  private Tile tileFor(int ref) {
-    return tile((-ref - 1) >>> 17);
+  /** The layer holding a way ref (reads the tile if needed). */
+  Layer layerOf(int ref) {
+    return ref >= 0 ? major : tile((-ref - 1) >>> 17);
   }
 
-  private static int localOf(int ref) {
-    return (-ref - 1) & 0x1FFFF;
+  static int localOf(int ref) {
+    return ref >= 0 ? ref : (-ref - 1) & 0x1FFFF;
   }
 
-  float[] pts(int ref) {
-    return ref >= 0 ? wayPts[ref] : tileFor(ref).pts[localOf(ref)];
-  }
-
-  int[] junc(int ref) {
-    return ref >= 0 ? wayJunc[ref] : tileFor(ref).junc[localOf(ref)];
-  }
-
-  int cls(int ref) {
-    return ref >= 0 ? wayClass[ref] : tileFor(ref).cls[localOf(ref)];
-  }
-
-  int flags(int ref) {
-    return ref >= 0 ? wayFlags[ref] : tileFor(ref).flags[localOf(ref)];
-  }
-
-  int mph(int ref) {
-    return (ref >= 0 ? waySpeed[ref] : tileFor(ref).speed[localOf(ref)]) & 0xFF;
-  }
-
-  float cos(int ref) {
-    return ref >= 0 ? wayCos[ref] : tileFor(ref).cos;
+  static int refOf(Layer l, int w) {
+    return l.id < 0 ? w : tileRef(l.id, w);
   }
 
   String label(int ref) {
-    int n = ref >= 0 ? wayName[ref] : tileFor(ref).name[localOf(ref)];
+    Layer l = layerOf(ref);
+    int n = l.name[localOf(ref)];
     return n >= 0 ? name(n) : null;
   }
 
+  int mph(int ref) {
+    return layerOf(ref).speed[localOf(ref)] & 0xFF;
+  }
+
   /** Speed used for routing on a road, metres per second. */
-  float mps(int ref) {
-    int mph = mph(ref);
-    if (mph == 0) mph = DEFAULT_MPH[cls(ref)];
+  static float mps(Layer l, int w) {
+    int mph = l.speed[w] & 0xFF;
+    if (mph == 0) mph = DEFAULT_MPH[l.cls[w]];
     return mph * 0.44704f;
   }
 
@@ -195,80 +226,47 @@ final class MapData {
 
   // ---------- Tiles ----------
 
-  static final class Tile {
-    int id;
-    int wayCount;
-    byte[] cls, flags, speed;
-    int[] name;
-    float[][] pts;
-    int[][] junc;
-    float[] box;
-    float cos;
-    int[] occJ, occWay, occPt;
-    int poiCount;
-    int[] poiName;
-    float[] poiX, poiY;
-    byte[] poiKind;
-    static final Tile EMPTY = new Tile();
-
-    static {
-      EMPTY.cls = EMPTY.flags = EMPTY.speed = new byte[0];
-      EMPTY.name = new int[0];
-      EMPTY.pts = new float[0][];
-      EMPTY.junc = new int[0][];
-      EMPTY.box = new float[0];
-      EMPTY.occJ = EMPTY.occWay = EMPTY.occPt = new int[0];
-      EMPTY.poiName = new int[0];
-      EMPTY.poiX = EMPTY.poiY = new float[0];
-      EMPTY.poiKind = new byte[0];
-      EMPTY.cos = 1;
-    }
-  }
-
-  private final LinkedHashMap<Integer, Tile> tiles = new LinkedHashMap<Integer, Tile>(64, 0.75f, true) {
-    @Override protected boolean removeEldestEntry(Map.Entry<Integer, Tile> e) {
+  private final LinkedHashMap<Integer, Layer> tiles = new LinkedHashMap<Integer, Layer>(32, 0.75f, true) {
+    @Override protected boolean removeEldestEntry(Map.Entry<Integer, Layer> e) {
       return size() > MAX_TILES;
     }
   };
 
   int tileCol(double lon) {
-    return MapData.clamp((int) Math.floor((lon - minLon) / tileDeg), cols);
+    return clamp((int) Math.floor((lon - minLon) / tileDeg), cols);
   }
 
   int tileRow(double lat) {
-    return MapData.clamp((int) Math.floor((lat - minLat) / tileDeg), rows);
-  }
-
-  int tileAt(float x, float y) {
-    return tileRow(latOf(y)) * cols + tileCol(lonOf(x));
+    return clamp((int) Math.floor((lat - minLat) / tileDeg), rows);
   }
 
   boolean tileHasData(int id) {
     return id >= 0 && id < tileLen.length && tileLen[id] > 0;
   }
 
-  synchronized Tile tileIfLoaded(int id) {
-    if (!tileHasData(id)) return Tile.EMPTY;
+  /** A tile if it is in the cache, else null (empty tiles always come back as EMPTY). */
+  synchronized Layer tileIfLoaded(int id) {
+    if (!tileHasData(id)) return Layer.EMPTY;
     return tiles.get(id);
   }
 
   /** Reads a tile now (call off the UI thread when possible). */
-  Tile tile(int id) {
-    if (!tileHasData(id)) return Tile.EMPTY;
+  Layer tile(int id) {
+    if (!tileHasData(id)) return Layer.EMPTY;
     synchronized (this) {
-      Tile t = tiles.get(id);
+      Layer t = tiles.get(id);
       if (t != null) return t;
     }
-    Tile t;
+    Layer t;
     try {
       byte[] b = new byte[tileLen[id]];
       src.read(tileDataOff + (tileOff[id] & 0xFFFFFFFFL), b, b.length);
-      t = parseTile(id, b);
+      t = parseLayer(new Reader(b), id);
     } catch (IOException e) {
-      t = Tile.EMPTY;
+      t = Layer.EMPTY;
     }
     synchronized (this) {
-      Tile old = tiles.get(id);
+      Layer old = tiles.get(id);
       if (old != null) return old;
       tiles.put(id, t);
     }
@@ -315,6 +313,11 @@ final class MapData {
                 if (l != null) l.onTileLoaded();
               } catch (InterruptedException e) {
                 return;
+              } catch (OutOfMemoryError e) {
+                synchronized (MapData.this) {
+                  tiles.clear();
+                  queued.clear();
+                }
               }
             }
           }
@@ -326,56 +329,49 @@ final class MapData {
     loadQueue.addFirst(id); // newest first: the view the user is looking at now
   }
 
-  private Tile parseTile(int id, byte[] b) {
-    Reader r = new Reader(b);
-    Tile t = new Tile();
-    t.id = id;
-    int n = r.varint();
-    t.wayCount = n;
-    t.cls = new byte[n];
-    t.flags = new byte[n];
-    t.speed = new byte[n];
-    t.name = new int[n];
-    t.pts = new float[n][];
-    t.junc = new int[n][];
-    t.box = new float[n * 4];
-    int row = id / cols;
-    t.cos = (float) Math.cos(Math.toRadians(minLat + (row + 0.5) * tileDeg));
-    int jcount = readWays(r, n, t.cls, t.flags, t.speed, t.name, t.pts, t.junc, t.box, null);
-    int[][] occ = buildOcc(t.junc, jcount);
-    t.occJ = occ[0];
-    t.occWay = occ[1];
-    t.occPt = occ[2];
-    int pc = r.varint();
-    t.poiCount = pc;
-    t.poiName = new int[pc];
-    t.poiX = new float[pc];
-    t.poiY = new float[pc];
-    t.poiKind = new byte[pc];
-    for (int i = 0; i < pc; i++) {
-      t.poiName[i] = r.varint();
-      int la = r.varint(), lo = r.varint();
-      t.poiY[i] = (float) projY(minLat + la * Q);
-      t.poiX[i] = (float) projX(minLon + lo * Q);
-      t.poiKind[i] = b[r.pos++];
-    }
-    return t;
-  }
-
-  /** Reads n ways; returns how many junction points they hold. */
-  private int readWays(Reader r, int n, byte[] cls, byte[] flags, byte[] speed, int[] name, float[][] ptsOut,
-                       int[][] juncOut, float[] box, float[] cosOut) {
+  /** Reads roads (and for tiles, places of interest) into flat arrays. Two passes: count, then fill. */
+  private Layer parseLayer(Reader r, int tileId) {
+    Layer l = new Layer();
+    l.id = tileId;
     byte[] b = r.b;
-    int jcount = 0;
-    // Latitude to Mercator y is not linear, so cache it per quantized latitude within a way.
+    int n = r.varint();
+    int begin = r.pos;
+    // Pass 1: count points and junction points.
+    int points = 0, jpoints = 0;
     for (int w = 0; w < n; w++) {
-      cls[w] = b[r.pos++];
-      flags[w] = b[r.pos++];
-      speed[w] = b[r.pos++];
-      name[w] = r.varint() - 1;
+      r.pos += 3;
+      r.varint();
       int count = r.varint();
-      float[] pts = new float[count * 2];
-      int[] junc = new int[count];
+      points += count;
+      for (int i = 0; i < count; i++) {
+        r.skipVarint();
+        r.skipVarint();
+        if (r.varint() != 0) jpoints++;
+      }
+    }
+    // Pass 2: fill.
+    r.pos = begin;
+    l.wayCount = n;
+    l.cls = new byte[n];
+    l.flags = new byte[n];
+    l.speed = new byte[n];
+    l.name = new int[n];
+    l.start = new int[n + 1];
+    l.jStart = new int[n + 1];
+    l.px = new float[points];
+    l.py = new float[points];
+    l.jPt = new int[jpoints];
+    l.jId = new int[jpoints];
+    l.box = new float[n * 4];
+    int p = 0, jp = 0;
+    for (int w = 0; w < n; w++) {
+      l.cls[w] = b[r.pos++];
+      l.flags[w] = b[r.pos++];
+      l.speed[w] = b[r.pos++];
+      l.name[w] = r.varint() - 1;
+      int count = r.varint();
+      l.start[w] = p;
+      l.jStart[w] = jp;
       int la = 0, lo = 0;
       float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
       for (int i = 0; i < count; i++) {
@@ -389,59 +385,86 @@ final class MapData {
         int j = r.varint() - 1;
         float x = (float) projX(minLon + lo * Q);
         float y = (float) projY(minLat + la * Q);
-        pts[i * 2] = x;
-        pts[i * 2 + 1] = y;
-        junc[i] = j;
-        if (j >= 0) jcount++;
+        l.px[p] = x;
+        l.py[p] = y;
+        p++;
+        if (j >= 0) {
+          l.jPt[jp] = i;
+          l.jId[jp] = j;
+          jp++;
+        }
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
       }
-      ptsOut[w] = pts;
-      juncOut[w] = junc;
-      box[w * 4] = minX;
-      box[w * 4 + 1] = minY;
-      box[w * 4 + 2] = maxX;
-      box[w * 4 + 3] = maxY;
-      if (cosOut != null) cosOut[w] = cosAt((minY + maxY) / 2);
+      l.box[w * 4] = minX;
+      l.box[w * 4 + 1] = minY;
+      l.box[w * 4 + 2] = maxX;
+      l.box[w * 4 + 3] = maxY;
     }
-    return jcount;
-  }
+    l.start[n] = p;
+    l.jStart[n] = jp;
+    l.occ = sortedByJunction(l.jId);
 
-  /** Junction occurrences sorted by junction id: {junction[], way[], point[]}. */
-  private static int[][] buildOcc(int[][] juncs, int total) {
-    long[] keys = new long[total];
-    int k = 0;
-    for (int w = 0; w < juncs.length; w++) {
-      int[] junc = juncs[w];
-      for (int i = 0; i < junc.length; i++) {
-        if (junc[i] >= 0) keys[k++] = ((long) junc[i] << 40) | ((long) w << 16) | i;
+    if (tileId >= 0) {
+      int pc = r.varint();
+      l.poiCount = pc;
+      l.poiName = new int[pc];
+      l.poiX = new float[pc];
+      l.poiY = new float[pc];
+      l.poiKind = new byte[pc];
+      for (int i = 0; i < pc; i++) {
+        l.poiName[i] = r.varint();
+        int la = r.varint(), lo = r.varint();
+        l.poiY[i] = (float) projY(minLat + la * Q);
+        l.poiX[i] = (float) projX(minLon + lo * Q);
+        l.poiKind[i] = b[r.pos++];
       }
+      int cc = r.varint();
+      l.crossJ = new int[cc];
+      l.crossT = new int[cc];
+      for (int i = 0; i < cc; i++) {
+        l.crossJ[i] = r.varint();
+        l.crossT[i] = r.varint();
+      }
+    } else {
+      l.crossJ = l.crossT = Layer.EMPTY.crossJ;
+      l.poiName = Layer.EMPTY.poiName;
+      l.poiX = l.poiY = Layer.EMPTY.poiX;
+      l.poiKind = Layer.EMPTY.poiKind;
     }
-    Arrays.sort(keys, 0, k);
-    int[] j = new int[k], wy = new int[k], pt = new int[k];
-    for (int i = 0; i < k; i++) {
-      j[i] = (int) (keys[i] >>> 40);
-      wy[i] = (int) ((keys[i] >>> 16) & 0xFFFFFF);
-      pt[i] = (int) (keys[i] & 0xFFFF);
-    }
-    return new int[][] {j, wy, pt};
+    return l;
   }
 
-  /** Index of the first entry with junction j in a sorted occurrence array, or -1. */
-  static int firstOcc(int[] occ, int j) {
-    int lo = 0, hi = occ.length;
-    while (lo < hi) {
-      int mid = (lo + hi) >>> 1;
-      if (occ[mid] < j) lo = mid + 1;
-      else hi = mid;
+  /** Indices 0..n-1 sorted by key[index] (radix sort on the 32-bit key, 2 passes of 16 bits). */
+  private static int[] sortedByJunction(int[] key) {
+    int n = key.length;
+    int[] a = new int[n], b = new int[n];
+    for (int i = 0; i < n; i++) a[i] = i;
+    int[] count = new int[65537];
+    for (int shift = 0; shift < 32; shift += 16) {
+      java.util.Arrays.fill(count, 0);
+      for (int i = 0; i < n; i++) count[((key[a[i]] >>> shift) & 0xFFFF) + 1]++;
+      for (int i = 0; i < 65536; i++) count[i + 1] += count[i];
+      for (int i = 0; i < n; i++) b[count[(key[a[i]] >>> shift) & 0xFFFF]++] = a[i];
+      int[] t = a;
+      a = b;
+      b = t;
     }
-    return lo < occ.length && occ[lo] == j ? lo : -1;
+    return a;
   }
 
   interface OccVisitor {
-    void visit(int ref, int pt);
+    /** A road through the junction: layer, local way index, and its junction entry index. */
+    void visit(Layer l, int w, int g);
+  }
+
+  private void visitLayer(Layer l, int j, OccVisitor v) {
+    for (int o = l.firstOcc(j); o >= 0 && o < l.occ.length && l.jId[l.occ[o]] == j; o++) {
+      int g = l.occ[o];
+      v.visit(l, l.wayOfJ(g), g);
+    }
   }
 
   /**
@@ -449,19 +472,26 @@ final class MapData {
    * roads in the tiles around it.
    */
   void forEachOcc(int j, float x, float y, boolean withMinor, OccVisitor v) {
-    for (int o = firstOcc(occJ, j); o >= 0 && o < occJ.length && occJ[o] == j; o++) v.visit(occWay[o], occPt[o]);
+    visitLayer(major, j, v);
     if (!withMinor) return;
-    double lat = latOf(y), lon = lonOf(x);
-    int c = tileCol(lon), r = tileRow(lat);
-    for (int dr = -1; dr <= 1; dr++) {
-      for (int dc = -1; dc <= 1; dc++) {
-        int rr = r + dr, cc = c + dc;
-        if (rr < 0 || rr >= rows || cc < 0 || cc >= cols) continue;
-        int id = rr * cols + cc;
+    // The junction's own tile (and its neighbour if it sits right on an edge), then tiles holding
+    // roads that end here.
+    double fc = (lonOf(x) - minLon) / tileDeg, fr = (latOf(y) - minLat) / tileDeg;
+    int c0 = (int) Math.floor(fc - 1e-4), c1 = (int) Math.floor(fc + 1e-4);
+    int r0 = (int) Math.floor(fr - 1e-4), r1 = (int) Math.floor(fr + 1e-4);
+    for (int r = r0; r <= r1; r++) {
+      for (int c = c0; c <= c1; c++) {
+        if (r < 0 || r >= rows || c < 0 || c >= cols) continue;
+        int id = r * cols + c;
         if (!tileHasData(id)) continue;
-        Tile t = tile(id);
-        for (int o = firstOcc(t.occJ, j); o >= 0 && o < t.occJ.length && t.occJ[o] == j; o++) {
-          v.visit(tileRef(id, t.occWay[o]), t.occPt[o]);
+        Layer t = tile(id);
+        visitLayer(t, j, v);
+        int k = java.util.Arrays.binarySearch(t.crossJ, j);
+        if (k < 0) continue;
+        while (k > 0 && t.crossJ[k - 1] == j) k--;
+        for (; k < t.crossJ.length && t.crossJ[k] == j; k++) {
+          int other = t.crossT[k];
+          if (other != id && tileHasData(other)) visitLayer(tile(other), j, v);
         }
       }
     }
@@ -481,9 +511,12 @@ final class MapData {
   private float bestScore;
   private Snap best;
 
-  private void testWay(int ref, float[] p, int flags, float x, float y, float maxM, float cos, float headingDeg) {
-    for (int i = 0; i + 3 < p.length; i += 2) {
-      float ax = p[i], ay = p[i + 1], dx = p[i + 2] - ax, dy = p[i + 3] - ay;
+  private void testWay(Layer l, int w, float x, float y, float maxM, float cos, float headingDeg) {
+    float[] px = l.px, py = l.py;
+    int s = l.start[w], e = l.start[w + 1] - 1;
+    int flags = l.flags[w];
+    for (int i = s; i < e; i++) {
+      float ax = px[i], ay = py[i], dx = px[i + 1] - ax, dy = py[i + 1] - ay;
       float len2 = dx * dx + dy * dy;
       float t = len2 == 0 ? 0 : ((x - ax) * dx + (y - ay) * dy) / len2;
       if (t < 0) t = 0;
@@ -501,8 +534,8 @@ final class MapData {
       if (score < bestScore) {
         bestScore = score;
         if (best == null) best = new Snap();
-        best.way = ref;
-        best.seg = i / 2;
+        best.way = refOf(l, w);
+        best.seg = i - s;
         best.t = t;
         best.x = sx;
         best.y = sy;
@@ -523,26 +556,26 @@ final class MapData {
     float maxMerc = maxM / cos;
     int gx0 = clamp((int) ((x - maxMerc) / cellSize), gridW), gx1 = clamp((int) ((x + maxMerc) / cellSize), gridW);
     int gy0 = clamp((int) ((y - maxMerc) / cellSize), gridH), gy1 = clamp((int) ((y + maxMerc) / cellSize), gridH);
+    Layer l = major;
     for (int gy = gy0; gy <= gy1; gy++) {
       for (int gx = gx0; gx <= gx1; gx++) {
-        int[] ws = cells[gy * gridW + gx];
-        for (int w : ws) {
-          if (wayClass[w] > maxClass) continue;
+        for (int w : cells[gy * gridW + gx]) {
+          if (l.cls[w] > maxClass) continue;
           int b = w * 4;
-          if (wayBox[b] > x + maxMerc || wayBox[b + 2] < x - maxMerc || wayBox[b + 1] > y + maxMerc || wayBox[b + 3] < y - maxMerc) continue;
-          testWay(w, wayPts[w], wayFlags[w], x, y, maxM, cos, headingDeg);
+          if (l.box[b] > x + maxMerc || l.box[b + 2] < x - maxMerc || l.box[b + 1] > y + maxMerc || l.box[b + 3] < y - maxMerc) continue;
+          testWay(l, w, x, y, maxM, cos, headingDeg);
         }
       }
     }
     if (maxClass > MAJOR_MAX_CLASS) {
       for (int id : tilesAround(x, y, maxM + 500)) {
         if (!tileHasData(id)) continue;
-        Tile t = tile(id);
+        Layer t = tile(id);
         for (int w = 0; w < t.wayCount; w++) {
           if (t.cls[w] > maxClass) continue;
           int b = w * 4;
           if (t.box[b] > x + maxMerc || t.box[b + 2] < x - maxMerc || t.box[b + 1] > y + maxMerc || t.box[b + 3] < y - maxMerc) continue;
-          testWay(tileRef(id, w), t.pts[w], t.flags[w], x, y, maxM, cos, headingDeg);
+          testWay(t, w, x, y, maxM, cos, headingDeg);
         }
       }
     }
@@ -574,7 +607,7 @@ final class MapData {
     byte[] b = new byte[4];
     src.read(searchIndexOff + 4L * idx, b, 4);
     long pos = searchBlobOff + readInt(b, 0);
-    byte[] buf = new byte[Math.min(256, (int) Math.max(1, Math.min(256, fileEnd - pos)))];
+    byte[] buf = new byte[(int) Math.max(1, Math.min(256, fileEnd - pos))];
     src.read(pos, buf, buf.length);
     Reader r = new Reader(buf);
     int len = r.varint();
@@ -586,9 +619,10 @@ final class MapData {
     return len < prefix.length ? -1 : 0; // 0 = starts with the prefix
   }
 
-  private long fileEnd = Long.MAX_VALUE;
-
-  /** Places, streets and points of interest whose name (or a word in it) starts with the query. */
+  /**
+   * Places, streets and points of interest whose name (or a word in it) starts with the query,
+   * nearest to (nearX, nearY) first when given.
+   */
   ArrayList<Place> search(String query, int max, final float nearX, final float nearY) {
     ArrayList<Place> out = new ArrayList<Place>();
     String q = query.trim().toLowerCase(java.util.Locale.US);
@@ -607,7 +641,7 @@ final class MapData {
         byte[] b = new byte[4];
         src.read(searchIndexOff + 4L * i, b, 4);
         long pos = searchBlobOff + readInt(b, 0);
-        byte[] buf = new byte[Math.min(300, (int) Math.max(1, Math.min(300, fileEnd - pos)))];
+        byte[] buf = new byte[(int) Math.max(1, Math.min(300, fileEnd - pos))];
         src.read(pos, buf, buf.length);
         Reader r = new Reader(buf);
         int len = r.varint();
@@ -685,7 +719,6 @@ final class MapData {
     m.originX = R * Math.toRadians(m.minLon);
     m.originY = R * Math.log(Math.tan(Math.PI / 4 + Math.toRadians(m.maxLat) / 2));
 
-    // Tile index.
     int nt = m.cols * m.rows;
     byte[] ti = new byte[nt * 8];
     src.read(m.tileIndexOff, ti, ti.length);
@@ -696,25 +729,9 @@ final class MapData {
       m.tileLen[i] = readInt(ti, i * 8 + 4);
     }
 
-    // Major roads.
     byte[] mb = new byte[(int) (m.tileIndexOff - m.majorOff)];
     src.read(m.majorOff, mb, mb.length);
-    Reader mr = new Reader(mb);
-    int n = mr.varint();
-    m.wayCount = n;
-    m.wayClass = new byte[n];
-    m.wayFlags = new byte[n];
-    m.waySpeed = new byte[n];
-    m.wayName = new int[n];
-    m.wayPts = new float[n][];
-    m.wayJunc = new int[n][];
-    m.wayBox = new float[n * 4];
-    m.wayCos = new float[n];
-    int jcount = m.readWays(mr, n, m.wayClass, m.wayFlags, m.waySpeed, m.wayName, m.wayPts, m.wayJunc, m.wayBox, m.wayCos);
-    int[][] occ = buildOcc(m.wayJunc, jcount);
-    m.occJ = occ[0];
-    m.occWay = occ[1];
-    m.occPt = occ[2];
+    m.major = m.parseLayer(new Reader(mb), -1);
     m.buildGrid();
     return m;
   }
@@ -724,6 +741,7 @@ final class MapData {
     gridW = Math.max(1, (int) Math.ceil(width() / cellSize));
     gridH = Math.max(1, (int) Math.ceil(height() / cellSize));
     int[] counts = new int[gridW * gridH];
+    float[] box = major.box;
     for (int pass = 0; pass < 2; pass++) {
       if (pass == 1) {
         cells = new int[gridW * gridH][];
@@ -732,11 +750,11 @@ final class MapData {
           counts[c] = 0;
         }
       }
-      for (int w = 0; w < wayCount; w++) {
-        int x0 = clamp((int) (wayBox[w * 4] / cellSize), gridW);
-        int y0 = clamp((int) (wayBox[w * 4 + 1] / cellSize), gridH);
-        int x1 = clamp((int) (wayBox[w * 4 + 2] / cellSize), gridW);
-        int y1 = clamp((int) (wayBox[w * 4 + 3] / cellSize), gridH);
+      for (int w = 0; w < major.wayCount; w++) {
+        int x0 = clamp((int) (box[w * 4] / cellSize), gridW);
+        int y0 = clamp((int) (box[w * 4 + 1] / cellSize), gridH);
+        int x1 = clamp((int) (box[w * 4 + 2] / cellSize), gridW);
+        int y1 = clamp((int) (box[w * 4 + 3] / cellSize), gridH);
         for (int gy = y0; gy <= y1; gy++) {
           for (int gx = x0; gx <= x1; gx++) {
             int c = gy * gridW + gx;
@@ -786,6 +804,12 @@ final class MapData {
 
     double f64() {
       return Double.longBitsToDouble(s64());
+    }
+
+    void skipVarint() {
+      while ((b[pos++] & 0x80) != 0) {
+        // skip
+      }
     }
 
     int varint() {

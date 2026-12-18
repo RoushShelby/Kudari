@@ -26,7 +26,9 @@ File format (fixed fields big-endian, the rest varints):
   major:        varint wayCount, ways (see WAY)
   tile index:   per tile (row-major, row 0 = south): int offset from tileDataOff, int length
   tile:         varint wayCount, ways (see WAY), varint poiCount,
-                pois (varint name, varint lat, varint lon, byte kind)
+                pois (varint name, varint lat, varint lon, byte kind),
+                varint crossCount, crossings (varint junctionId, varint otherTile) sorted by junction:
+                roads stored in another tile that end at a junction inside this one
   search index: int offset into the search blob per entry, sorted by key
   search entry: varint keyLength + key (lower case UTF-8), varint name, byte kind, varint lat,
                 varint lon, varint contextName + 1 (nearest town, 0 = none)
@@ -295,6 +297,7 @@ def main(roads_path, pois_path, places_path, out_path):
     # Minor roads are cut where they leave a tile, so each piece lives in one tile (its last point may
     # sit just over the edge). Cut points become junctions so the pieces stay connected for routing.
     pieces = []  # (way index, start, end) inclusive
+    crossings = {}  # tile -> set of (node ref, other tile)
     forced = array("q")
     for w in range(len(R.refs)):
         n = len(R.refs[w])
@@ -308,6 +311,7 @@ def main(roads_path, pois_path, places_path, out_path):
             ti = tile_of(la[i], lo[i])
             if ti != t:
                 pieces.append((w, s, i))
+                crossings.setdefault(ti, set()).add((R.refs[w][i], t))
                 if i < n - 1:
                     forced.append(R.refs[w][i])
                 s, t = i, ti
@@ -446,7 +450,7 @@ def main(roads_path, pois_path, places_path, out_path):
     tile_index = bytearray()
     tile_data = bytearray()
     for t in range(COLS * ROWS):
-        if t not in tiles_ways and t not in tiles_pois:
+        if t not in tiles_ways and t not in tiles_pois and t not in crossings:
             tile_index += struct.pack(">ii", 0, 0)
             continue
         start = len(tile_data)
@@ -454,6 +458,11 @@ def main(roads_path, pois_path, places_path, out_path):
         tile_data += tiles_ways.get(t, b"")
         varint(tiles_pcount.get(t, 0), tile_data)
         tile_data += tiles_pois.get(t, b"")
+        cross = sorted({(int(jid_of[np.searchsorted(uniq, r)]), o) for r, o in crossings.get(t, ())})
+        varint(len(cross), tile_data)
+        for j, o in cross:
+            varint(j, tile_data)
+            varint(o, tile_data)
         tile_index += struct.pack(">ii", start, len(tile_data) - start)
 
     search_index = bytearray()

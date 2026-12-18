@@ -46,49 +46,63 @@ final class Router {
     this.m = m;
   }
 
-  private static int prevJunction(int[] junc, int seg) {
-    for (int k = seg; k >= 0; k--) if (junc[k] >= 0) return k;
-    return 0;
+  /** Point index of the last junction at or before point seg on way w. */
+  private static int prevJunction(MapData.Layer l, int w, int seg) {
+    int best = 0;
+    for (int g = l.jStart[w]; g < l.jStart[w + 1]; g++) {
+      if (l.jPt[g] <= seg) best = l.jPt[g];
+      else break;
+    }
+    return best;
   }
 
-  private static int nextJunction(int[] junc, int seg) {
-    for (int k = seg + 1; k < junc.length; k++) if (junc[k] >= 0) return k;
-    return junc.length - 1;
+  /** Point index of the first junction after point seg on way w. */
+  private static int nextJunction(MapData.Layer l, int w, int seg) {
+    for (int g = l.jStart[w]; g < l.jStart[w + 1]; g++) if (l.jPt[g] > seg) return l.jPt[g];
+    return l.count(w) - 1;
   }
 
-  /** Real metres along way ref between point indices a and b (any order). */
-  private float lengthAlong(int ref, int a, int b) {
+  /** Junction id at point index pt of way w (it must be a junction). */
+  private static int junctionAt(MapData.Layer l, int w, int pt) {
+    for (int g = l.jStart[w]; g < l.jStart[w + 1]; g++) if (l.jPt[g] == pt) return l.jId[g];
+    return -1;
+  }
+
+  /** Real metres along way w between point indices a and b (any order). */
+  private float lengthAlong(MapData.Layer l, int w, int a, int b) {
     if (a > b) {
       int t = a;
       a = b;
       b = t;
     }
-    float[] p = m.pts(ref);
+    int o = l.start[w];
+    float[] px = l.px, py = l.py;
     float s = 0;
-    for (int i = a; i < b; i++) s += (float) Math.hypot(p[i * 2 + 2] - p[i * 2], p[i * 2 + 3] - p[i * 2 + 1]);
-    return s * m.cos(ref);
+    for (int i = o + a; i < o + b; i++) s += (float) Math.hypot(px[i + 1] - px[i], py[i + 1] - py[i]);
+    return s * m.cosAt(py[o + a]);
   }
 
   /** Real metres from the snapped point to the segment's start (toStart) or end point. */
-  private float partial(int ref, int seg, float t, boolean toStart) {
-    float[] p = m.pts(ref);
-    float len = (float) Math.hypot(p[seg * 2 + 2] - p[seg * 2], p[seg * 2 + 3] - p[seg * 2 + 1]) * m.cos(ref);
+  private float partial(MapData.Layer l, int w, int seg, float t, boolean toStart) {
+    int i = l.start[w] + seg;
+    float len = (float) Math.hypot(l.px[i + 1] - l.px[i], l.py[i + 1] - l.py[i]) * m.cosAt(l.py[i]);
     return toStart ? len * t : len * (1 - t);
   }
 
   /** Fastest route between two snapped road positions, or null if there is none. */
   Route route(MapData.Snap from, MapData.Snap to) {
-    Route r = route(from, to, 15000);
-    if (r == null) r = route(from, to, 60000);
+    Route r = route(from, to, 4000);
+    if (r == null) r = route(from, to, 15000);
+    if (r == null) r = route(from, to, 40000);
     return r;
   }
 
   private Route route(MapData.Snap from, MapData.Snap to, float minorRadiusM) {
     resetState();
-    int fw = from.way, tw = to.way;
-    int[] fj = m.junc(fw), tj = m.junc(tw);
-    int fFlags = m.flags(fw), tFlags = m.flags(tw);
-    float fMps = m.mps(fw), tMps = m.mps(tw);
+    final MapData.Layer fl = m.layerOf(from.way), tl = m.layerOf(to.way);
+    final int fw = MapData.localOf(from.way), tw = MapData.localOf(to.way);
+    int fFlags = fl.flags[fw], tFlags = tl.flags[tw];
+    float fMps = MapData.mps(fl, fw), tMps = MapData.mps(tl, tw);
     tx = to.x;
     ty = to.y;
     sx0 = from.x;
@@ -98,51 +112,49 @@ final class Router {
     float bestTotal = Float.MAX_VALUE;
     int bestEnd = -1; // state we finish from, or -2 for a direct route on one road
 
-    int fPrev = prevJunction(fj, from.seg), fNext = nextJunction(fj, from.seg);
-    int tPrev = prevJunction(tj, to.seg), tNext = nextJunction(tj, to.seg);
-    if (fw == tw && fPrev == tPrev) {
+    int fPrev = prevJunction(fl, fw, from.seg), fNext = nextJunction(fl, fw, from.seg);
+    int tPrev = prevJunction(tl, tw, to.seg), tNext = nextJunction(tl, tw, to.seg);
+    if (from.way == to.way && fPrev == tPrev) {
       boolean forward = to.seg > from.seg || (to.seg == from.seg && to.t >= from.t);
       if (forward ? (fFlags & MapData.ONEWAY_BACK) == 0 : (fFlags & MapData.ONEWAY_FWD) == 0) {
-        bestTotal = directLength(from, to) / fMps;
+        bestTotal = directLength(fl, fw, from, to) / fMps;
         bestEnd = -2;
       }
     }
 
     // Finish costs from the destination stretch's two junctions.
-    int endA = tj[tPrev], endB = tj[tNext];
+    int endA = junctionAt(tl, tw, tPrev), endB = junctionAt(tl, tw, tNext);
     float endACost = (tFlags & MapData.ONEWAY_BACK) == 0
-        ? (lengthAlong(tw, tPrev, to.seg) + partial(tw, to.seg, to.t, true)) / tMps : -1;
+        ? (lengthAlong(tl, tw, tPrev, to.seg) + partial(tl, tw, to.seg, to.t, true)) / tMps : -1;
     float endBCost = (tFlags & MapData.ONEWAY_FWD) == 0
-        ? (lengthAlong(tw, to.seg + 1, tNext) + partial(tw, to.seg, to.t, false)) / tMps : -1;
+        ? (lengthAlong(tl, tw, to.seg + 1, tNext) + partial(tl, tw, to.seg, to.t, false)) / tMps : -1;
 
-    float[] fp = m.pts(fw);
+    int fo = fl.start[fw];
     if ((fFlags & MapData.ONEWAY_BACK) == 0) {
-      float c = (partial(fw, from.seg, from.t, false) + lengthAlong(fw, from.seg + 1, fNext)) / fMps;
-      relax(fj[fNext], fp[fNext * 2], fp[fNext * 2 + 1], c, -1, fw, -1, fNext);
+      float c = (partial(fl, fw, from.seg, from.t, false) + lengthAlong(fl, fw, from.seg + 1, fNext)) / fMps;
+      relax(junctionAt(fl, fw, fNext), fl.px[fo + fNext], fl.py[fo + fNext], c, -1, from.way, -1, fNext);
     }
     if ((fFlags & MapData.ONEWAY_FWD) == 0) {
-      float c = (partial(fw, from.seg, from.t, true) + lengthAlong(fw, fPrev, from.seg)) / fMps;
-      relax(fj[fPrev], fp[fPrev * 2], fp[fPrev * 2 + 1], c, -1, fw, -1, fPrev);
+      float c = (partial(fl, fw, from.seg, from.t, true) + lengthAlong(fl, fw, fPrev, from.seg)) / fMps;
+      relax(junctionAt(fl, fw, fPrev), fl.px[fo + fPrev], fl.py[fo + fPrev], c, -1, from.way, -1, fPrev);
     }
 
     final int[] curState = new int[1];
     MapData.OccVisitor visitor = new MapData.OccVisitor() {
-      @Override public void visit(int ref, int i) {
+      @Override public void visit(MapData.Layer l, int w, int g) {
         int s = curState[0];
         float gj = sG[s];
-        int flags = m.flags(ref);
-        int[] junc = m.junc(ref);
-        float[] p = m.pts(ref);
-        float mps = m.mps(ref);
-        if ((flags & MapData.ONEWAY_BACK) == 0 && i + 1 < junc.length) {
-          int k = i + 1;
-          while (junc[k] < 0) k++;
-          relax(junc[k], p[k * 2], p[k * 2 + 1], gj + lengthAlong(ref, i, k) / mps, s, ref, i, k);
+        int flags = l.flags[w];
+        float mps = MapData.mps(l, w);
+        int ref = MapData.refOf(l, w);
+        int i = l.jPt[g], o = l.start[w];
+        if ((flags & MapData.ONEWAY_BACK) == 0 && g + 1 < l.jStart[w + 1]) {
+          int k = l.jPt[g + 1];
+          relax(l.jId[g + 1], l.px[o + k], l.py[o + k], gj + lengthAlong(l, w, i, k) / mps, s, ref, i, k);
         }
-        if ((flags & MapData.ONEWAY_FWD) == 0 && i > 0) {
-          int k = i - 1;
-          while (junc[k] < 0) k--;
-          relax(junc[k], p[k * 2], p[k * 2 + 1], gj + lengthAlong(ref, i, k) / mps, s, ref, i, k);
+        if ((flags & MapData.ONEWAY_FWD) == 0 && g > l.jStart[w]) {
+          int k = l.jPt[g - 1];
+          relax(l.jId[g - 1], l.px[o + k], l.py[o + k], gj + lengthAlong(l, w, i, k) / mps, s, ref, i, k);
         }
       }
     };
@@ -174,14 +186,14 @@ final class Router {
     return build(from, to, bestEnd, bestTotal, tPrev, tNext, endAtA);
   }
 
-  private float directLength(MapData.Snap a, MapData.Snap b) {
+  private float directLength(MapData.Layer l, int w, MapData.Snap a, MapData.Snap b) {
     MapData.Snap lo = a, hi = b;
     if (b.seg < a.seg || (b.seg == a.seg && b.t < a.t)) {
       lo = b;
       hi = a;
     }
-    if (lo.seg == hi.seg) return Math.abs(hi.t - lo.t) * partial(a.way, lo.seg, 0, false);
-    return partial(a.way, lo.seg, lo.t, false) + lengthAlong(a.way, lo.seg + 1, hi.seg) + partial(a.way, hi.seg, hi.t, true);
+    if (lo.seg == hi.seg) return Math.abs(hi.t - lo.t) * partial(l, w, lo.seg, 0, false);
+    return partial(l, w, lo.seg, lo.t, false) + lengthAlong(l, w, lo.seg + 1, hi.seg) + partial(l, w, hi.seg, hi.t, true);
   }
 
   private float heuristic(float x, float y) {
@@ -289,9 +301,10 @@ final class Router {
 
   /** Points of way ref from index a to b, excluding a, including b. */
   private void addAlong(int ref, int a, int b) {
-    float[] p = m.pts(ref);
-    if (b > a) for (int i = a + 1; i <= b; i++) add(p[i * 2], p[i * 2 + 1], ref);
-    else for (int i = a - 1; i >= b; i--) add(p[i * 2], p[i * 2 + 1], ref);
+    MapData.Layer l = m.layerOf(ref);
+    int o = l.start[MapData.localOf(ref)];
+    if (b > a) for (int i = a + 1; i <= b; i++) add(l.px[o + i], l.py[o + i], ref);
+    else for (int i = a - 1; i >= b; i--) add(l.px[o + i], l.py[o + i], ref);
   }
 
   private Route build(MapData.Snap from, MapData.Snap to, int endS, float totalSec, int tPrev, int tNext, boolean endAtA) {

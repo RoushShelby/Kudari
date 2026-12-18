@@ -38,10 +38,12 @@ final class Navigator {
   private void buildManeuvers() {
     Router.Route r = route;
     int n = r.size;
+    String current = nameOf(r.segWay[0]); // road we are on; unnamed links keep the last name
     for (int i = 1; i < n - 1; i++) {
       int wIn = r.segWay[i - 1], wOut = r.segWay[i];
       if (wIn == wOut) continue;
-      String nameIn = nameOf(wIn), nameOut = nameOf(wOut);
+      String nameIn = current, nameOut = nameOf(wOut);
+      if (nameOut.length() > 0) current = nameOut;
       float in = bearingBefore(i), out = bearingAfter(i);
       if (Float.isNaN(in) || Float.isNaN(out)) continue;
       float turn = out - in;
@@ -115,7 +117,7 @@ final class Navigator {
       float t = len2 == 0 ? 0 : ((x - ax) * dx + (y - ay) * dy) / len2;
       if (t < 0) t = 0;
       else if (t > 1) t = 1;
-      float d = (float) Math.hypot(x - ax - t * dx, y - ay - t * dy) * m.cos(r.segWay[i]);
+      float d = (float) Math.hypot(x - ax - t * dx, y - ay - t * dy) * m.cosAt(r.y[i]);
       if (d < best) {
         best = d;
         bestI = i;
