@@ -34,6 +34,14 @@ object DriveRules {
     /** Above this speed the car counts as moving for the screen and the bottom bar. */
     const val MOVING_MPH = 5.0
 
+    /**
+     * Search typing during a drive opens only when stopped (or for a passenger). Once it is open,
+     * it closes again when the car pulls away faster than [MOVING_MPH], unless a passenger is
+     * typing. The gap above the 3 mph "stopped" line keeps GPS jitter at a light from closing it.
+     */
+    fun closeDriveSearch(searchOpen: Boolean, passengerMode: Boolean, speedMph: Double): Boolean =
+        searchOpen && !passengerMode && speedMph > MOVING_MPH
+
     /** How long the bottom bar stays up after a tap while it is hidden. */
     const val NAV_BAR_PEEK_MS = 6_000L
 

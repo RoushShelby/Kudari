@@ -667,21 +667,10 @@ fun InteractiveRouteMap(
             places = shownPois
         )
 
-        // Layer 2: Rally waypoint pins for nearby POIs, projected through the live camera.
-        PoiPinsCanvas(
-            cameraState = cameraState,
-            bridge = bridge,
-            tiltState = tiltState,
-            focusFractionState = focusFractionState,
-            isDarkTheme = isDarkTheme,
-            ringColor = mapStyle.resolveVectorTheme(isDarkTheme)?.ground ?: Color(0xFF10141C),
-            nearbyPois = shownPois,
-            renderedPoiTargets = renderedPoiTargets,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // Layer 3: Lightweight Live Telemetry, Routes, Reports & Animated GPS Puck Overlay
+        // Layer 2: route lines and the driven trail, under the place pins so a line never cuts
+        // through a name like "McDonald's".
         LiveMapOverlayCanvas(
+            part = OverlayPart.LINES,
             cameraState = cameraState,
             bridge = bridge,
             tiltState = tiltState,
@@ -703,7 +692,44 @@ fun InteractiveRouteMap(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Layer 4: Transparent gesture surface on top, so pans, pinches, rotations, taps and long
+        // Layer 3: Rally waypoint pins for nearby POIs, projected through the live camera.
+        PoiPinsCanvas(
+            cameraState = cameraState,
+            bridge = bridge,
+            tiltState = tiltState,
+            focusFractionState = focusFractionState,
+            isDarkTheme = isDarkTheme,
+            ringColor = mapStyle.resolveVectorTheme(isDarkTheme)?.ground ?: Color(0xFF10141C),
+            nearbyPois = shownPois,
+            renderedPoiTargets = renderedPoiTargets,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Layer 4: alerts, destination and stage markers and the GPS puck, above the place pins.
+        LiveMapOverlayCanvas(
+            part = OverlayPart.MARKERS,
+            cameraState = cameraState,
+            bridge = bridge,
+            tiltState = tiltState,
+            focusFractionState = focusFractionState,
+            lineStyle = lineStyle,
+            lineColor = lineColor,
+            lineWidthDp = lineWidthDp,
+            currentLocationState = smoothedLocation,
+            compassHeadingState = compassHeading,
+            trackedPath = trackedPath,
+            activeSpeedLimitMph = activeSpeedLimitMph,
+            routeOptions = routeOptions,
+            selectedRouteIndex = selectedRouteIndex,
+            selectedDestination = selectedDestination,
+            roadReports = roadReports,
+            osmMarkers = osmMarkers,
+            customStart = customStart,
+            customFinish = customFinish,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Layer 5: Transparent gesture surface on top, so pans, pinches, rotations, taps and long
         // presses always drive MapCameraState (the GL map never handles touches itself).
         Box(
             modifier = Modifier
@@ -1257,8 +1283,17 @@ private fun PoiPinsCanvas(
     }
 }
 
+/** The overlay is drawn in two parts, with the place pins between them. */
+private enum class OverlayPart {
+    /** Route choices, the active route and the driven trail. */
+    LINES,
+    /** Road alerts, destination and stage markers, and the GPS puck. */
+    MARKERS
+}
+
 @Composable
 private fun LiveMapOverlayCanvas(
+    part: OverlayPart,
     cameraState: MapCameraState,
     bridge: MapLibreCameraBridge,
     tiltState: State<Float>,
@@ -1402,67 +1437,70 @@ private fun LiveMapOverlayCanvas(
             }
         }
 
-        // 1. Real-Time Traffic Route Alternatives & Recommended Route
-        routeOptions.forEachIndexed { idx, route ->
-            if (route.points.size >= 2 && idx != selectedRouteIndex) {
-                fillPath(reusableAltPath, projectRuns(route.points))
-                drawPath(
-                    path = reusableAltPath,
-                    color = Color(0xFF71717A).copy(alpha = 0.45f),
-                    style = Stroke(
-                        width = 6.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
+        if (part == OverlayPart.LINES) {
+            // 1. Real-Time Traffic Route Alternatives & Recommended Route
+            routeOptions.forEachIndexed { idx, route ->
+                if (route.points.size >= 2 && idx != selectedRouteIndex) {
+                    fillPath(reusableAltPath, projectRuns(route.points))
+                    drawPath(
+                        path = reusableAltPath,
+                        color = Color(0xFF71717A).copy(alpha = 0.45f),
+                        style = Stroke(
+                            width = 6.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
+                        )
                     )
+                }
+            }
+
+            val activeRoute = routeOptions.getOrNull(selectedRouteIndex)
+            if (activeRoute != null && activeRoute.points.size >= 2) {
+                val routeColor = when (activeRoute.congestionLevel) {
+                    CongestionLevel.CLEAR -> ElectricCyan
+                    CongestionLevel.MODERATE -> SolarAmber
+                    CongestionLevel.HEAVY -> SignalCrimson
+                }
+                fillPath(reusableRoutePath, projectRuns(activeRoute.points))
+                drawPath(
+                    path = reusableRoutePath,
+                    color = Color(0xFF0B0E14).copy(alpha = 0.75f),
+                    style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = reusableRoutePath,
+                    color = routeColor,
+                    style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
             }
-        }
 
-        val activeRoute = routeOptions.getOrNull(selectedRouteIndex)
-        if (activeRoute != null && activeRoute.points.size >= 2) {
-            val routeColor = when (activeRoute.congestionLevel) {
-                CongestionLevel.CLEAR -> ElectricCyan
-                CongestionLevel.MODERATE -> SolarAmber
-                CongestionLevel.HEAVY -> SignalCrimson
-            }
-            fillPath(reusableRoutePath, projectRuns(activeRoute.points))
-            drawPath(
-                path = reusableRoutePath,
-                color = Color(0xFF0B0E14).copy(alpha = 0.75f),
-                style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-            drawPath(
-                path = reusableRoutePath,
-                color = routeColor,
-                style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-        }
-
-        // 2. Interchangeable Live Tracked GPS Route Line
-        if (trackedPath.size >= 2) {
-            // Keep the trail attached to the gliding puck between GPS fixes.
-            val puck = currentLocation
-            val last = trackedPath.last()
-            val trail = if (puck != null &&
-                GpsTelemetryManager.haversineMeters(last.lat, last.lng, puck.lat, puck.lng) in 0.5..80.0
-            ) {
-                trackedPath + puck
-            } else {
-                trackedPath
-            }
-            projectRuns(trail).forEach { run ->
-                drawInterchangeableRouteLine(
-                    points = run,
-                    lineStyle = lineStyle,
-                    baseColor = lineColor.color,
-                    strokeWidthPx = lineWidthDp.dp.toPx(),
-                    speedLimitMph = activeSpeedLimitMph.toDouble(),
-                    dashPhase = dashPhaseState.value,
-                    reusablePath = reusableTrackPath
-                )
+            // 2. Interchangeable Live Tracked GPS Route Line
+            if (trackedPath.size >= 2) {
+                // Keep the trail attached to the gliding puck between GPS fixes.
+                val puck = currentLocation
+                val last = trackedPath.last()
+                val trail = if (puck != null &&
+                    GpsTelemetryManager.haversineMeters(last.lat, last.lng, puck.lat, puck.lng) in 0.5..80.0
+                ) {
+                    trackedPath + puck
+                } else {
+                    trackedPath
+                }
+                projectRuns(trail).forEach { run ->
+                    drawInterchangeableRouteLine(
+                        points = run,
+                        lineStyle = lineStyle,
+                        baseColor = lineColor.color,
+                        strokeWidthPx = lineWidthDp.dp.toPx(),
+                        speedLimitMph = activeSpeedLimitMph.toDouble(),
+                        dashPhase = dashPhaseState.value,
+                        reusablePath = reusableTrackPath
+                    )
+                }
             }
         }
+        if (part == OverlayPart.LINES) return@Canvas
 
         // 3. Road alerts (driver reports + mapped speed cameras etc.): a colored badge with a white
         // icon on a small pointer whose tip sits on the spot. Driver reports also get a soft

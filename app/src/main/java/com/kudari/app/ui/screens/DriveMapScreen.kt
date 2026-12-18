@@ -399,11 +399,27 @@ fun DriveMapScreen(
         // with no route (after ending navigation). It stays open while being typed in.
         val stoppedNow = session.currentSpeedMph < STOPPED_FOR_SEARCH_MPH
         val driveSearchVisible = isDriving && (
-            session.recordingState == RecordingState.PAUSED ||
+            (session.recordingState == RecordingState.PAUSED && (stoppedNow || passengerMode)) ||
                 (stoppedNow && session.selectedDestination == null) ||
                 driveSearchRequested && (stoppedNow || passengerMode) ||
                 searchFocused || session.destinationSuggestions.isNotEmpty()
             )
+        // Search opened while stopped closes when the car pulls away, so the driver can't keep
+        // typing once moving. The passenger question comes up, so a passenger can carry on.
+        val closeSearchNow = isDriving && com.kudari.app.model.DriveRules.closeDriveSearch(
+            searchOpen = driveSearchRequested || searchFocused || session.destinationSuggestions.isNotEmpty(),
+            passengerMode = passengerMode,
+            speedMph = session.currentSpeedMph
+        )
+        LaunchedEffect(closeSearchNow) {
+            if (closeSearchNow) {
+                driveSearchRequested = false
+                focusManager.clearFocus()
+                keyboardController?.hide()
+                viewModel.dismissDestinationSuggestions()
+                askPassenger = true
+            }
+        }
 
         // Rally pace note for the next corner (turn, distance to it, road name)
         val paceNote = session.paceNote
