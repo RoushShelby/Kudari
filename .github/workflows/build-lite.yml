@@ -1,0 +1,96 @@
+name: Build Kudari Lite (old phones)
+
+# Kudari Lite is a separate tiny test app for Android 4.0.3+ (see lite/). It is never released;
+# the APK is only uploaded as a workflow artifact for sideloading.
+on:
+  pull_request:
+    paths:
+      - 'lite/**'
+      - '.github/workflows/build-lite.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      # Offline map: OpenStreetMap roads, buildings, places of interest and towns for all of Texas, from the
+      # Geofabrik extract. Cached for a week so builds don't re-download and process 700+ MB.
+      - name: Week number for map cache
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        id: mapcache
+        with:
+          path: lite/src/main/assets/map.klm
+          key: lite-map-v5-${{ steps.week.outputs.week }}-${{ hashFiles('lite/tools/build_map.py', '.github/workflows/build-lite.yml') }}
+
+      # The raw Texas extract is cached too, since download.geofabrik.de sometimes refuses runners.
+      - uses: actions/cache@v4
+        if: steps.mapcache.outputs.cache-hit != 'true'
+        with:
+          path: /tmp/osm/texas.osm.pbf
+          key: texas-pbf-${{ steps.week.outputs.week }}
+
+      - name: Build offline map
+        if: steps.mapcache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+          mkdir -p /tmp/osm && cd /tmp/osm
+          [ -s texas.osm.pbf ] || curl -sSfL --retry 6 --retry-all-errors --retry-delay 30 -o texas.osm.pbf https://download.geofabrik.de/north-america/us/texas-latest.osm.pbf
+          ls -la texas.osm.pbf
+          osmium tags-filter texas.osm.pbf \
+            w/highway=motorway,motorway_link,trunk,trunk_link,primary,primary_link,secondary,secondary_link,tertiary,tertiary_link,residential,unclassified,living_street,service,track,road \
+            -o roads.osm.pbf
+          osmium tags-filter texas.osm.pbf \
+            nw/amenity=fuel,charging_station,restaurant,fast_food,cafe,bar,pub,pharmacy,hospital,clinic,police,fire_station,bank,atm,post_office,school,university,college,place_of_worship,parking,car_wash,cinema,library \
+            nw/shop=supermarket,convenience,department_store,mall,hardware,doityourself,car_repair \
+            nw/tourism=hotel,motel,museum,attraction nw/leisure=park nw/aeroway=aerodrome \
+            -o pois.osm.pbf
+          osmium tags-filter texas.osm.pbf n/place=city,town,village,hamlet,suburb,neighbourhood -o places.osm.pbf
+          osmium tags-filter texas.osm.pbf w/building -o buildings.osm.pbf
+          ls -la *.osm.pbf
+          cd "$GITHUB_WORKSPACE"
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install --quiet osmium numpy
+          /tmp/venv/bin/python lite/tools/build_map.py /tmp/osm/roads.osm.pbf /tmp/osm/pois.osm.pbf /tmp/osm/places.osm.pbf /tmp/osm/buildings.osm.pbf lite/src/main/assets/map.klm
+
+      - name: Build Lite APK
+        run: |
+          chmod +x gradlew
+          ./gradlew -p lite assembleDebug
+
+      - name: Name APK
+        run: |
+          mkdir -p dist
+          cp lite/build/outputs/apk/debug/*.apk "dist/kudari-lite.apk"
+          ls -la lite/src/main/assets/map.klm dist/kudari-lite.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kudari-lite
+          path: dist/
+
+      # A direct download link that needs no GitHub sign-in or unzipping:
+      # https://github.com/RoushShelby/Kudari/releases/download/lite-test/kudari-lite.apk
+      # It is a pre-release with a non-v1.0 tag, so the main app's updater and release notes ignore it.
+      - name: Publish to the lite-test pre-release
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view lite-test >/dev/null 2>&1; then
+            gh release create lite-test --prerelease --target "${{ github.event.pull_request.head.sha || github.sha }}" \
+              --title "Kudari Lite (test build for Android 4.0+ phones)" \
+              --notes "Separate test app for old phones. Not the main Kudari app, and not an update for it. Download kudari-lite.apk below."
+          fi
+          gh release upload lite-test dist/kudari-lite.apk --clobber
