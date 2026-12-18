@@ -516,8 +516,12 @@ private fun KudariShell(
 
         if (useNavRail) {
             Row(modifier = Modifier.fillMaxSize()) {
+                // No camera-cutout inset: in landscape Android reserves a whole band down the
+                // left edge for a small camera hole, which pushed the rail's buttons right and left
+                // a wide empty strip. The status and navigation bars are still kept clear below.
                 if (!hideTabs) NavigationRail(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     modifier = Modifier
                         .fillMaxHeight()
                         .statusBarsPadding()

@@ -124,8 +124,8 @@ fun AppUpdateCard(modifier: Modifier = Modifier) {
                     )
                 }
             }
-            // Unchecked: no start-up prompt and no daily notification, so a driver can stay on a
-            // version that works if a new one breaks something. "Check for updates" still works.
+            // Unchecked: the start-up pop-up still says an update is out, but nothing downloads until
+            // the driver taps Download, and there is no daily notification. Later hides that version.
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -204,10 +204,11 @@ fun StartupUpdateDialogs(driving: Boolean = false) {
 }
 
 /**
- * The pop-up when the app opens and a newer release exists (only while Auto-update is checked).
- * It lists what changed since the installed build, split into new features and bug fixes. On Wi-Fi
- * it downloads the update straight away, so the driver only taps Install: Android never lets a
- * sideloaded app install itself silently. On mobile data it waits for a tap before downloading.
+ * The pop-up when the app opens and a newer release exists, whether or not Auto-update is checked,
+ * until the driver taps Later for that version. It lists what changed since the installed build,
+ * split into new features and bug fixes. With Auto-update on and on Wi-Fi it downloads the update
+ * straight away, so the driver only taps Install: Android never lets a sideloaded app install itself
+ * silently. With Auto-update off, or on mobile data, it waits for a tap before downloading.
  */
 @Composable
 fun AppUpdatePrompt() {
@@ -231,7 +232,6 @@ fun AppUpdatePrompt() {
 
     var update by remember { mutableStateOf<AvailableUpdate?>(null) }
     LaunchedEffect(Unit) {
-        if (!updater.autoChecksEnabled()) return@LaunchedEffect
         val found = updater.checkForUpdate().getOrNull() ?: return@LaunchedEffect
         if (updater.wasPromptDismissed(found.versionCode)) return@LaunchedEffect
         update = found
@@ -240,7 +240,7 @@ fun AppUpdatePrompt() {
         val cached = updater.downloadedApk(found)
         when {
             cached != null -> state = UpdateUiState.ReadyToInstall(found, cached)
-            updater.onUnmeteredNetwork() -> startDownload(found)
+            updater.autoChecksEnabled() && updater.onUnmeteredNetwork() -> startDownload(found)
             else -> state = UpdateUiState.Available(found)
         }
         updater.fetchReleaseHistory().getOrNull()?.let { history ->

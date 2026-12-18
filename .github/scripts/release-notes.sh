@@ -10,7 +10,9 @@
 #   - label "internal", "docs", "chore" or "skip-release-notes", or a title starting with
 #     "docs", "chore", "ci", "test", "refactor" or "build": left out.
 #   - a line "Release note: <text>" in the pull request description replaces the title with
-#     <text>; "Release note: none" leaves the change out.
+#     <text>; "Release note: none" leaves the change out. A pull request that holds several
+#     changes can have several such lines: each becomes its own item, and each one that starts
+#     like a fix ("Fix ...", "Fixed ...") goes under Bug fixes.
 # Commits that only touch docs, Markdown files or .github/ are left out as well.
 set -euo pipefail
 
@@ -45,32 +47,37 @@ while read -r sha; do
   title="$(git log -1 --format=%s "$sha")"
   title="${title// \[skip ci\]/}"
   labels=""
-  note=""
+  notes=()
   if [[ "$title" =~ $pr_suffix ]]; then
     pr="${BASH_REMATCH[1]}"
     if json="$(gh api "repos/$repo/pulls/$pr" 2>/dev/null)"; then
       labels="$(jq -r '[.labels[].name | ascii_downcase] | join(",")' <<<"$json")"
-      note="$(jq -r '.body // ""' <<<"$json" | tr -d '\r' | sed -n 's/^[[:space:]]*[Rr]elease note:[[:space:]]*//p' | head -n1)"
+      mapfile -t notes < <(jq -r '.body // ""' <<<"$json" | tr -d '\r' | sed -n 's/^[[:space:]]*[Rr]elease note:[[:space:]]*//p' | sed '/^[[:space:]]*$/d')
     fi
     title="$(sed -E 's/[[:space:]]*\(#[0-9]+\)$//' <<<"$title")"
   fi
 
-  lower="${title,,}"
   if [[ ",$labels," =~ $skip_labels ]] ||
-     [[ "$lower" =~ $skip_titles ]] ||
-     [[ "${note,,}" == "none" ]]; then
+     [[ "${title,,}" =~ $skip_titles ]] ||
+     { [ ${#notes[@]} -gt 0 ] && [[ "${notes[0],,}" == "none" ]]; }; then
     continue
   fi
-  [ -n "$note" ] && title="$note"
-  # Conventional-commit prefixes read badly in the app.
-  title="$(sed -E 's/^(feat|fix)(\([^)]*\))?:[[:space:]]*//I' <<<"$title")"
-  title="${title^}"
+  [ ${#notes[@]} -gt 0 ] || notes=("$title")
+  # A single note keeps its pull request's kind: a "Fix ..." title stays a fix.
+  title_is_fix=false
+  [ ${#notes[@]} -eq 1 ] && [[ "${title,,}" =~ $fix_titles ]] && title_is_fix=true
 
-  if [[ ",$labels," =~ $fix_labels ]] || [[ "$lower" =~ $fix_titles ]]; then
-    fixes+=("$title")
-  else
-    features+=("$title")
-  fi
+  for item in "${notes[@]}"; do
+    lower="${item,,}"
+    # Conventional-commit prefixes read badly in the app.
+    item="$(sed -E 's/^(feat|fix)(\([^)]*\))?:[[:space:]]*//I' <<<"$item")"
+    item="${item^}"
+    if [[ ",$labels," =~ $fix_labels ]] || [[ "$lower" =~ $fix_titles ]] || $title_is_fix; then
+      fixes+=("$item")
+    else
+      features+=("$item")
+    fi
+  done
 done < <(git rev-list --no-merges --reverse "$range")
 
 {
