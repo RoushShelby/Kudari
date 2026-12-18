@@ -422,6 +422,9 @@ def main(roads_path, pois_path, places_path, out_path):
         keys = {low}
         for m in re.finditer(r"[\s\-/(&]+(\w)", low):
             keys.add(low[m.start(1):])
+        # Also without punctuation, so "heb" finds H-E-B and "bucees" finds Buc-ee's.
+        keys |= {re.sub(r"[^\w\s]", "", k) for k in keys}
+        keys.discard("")
         for k in keys:
             entries.append((k.encode("utf-8"), n, kind, la, lo, ctx))
 
