@@ -68,8 +68,62 @@ object FuzzyPlaceMatcher {
             best = min(best, distance(q, c.substring(0, len)))
         }
         best = min(best, distance(q, c))
-        if (best > allowed) return 0.0
-        return 0.8 - 0.15 * best
+        if (best <= allowed) return 0.8 - 0.15 * best
+        return soundsAlikeScore(q, c)
+    }
+
+    /**
+     * A rough "sounds like" key, so names spelled the way they sound still match: "kwiktrip"
+     * finds QuikTrip, "wataburger" finds Whataburger, "chikfila" finds Chick-fil-A. Takes a
+     * normalized name (lowercase letters and digits). Letters that sound alike become one letter
+     * and vowels after the first letter are dropped.
+     */
+    fun soundKey(normalized: String): String {
+        if (normalized.isEmpty()) return ""
+        var s = normalized
+        for ((from, to) in SOUND_RULES) s = s.replace(from, to)
+        val sb = StringBuilder(s.length)
+        for ((i, ch) in s.withIndex()) {
+            val keep = i == 0 || (ch !in "aeiouyhw")
+            if (!keep) continue
+            if (sb.isNotEmpty() && sb[sb.length - 1] == ch) continue
+            sb.append(ch)
+        }
+        return sb.toString()
+    }
+
+    private val SOUND_RULES = listOf(
+        "ph" to "f", "gh" to "g", "ck" to "k", "qu" to "kw", "q" to "k", "x" to "ks", "wh" to "w",
+        "kn" to "n", "wr" to "r", "dge" to "j", "ce" to "se", "ci" to "si", "cy" to "sy", "c" to "k",
+        "z" to "s", "v" to "f"
+    )
+
+    /** Score for a name that only matches by sound: below every typo match, above nothing. */
+    private fun soundsAlikeScore(q: String, c: String): Double {
+        if (q.length < 4) return 0.0
+        val qk = soundKey(q)
+        val ck = soundKey(c)
+        if (qk.length < 3 || ck.length < qk.length - 1) return 0.0
+        if (ck.startsWith(qk)) return 0.55
+        val allowed = if (qk.length >= 6) 1 else 0
+        if (allowed == 0) return 0.0
+        var best = Int.MAX_VALUE
+        for (len in max(1, qk.length - allowed)..min(ck.length, qk.length + allowed)) {
+            best = min(best, distance(qk, ck.substring(0, len)))
+        }
+        return if (best <= allowed) 0.45 else 0.0
+    }
+
+    /**
+     * The usual spelling of a chain typed without its punctuation, such as "heb" for H-E-B or
+     * "chickfila" for Chick-fil-A, or null when the query is not one of [COMMON_BRANDS] or is
+     * already spelled that way. Online services often only find the usual spelling.
+     */
+    fun canonicalBrand(query: String): String? {
+        val q = LocalPlaceIndex.normalize(query)
+        if (q.length < 2) return null
+        val brand = COMMON_BRANDS.firstOrNull { LocalPlaceIndex.normalize(it) == q } ?: return null
+        return brand.takeIf { !it.equals(query.trim(), ignoreCase = true) }
     }
 
     /** True when [candidate] (any form) is a close enough match for [query] (any form). */
@@ -93,6 +147,9 @@ object FuzzyPlaceMatcher {
             // Already typed correctly: nothing to correct.
             if (n.startsWith(q) || n == q) return null
             val s = score(q, n)
+            // A different first letter is rarely a typo ("heb georgetown" is not "Georgetown
+            // Oil Exchange"), so only a one-letter slip may change it.
+            if (n[0] != q[0] && soundKey(n)[0] != soundKey(q)[0] && s < 0.65) continue
             if (s > bestScore) {
                 bestScore = s
                 bestName = name

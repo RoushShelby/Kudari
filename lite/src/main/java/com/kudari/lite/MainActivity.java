@@ -1279,7 +1279,7 @@ public class MainActivity extends Activity implements LocationListener {
       }
     });
 
-    LinearLayout warn = section(root, "Speed warning");
+    LinearLayout warn = section(root, "Speed Warning");
     note(warn, "Your speed turns red when you go over the posted limit by:");
     int[] margins = {0, 5, 10};
     int sel = 0;
@@ -1322,7 +1322,7 @@ public class MainActivity extends Activity implements LocationListener {
     dir.addView(clearHome, ui.cardParams(4));
     note(dir, "Set Home from a place's card, or by pressing and holding the map.");
 
-    LinearLayout places = section(root, "Places on the map");
+    LinearLayout places = section(root, "Places on the Map");
     note(places, "Gas, food and health show at normal driving zoom; the rest show a little closer in. Tap a place for directions.");
     for (int g = 0; g < MapData.GROUP_LABELS.length; g++) {
       final int group = g;
@@ -1345,7 +1345,7 @@ public class MainActivity extends Activity implements LocationListener {
       }
     });
 
-    LinearLayout screen = section(root, "Drive screen");
+    LinearLayout screen = section(root, "Drive Screen");
     check(screen, "Keep the screen on", "keep_screen", true, new Toggle() {
       @Override public void set(boolean on) {
         applyKeepScreenOn(on);
@@ -1783,7 +1783,7 @@ public class MainActivity extends Activity implements LocationListener {
     box.setOrientation(LinearLayout.VERTICAL);
     box.setPadding(dp(12), dp(8), dp(12), 0);
     final EditText query = new EditText(this);
-    query.setHint("Town, street, or place (gas, food...)");
+    query.setHint("Place, street or town (try \"heb georgetown\")");
     query.setSingleLine(true);
     box.addView(query);
     final TextView hint = ui.text(13, 0xFF999999, false);
@@ -1796,6 +1796,9 @@ public class MainActivity extends Activity implements LocationListener {
     final int[] seq = new int[1];
     final float nearX = Double.isNaN(lastLat) ? Float.NaN : (float) mapData.projX(lastLon);
     final float nearY = Double.isNaN(lastLat) ? Float.NaN : (float) mapData.projY(lastLat);
+    // Without a GPS fix, "close by" means the middle of the map on screen.
+    final float aroundX = Float.isNaN(nearX) ? mapView.centerX() : nearX;
+    final float aroundY = Float.isNaN(nearY) ? mapView.centerY() : nearY;
     final MapData m = mapData;
     final Runnable show = new Runnable() {
       @Override public void run() {
@@ -1829,20 +1832,21 @@ public class MainActivity extends Activity implements LocationListener {
         new Thread(new Runnable() {
           @Override public void run() {
             if (my != seq[0]) return; // typed again before this one started
-            ArrayList<MapData.Place> result;
+            MapData.Results result;
             try {
-              result = m.search(q, 60, nearX, nearY);
+              result = m.smartSearch(q, 60, aroundX, aroundY);
             } catch (Throwable e) {
-              result = new ArrayList<MapData.Place>();
+              result = new MapData.Results();
             }
-            final ArrayList<MapData.Place> found = result;
+            final ArrayList<MapData.Place> found = result.places;
+            final String note = result.note;
             runOnUiThread(new Runnable() {
               @Override public void run() {
                 if (my != seq[0]) return; // a newer search is running
                 hits.clear();
                 hits.addAll(found);
                 show.run();
-                hint.setText(found.isEmpty() ? "No matches" : "Tap one for directions");
+                hint.setText(found.isEmpty() ? "No matches" : note != null ? note : "Tap one for directions");
               }
             });
           }

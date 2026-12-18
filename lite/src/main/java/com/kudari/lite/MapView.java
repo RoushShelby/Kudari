@@ -367,6 +367,15 @@ final class MapView extends View {
   }
 
   /** Redraws the map from the data, loading what is missing (after coming back to the app). */
+  /** The middle of the map on screen, in projected metres. */
+  float centerX() {
+    return cx;
+  }
+
+  float centerY() {
+    return cy;
+  }
+
   void refresh() {
     markDirty();
   }

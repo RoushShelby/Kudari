@@ -1980,7 +1980,17 @@ class KudariViewModel(
                 query = query,
                 nearLat = nearLat,
                 nearLng = nearLng,
-                fullSearch = showEmptyError
+                fullSearch = showEmptyError,
+                // "heb georgetown": tell the driver the search looked in Georgetown.
+                onArea = { match ->
+                    _session.update {
+                        if (it.destinationQuery.trim() == query) {
+                            it.copy(searchCorrection = "${match.placeLabel} near ${match.area.name}")
+                        } else {
+                            it
+                        }
+                    }
+                }
             ).collect { found ->
                 val suggestions = SavedPlacesStore.withHome(query, home, found)
                 latest = suggestions
