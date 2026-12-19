@@ -33,6 +33,8 @@ import com.kudari.app.model.RouteTrafficWarning
 import com.kudari.app.model.RoutePointSample
 import com.kudari.app.model.SpeedSample
 import com.kudari.app.model.UnitFormatter
+import com.kudari.app.navigation.MapLink
+import com.kudari.app.navigation.MapLinkSearch
 import com.kudari.app.navigation.PaceNoteGuidance
 import com.kudari.app.navigation.VoicePromptPlanner
 import com.kudari.app.navigation.VoiceDirectionStyle
@@ -2069,6 +2071,49 @@ class KudariViewModel(
         }
         viewModelScope.launch {
             refreshTrafficRoutesInternal(silent = false)
+        }
+    }
+
+    /**
+     * Another app opened Kudari with a place ("Open with" on an address or a map link). A spot
+     * becomes the destination at once. Words are searched like typed ones; the result is picked
+     * when it is clearly the one ([MapLinkSearch.pick]), otherwise the list stays open.
+     */
+    fun openMapLink(link: MapLink) {
+        // A tap on a result goes to the destination, not the planner's start field.
+        if (_session.value.routePlannerOpen) {
+            _session.update { it.copy(plannerActiveField = PlannerField.DESTINATION) }
+        }
+        when (link) {
+            is MapLink.Coordinates -> {
+                val title = link.label ?: MapLinkSearch.spotLabel(link.lat, link.lng)
+                selectDestination(
+                    DestinationSuggestion(displayName = title, shortName = title, lat = link.lat, lng = link.lng)
+                )
+            }
+            is MapLink.Search -> {
+                destinationSearchJob?.cancel()
+                _session.update {
+                    it.copy(
+                        destinationQuery = link.query,
+                        destinationSuggestions = emptyList(),
+                        searchCorrection = null,
+                        trafficError = null
+                    )
+                }
+                destinationSearchJob = viewModelScope.launch {
+                    executeDestinationSearch(
+                        link.query,
+                        link.nearLat,
+                        link.nearLng,
+                        showEmptyError = true
+                    )
+                    val state = _session.value
+                    if (state.destinationQuery == link.query) {
+                        MapLinkSearch.pick(link.query, state.destinationSuggestions)?.let { selectDestination(it) }
+                    }
+                }
+            }
         }
     }
 
