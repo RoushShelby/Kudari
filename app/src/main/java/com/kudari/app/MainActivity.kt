@@ -144,6 +144,9 @@ class MainActivity : ComponentActivity() {
         val backupPrefsStore = AppContainer.get(this).backupPrefsStore
         // Sideloaded installs: check once a day for a new release and notify.
         UpdateCheckWorker.schedule(applicationContext)
+        // Opened from "Open with" on an address or map link. Not again after a rotation, which
+        // re-delivers the same intent.
+        if (savedInstanceState == null) IncomingMapLinks.offer(intent)
 
         setContent {
             val themeSettings by themeStore.settings.collectAsStateWithLifecycle()
@@ -189,6 +192,36 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        IncomingMapLinks.offer(intent)
+    }
+}
+
+/**
+ * A place another app sent with "Open with" (a geo: or google.navigation: link), waiting for the
+ * drive screen to take it. singleTask in the manifest brings the running Kudari forward, so a
+ * second tap arrives in onNewIntent instead of opening another copy.
+ */
+internal object IncomingMapLinks {
+    private val _pending = kotlinx.coroutines.flow.MutableStateFlow<com.kudari.app.navigation.MapLink?>(null)
+    val pending: kotlinx.coroutines.flow.StateFlow<com.kudari.app.navigation.MapLink?> = _pending
+
+    fun offer(intent: android.content.Intent?) {
+        if (intent?.action != android.content.Intent.ACTION_VIEW) return
+        val scheme = intent.data?.scheme?.lowercase() ?: return
+        if (scheme !in com.kudari.app.navigation.MapLinkParser.SCHEMES) return
+        com.kudari.app.navigation.MapLinkParser.parse(intent.dataString)?.let { _pending.value = it }
+    }
+
+    /** Takes the waiting link, so it is used once. */
+    fun take(): com.kudari.app.navigation.MapLink? {
+        val link = _pending.value
+        _pending.value = null
+        return link
     }
 }
 
@@ -476,6 +509,16 @@ private fun KudariShell(
             }
         )
         return
+    }
+
+    // A place sent from another app with "Open with": show it on the drive screen, routed.
+    val incomingLink by IncomingMapLinks.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(incomingLink) {
+        if (incomingLink == null) return@LaunchedEffect
+        val link = IncomingMapLinks.take() ?: return@LaunchedEffect
+        activeTab = DriveTab.DRIVE
+        selectedTrip = null
+        viewModel.openMapLink(link)
     }
 
     // "What's new" after an update, then (sideloaded installs) the new-update pop-up.
