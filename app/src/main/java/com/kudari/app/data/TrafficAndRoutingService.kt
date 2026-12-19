@@ -116,19 +116,31 @@ class TrafficAndRoutingService(
         nearLat: Double?,
         nearLng: Double?,
         fullSearch: Boolean,
-        onArea: ((AreaSearch.Match) -> Unit)? = null
+        onArea: ((AreaSearch.Match) -> Unit)? = null,
+        userLat: Double? = null,
+        userLng: Double? = null,
+        viewRadiusMeters: Double? = null
     ): Flow<List<DestinationSuggestion>> = channelFlow {
         val trimmed = query.trim()
         if (trimmed.length < 2) {
             send(emptyList())
             return@channelFlow
         }
+        // [nearLat]/[nearLng] is the middle of the map on screen: places there are searched first and
+        // the list runs outward from it. The distance on each row is still from the car when its
+        // position is known ([userLat]/[userLng]).
+        val searchRadius = viewRadiusMeters?.takeIf { it.isFinite() && it > 0.0 }?.coerceIn(5_000.0, 1_200_000.0)
+        fun forDisplay(list: List<DestinationSuggestion>): List<DestinationSuggestion> =
+            if (userLat == null || userLng == null) list else list.map {
+                it.copy(distanceMeters = GpsTelemetryManager.haversineMeters(userLat, userLng, it.lat, it.lng))
+            }
         val cellKey = if (nearLat != null && nearLng != null) {
             String.format(Locale.US, "%.2f_%.2f", nearLat, nearLng)
         } else {
             "none"
         }
-        val cacheKey = "${trimmed.lowercase(Locale.US)}|$cellKey|$fullSearch"
+        val radiusKey = searchRadius?.let { kotlin.math.round(kotlin.math.log2(it)).toInt() } ?: 0
+        val cacheKey = "${trimmed.lowercase(Locale.US)}|$cellKey|$radiusKey|$fullSearch"
         // Places already on the map (tiles and live lookup) answer instantly and can't be
         // missed by the online services.
         val onMap = LocalPlaceIndex.search(trimmed, nearLat, nearLng)
@@ -137,9 +149,9 @@ class TrafficAndRoutingService(
             if (area != null) {
                 // Already ordered with the named town's places first.
                 onArea?.invoke(area)
-                send(it)
+                send(forDisplay(it))
             } else {
-                send(deduplicateAndSortByDistance(onMap + it, nearLat, nearLng).take(8))
+                send(forDisplay(deduplicateAndSortByDistance(onMap + it, nearLat, nearLng).take(8)))
             }
             return@channelFlow
         }
@@ -180,7 +192,7 @@ class TrafficAndRoutingService(
                     areaForQuery[cacheKey] = m
                     onArea?.invoke(m)
                 }
-                send(combined())
+                send(forDisplay(combined()))
             } finally {
                 emitLock.unlock()
             }
@@ -222,14 +234,30 @@ class TrafficAndRoutingService(
                                 nearLat = nearLat,
                                 nearLng = nearLng,
                                 localCity = localityCache[cellKey]?.ifBlank { null },
-                                bounded = true
+                                bounded = true,
+                                radiusMeters = searchRadius
+                            )
+                        })
+                    }
+                    // The same lookup with no box, so a town or place far from the map ("el paso
+                    // texas" while looking at Georgetown) is still found if the online services
+                    // don't answer. Nearer results still sort first.
+                    launch {
+                        publish(boundedLookup(2500L) {
+                            queryAndroidGeocoder(
+                                query = q,
+                                nearLat = nearLat,
+                                nearLng = nearLng,
+                                localCity = null,
+                                bounded = true,
+                                anywhere = true
                             )
                         })
                     }
                 }
                 // Nearby and wider Photon run side by side instead of one after the other, so a
                 // place just outside the local box doesn't wait on the first answer.
-                launch { publish(boundedLookup(3000L) { queryPhoton(q, nearLat, nearLng, bounded = nearLat != null) }) }
+                launch { publish(boundedLookup(3000L) { queryPhoton(q, nearLat, nearLng, bounded = nearLat != null, radiusMeters = searchRadius) }) }
                 if (nearLat != null) {
                     launch { publish(boundedLookup(3000L) { queryPhoton(q, nearLat, nearLng, bounded = false) }) }
                 }
@@ -263,7 +291,7 @@ class TrafficAndRoutingService(
 
         val final = combined()
         if (final.isNotEmpty()) synchronized(searchCache) { searchCache[cacheKey] = final }
-        send(final)
+        send(forDisplay(final))
     }
 
     /** The town found for a recent "place + town" query, so a cached answer still shows it. */
@@ -641,19 +669,26 @@ class TrafficAndRoutingService(
         nearLat: Double,
         nearLng: Double,
         localCity: String?,
-        bounded: Boolean
+        bounded: Boolean,
+        radiusMeters: Double? = null,
+        /** Search the whole world (still nearest first): finds "el paso texas" from Georgetown. */
+        anywhere: Boolean = false
     ): List<DestinationSuggestion> {
         val ctx = appContext ?: return emptyList()
         if (!Geocoder.isPresent()) return emptyList()
 
         return try {
             val geocoder = Geocoder(ctx, Locale.getDefault())
-            val dLat = if (bounded) 0.25 else 1.5
-            val dLng = if (bounded) 0.30 else 2.0
-            val lowerLat = (nearLat - dLat).coerceIn(-85.0, 85.0)
-            val lowerLng = (nearLng - dLng).coerceIn(-180.0, 180.0)
-            val upperLat = (nearLat + dLat).coerceIn(-85.0, 85.0)
-            val upperLng = (nearLng + dLng).coerceIn(-180.0, 180.0)
+            // The box covers at least the part of the map on screen.
+            val viewLat = (radiusMeters ?: 0.0) / 111_320.0
+            val viewLng = (radiusMeters ?: 0.0) / (111_320.0 * kotlin.math.cos(Math.toRadians(nearLat))).coerceAtLeast(1.0)
+            val dLat = (if (bounded) 0.25 else 1.5).coerceAtLeast(viewLat).coerceAtMost(12.0)
+            val dLng = (if (bounded) 0.30 else 2.0).coerceAtLeast(viewLng).coerceAtMost(15.0)
+            val maxBoundedMeters = maxOf(65_000.0, (radiusMeters ?: 0.0) * 1.2)
+            val lowerLat = if (anywhere) -85.0 else (nearLat - dLat).coerceIn(-85.0, 85.0)
+            val lowerLng = if (anywhere) -180.0 else (nearLng - dLng).coerceIn(-180.0, 180.0)
+            val upperLat = if (anywhere) 85.0 else (nearLat + dLat).coerceIn(-85.0, 85.0)
+            val upperLng = if (anywhere) 180.0 else (nearLng + dLng).coerceIn(-180.0, 180.0)
 
             val allAddresses = mutableListOf<Address>()
             allAddresses.addAll(
@@ -661,7 +696,7 @@ class TrafficAndRoutingService(
             )
 
             // Also try "$query, $localCity" when query doesn't specify a city/zip to boost local POIs
-            if (!localCity.isNullOrBlank() &&
+            if (!anywhere && !localCity.isNullOrBlank() &&
                 !query.contains(",") &&
                 !query.contains(localCity.substringBefore(","), ignoreCase = true)
             ) {
@@ -683,13 +718,15 @@ class TrafficAndRoutingService(
                 val lat = addr.latitude
                 val lng = addr.longitude
                 val dist = GpsTelemetryManager.haversineMeters(nearLat, nearLng, lat, lng)
-                if (bounded && dist > 65_000.0) return@mapNotNull null
+                if (bounded && !anywhere && dist > maxBoundedMeters) return@mapNotNull null
 
                 val fullLine = (0..addr.maxAddressLineIndex)
                     .mapNotNull { idx -> addr.getAddressLine(idx)?.takeIf { it.isNotBlank() } }
                     .joinToString(", ")
                 val feature = addr.featureName?.takeIf {
-                    it.isNotBlank() && it != addr.subThoroughfare
+                    it.isNotBlank() && it != addr.subThoroughfare &&
+                        // "B310" from "15609 Ronald Reagan Blvd B310" is the suite, not a name.
+                        !SearchResultNaming.isUnitNumber(it, fullLine.ifBlank { null })
                 }
                 val streetLine = listOfNotNull(addr.subThoroughfare, addr.thoroughfare)
                     .filter { it.isNotBlank() }
@@ -700,6 +737,12 @@ class TrafficAndRoutingService(
                     fullLine.isNotBlank() -> fullLine.substringBefore(",")
                     else -> query
                 }
+                // A search the geocoder can't place ("liberty walk japan, Georgetown, TX") comes
+                // back as the town itself; that isn't what was asked for unless the town was typed.
+                val townOnly = addr.thoroughfare.isNullOrBlank() && addr.subThoroughfare.isNullOrBlank() &&
+                    listOfNotNull(addr.locality, addr.subAdminArea, addr.adminArea, addr.countryName)
+                        .any { it.equals(shortName, ignoreCase = true) }
+                if (townOnly && !SearchResultNaming.queryNames(query, shortName)) return@mapNotNull null
                 val displayName = fullLine.ifBlank {
                     listOfNotNull(streetLine.takeIf { it.isNotBlank() }, addr.locality, addr.adminArea)
                         .joinToString(", ")
@@ -707,17 +750,18 @@ class TrafficAndRoutingService(
                 }
                 // A business search often comes back as just the street address; title it
                 // with the place the driver searched for and keep the address underneath.
-                val title = if (SearchResultNaming.isAddressOnly(shortName, displayName)) {
-                    SearchResultNaming.nameFromQuery(query, displayName) ?: shortName
+                val guessed = if (SearchResultNaming.isAddressOnly(shortName, displayName)) {
+                    SearchResultNaming.nameFromQuery(query, displayName)
                 } else {
-                    shortName
+                    null
                 }
                 DestinationSuggestion(
                     displayName = displayName,
-                    shortName = title,
+                    shortName = guessed ?: shortName,
                     lat = lat,
                     lng = lng,
-                    distanceMeters = dist
+                    distanceMeters = dist,
+                    nameGuessed = guessed != null
                 )
             }
         } catch (e: Exception) {
@@ -912,7 +956,8 @@ class TrafficAndRoutingService(
         query: String,
         nearLat: Double?,
         nearLng: Double?,
-        bounded: Boolean
+        bounded: Boolean,
+        radiusMeters: Double? = null
     ): List<DestinationSuggestion> {
         return try {
             val encoded = URLEncoder.encode(query, "UTF-8")
@@ -930,10 +975,15 @@ class TrafficAndRoutingService(
                         )
                     )
                     if (bounded) {
-                        val minLon = (nearLng - 0.45).coerceIn(-180.0, 180.0)
-                        val maxLon = (nearLng + 0.45).coerceIn(-180.0, 180.0)
-                        val minLat = (nearLat - 0.35).coerceIn(-85.0, 85.0)
-                        val maxLat = (nearLat + 0.35).coerceIn(-85.0, 85.0)
+                        // At least the part of the map on screen.
+                        val viewLat = (radiusMeters ?: 0.0) / 111_320.0
+                        val viewLng = (radiusMeters ?: 0.0) / (111_320.0 * kotlin.math.cos(Math.toRadians(nearLat))).coerceAtLeast(1.0)
+                        val halfLat = 0.35.coerceAtLeast(viewLat).coerceAtMost(12.0)
+                        val halfLng = 0.45.coerceAtLeast(viewLng).coerceAtMost(15.0)
+                        val minLon = (nearLng - halfLng).coerceIn(-180.0, 180.0)
+                        val maxLon = (nearLng + halfLng).coerceIn(-180.0, 180.0)
+                        val minLat = (nearLat - halfLat).coerceIn(-85.0, 85.0)
+                        val maxLat = (nearLat + halfLat).coerceIn(-85.0, 85.0)
                         append(
                             String.format(
                                 Locale.US,

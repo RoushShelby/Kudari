@@ -213,6 +213,15 @@ class MapCameraState(
         return worldYToLat(wy, worldSize).coerceIn(-85.0, 85.0) to wrapLng(worldXToLng(wx, worldSize))
     }
 
+    /**
+     * Rough distance in meters from the middle of the map to a corner of a [viewportW] x
+     * [viewportH] pixel view: how much ground is on screen. Search uses it to look there first.
+     */
+    fun viewRadiusMeters(viewportW: Float, viewportH: Float): Double {
+        val metersPerPixel = 40_075_016.686 * cos(Math.toRadians(centerLat)) / worldSizeAt(zoomLevel)
+        return metersPerPixel * kotlin.math.hypot(viewportW.toDouble(), viewportH.toDouble()) / 2.0
+    }
+
     fun zoomBy(delta: Double) {
         zoomLevel = (zoomLevel + delta).coerceIn(MIN_ZOOM, MAX_ZOOM)
     }

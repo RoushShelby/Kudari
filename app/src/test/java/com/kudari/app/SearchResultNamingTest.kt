@@ -44,4 +44,40 @@ class SearchResultNamingTest {
         // A real name is never replaced.
         assertEquals("Olive Garden", SearchResultNaming.merge(osm, geocoder).shortName)
     }
+    @Test
+    fun suiteNumberIsNotAName() {
+        val address = "15609 Ronald Reagan Blvd B310, Leander, TX 78641, USA"
+        assertTrue(SearchResultNaming.isUnitNumber("B310", address))
+        assertTrue(SearchResultNaming.isUnitNumber("Suite 200"))
+        assertTrue(SearchResultNaming.isUnitNumber("#4"))
+        assertTrue(SearchResultNaming.isUnitNumber("Bldg C"))
+        assertTrue(SearchResultNaming.isAddressOnly("B310", address))
+        // Real names, including short ones and brand numbers, stay names.
+        assertFalse(SearchResultNaming.isUnitNumber("DB World Foods", address))
+        assertFalse(SearchResultNaming.isUnitNumber("No Frills"))
+        assertFalse(SearchResultNaming.isUnitNumber("76", "1200 Main St, Austin, TX"))
+        assertFalse(SearchResultNaming.isAddressOnly("H-E-B", "1000 Main St, Georgetown, TX"))
+    }
+
+    @Test
+    fun realNameReplacesSuiteNumberOrGuessedTitle() {
+        val address = "15609 Ronald Reagan Blvd B310, Leander, TX 78641, USA"
+        val osm = DestinationSuggestion("15609 Ronald Reagan Blvd, Leander, TX", "DB World Foods Indian & International", 30.6, -97.8, 15_000.0, "Stores")
+        val suite = DestinationSuggestion(address, "B310", 30.6001, -97.8, 14_990.0)
+        assertEquals("DB World Foods Indian & International", SearchResultNaming.merge(suite, osm).shortName)
+        val guessed = DestinationSuggestion(address, "Db World Food", 30.6001, -97.8, 14_990.0, nameGuessed = true)
+        val merged = SearchResultNaming.merge(guessed, osm)
+        assertEquals("DB World Foods Indian & International", merged.shortName)
+        assertFalse(merged.nameGuessed)
+        // A guessed title never replaces a real one.
+        assertEquals(osm.shortName, SearchResultNaming.merge(osm, guessed).shortName)
+    }
+
+    @Test
+    fun queryNamesTown() {
+        assertTrue(SearchResultNaming.queryNames("el paso texas", "El Paso"))
+        assertTrue(SearchResultNaming.queryNames("heb georgetown", "Georgetown"))
+        assertFalse(SearchResultNaming.queryNames("liberty walk japan", "Georgetown"))
+        assertFalse(SearchResultNaming.queryNames("pasta", "El Paso"))
+    }
 }

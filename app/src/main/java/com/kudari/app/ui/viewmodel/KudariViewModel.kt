@@ -561,7 +561,12 @@ class KudariViewModel(
         }
     }
 
-    fun onStartQueryChanged(query: String, fallbackLat: Double? = null, fallbackLng: Double? = null) {
+    fun onStartQueryChanged(
+        query: String,
+        fallbackLat: Double? = null,
+        fallbackLng: Double? = null,
+        viewRadiusMeters: Double? = null
+    ) {
         _session.update {
             it.copy(
                 startQuery = query,
@@ -577,7 +582,7 @@ class KudariViewModel(
         }
         destinationSearchJob = viewModelScope.launch {
             delay(180L)
-            executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false)
+            executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false, viewRadiusMeters = viewRadiusMeters)
         }
     }
 
@@ -1909,10 +1914,15 @@ class KudariViewModel(
 
     // --- Real-Time Traffic & Nearby-First Destination Search ---
 
+    /**
+     * [fallbackLat]/[fallbackLng] is the middle of the map on screen and [viewRadiusMeters] how much
+     * of the map is showing: search looks there first, then farther out.
+     */
     fun onDestinationQueryChanged(
         query: String,
         fallbackLat: Double? = null,
-        fallbackLng: Double? = null
+        fallbackLng: Double? = null,
+        viewRadiusMeters: Double? = null
     ) {
         _session.update {
             it.copy(
@@ -1929,19 +1939,20 @@ class KudariViewModel(
         }
         destinationSearchJob = viewModelScope.launch {
             delay(180L)
-            executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false)
+            executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false, viewRadiusMeters = viewRadiusMeters)
         }
     }
 
     fun searchDestinations(
         fallbackLat: Double? = null,
-        fallbackLng: Double? = null
+        fallbackLng: Double? = null,
+        viewRadiusMeters: Double? = null
     ) {
         val query = _session.value.destinationQuery.trim()
         if (query.length < 2) return
         destinationSearchJob?.cancel()
         destinationSearchJob = viewModelScope.launch {
-            executeDestinationSearch(query, fallbackLat, fallbackLng, showEmptyError = true)
+            executeDestinationSearch(query, fallbackLat, fallbackLng, showEmptyError = true, viewRadiusMeters = viewRadiusMeters)
         }
     }
 
@@ -1953,7 +1964,8 @@ class KudariViewModel(
         query: String,
         fallbackLat: Double?,
         fallbackLng: Double?,
-        showEmptyError: Boolean
+        showEmptyError: Boolean,
+        viewRadiusMeters: Double? = null
     ) {
         val home = _session.value.homePlace
         val homeFirst = SavedPlacesStore.withHome(query, home, emptyList())
@@ -1971,8 +1983,10 @@ class KudariViewModel(
             )
         }
         val loc = _session.value.currentLocation
-        val nearLat = loc?.lat ?: fallbackLat
-        val nearLng = loc?.lng ?: fallbackLng
+        // Search the part of the map on screen first (the screen passes its middle), then outward.
+        // While the map follows the car its middle is the car, so this is "near you" as before.
+        val nearLat = if (fallbackLat != null && fallbackLng != null) fallbackLat else loc?.lat
+        val nearLng = if (fallbackLat != null && fallbackLng != null) fallbackLng else loc?.lng
         var latest: List<DestinationSuggestion> = homeFirst
         try {
             // Suggestions appear as each source answers instead of after the slowest one.
@@ -1981,6 +1995,9 @@ class KudariViewModel(
                 nearLat = nearLat,
                 nearLng = nearLng,
                 fullSearch = showEmptyError,
+                userLat = loc?.lat,
+                userLng = loc?.lng,
+                viewRadiusMeters = viewRadiusMeters,
                 // "heb georgetown": tell the driver the search looked in Georgetown.
                 onArea = { match ->
                     _session.update {

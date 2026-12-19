@@ -1796,9 +1796,10 @@ public class MainActivity extends Activity implements LocationListener {
     final int[] seq = new int[1];
     final float nearX = Double.isNaN(lastLat) ? Float.NaN : (float) mapData.projX(lastLon);
     final float nearY = Double.isNaN(lastLat) ? Float.NaN : (float) mapData.projY(lastLat);
-    // Without a GPS fix, "close by" means the middle of the map on screen.
-    final float aroundX = Float.isNaN(nearX) ? mapView.centerX() : nearX;
-    final float aroundY = Float.isNaN(nearY) ? mapView.centerY() : nearY;
+    // Search the part of the map on screen first, then outward from its middle. While the map
+    // follows the car its middle is the car. Distances shown stay measured from the car.
+    final float aroundX = mapView.centerX();
+    final float aroundY = mapView.centerY();
     final MapData m = mapData;
     final Runnable show = new Runnable() {
       @Override public void run() {
