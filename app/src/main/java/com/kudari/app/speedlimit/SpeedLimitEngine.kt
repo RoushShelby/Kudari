@@ -229,6 +229,7 @@ class SpeedLimitEngine(
     private val tomTom: TomTomSpeedLimits? = null
 ) {
     private val store = RoadTileStore(context)
+    private val fixes = SpeedLimitFixStore(context)
     private val tracker = SpeedLimitTracker()
     private val lock = Any()
 
@@ -262,7 +263,7 @@ class SpeedLimitEngine(
             )
         }
         val tt = tomTom
-        if (tt == null || !tt.isEnabled) return@withContext osm
+        if (tt == null || !tt.isEnabled) return@withContext withSavedFix(osm, nowMs)
         // TomTom is asked on every road, not only where OpenStreetMap has no signed limit: some
         // OpenStreetMap limits are out of date (Westinghouse Road east of Park Central is tagged 35
         // where 45 is posted), and TomTom's answer is how they get caught.
@@ -273,7 +274,40 @@ class SpeedLimitEngine(
         val osmPosted = osm.mph.takeIf { osm.source == LimitSource.POSTED }
         tt.refresh(lat, lng, heading, nowMs, osmPosted)
         val answer = tt.current(lat, lng, heading, nowMs)
-        combine(osm, answer)
+        val live = combine(osm, answer)
+        remember(osm, answer, live, nowMs)
+        if (live != osm) live else withSavedFix(osm, nowMs)
+    }
+
+    /**
+     * Saves TomTom's correction for this road piece, or drops a saved one when TomTom now agrees
+     * with OpenStreetMap. Only answers about the same street count.
+     */
+    internal fun remember(
+        osm: SpeedLimitReading,
+        answer: TomTomSpeedLimits.Answer?,
+        live: SpeedLimitReading,
+        nowMs: Long
+    ) {
+        val wayId = osm.wayId ?: return
+        val mph = answer?.mph ?: return
+        if (!sameStreet(osm.roadName, answer.street)) return
+        val osmPosted = osm.mph.takeIf { osm.source == LimitSource.POSTED }
+        // An answer from before the car entered this signed stretch says nothing about it.
+        if (osm.source == LimitSource.POSTED && answer.osmMphAtAsk != osmPosted) return
+        when {
+            live != osm && live.mph == mph -> fixes.put(wayId, SpeedLimitFixStore.Fix(mph, osmPosted, nowMs))
+            mph == osm.mph -> fixes.remove(wayId)
+        }
+    }
+
+    /** OpenStreetMap's reading, or the limit TomTom gave for this road piece on an earlier drive. */
+    internal fun withSavedFix(osm: SpeedLimitReading, nowMs: Long): SpeedLimitReading {
+        if (osm.source == LimitSource.NONE) return osm
+        val wayId = osm.wayId ?: return osm
+        val osmPosted = osm.mph.takeIf { osm.source == LimitSource.POSTED }
+        val fix = fixes.get(wayId, osmPosted, nowMs) ?: return osm
+        return osm.copy(mph = fix.mph, source = LimitSource.POSTED)
     }
 
     /** Picks what to show from the OpenStreetMap reading and TomTom's latest answer. */

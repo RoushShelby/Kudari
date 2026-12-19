@@ -7,6 +7,7 @@ import com.kudari.app.model.SpeedSample
 import com.kudari.app.speedlimit.LimitSource
 import com.kudari.app.speedlimit.RoadTileStore
 import com.kudari.app.speedlimit.SpeedLimitEngine
+import com.kudari.app.speedlimit.SpeedLimitFixStore
 import com.kudari.app.speedlimit.SpeedLimitReading
 import com.kudari.app.speedlimit.TomTomSpeedLimits
 import org.junit.Assert.assertEquals
@@ -110,6 +111,39 @@ class SpeedLimitBackupTest {
         val freeway = TomTomSpeedLimits.Answer(70, "North Interstate 35 Frontage Rd", 30.56, -97.69, 0.0, 0L, osmMphAtAsk = 50)
         assertEquals(frontage, engine.combine(frontage, freeway))
         assertEquals(60, engine.combine(frontage, freeway.copy(mph = 60)).mph)
+    }
+
+    @Test fun tomTomFixIsRememberedForTheNextDrive() {
+        val engine = SpeedLimitEngine(null)
+        val posted = SpeedLimitReading(35, LimitSource.POSTED, "Westinghouse Road", 11L, "secondary")
+        val answer = TomTomSpeedLimits.Answer(45, "Westinghouse Rd", 30.588, -97.65, 70.0, 0L, osmMphAtAsk = 35)
+        val live = engine.combine(posted, answer)
+        engine.remember(posted, answer, live, 1_000L)
+        // Next drive, no TomTom answer yet (or no signal): the saved fix shows.
+        assertEquals(45, engine.withSavedFix(posted, 2_000L).mph)
+        assertEquals(LimitSource.POSTED, engine.withSavedFix(posted, 2_000L).source)
+        // The map data changed since: the fix no longer applies.
+        assertEquals(40, engine.withSavedFix(posted.copy(mph = 40), 2_000L).mph)
+        // Older than 30 days: dropped.
+        assertEquals(35, engine.withSavedFix(posted, 1_000L + SpeedLimitFixStore.TTL_MS + 1).mph)
+        // TomTom later agrees with OpenStreetMap: the saved fix is dropped.
+        engine.remember(posted, answer, live, 3_000L)
+        val agrees = answer.copy(mph = 35)
+        engine.remember(posted, agrees, engine.combine(posted, agrees), 4_000L)
+        assertEquals(35, engine.withSavedFix(posted, 5_000L).mph)
+        // An answer about another street is never saved.
+        val other = answer.copy(street = "Park Central Blvd")
+        engine.remember(posted, other, engine.combine(posted, other), 6_000L)
+        assertEquals(35, engine.withSavedFix(posted, 7_000L).mph)
+    }
+
+    @Test fun savedFixesRoundTrip() {
+        val fixes = mapOf(
+            11L to SpeedLimitFixStore.Fix(45, 35, 123L),
+            12L to SpeedLimitFixStore.Fix(60, null, 456L)
+        )
+        assertEquals(fixes, SpeedLimitFixStore.decode(SpeedLimitFixStore.encode(fixes)))
+        assertTrue(SpeedLimitFixStore.decode("junk\n1,2\n").isEmpty())
     }
 
     @Test fun samplesRememberWhetherTheLimitWasKnown() {
