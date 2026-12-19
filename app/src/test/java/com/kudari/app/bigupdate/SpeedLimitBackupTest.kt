@@ -90,6 +90,28 @@ class SpeedLimitBackupTest {
         assertFalse(engine.sameStreet("Main St", null))
     }
 
+    @Test fun tomTomCorrectsAnOutOfDateSignedLimitOnTheSameStreet() {
+        val engine = SpeedLimitEngine(null)
+        // OpenStreetMap has 35 signed on Westinghouse Road east of Park Central; 45 is posted.
+        val posted = SpeedLimitReading(35, LimitSource.POSTED, "Westinghouse Road", 11L, "secondary")
+        val answer = TomTomSpeedLimits.Answer(45, "Westinghouse Rd", 30.588, -97.65, 70.0, 0L, osmMphAtAsk = 35)
+        val combined = engine.combine(posted, answer)
+        assertEquals(45, combined.mph)
+        assertEquals(LimitSource.POSTED, combined.source)
+        assertEquals("Westinghouse Road", combined.roadName)
+
+        // Another street, or no street name: keep OpenStreetMap's limit.
+        assertEquals(posted, engine.combine(posted, answer.copy(street = "Park Central Blvd")))
+        assertEquals(posted, engine.combine(posted, answer.copy(street = null)))
+        // Asked before the car entered this signed stretch (OpenStreetMap said 50 then): ignore it.
+        assertEquals(posted, engine.combine(posted, answer.copy(osmMphAtAsk = 50)))
+        // A big gap usually means TomTom matched the freeway beside a frontage road.
+        val frontage = SpeedLimitReading(50, LimitSource.POSTED, "North Interstate 35", 12L, "secondary")
+        val freeway = TomTomSpeedLimits.Answer(70, "North Interstate 35 Frontage Rd", 30.56, -97.69, 0.0, 0L, osmMphAtAsk = 50)
+        assertEquals(frontage, engine.combine(frontage, freeway))
+        assertEquals(60, engine.combine(frontage, freeway.copy(mph = 60)).mph)
+    }
+
     @Test fun samplesRememberWhetherTheLimitWasKnown() {
         val samples = listOf(
             SpeedSample(1L, 40.0, 45.0, 0.0),

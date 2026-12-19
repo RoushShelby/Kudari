@@ -262,22 +262,36 @@ class SpeedLimitEngine(
             )
         }
         val tt = tomTom
-        if (tt == null || !tt.isEnabled || osm.source == LimitSource.POSTED) return@withContext osm
-        // OpenStreetMap has no signed limit on this piece (it is only borrowed from the next piece of
-        // the same road, or missing, or the road data couldn't be loaded): ask TomTom.
+        if (tt == null || !tt.isEnabled) return@withContext osm
+        // TomTom is asked on every road, not only where OpenStreetMap has no signed limit: some
+        // OpenStreetMap limits are out of date (Westinghouse Road east of Park Central is tagged 35
+        // where 45 is posted), and TomTom's answer is how they get caught.
         val roadDataLoaded = store.hasTileAt(lat, lng)
         // Matched off road in loaded data (parking lot, driveway) at low speed: nothing to ask.
         if (roadDataLoaded && osm.source == LimitSource.NONE && speedMph < 15.0) return@withContext osm
         if (osm.source == LimitSource.ESTIMATE && osm.highway == "service") return@withContext osm
-        tt.refresh(lat, lng, heading, nowMs)
+        val osmPosted = osm.mph.takeIf { osm.source == LimitSource.POSTED }
+        tt.refresh(lat, lng, heading, nowMs, osmPosted)
         val answer = tt.current(lat, lng, heading, nowMs)
         combine(osm, answer)
     }
 
     /** Picks what to show from the OpenStreetMap reading and TomTom's latest answer. */
     internal fun combine(osm: SpeedLimitReading, answer: TomTomSpeedLimits.Answer?): SpeedLimitReading {
-        if (osm.source == LimitSource.POSTED) return osm
         val mph = answer?.mph ?: return osm
+        if (osm.source == LimitSource.POSTED) {
+            // OpenStreetMap has a signed limit here, but it can be out of date. TomTom's posted
+            // limit replaces it only when all of these hold: TomTom names the same street; it was
+            // asked inside this same signed stretch (so a limit change just passed can't be undone
+            // by an answer from before it); and the two differ by no more than
+            // [MAX_POSTED_CORRECTION_MPH], since a bigger gap usually means TomTom matched a
+            // different road, such as the freeway beside a frontage road.
+            val oldMph = osm.mph ?: return osm
+            val gap = kotlin.math.abs(mph - oldMph)
+            if (gap == 0 || gap > MAX_POSTED_CORRECTION_MPH) return osm
+            if (answer.osmMphAtAsk != oldMph || !sameStreet(osm.roadName, answer.street)) return osm
+            return osm.copy(mph = mph)
+        }
         if (osm.source == LimitSource.INFERRED) {
             // A limit borrowed from a connected piece of the same road is wrong wherever the limit
             // changes partway along it and only one piece carries a tag. TomTom's posted limit for
@@ -299,4 +313,9 @@ class SpeedLimitEngine(
     fun reset() = synchronized(lock) { tracker.reset() }
 
     fun trimMemory() = store.clearMemory()
+
+    companion object {
+        /** Largest change TomTom may make to a limit OpenStreetMap has signed. */
+        const val MAX_POSTED_CORRECTION_MPH = 15
+    }
 }

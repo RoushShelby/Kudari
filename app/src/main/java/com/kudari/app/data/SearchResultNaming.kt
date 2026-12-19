@@ -19,6 +19,28 @@ object SearchResultNaming {
     /** True when [text] reads like a street address ("100 Sundance Parkway") rather than a name. */
     fun looksLikeAddress(text: String): Boolean = houseNumberStart.containsMatchIn(text.trim())
 
+    private val unitWords = Regex(
+        "^(#|no\\.?|ste\\.?|suite|unit|apt\\.?|bldg\\.?|building|fl\\.?|floor|rm\\.?|room|space|spc)\\s*([a-z]|[a-z0-9-]*\\d[a-z0-9-]*)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val unitCode = Regex("^[A-Za-z]?\\d{1,5}[A-Za-z]?$|^[A-Za-z]{1,2}-?\\d{0,4}$")
+
+    /**
+     * True when [text] is a suite, unit or building number rather than a name: "B310",
+     * "Suite 200", "#4", "Bldg C". The phone's geocoder puts that in the name field for shops in a
+     * strip center, so "DB World Foods" came back titled "B310". When [address] is given, a bare
+     * code like "B310" counts only if the address's first line has it too.
+     */
+    fun isUnitNumber(text: String, address: String? = null): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        if (unitWords.matches(t)) return true
+        if (!unitCode.matches(t) || !t.any { it.isDigit() }) return false
+        if (address == null) return true
+        val firstLine = address.substringBefore(',').lowercase(Locale.US)
+        return firstLine.split(wordSplit).any { it == t.lowercase(Locale.US) }
+    }
+
     /**
      * True when a result's title is just its own street address: it starts with a house number
      * and the address underneath starts with that same number. Names that begin with a number,
@@ -28,6 +50,7 @@ object SearchResultNaming {
 
     fun isAddressOnly(title: String, address: String): Boolean {
         val t = title.trim()
+        if (isUnitNumber(t, address)) return true
         if (!looksLikeAddress(t)) return false
         val number = t.substringBefore(' ')
         val a = address.trim()
@@ -59,12 +82,21 @@ object SearchResultNaming {
         }.ifBlank { null }
     }
 
+    /** True when the driver's [query] mentions [name] ("georgetown tx" names Georgetown). */
+    fun queryNames(query: String, name: String): Boolean {
+        val q = query.lowercase(Locale.US).split(wordSplit).filter { it.isNotBlank() }.joinToString(" ")
+        val n = name.lowercase(Locale.US).split(wordSplit).filter { it.isNotBlank() }.joinToString(" ")
+        return n.isNotEmpty() && " $q ".contains(" $n ")
+    }
+
     /**
      * Combines two results for the same spot. A named result wins the title over one that is
      * only an address, and the subtitle keeps a street address when either side has one.
      */
     fun merge(existing: DestinationSuggestion, other: DestinationSuggestion): DestinationSuggestion {
-        if (!isAddressOnly(existing) || isAddressOnly(other) || other.shortName.isBlank()) return existing
+        val existingWeak = isAddressOnly(existing) || existing.nameGuessed
+        val otherWeak = isAddressOnly(other) || other.nameGuessed
+        if (!existingWeak || otherWeak || other.shortName.isBlank()) return existing
         val subtitle = when {
             other.displayName.isNotBlank() && other.displayName != other.shortName &&
                 looksLikeAddress(other.displayName) -> other.displayName
@@ -73,7 +105,8 @@ object SearchResultNaming {
         return existing.copy(
             shortName = other.shortName,
             displayName = subtitle,
-            category = other.category ?: existing.category
+            category = other.category ?: existing.category,
+            nameGuessed = false
         )
     }
 }

@@ -203,6 +203,13 @@ fun DriveMapScreen(
             initialZoom = if (start != null) 16.6 else 4.0
         )
     }
+    // How much ground the map shows, so search looks at the part of the map on screen first.
+    val searchScreen = androidx.compose.ui.platform.LocalConfiguration.current
+    val searchDensity = LocalDensity.current.density
+    fun searchViewRadius(): Double = cameraState.viewRadiusMeters(
+        searchScreen.screenWidthDp * searchDensity,
+        searchScreen.screenHeightDp * searchDensity
+    )
     // Remember roughly where the car is (to ~100 m) for next launch.
     val lastLatKey = session.currentLocation?.lat?.let { kotlin.math.round(it * 1000.0) }
     val lastLngKey = session.currentLocation?.lng?.let { kotlin.math.round(it * 1000.0) }
@@ -532,13 +539,15 @@ fun DriveMapScreen(
                             viewModel.onDestinationQueryChanged(
                                 query = typed,
                                 fallbackLat = cameraState.centerLat,
-                                fallbackLng = cameraState.centerLng
+                                fallbackLng = cameraState.centerLng,
+                                viewRadiusMeters = searchViewRadius()
                             )
                         },
                         onSearchAction = {
                             viewModel.searchDestinations(
                                 fallbackLat = cameraState.centerLat,
-                                fallbackLng = cameraState.centerLng
+                                fallbackLng = cameraState.centerLng,
+                                viewRadiusMeters = searchViewRadius()
                             )
                             keyboardController?.hide()
                         },
@@ -797,14 +806,15 @@ fun DriveMapScreen(
                         activeField = session.plannerActiveField,
                         isSearching = session.searchingDestinations,
                         onStartQueryChange = { typed ->
-                            viewModel.onStartQueryChanged(typed, cameraState.centerLat, cameraState.centerLng)
+                            viewModel.onStartQueryChanged(typed, cameraState.centerLat, cameraState.centerLng, searchViewRadius())
                         },
                         onDestinationQueryChange = { typed ->
                             viewModel.setPlannerActiveField(PlannerField.DESTINATION)
                             viewModel.onDestinationQueryChanged(
                                 query = typed,
                                 fallbackLat = cameraState.centerLat,
-                                fallbackLng = cameraState.centerLng
+                                fallbackLng = cameraState.centerLng,
+                                viewRadiusMeters = searchViewRadius()
                             )
                         },
                         onFieldFocused = { viewModel.setPlannerActiveField(it) },
@@ -834,13 +844,15 @@ fun DriveMapScreen(
                                     viewModel.onDestinationQueryChanged(
                                         query = typed,
                                         fallbackLat = cameraState.centerLat,
-                                        fallbackLng = cameraState.centerLng
+                                        fallbackLng = cameraState.centerLng,
+                                        viewRadiusMeters = searchViewRadius()
                                     )
                                 },
                                 onSearchAction = {
                                     viewModel.searchDestinations(
                                         fallbackLat = cameraState.centerLat,
-                                        fallbackLng = cameraState.centerLng
+                                        fallbackLng = cameraState.centerLng,
+                                        viewRadiusMeters = searchViewRadius()
                                     )
                                     keyboardController?.hide()
                                 },

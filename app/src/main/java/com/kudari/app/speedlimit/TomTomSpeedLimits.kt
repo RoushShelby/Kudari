@@ -36,7 +36,12 @@ class TomTomSpeedLimits(
         val lat: Double,
         val lng: Double,
         val bearingDeg: Double?,
-        val atMs: Long
+        val atMs: Long,
+        /**
+         * The limit OpenStreetMap had signed for the car's road when this was asked (null when it
+         * had none). An answer only corrects OpenStreetMap inside that same signed stretch.
+         */
+        val osmMphAtAsk: Int? = null
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -60,12 +65,16 @@ class TomTomSpeedLimits(
         return a
     }
 
-    /** Starts a lookup for this spot unless one ran recently nearby. Returns at once. */
-    fun refresh(lat: Double, lng: Double, bearingDeg: Double?, nowMs: Long) {
+    /**
+     * Starts a lookup for this spot unless one ran recently nearby. Returns at once.
+     * [osmPostedMph] is the limit OpenStreetMap has signed for the car's road right now (null when
+     * none); when it changes, the car has entered a new stretch and TomTom is asked again.
+     */
+    fun refresh(lat: Double, lng: Double, bearingDeg: Double?, nowMs: Long, osmPostedMph: Int? = null) {
         if (!isEnabled) return
         if (nowMs - lastAskMs < MIN_GAP_MS) return
         val prev = last
-        if (prev != null && nowMs - prev.atMs < VALID_MS / 2 &&
+        if (prev != null && prev.osmMphAtAsk == osmPostedMph && nowMs - prev.atMs < VALID_MS / 2 &&
             metersBetween(prev.lat, prev.lng, lat, lng) < REASK_METERS &&
             (prev.bearingDeg == null || bearingDeg == null || RoadData.angleDiff(prev.bearingDeg, bearingDeg) < 35.0)
         ) return
@@ -74,7 +83,7 @@ class TomTomSpeedLimits(
         lastAskMs = nowMs
         scope.launch {
             try {
-                ask(lat, lng, bearingDeg)?.let { last = it }
+                ask(lat, lng, bearingDeg)?.let { last = it.copy(osmMphAtAsk = osmPostedMph) }
             } finally {
                 busy.set(false)
             }

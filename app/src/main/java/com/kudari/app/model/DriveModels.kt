@@ -459,7 +459,12 @@ data class DestinationSuggestion(
     val lat: Double,
     val lng: Double,
     val distanceMeters: Double? = null,
-    val category: String? = null
+    val category: String? = null,
+    /**
+     * True when the source gave only an address and [shortName] is the words the driver typed.
+     * A result from another source with the place's real name replaces it.
+     */
+    val nameGuessed: Boolean = false
 )
 
 data class MinuteUpdateItem(
