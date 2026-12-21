@@ -915,6 +915,8 @@ private fun DriveTabBody(
                 onTimeStagesOverLimitChanged = { on -> prefsStore.setTimeStagesOverLimit(on) },
                 voiceDirectionsEnabled = session.voiceDirectionsEnabled,
                 onVoiceDirectionsChanged = { on -> viewModel.setVoiceDirectionsEnabled(on) },
+                voiceMode = session.voiceMode,
+                onVoiceModeChanged = { mode -> viewModel.setVoiceMode(mode) },
                 voiceDirectionStyle = backupSettings.voiceDirectionStyle,
                 onVoiceDirectionStyleChanged = { style -> prefsStore.setVoiceDirectionStyle(style) },
                 voiceChoices = voiceChoices,

@@ -44,6 +44,8 @@ data class BackupStorageSettings(
     val timeStagesOverLimit: Boolean = false,
     /** Read turn-by-turn directions out loud while following a route. On by default. */
     val voiceDirectionsEnabled: Boolean = true,
+    /** What is read out loud: directions and alerts, alerts only, or nothing. */
+    val voiceMode: com.kudari.app.navigation.VoiceMode = com.kudari.app.navigation.VoiceMode.DIRECTIONS,
     /** Casual sentences or rally pace notes, independent of the app's look. */
     val voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.CASUAL,
     /** Text-to-speech voice picked in Settings > Driving; null uses the phone's default voice. */
@@ -100,7 +102,8 @@ class LocalBackupPreferencesStore(context: Context) {
             driveFolderName = prefs.getString(KEY_DRIVE_FOLDER_NAME, null)?.takeIf { it.isNotBlank() },
             lastDriveBackupAtMs = prefs.getLong(KEY_LAST_DRIVE_BACKUP, 0L),
             timeStagesOverLimit = prefs.getBoolean(KEY_TIME_STAGES_OVER_LIMIT, false),
-            voiceDirectionsEnabled = prefs.getBoolean(KEY_VOICE_DIRECTIONS, true),
+            voiceDirectionsEnabled = loadVoiceMode().speaksDirections,
+            voiceMode = loadVoiceMode(),
             voiceDirectionStyle = VoiceDirectionStyle.fromKey(prefs.getString(KEY_VOICE_STYLE, null)),
             voiceName = prefs.getString(KEY_VOICE_NAME, null)?.takeIf { it.isNotBlank() },
             voiceRate = prefs.getFloat(KEY_VOICE_RATE, 1.0f).coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX),
@@ -169,9 +172,25 @@ class LocalBackupPreferencesStore(context: Context) {
     }
 
     fun setVoiceDirectionsEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_VOICE_DIRECTIONS, enabled).apply()
-        _backupSettings.update { it.copy(voiceDirectionsEnabled = enabled) }
+        setVoiceMode(if (enabled) com.kudari.app.navigation.VoiceMode.DIRECTIONS else com.kudari.app.navigation.VoiceMode.OFF)
     }
+
+    fun setVoiceMode(mode: com.kudari.app.navigation.VoiceMode) {
+        prefs.edit()
+            .putString(KEY_VOICE_MODE, mode.name)
+            .putBoolean(KEY_VOICE_DIRECTIONS, mode.speaksDirections)
+            .apply()
+        _backupSettings.update { it.copy(voiceMode = mode, voiceDirectionsEnabled = mode.speaksDirections) }
+    }
+
+    /** The saved voice mode; older installs only saved directions on or off. */
+    private fun loadVoiceMode(): com.kudari.app.navigation.VoiceMode =
+        com.kudari.app.navigation.VoiceMode.fromKey(prefs.getString(KEY_VOICE_MODE, null))
+            ?: if (prefs.getBoolean(KEY_VOICE_DIRECTIONS, true)) {
+                com.kudari.app.navigation.VoiceMode.DIRECTIONS
+            } else {
+                com.kudari.app.navigation.VoiceMode.OFF
+            }
 
     fun setVoiceDirectionStyle(style: VoiceDirectionStyle) {
         prefs.edit().putString(KEY_VOICE_STYLE, style.name).apply()
@@ -335,6 +354,7 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_LAST_DRIVE_BACKUP = "drive_last_backup_at_ms"
         private const val KEY_TIME_STAGES_OVER_LIMIT = "time_stages_over_limit"
         private const val KEY_VOICE_DIRECTIONS = "voice_directions_enabled"
+        private const val KEY_VOICE_MODE = "voice_mode"
         private const val KEY_VOICE_STYLE = "voice_direction_style"
         private const val KEY_CASUAL_VOICE_APPLIED = "casual_voice_default_applied"
         private const val KEY_VOICE_NAME = "voice_name"

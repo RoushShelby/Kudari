@@ -163,6 +163,21 @@ class RoadTileStore(context: Context?) {
         return null
     }
 
+    /**
+     * Throws away the saved road data under [lat],[lng] (memory and disk) and fetches it again, for
+     * when the driver asks for the limit to be checked again.
+     */
+    fun refetchAround(lat: Double, lng: Double) {
+        val keys = keysAround(lat, lng)
+        synchronized(memory) { keys.forEach { memory.remove(it) } }
+        keys.forEach { key ->
+            failedUntil.remove(key)
+            dir?.let { File(it, "$key.json.gz").delete() }
+        }
+        mirrorRestUntil.clear()
+        ensureAround(lat, lng)
+    }
+
     /** Frees memory; disk tiles stay. */
     fun clearMemory() = synchronized(memory) { memory.clear() }
 
@@ -333,6 +348,13 @@ class SpeedLimitEngine(
             // turn its last answer can still be for the road the car just left.
             if (mph == osm.mph || !sameStreet(osm.roadName, answer.street)) return osm
         }
+        if (osm.source == LimitSource.ESTIMATE && !osm.roadName.isNullOrBlank() && !answer.street.isNullOrBlank() &&
+            !sameStreet(osm.roadName, answer.street)
+        ) {
+            // TomTom is talking about another street: the road the car just turned off, or a
+            // bigger road beside this one. Its number would be wrong here, so keep the estimate.
+            return osm
+        }
         return SpeedLimitReading(mph, LimitSource.POSTED, osm.roadName ?: answer.street, osm.wayId, osm.highway)
     }
 
@@ -346,10 +368,32 @@ class SpeedLimitEngine(
 
     fun reset() = synchronized(lock) { tracker.reset() }
 
+    private var lastRecheckMs = 0L
+
+    /**
+     * The driver tapped the limit sign to have it checked again: forget the matched road, any
+     * TomTom correction saved for it, and the road data here, then load it all fresh. The next
+     * GPS fixes show the new answer. Returns false when a recheck ran in the last
+     * [RECHECK_GAP_MS] (the map servers allow only so many requests).
+     */
+    fun recheck(lat: Double, lng: Double, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (nowMs - lastRecheckMs < RECHECK_GAP_MS) return false
+        lastRecheckMs = nowMs
+        synchronized(lock) {
+            tracker.currentWayId?.let { fixes.remove(it) }
+            tracker.reset()
+        }
+        tomTom?.forget()
+        store.refetchAround(lat, lng)
+        return true
+    }
+
     fun trimMemory() = store.clearMemory()
 
     companion object {
         /** Largest change TomTom may make to a limit OpenStreetMap has signed. */
         const val MAX_POSTED_CORRECTION_MPH = 15
+        /** Shortest time between two rechecks asked for by the driver. */
+        const val RECHECK_GAP_MS = 20_000L
     }
 }

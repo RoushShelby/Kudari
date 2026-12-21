@@ -10,7 +10,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * On-device list of recent searched places and starred favourites.
+ * On-device list of recent searched places and starred favourites. A favourite can carry the
+ * driver's own label ("Work", "Gym", "Mom's"), which is shown instead of its name and found by
+ * search.
  */
 class SavedPlacesStore(context: Context) {
     private val prefs: SharedPreferences =
@@ -66,6 +68,32 @@ class SavedPlacesStore(context: Context) {
         return nowFavorite
     }
 
+    /**
+     * Gives [place] the driver's own [label] (blank removes it). A place that isn't a favourite yet
+     * is starred at the same time, since labels live on saved places.
+     */
+    fun setLabel(place: DestinationSuggestion, label: String?) {
+        val clean = cleanLabel(label)
+        val current = _favorites.value
+        val updated = if (current.any { samePlace(it, place) }) {
+            current.map { if (samePlace(it, place)) it.copy(label = clean) else it }
+        } else {
+            listOf(place.copy(distanceMeters = null, label = clean)) + current
+        }
+        _favorites.value = updated
+        save(KEY_FAVORITES, updated)
+        // Recent entries for the same place show the new label too.
+        val recents = _recents.value.map { if (samePlace(it, place)) it.copy(label = clean) else it }
+        if (recents != _recents.value) {
+            _recents.value = recents
+            save(KEY_RECENTS, recents)
+        }
+    }
+
+    /** The saved favourite for [place] (with its label), or null when it isn't saved. */
+    fun favoriteFor(place: DestinationSuggestion): DestinationSuggestion? =
+        _favorites.value.firstOrNull { samePlace(it, place) }
+
     private fun load(key: String): List<DestinationSuggestion> = try {
         decode(prefs.getString(key, null))
     } catch (e: Exception) {
@@ -84,6 +112,48 @@ class SavedPlacesStore(context: Context) {
         private const val MAX_RECENTS = 15
         const val HOME_LABEL = "Home"
         const val HOME_CATEGORY = "Home"
+        /** Longest label kept, so it fits on the route card and the favourites chips. */
+        const val MAX_LABEL_LENGTH = 30
+        /** One-tap label choices offered in the label dialog. */
+        val LABEL_IDEAS = listOf("Work", "School", "Gym", "Family", "Friend")
+
+        /** Trimmed label, or null for a blank one. */
+        fun cleanLabel(raw: String?): String? =
+            raw?.trim()?.replace(Regex("\\s+"), " ")?.take(MAX_LABEL_LENGTH)?.takeIf { it.isNotEmpty() }
+
+        /**
+         * Labelled favourites whose label starts with [query] (2+ letters, any word of the label),
+         * placed first in [results], like typing "ho" finds Home.
+         */
+        fun withLabels(
+            query: String,
+            favorites: List<DestinationSuggestion>,
+            results: List<DestinationSuggestion>
+        ): List<DestinationSuggestion> {
+            val q = query.trim().lowercase()
+            if (q.length < 2) return results
+            val hits = favorites.filter { fav ->
+                val label = fav.label?.lowercase() ?: return@filter false
+                label.startsWith(q) || label.split(' ').any { it.startsWith(q) }
+            }
+            if (hits.isEmpty()) return results
+            val rest = results.filterNot { r -> hits.any { samePlace(it, r) } }
+            // Search results that are a labelled favourite keep its label.
+            return hits.map { it.copy(distanceMeters = null) } + rest.map { r ->
+                favorites.firstOrNull { it.label != null && samePlace(it, r) }?.let { r.copy(label = it.label) } ?: r
+            }
+        }
+
+        /** Home first when asked for, then matching labels, then the search results. */
+        fun withSaved(
+            query: String,
+            home: DestinationSuggestion?,
+            favorites: List<DestinationSuggestion>,
+            results: List<DestinationSuggestion>
+        ): List<DestinationSuggestion> {
+            val labelled = withLabels(query, favorites, results)
+            return withHome(query, home, labelled)
+        }
 
         /** True when [query] is the start of "home" (2+ letters), such as "ho" or "Home". */
         fun matchesHome(query: String): Boolean {
@@ -138,6 +208,7 @@ class SavedPlacesStore(context: Context) {
                         .put("lat", p.lat)
                         .put("lng", p.lng)
                         .put("category", p.category ?: JSONObject.NULL)
+                        .put("label", p.label ?: JSONObject.NULL)
                 )
             }
             return arr.toString()
@@ -153,7 +224,8 @@ class SavedPlacesStore(context: Context) {
                     shortName = o.optString("shortName"),
                     lat = o.optDouble("lat"),
                     lng = o.optDouble("lng"),
-                    category = if (o.isNull("category")) null else o.optString("category")
+                    category = if (o.isNull("category")) null else o.optString("category"),
+                    label = if (o.isNull("label")) null else cleanLabel(o.optString("label"))
                 )
             }
         }

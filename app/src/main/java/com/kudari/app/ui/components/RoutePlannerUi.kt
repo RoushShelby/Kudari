@@ -37,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
@@ -350,7 +351,7 @@ fun RecentPlacesPopup(
                             ) {
                                 Icon(Icons.Rounded.Star, contentDescription = null, tint = StarGold, modifier = Modifier.size(14.dp))
                                 Text(
-                                    text = place.shortName,
+                                    text = place.title,
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -475,7 +476,9 @@ fun PlaceRow(
     trailingText: String?,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
-    testTag: String
+    testTag: String,
+    /** Shows a pencil to give the place the driver's own label ("Work"). */
+    onEditLabel: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
@@ -489,13 +492,15 @@ fun PlaceRow(
         Icon(leadingIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = place.shortName,
+                text = place.title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            val sub = listOfNotNull(place.category, place.displayName.takeIf { it != place.shortName }).joinToString(" • ")
+            // A labelled place still says what it really is underneath ("Work" over "Acme Inc").
+            val realName = place.shortName.takeIf { place.title != place.shortName }
+            val sub = listOfNotNull(realName, place.category, place.displayName.takeIf { it != place.shortName }).joinToString(" • ")
             if (sub.isNotBlank()) {
                 Text(
                     text = sub,
@@ -508,6 +513,16 @@ fun PlaceRow(
         }
         if (trailingText != null) {
             Text(text = trailingText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (onEditLabel != null) {
+            IconButton(onClick = onEditLabel, modifier = Modifier.size(38.dp).testTag("${testTag}_label")) {
+                Icon(
+                    imageVector = Icons.Outlined.Edit,
+                    contentDescription = if (place.label != null) "Change label" else "Add a label",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
         IconButton(onClick = onToggleFavorite, modifier = Modifier.size(38.dp)) {
             Icon(
@@ -530,8 +545,21 @@ fun SavedPlacesSidebar(
     onRemove: (DestinationSuggestion) -> Unit,
     onRemoveHome: () -> Unit,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Gives a saved place the driver's own label, or removes it (null). */
+    onSetLabel: ((DestinationSuggestion, String?) -> Unit)? = null
 ) {
+    var labelFor by remember { mutableStateOf<DestinationSuggestion?>(null) }
+    labelFor?.let { place ->
+        PlaceLabelDialog(
+            place = place,
+            onSave = { label ->
+                onSetLabel?.invoke(place, label)
+                labelFor = null
+            },
+            onDismiss = { labelFor = null }
+        )
+    }
     Box(modifier = modifier.fillMaxSize()) {
         AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut()) {
             Box(
@@ -589,7 +617,7 @@ fun SavedPlacesSidebar(
                     }
                     if (favorites.isEmpty()) {
                         Text(
-                            text = "Tap the star next to any search result, recent place or destination to save it here. Tap the house on a route card to make it Home.",
+                            text = "Tap the star next to any search result, recent place or destination to save it here. Tap the house on a route card to make it Home. Tap the pencil on a saved place to label it, like \"Work\".",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(16.dp)
@@ -604,7 +632,8 @@ fun SavedPlacesSidebar(
                                     trailingText = null,
                                     onClick = { onSelect(place) },
                                     onToggleFavorite = { onRemove(place) },
-                                    testTag = "saved_place_$idx"
+                                    testTag = "saved_place_$idx",
+                                    onEditLabel = onSetLabel?.let { { labelFor = place } }
                                 )
                             }
                         }
@@ -633,14 +662,27 @@ fun RouteChoicesSection(
     onToggleFavorite: () -> Unit,
     onToggleHome: () -> Unit,
     onClear: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Gives the destination the driver's own label (saving it), or removes it (null). */
+    onSetLabel: ((String?) -> Unit)? = null
 ) {
+    var editingLabel by remember { mutableStateOf(false) }
+    if (editingLabel && onSetLabel != null) {
+        PlaceLabelDialog(
+            place = destination,
+            onSave = { label ->
+                onSetLabel(label)
+                editingLabel = false
+            },
+            onDismiss = { editingLabel = false }
+        )
+    }
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = SignalCrimson, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "To ${destination.shortName}",
+                text = "To ${destination.title}",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -654,6 +696,16 @@ fun RouteChoicesSection(
                         contentDescription = if (isHome) "Remove Home" else "Set as Home",
                         tint = if (isHome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            if (onSetLabel != null && destination.category != "Custom stage" && destination.category != "Home") {
+                IconButton(onClick = { editingLabel = true }, modifier = Modifier.size(34.dp).testTag("label_destination_button")) {
+                    Icon(
+                        imageVector = Icons.Outlined.Edit,
+                        contentDescription = if (destination.label != null) "Change label" else "Add a label",
+                        tint = if (destination.label != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -763,4 +815,76 @@ internal fun routeTrafficNote(route: RouteOption): String? {
     val crashes = route.trafficAlerts.count { it.type == com.kudari.app.model.RoadReportType.ACCIDENT }
     if (crashes > 0) parts += if (crashes == 1) "Crash" else "$crashes crashes"
     return parts.takeIf { it.isNotEmpty() }?.joinToString(" • ")
+}
+
+/**
+ * Lets the driver name a saved place in their own words ("Work", "Mom's"), with one-tap ideas.
+ * Saving a label also saves the place to favourites. [onSave] gets null to remove the label.
+ */
+@Composable
+fun PlaceLabelDialog(
+    place: DestinationSuggestion,
+    onSave: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember(place) { mutableStateOf(place.label.orEmpty()) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (place.label != null) "Change label" else "Label this place") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = place.displayName.ifBlank { place.shortName },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(SavedPlacesStore.MAX_LABEL_LENGTH) },
+                    singleLine = true,
+                    label = { Text("Label") },
+                    placeholder = { Text("Work, Gym, Mom's…") },
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { onSave(SavedPlacesStore.cleanLabel(text)) }),
+                    modifier = Modifier.fillMaxWidth().testTag("place_label_field")
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SavedPlacesStore.LABEL_IDEAS.forEach { idea ->
+                        androidx.compose.material3.AssistChip(
+                            onClick = { text = idea },
+                            label = { Text(idea) }
+                        )
+                    }
+                }
+                Text(
+                    text = "Labeled places are saved to favorites, and typing the label in search finds them.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = { onSave(SavedPlacesStore.cleanLabel(text)) },
+                enabled = SavedPlacesStore.cleanLabel(text) != null,
+                modifier = Modifier.testTag("place_label_save")
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (place.label != null) {
+                    androidx.compose.material3.TextButton(onClick = { onSave(null) }) { Text("Remove label") }
+                }
+                androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        }
+    )
 }

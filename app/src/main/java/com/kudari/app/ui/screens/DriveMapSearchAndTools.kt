@@ -378,7 +378,7 @@ internal fun ShadcnSuggestionsCard(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = suggestion.shortName,
+                            text = suggestion.title,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.SemiBold,
@@ -386,6 +386,7 @@ internal fun ShadcnSuggestionsCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         val subLine = listOfNotNull(
+                            suggestion.shortName.takeIf { it != suggestion.title },
                             suggestion.category,
                             suggestion.displayName.takeIf { it != suggestion.shortName }
                         ).joinToString(" • ")

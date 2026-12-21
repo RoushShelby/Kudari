@@ -489,7 +489,9 @@ fun SpeedLimitAlertSheet(
     manualSpeedLimitOverride: Int?,
     activeSpeedLimitMph: Int,
     onSelectManualSpeedLimit: (Int?) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** Looks the limit up again from fresh map data. */
+    onRecheck: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -515,6 +517,14 @@ fun SpeedLimitAlertSheet(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (onRecheck != null) {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onRecheck,
+                    modifier = Modifier.testTag("speed_limit_recheck")
+                ) {
+                    Text("Check the limit again")
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

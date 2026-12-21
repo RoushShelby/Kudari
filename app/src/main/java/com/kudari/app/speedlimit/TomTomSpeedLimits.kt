@@ -90,6 +90,12 @@ class TomTomSpeedLimits(
         }
     }
 
+    /** Drops the last answer so the next [refresh] asks again straight away. */
+    fun forget() {
+        last = null
+        lastAskMs = 0L
+    }
+
     @Synchronized
     private fun takeFromDailyBudget(nowMs: Long): Boolean {
         val today = (nowMs / DAY_MS).toString()
@@ -125,13 +131,13 @@ class TomTomSpeedLimits(
         private const val TAG = "TomTomLimits"
         const val RADIUS_METERS = 40
         /** Don't ask more often than this. */
-        const val MIN_GAP_MS = 8_000L
+        const val MIN_GAP_MS = 6_000L
         /** Ask again once the car has gone this far. */
-        const val REASK_METERS = 350.0
+        const val REASK_METERS = 200.0
         /** An answer stops applying this far from where it was asked... */
-        const val VALID_METERS = 600.0
+        const val VALID_METERS = 300.0
         /** ...or after this long. */
-        const val VALID_MS = 90_000L
+        const val VALID_MS = 60_000L
         /** Most lookups in one day, leaving room in TomTom's free tier for live traffic. */
         const val DAILY_CAP = 1_200
         private const val DAY_MS = 24L * 60 * 60 * 1000

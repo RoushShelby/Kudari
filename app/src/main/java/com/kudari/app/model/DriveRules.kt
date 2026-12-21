@@ -13,8 +13,8 @@ object DriveRules {
     fun tooShortToSave(durationSeconds: Long, distanceMeters: Double): Boolean =
         durationSeconds < MIN_SAVE_SECONDS || distanceMeters < MIN_SAVE_METERS
 
-    /** How long the "Drive saved" card stays before it hides itself. */
-    const val SAVED_CARD_MS = 8_000L
+    /** How long the "Drive saved" card stays before it hides itself (a bar on it counts down). */
+    const val SAVED_CARD_MS = 5_000L
 
     /** Trips that still show their start and end points: only the latest drive. */
     const val RECENT_TRIPS_WITH_ENDPOINTS = 1
@@ -41,6 +41,14 @@ object DriveRules {
      */
     fun closeDriveSearch(searchOpen: Boolean, passengerMode: Boolean, speedMph: Double): Boolean =
         searchOpen && !passengerMode && speedMph > MOVING_MPH
+
+    /**
+     * Whether the drive search may be on screen at all: never once the car is moving faster than
+     * [MOVING_MPH], unless a passenger is typing. Anything that kept it open (a focused field,
+     * suggestions still listed) is overruled.
+     */
+    fun driveSearchAllowed(passengerMode: Boolean, speedMph: Double): Boolean =
+        passengerMode || speedMph <= MOVING_MPH
 
     /** How long the bottom bar stays up after a tap while it is hidden. */
     const val NAV_BAR_PEEK_MS = 6_000L

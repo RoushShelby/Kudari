@@ -119,6 +119,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
@@ -720,6 +723,57 @@ internal fun CruiseSpeedometer(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.Bold
             )
+        }
+    }
+}
+
+/**
+ * Soft red glow around the screen edges while a stage run is over the limit. It fades in and out
+ * and breathes slowly (still when "Remove animations" is on), never covers the middle of the map,
+ * and lets every touch through.
+ */
+@Composable
+internal fun OverLimitEdgeGlow(visible: Boolean, modifier: Modifier = Modifier) {
+    val reduceMotion = com.kudari.app.ui.components.rememberReduceMotion()
+    androidx.compose.animation.AnimatedVisibility(
+        visible = visible,
+        enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(600)),
+        exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(900)),
+        modifier = modifier
+    ) {
+        val strength = if (reduceMotion) {
+            0.32f
+        } else {
+            val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "overLimitGlow")
+            val v by pulse.animateFloat(
+                initialValue = 0.22f,
+                targetValue = 0.40f,
+                animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+                    animation = androidx.compose.animation.core.tween(1_800, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                    repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+                ),
+                label = "overLimitGlowStrength"
+            )
+            v
+        }
+        androidx.compose.foundation.Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("over_limit_glow")
+        ) {
+            val depth = minOf(size.width, size.height) * 0.14f
+            val red = Color(0xFFFF2D4A)
+            val edge = red.copy(alpha = strength)
+            val clear = red.copy(alpha = 0f)
+            fun band(start: Offset, end: Offset, topLeft: Offset, bandSize: Size) = drawRect(
+                brush = androidx.compose.ui.graphics.Brush.linearGradient(listOf(edge, clear), start = start, end = end),
+                topLeft = topLeft,
+                size = bandSize
+            )
+            band(Offset(0f, 0f), Offset(0f, depth), Offset.Zero, Size(size.width, depth))
+            band(Offset(0f, size.height), Offset(0f, size.height - depth), Offset(0f, size.height - depth), Size(size.width, depth))
+            band(Offset(0f, 0f), Offset(depth, 0f), Offset.Zero, Size(depth, size.height))
+            band(Offset(size.width, 0f), Offset(size.width - depth, 0f), Offset(size.width - depth, 0f), Size(depth, size.height))
         }
     }
 }

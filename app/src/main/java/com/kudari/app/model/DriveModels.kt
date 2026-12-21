@@ -464,8 +464,13 @@ data class DestinationSuggestion(
      * True when the source gave only an address and [shortName] is the words the driver typed.
      * A result from another source with the place's real name replaces it.
      */
-    val nameGuessed: Boolean = false
-)
+    val nameGuessed: Boolean = false,
+    /** The driver's own name for a saved place, such as "Work" or "Mom's". Null when none is set. */
+    val label: String? = null
+) {
+    /** What to call the place on screen: the driver's label when there is one, else its name. */
+    val title: String get() = label?.takeIf { it.isNotBlank() } ?: shortName
+}
 
 data class MinuteUpdateItem(
     val id: Long,
