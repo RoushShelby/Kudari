@@ -6,7 +6,8 @@
 
 <p align="center">
   <b>A touge-themed drive tracker for Android.</b><br>
-  Live GPS tracking, rally pace notes, speed and g-force telemetry, and trip replays.
+  Live GPS tracking, rally pace notes, speed and g-force telemetry, and trip replays.<br>
+  <b>Designed by me, coded with AI (Claude).</b> <a href="#how-kudari-is-made">How Kudari is made</a>
 </p>
 
 <p align="center">
@@ -20,6 +21,10 @@
 
 Kudari records your drives with live speed, g-force and route telemetry, calls out the road ahead with rally-style pace notes, and lets you relive every run afterwards with stats, speeding graphs and replays. Your drives stay on your phone unless you choose to back them up to your own Google Drive.
 
+## How Kudari is made
+
+Kudari is designed by me, with ideas from family and friends. The code is written with AI (Claude), because I don't have the time to learn to build all of this myself. That's why this version of Kudari is free. Map and road data come from OpenStreetMap contributors.
+
 ## Free, and open to read, but not open source
 
 - **Kudari is meant to always be free.** There are no ads, no subscriptions and no paid features.
@@ -29,10 +34,6 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 > Kudari is in private testing and is shared directly with testers as an APK. It is not listed on the Google Play Store.
 
 > Kudari was formerly called **DrivePulse**. The earliest releases (v1.0.5 to v1.0.15) were published under that name. Updating from any of them moves saved trips and settings over to Kudari automatically.
-
-## How Kudari is made
-
-Kudari is designed by me, with ideas from family and friends. The code is written with AI (Claude), because I don't have the time to learn to build all of this myself. That's why this version of Kudari is free. Map and road data come from OpenStreetMap contributors.
 
 ## Features
 

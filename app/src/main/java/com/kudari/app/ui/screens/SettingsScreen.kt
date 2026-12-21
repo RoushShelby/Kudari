@@ -301,6 +301,8 @@ fun SettingsScreen(
                         onOpen = { openPage = it }
                     )
                 }
+                // Up front on the main Settings page, not tucked away: how the app is made.
+                item { HowKudariIsMadeCard() }
                 item {
                     Text(
                         text = "MORE",
