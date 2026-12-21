@@ -776,7 +776,11 @@ fun DriveMapScreen(
                 upcomingLimitMph = session.upcomingSpeedLimitMph,
                 isViolating = session.speedViolationActive,
                 useMetric = useMetric,
-                onTapSpeedLimit = { showSpeedLimitSheet = true },
+                onTapSpeedLimit = {
+                    // Tapping the sign looks the limit up again and opens the limit options.
+                    viewModel.recheckSpeedLimit()
+                    showSpeedLimitSheet = true
+                },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .zIndex(3f)
@@ -1298,7 +1302,11 @@ fun DriveMapScreen(
                     noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
                     isViolating = session.speedViolationActive,
                     useMetric = useMetric,
-                    onTapSpeedLimit = { showSpeedLimitSheet = true },
+                    onTapSpeedLimit = {
+                    // Tapping the sign looks the limit up again and opens the limit options.
+                    viewModel.recheckSpeedLimit()
+                    showSpeedLimitSheet = true
+                },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .zIndex(2f)
@@ -1329,7 +1337,10 @@ fun DriveMapScreen(
                             noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
                             isViolating = session.speedViolationActive,
                             useMetric = useMetric,
-                            onClick = { showSpeedLimitSheet = true }
+                            onClick = {
+                                viewModel.recheckSpeedLimit()
+                                showSpeedLimitSheet = true
+                            }
                         )
                     }
 
@@ -1546,6 +1557,7 @@ fun DriveMapScreen(
             manualSpeedLimitOverride = session.manualSpeedLimitOverride,
             activeSpeedLimitMph = session.activeSpeedLimitMph,
             onSelectManualSpeedLimit = { limit -> viewModel.setManualSpeedLimit(limit) },
+            onRecheck = { viewModel.recheckSpeedLimit() },
             onDismiss = { showSpeedLimitSheet = false }
         )
     }

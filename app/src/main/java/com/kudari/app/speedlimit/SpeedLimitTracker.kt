@@ -52,6 +52,9 @@ class SpeedLimitTracker {
     private var shownChangeCandidate: Int? = null
     private var shownChangeHits = 0
 
+    /** The road piece the car is matched to right now, if any. */
+    val currentWayId: Long? get() = current?.id
+
     fun reset() {
         current = null
         pending = null

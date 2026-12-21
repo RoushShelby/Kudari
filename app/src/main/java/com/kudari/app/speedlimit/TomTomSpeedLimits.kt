@@ -90,6 +90,12 @@ class TomTomSpeedLimits(
         }
     }
 
+    /** Drops the last answer so the next [refresh] asks again straight away. */
+    fun forget() {
+        last = null
+        lastAskMs = 0L
+    }
+
     @Synchronized
     private fun takeFromDailyBudget(nowMs: Long): Boolean {
         val today = (nowMs / DAY_MS).toString()

@@ -1925,6 +1925,25 @@ class KudariViewModel(
         }
     }
 
+    /**
+     * The driver tapped the speed limit sign: look the limit up again from scratch (fresh road
+     * data, a new TomTom answer, no saved correction). A manual limit, if picked, stays.
+     */
+    fun recheckSpeedLimit() {
+        val engine = speedLimitEngine ?: return
+        if (!com.kudari.app.model.SpeedLimits.ENABLED) return
+        val here = _session.value.currentLocation ?: run {
+            _session.update { it.copy(statusMessage = "Waiting for GPS to check the speed limit") }
+            return
+        }
+        val started = engine.recheck(here.lat, here.lng)
+        _session.update {
+            it.copy(
+                statusMessage = if (started) "Checking the speed limit again…" else "Speed limit was just checked. Try again in a few seconds."
+            )
+        }
+    }
+
     // --- Real-Time Traffic & Nearby-First Destination Search ---
 
     /**
