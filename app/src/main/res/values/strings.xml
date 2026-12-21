@@ -33,7 +33,7 @@
     <string name="empty_trips_title">No Completed Drives Yet</string>
     <string name="empty_trips_subtitle">Start a live GPS drive on the map tab, then tap Stop &amp; Save to inspect total distance, elapsed time, max speed, and speeding graphs here.</string>
     <string name="cd_driver_banner">Driver cockpit emblem</string>
-    <string name="cd_racetrack_banner">WRC rally car powersliding through a floodlit dusk hairpin with orange and crimson light trails</string>
+    <string name="cd_racetrack_banner">Rally car powersliding through a floodlit dusk hairpin with orange and crimson light trails</string>
     <string name="cd_recenter_gps">Recenter map on live GPS position</string>
     <string name="cd_customize_layers">Customize map style and route line</string>
     <string name="cd_updates_feed">View 1-minute live telemetry and traffic updates</string>
