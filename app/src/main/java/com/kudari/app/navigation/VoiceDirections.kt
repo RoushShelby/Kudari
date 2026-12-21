@@ -5,7 +5,7 @@ import kotlin.math.roundToInt
 
 /** How spoken directions are phrased. Picked on first launch and in Settings > Driving. */
 enum class VoiceDirectionStyle(val label: String, val example: String) {
-    CASUAL("Casual", "\"In half a mile, turn left onto Main Street\""),
+    CASUAL("Standard", "\"In half a mile, turn left onto Main Street\""),
     PACE_NOTES("Rally pace notes", "\"150, 4 left into square right\"");
 
     companion object {
@@ -18,8 +18,13 @@ enum class VoiceDirectionStyle(val label: String, val example: String) {
  * types, so the timing and phrasing are unit tested; [com.kudari.app.audio.VoiceDirectionsSpeaker]
  * does the talking.
  *
- * Casual style: a heads-up call ("In half a mile, turn left onto Main Street") followed by a
- * "now" call just before the corner. Rally pace-note style: one co-driver pace note per corner, read early
+ * Standard style, the same pattern every time:
+ *  1. On fast roads (40 mph and up) a heads-up at 2 miles: "In 2 miles, turn left onto Main Street."
+ *  2. A prepare call at half a mile (a quarter mile on slower streets): "In half a mile, ..."
+ *  3. The turn call about 7 seconds before the corner, with no distance: "Turn left onto Main
+ *     Street." When another turn follows right after, it adds ", then turn right".
+ * Spoken distances are rounded to the usual steps (500 feet, a quarter mile, half a mile, 1 mile,
+ * 1.5 miles...) so the same corner always sounds the same. Rally pace-note style: one co-driver pace note per corner, read early
  * enough to act on ("150, 4 left into square right").
  */
 class VoicePromptPlanner {
@@ -73,7 +78,7 @@ class VoicePromptPlanner {
         }
 
         val dist = guidance.distanceToTurnMeters
-        val stages = callStages(useMetric, speedMph, timing)
+        val stages = callStages(useMetric, speedMph, timing, rally)
         // Deepest call point already reached; earlier ones that were skipped stay unsaid.
         val reached = stages.lastOrNull { dist <= it.second } ?: return null
         val level = reached.first
@@ -83,8 +88,8 @@ class VoicePromptPlanner {
         val phrase = if (rally) {
             rallyCall(guidance, dist, useMetric, finalCall = last)
         } else {
-            // The last call keeps its distance unless the corner is right there.
-            modernCall(guidance, if (dist >= 40.0) dist else null, useMetric)
+            // The turn call itself has no distance: it comes a few seconds before the corner.
+            modernCall(guidance, if (last) null else dist, useMetric)
         }
         // A reroute that lands on the same corner must not read the same call twice in a row.
         if (phrase == lastPhrase && nowMs - lastPhraseAtMs < REPEAT_WINDOW_MS) return null
@@ -106,9 +111,32 @@ class VoicePromptPlanner {
          * At speed the final call comes [CalloutTiming.leadSeconds] of travel ahead of the corner
          * instead of at a fixed 500 feet, so fast drivers aren't told too late.
          */
-        fun callStages(useMetric: Boolean, speedMph: Double, timing: CalloutTiming): List<Pair<Int, Double>> {
-            val base = callPointsMeters(useMetric)
+        fun callStages(
+            useMetric: Boolean,
+            speedMph: Double,
+            timing: CalloutTiming,
+            rally: Boolean = true
+        ): List<Pair<Int, Double>> {
             val speedMs = speedMph.coerceAtLeast(0.0) * 0.44704
+            if (!rally) {
+                // Standard directions: heads-up (fast roads only), prepare, then the turn call
+                // [CalloutTiming.leadSeconds] before the corner.
+                val turn = (speedMs * timing.leadSeconds).coerceIn(60.0 * timing.scale, 450.0)
+                val fast = speedMph >= 40.0
+                val prepareBase = if (fast) {
+                    if (useMetric) 800.0 else 804.7
+                } else {
+                    if (useMetric) 400.0 else 402.3
+                }
+                val prepare = (prepareBase * timing.scale).coerceAtLeast(turn + 150.0)
+                val early = ((if (useMetric) 3000.0 else 3218.7) * timing.scale).coerceAtLeast(prepare + 500.0)
+                return buildList {
+                    if (fast) add(0 to early)
+                    add(1 to prepare)
+                    add(FINAL_LEVEL to turn)
+                }
+            }
+            val base = callPointsMeters(useMetric)
             val final = maxOf(base[2] * timing.scale, speedMs * timing.leadSeconds).coerceAtMost(450.0)
             val main = maxOf(base[1] * timing.scale, speedMs * timing.leadSeconds * 4.0)
                 .coerceAtMost(1_700.0)
@@ -134,6 +162,7 @@ class VoicePromptPlanner {
                 PaceNoteGrade.START -> if (prefix.isEmpty()) "The stage start is ahead" else "you will reach the stage start"
                 else -> action + (road?.let { " onto $it" } ?: g.destinations?.takeIf { it.isNotBlank() }?.let { " toward $it" } ?: "")
             }
+            // "Then ..." only on the turn call, when the next move comes right after this one.
             val then = g.intoNote?.takeIf { prefix.isEmpty() }?.let { ", then ${modernAction(it).replaceFirstChar { c -> c.lowercase() }}" }.orEmpty()
             val sentence = prefix + (if (prefix.isEmpty()) body else body.replaceFirstChar { it.lowercase() }) + then
             return sentence.replaceFirstChar { it.uppercase() } + "."
@@ -185,19 +214,26 @@ class VoicePromptPlanner {
         /** A distance read out loud: "500 feet", "half a mile", "1.5 kilometers". */
         fun spokenDistance(meters: Double, useMetric: Boolean): String {
             if (useMetric) {
-                if (meters < 950) return "${roundStep(meters, if (meters < 200) 10 else 50).coerceAtLeast(10)} meters"
+                if (meters < 950) return "${roundStep(meters, if (meters < 300) 50 else 100).coerceAtLeast(50)} meters"
                 val km = meters / 1000.0
-                return if (km < 1.05) "1 kilometer" else "${trimDecimal(km)} kilometers"
+                return when {
+                    km < 1.25 -> "1 kilometer"
+                    km < 10.0 -> "${trimDecimal((km * 2.0).roundToInt() / 2.0)} kilometers"
+                    else -> "${km.roundToInt()} kilometers"
+                }
             }
             val feet = meters * 3.28084
-            if (feet < 1000) return "${roundStep(feet, if (feet < 300) 50 else 100).coerceAtLeast(50)} feet"
+            if (feet < 900) return "${roundStep(feet, 100).coerceAtLeast(100)} feet"
             val miles = meters / 1609.344
             return when {
-                miles < 0.35 -> "a quarter mile"
-                miles < 0.65 -> "half a mile"
-                miles < 0.9 -> "three quarters of a mile"
-                miles < 1.05 -> "1 mile"
-                else -> "${trimDecimal(miles)} miles"
+                miles < 0.2 -> "1,000 feet"
+                miles < 0.375 -> "a quarter mile"
+                miles < 0.625 -> "half a mile"
+                miles < 0.875 -> "three quarters of a mile"
+                miles < 1.25 -> "1 mile"
+                // Half-mile steps up to 10 miles, whole miles after that.
+                miles < 10.0 -> "${trimDecimal((miles * 2.0).roundToInt() / 2.0)} miles"
+                else -> "${miles.roundToInt()} miles"
             }
         }
 

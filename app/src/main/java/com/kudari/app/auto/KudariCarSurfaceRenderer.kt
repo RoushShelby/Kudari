@@ -660,7 +660,7 @@ class KudariCarSurfaceRenderer(
         val subLine: String?
 
         if (dest != null) {
-            headerText = "TO ${dest.shortName.take(18).uppercase(Locale.US)}"
+            headerText = "TO ${dest.title.take(18).uppercase(Locale.US)}"
             val liveDistMeters = if (activeRoute != null && activeRoute.distanceMeters > 0.0) {
                 activeRoute.distanceMeters
             } else {

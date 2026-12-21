@@ -65,6 +65,17 @@ class SpeedLimitBackupTest {
         assertEquals(est, engine.combine(est, answer.copy(mph = null)))
     }
 
+    @Test fun tomTomAboutAnotherStreetDoesNotReplaceAnEstimate() {
+        val engine = SpeedLimitEngine(null)
+        // Just turned off a 55 road: TomTom's last answer is still about the old road.
+        val est = SpeedLimitReading(30, LimitSource.ESTIMATE, "Cottonwood Creek Trail", 7L, "residential")
+        val old = TomTomSpeedLimits.Answer(55, "Lakeline Boulevard", 30.5, -97.8, 0.0, 0L)
+        assertEquals(est, engine.combine(est, old))
+        // The same street, or an answer with no street name, still fills in.
+        assertEquals(35, engine.combine(est, old.copy(mph = 35, street = "Cottonwood Creek Trl")).mph)
+        assertEquals(35, engine.combine(est, old.copy(mph = 35, street = null)).mph)
+    }
+
     @Test fun tomTomAnswerOnlyAppliesNearby() {
         val tt = TomTomSpeedLimits("")
         assertNull(tt.current(30.5, -97.8, 0.0, 0L))

@@ -333,6 +333,13 @@ class SpeedLimitEngine(
             // turn its last answer can still be for the road the car just left.
             if (mph == osm.mph || !sameStreet(osm.roadName, answer.street)) return osm
         }
+        if (osm.source == LimitSource.ESTIMATE && !osm.roadName.isNullOrBlank() && !answer.street.isNullOrBlank() &&
+            !sameStreet(osm.roadName, answer.street)
+        ) {
+            // TomTom is talking about another street: the road the car just turned off, or a
+            // bigger road beside this one. Its number would be wrong here, so keep the estimate.
+            return osm
+        }
         return SpeedLimitReading(mph, LimitSource.POSTED, osm.roadName ?: answer.street, osm.wayId, osm.highway)
     }
 

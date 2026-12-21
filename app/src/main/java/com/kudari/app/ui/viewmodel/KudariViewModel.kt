@@ -517,6 +517,23 @@ class KudariViewModel(
         }
     }
 
+    /**
+     * Gives a place the driver's own label ("Work"), or removes it when [label] is blank. The place
+     * is saved to favourites if it wasn't, and the picked destination shows the new label at once.
+     */
+    fun setPlaceLabel(place: DestinationSuggestion, label: String?) {
+        val store = savedPlacesStore ?: return
+        val clean = SavedPlacesStore.cleanLabel(label)
+        store.setLabel(place, clean)
+        _session.update { s ->
+            val dest = s.selectedDestination
+            s.copy(
+                selectedDestination = if (dest != null && SavedPlacesStore.samePlace(dest, place)) dest.copy(label = clean) else dest,
+                statusMessage = if (clean != null) "Labeled ${place.shortName} as \"$clean\"" else "Label removed from ${place.shortName}"
+            )
+        }
+    }
+
     fun clearRecentPlaces() {
         savedPlacesStore?.clearRecents()
     }
@@ -599,8 +616,11 @@ class KudariViewModel(
     }
 
     /** Picks a search result or saved place for whichever planner field is active. */
-    fun selectPlace(place: DestinationSuggestion) {
+    fun selectPlace(picked: DestinationSuggestion) {
         val state = _session.value
+        // A saved place keeps the driver's label wherever it was picked from (search, map, recents).
+        val savedLabel = picked.label ?: state.favoritePlaces.firstOrNull { SavedPlacesStore.samePlace(it, picked) }?.label
+        val place = if (savedLabel != picked.label) picked.copy(label = savedLabel) else picked
         if (state.routePlannerOpen && state.plannerActiveField == PlannerField.START) {
             savedPlacesStore?.addRecent(place)
             destinationSearchJob?.cancel()
@@ -1970,7 +1990,8 @@ class KudariViewModel(
         viewRadiusMeters: Double? = null
     ) {
         val home = _session.value.homePlace
-        val homeFirst = SavedPlacesStore.withHome(query, home, emptyList())
+        val favorites = _session.value.favoritePlaces
+        val homeFirst = SavedPlacesStore.withSaved(query, home, favorites, emptyList())
         val nearForCorrection = _session.value.currentLocation
         val correction = com.kudari.app.data.FuzzyPlaceMatcher.correction(
             query,
@@ -2011,7 +2032,7 @@ class KudariViewModel(
                     }
                 }
             ).collect { found ->
-                val suggestions = SavedPlacesStore.withHome(query, home, found)
+                val suggestions = SavedPlacesStore.withSaved(query, home, favorites, found)
                 latest = suggestions
                 if (suggestions.isNotEmpty()) {
                     _session.update { it.copy(destinationSuggestions = suggestions) }

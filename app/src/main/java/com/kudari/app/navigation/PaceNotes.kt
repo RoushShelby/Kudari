@@ -91,7 +91,7 @@ data class PaceNote(
 
     /**
      * Plain driving wording for the on-screen card and Android Auto, such as "Turn left",
-     * "Bear right", "Keep left". The rally grade stays on the sign badge and in rally voice calls.
+     * "Slight right", "Keep left": the same set of words every navigation app uses. The rally grade stays on the sign badge and in rally voice calls.
      */
     val instruction: String
         get() {
@@ -105,10 +105,10 @@ data class PaceNote(
                 PaceNoteGrade.FINISH -> "Arrive at your destination"
                 PaceNoteGrade.STRAIGHT -> "Continue straight"
                 PaceNoteGrade.KEEP -> "Keep $side"
-                PaceNoteGrade.EXIT -> "Exit using the $side lane"
+                PaceNoteGrade.EXIT -> "Take the exit on the $side"
                 PaceNoteGrade.ROUNDABOUT ->
                     "At the roundabout, take the " + (roundaboutExit?.let { VoicePromptPlanner.ordinal(it) + " exit" } ?: "exit")
-                PaceNoteGrade.SIX, PaceNoteGrade.FIVE -> "Bear $side"
+                PaceNoteGrade.SIX, PaceNoteGrade.FIVE -> "Slight $side"
                 PaceNoteGrade.FOUR, PaceNoteGrade.THREE, PaceNoteGrade.SQUARE -> "Turn $side"
                 PaceNoteGrade.TWO, PaceNoteGrade.ONE -> "Turn sharp $side"
                 PaceNoteGrade.HAIRPIN -> if (abs(turnAngleDeg) >= 170) "Make a U-turn" else "Turn sharp $side"
@@ -118,7 +118,7 @@ data class PaceNote(
     /** What is read out loud: the card wording, with the exit number when there is one. */
     val spokenInstruction: String
         get() = if (grade == PaceNoteGrade.EXIT && !exitNumber.isNullOrBlank()) {
-            "Take exit $exitNumber using the ${dirWord().lowercase()} lane"
+            "Take exit $exitNumber on the ${dirWord().lowercase()}"
         } else {
             instruction
         }
@@ -194,7 +194,7 @@ object PaceNoteGrader {
                     PaceNote(PaceNoteGrade.ROUNDABOUT, direction, angle, maneuver.roundaboutExit)
                 }
             "off ramp" ->
-                // Leaving the highway: "Exit using the right lane", unless OSRM says it is a real turn.
+                // Leaving the highway: "Take the exit on the right", unless OSRM says it is a real turn.
                 if (absAngle < 35 && !isRealTurnModifier(modifier)) {
                     PaceNote(
                         PaceNoteGrade.EXIT,

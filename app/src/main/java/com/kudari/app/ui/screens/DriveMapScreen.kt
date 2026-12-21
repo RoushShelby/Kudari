@@ -177,7 +177,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalView
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun DriveMapScreen(
     session: DriveSessionUiState,
@@ -271,6 +271,9 @@ fun DriveMapScreen(
     val useMetric = session.preferences.useMetricUnits
     val isDriving = session.recordingState != RecordingState.IDLE
     LaunchedEffect(isDriving) {
+        // The search field from before (or during) the drive is gone from the screen now, and a
+        // removed field doesn't always report losing focus, so don't let it hold the search open.
+        searchFocused = false
         if (!isDriving) {
             driveSearchRequested = false
             passengerMode = false
@@ -367,7 +370,14 @@ fun DriveMapScreen(
         // and clear of the map buttons down the right edge (44 dp buttons + 12 dp margins).
         val topCardTop = if (isLandscape) DRIVE_EDGE_PADDING else DRIVE_EDGE_PADDING + capsuleHeight + DRIVE_GAP
         val topCardStart = if (isLandscape) 12.dp + capsuleWidth + DRIVE_GAP else 12.dp
-        val topCardEnd = DRIVE_RIGHT_COLUMN_CLEARANCE
+        // Map buttons down the right edge and the speed signs under them. On a short screen
+        // (landscape) the buttons wrap into a second column instead of running under the signs,
+        // and the turn card keeps clear of however wide the buttons end up.
+        var rightButtonsWidthPx by remember { mutableIntStateOf(0) }
+        var speedClusterHeightPx by remember { mutableIntStateOf(0) }
+        val rightButtonsWidth = with(layoutDensity) { rightButtonsWidthPx.toDp() }
+        val speedClusterHeight = with(layoutDensity) { speedClusterHeightPx.toDp() }
+        val topCardEnd = maxOf(DRIVE_RIGHT_COLUMN_CLEARANCE, rightButtonsWidth + 12.dp + DRIVE_GAP)
         var paceBannerHeightPx by remember { mutableIntStateOf(0) }
         val paceBannerHeight = with(layoutDensity) { paceBannerHeightPx.toDp() }
 
@@ -421,7 +431,11 @@ fun DriveMapScreen(
         // During a drive the driver can search for new directions while paused, or while stopped
         // with no route (after ending navigation). It stays open while being typed in.
         val stoppedNow = session.currentSpeedMph < STOPPED_FOR_SEARCH_MPH
-        val driveSearchVisible = isDriving && (
+        // Moving faster than a crawl with no passenger typing, the search never shows, whatever
+        // opened it (a field that kept focus, leftover suggestions, a search opened before the
+        // drive started).
+        val driveSearchVisible = isDriving &&
+            com.kudari.app.model.DriveRules.driveSearchAllowed(passengerMode, session.currentSpeedMph) && (
             (session.recordingState == RecordingState.PAUSED && (stoppedNow || passengerMode)) ||
                 (stoppedNow && session.selectedDestination == null) ||
                 driveSearchRequested && (stoppedNow || passengerMode) ||
@@ -437,6 +451,8 @@ fun DriveMapScreen(
         LaunchedEffect(closeSearchNow) {
             if (closeSearchNow) {
                 driveSearchRequested = false
+                // The field leaves the screen without always reporting focus lost; forget it here.
+                searchFocused = false
                 focusManager.clearFocus()
                 keyboardController?.hide()
                 viewModel.dismissDestinationSuggestions()
@@ -602,14 +618,25 @@ fun DriveMapScreen(
                 }
             }
 
-            // Top-Right: Recenter / north-up button + 2D/3D view toggle
-            Column(
+            // Top-Right: Recenter / north-up button + 2D/3D view toggle. The column stops above
+            // the speed signs; buttons that don't fit wrap into a column to the LEFT (laid out
+            // right-to-left, each button itself still left-to-right).
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl
+            ) {
+            androidx.compose.foundation.layout.FlowColumn(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .zIndex(3f)
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING),
-                verticalArrangement = Arrangement.spacedBy(DRIVE_GAP)
+                    .padding(horizontal = 12.dp)
+                    .padding(top = DRIVE_EDGE_PADDING, bottom = speedClusterHeight + DRIVE_GAP)
+                    .onSizeChanged { rightButtonsWidthPx = it.width },
+                verticalArrangement = Arrangement.spacedBy(DRIVE_GAP),
+                horizontalArrangement = Arrangement.spacedBy(DRIVE_GAP)
+            ) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
             ) {
                 MapLocateButton(
                     cameraState = cameraState,
@@ -664,6 +691,8 @@ fun DriveMapScreen(
                         onClick = { viewModel.setVoiceDirectionsEnabled(!voiceOn) }
                     )
                 }
+            }
+            }
             }
 
             // Sleek Compact Speeding Alert Pill (Top-Center in landscape, below controls in portrait)
@@ -743,6 +772,7 @@ fun DriveMapScreen(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .zIndex(3f)
+                    .onSizeChanged { speedClusterHeightPx = it.height }
                     .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING)
             )
@@ -1223,6 +1253,7 @@ fun DriveMapScreen(
                                 useMetric = useMetric,
                                 onSelectRoute = { viewModel.selectRouteOption(it) },
                                 onToggleFavorite = { viewModel.toggleFavorite(dest) },
+                                onSetLabel = { label -> viewModel.setPlaceLabel(dest, label) },
                                 onToggleHome = { viewModel.toggleHome(dest) },
                                 onClear = {
                                     viewModel.clearDestinationRoute()
@@ -1341,6 +1372,7 @@ fun DriveMapScreen(
                                         useMetric = useMetric,
                                         onSelectRoute = { viewModel.selectRouteOption(it) },
                                         onToggleFavorite = { viewModel.toggleFavorite(dest) },
+                                onSetLabel = { label -> viewModel.setPlaceLabel(dest, label) },
                                         onToggleHome = { viewModel.toggleHome(dest) },
                                         onClear = {
                                             viewModel.clearDestinationRoute()
@@ -1409,6 +1441,7 @@ fun DriveMapScreen(
                                         useMetric = useMetric,
                                         onSelectRoute = { viewModel.selectRouteOption(it) },
                                         onToggleFavorite = { viewModel.toggleFavorite(dest) },
+                                onSetLabel = { label -> viewModel.setPlaceLabel(dest, label) },
                                         onToggleHome = { viewModel.toggleHome(dest) },
                                         onClear = {
                                             viewModel.clearDestinationRoute()
@@ -1453,7 +1486,8 @@ fun DriveMapScreen(
             onRemove = { viewModel.toggleFavorite(it) },
             onRemoveHome = { viewModel.clearHome() },
             onDismiss = { showSavedPlaces = false },
-            modifier = Modifier.zIndex(10f)
+            modifier = Modifier.zIndex(10f),
+            onSetLabel = { place, label -> viewModel.setPlaceLabel(place, label) }
         )
 
         // Compact Layers panel: floats over the bottom of the map (no scrim) so style and

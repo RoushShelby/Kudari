@@ -77,7 +77,7 @@ object QuickTour {
         TourPage(
             Icons.Rounded.RecordVoiceOver,
             "A co-driver's voice",
-            "Turns are read aloud in Casual or Rally style. Pick how early calls come and your voice in Settings > Driving."
+            "Turns are read aloud in Standard or Rally style. Pick how early calls come and your voice in Settings > Driving."
         ),
         TourPage(
             Icons.Rounded.Flag,
