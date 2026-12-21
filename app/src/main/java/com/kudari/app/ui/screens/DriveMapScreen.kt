@@ -23,6 +23,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -1049,10 +1050,20 @@ fun DriveMapScreen(
 
                 // Post-Save Quick Jump Banner
                 val savedTrip = session.lastSavedTrip
-                // The card hides itself after a few seconds; the trip stays in Trip Stats.
-                LaunchedEffect(savedTrip?.id) {
+                // The card hides itself after a few seconds (a thin bar along its bottom shows the
+                // time left); the trip stays in Trip Stats. Keyed on the save, not the trip id, which
+                // can change once the database writes it, so the timer never starts over.
+                val savedCardLeft = remember { Animatable(1f) }
+                LaunchedEffect(savedTrip != null) {
                     if (savedTrip != null) {
-                        delay(com.kudari.app.model.DriveRules.SAVED_CARD_MS)
+                        savedCardLeft.snapTo(1f)
+                        savedCardLeft.animateTo(
+                            0f,
+                            tween(
+                                durationMillis = com.kudari.app.model.DriveRules.SAVED_CARD_MS.toInt(),
+                                easing = androidx.compose.animation.core.LinearEasing
+                            )
+                        )
                         viewModel.clearLastSavedTripNotice()
                     }
                 }
@@ -1070,6 +1081,7 @@ fun DriveMapScreen(
                             shadowElevation = kudariShadow(3.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
+                          Column {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1101,14 +1113,27 @@ fun DriveMapScreen(
                                 ) {
                                     Text("Stats", color = HyperMint, fontWeight = FontWeight.Bold)
                                 }
-                                TextButton(
+                                // The share card is the main thing to do here, so it's a filled
+                                // button with an icon instead of a bare word.
+                                androidx.compose.material3.Button(
                                     onClick = {
                                         shareTrip = savedTrip
                                         viewModel.clearLastSavedTripNotice()
                                     },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = HyperMint,
+                                        contentColor = Color(0xFF0B0F17)
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                     modifier = Modifier.testTag("share_saved_trip_button")
                                 ) {
-                                    Text("Card", color = HyperMint, fontWeight = FontWeight.Bold)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Share card", fontWeight = FontWeight.Bold)
                                 }
                                 // A visible way to close it, for drivers who can't swipe.
                                 IconButton(
@@ -1123,6 +1148,15 @@ fun DriveMapScreen(
                                     )
                                 }
                             }
+                            // Time left before the card hides itself.
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(savedCardLeft.value)
+                                    .height(3.dp)
+                                    .background(HyperMint.copy(alpha = 0.7f))
+                                    .testTag("saved_trip_banner_timer")
+                            )
+                          }
                         }
                     }
                 }

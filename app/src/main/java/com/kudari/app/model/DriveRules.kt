@@ -13,8 +13,8 @@ object DriveRules {
     fun tooShortToSave(durationSeconds: Long, distanceMeters: Double): Boolean =
         durationSeconds < MIN_SAVE_SECONDS || distanceMeters < MIN_SAVE_METERS
 
-    /** How long the "Drive saved" card stays before it hides itself. */
-    const val SAVED_CARD_MS = 8_000L
+    /** How long the "Drive saved" card stays before it hides itself (a bar on it counts down). */
+    const val SAVED_CARD_MS = 5_000L
 
     /** Trips that still show their start and end points: only the latest drive. */
     const val RECENT_TRIPS_WITH_ENDPOINTS = 1
