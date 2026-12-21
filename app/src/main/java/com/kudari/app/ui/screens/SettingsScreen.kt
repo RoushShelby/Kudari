@@ -395,6 +395,7 @@ fun SettingsScreen(
                                     .testTag("replay_quick_tour_button")
                             ) { Text("Replay quick tour") }
                         }
+                        item { HowKudariIsMadeCard() }
                         item { SafetyPrivacyCreditsCard() }
                         item { DeleteAllDataCard() }
                         item { AppVersionCard() }
@@ -1380,6 +1381,30 @@ private fun AppVersionCard() {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("settings_version_text")
+            )
+        }
+    }
+}
+
+/** The person's own note on who designs Kudari and how the code is written. */
+@Composable
+private fun HowKudariIsMadeCard() {
+    Surface(
+        shape = kudariShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.testTag("settings_how_made_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            LegalNoticeRow(
+                icon = Icons.Rounded.Info,
+                tint = MaterialTheme.colorScheme.primary,
+                title = stringResource(R.string.how_made_title),
+                body = stringResource(R.string.how_made_body)
             )
         }
     }

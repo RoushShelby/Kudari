@@ -33,6 +33,8 @@
     <string name="empty_trips_title">No Completed Drives Yet</string>
     <string name="empty_trips_subtitle">Start a live GPS drive on the map tab, then tap Stop &amp; Save to inspect total distance, elapsed time, max speed, and speeding graphs here.</string>
     <string name="cd_driver_banner">Driver cockpit emblem</string>
+    <string name="how_made_title">How Kudari is made</string>
+    <string name="how_made_body">Kudari is designed by me, with ideas from family and friends. The code is written with AI (Claude), because I don\'t have the time to learn to build all of this myself. That\'s why this version of Kudari is free. Map and road data come from OpenStreetMap contributors.</string>
     <string name="cd_racetrack_banner">Rally car powersliding through a floodlit dusk hairpin with orange and crimson light trails</string>
     <string name="cd_recenter_gps">Recenter map on live GPS position</string>
     <string name="cd_customize_layers">Customize map style and route line</string>
