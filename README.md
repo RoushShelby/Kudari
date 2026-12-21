@@ -77,11 +77,11 @@ Kudari is designed by me, with ideas from family and friends. The code is writte
 
 Requires Android 7.0 (API 24) or newer.
 
-### Kudari Lite (old phones)
+### Kudari Lite (older or less powerful phones)
 
-**Kudari Lite** is a separate, simpler app for phones on Android 4.0.4 to 6, which the main app can't run on. It works fully offline, with its own Texas road map, speed limits, search and turn-by-turn directions. It isn't an update to Kudari and installs next to it.
+**On phones older than Android 7, or less powerful phones, install Kudari Lite instead:** download `kudari-lite.apk` from the newest **Lite pre-release** at the top of the [Releases page](../../releases) (tagged `v1.1.0-lite.N`), then open it and install it the same way as above.
 
-Download `kudari-lite.apk` from the newest **Lite pre-release** at the top of the [Releases page](../../releases) (tagged `v1.1.0-lite.N`).
+Kudari Lite is a separate, simpler app that runs on Android 4.0.4 and newer. It works fully offline, with its own Texas road map, speed limits, search and turn-by-turn directions. It isn't an update to Kudari and can be installed next to it.
 
 ## Building from source
 
