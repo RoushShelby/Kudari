@@ -1432,41 +1432,32 @@ class KudariViewModel(
     }
 
     /**
-     * Speeding ends a stage run: 20 seconds in all at more than 3 mph over a posted limit ends it,
-     * with a warning at 10 seconds. Estimated limits never count.
+     * Speeding during a stage run no longer ends it: the screen edges glow red while over the
+     * limit (drawn by the map screen), and one warning is given after [STAGE_WARN_SECONDS] over
+     * a posted limit. What it means for the result is unchanged: unless the driver opted in to
+     * timing runs over the limit, the run finishes untimed. Estimated limits never count.
      */
     private fun checkStageSpeeding(state: DriveSessionUiState) {
         if (state.stageStartedAtMs == null || !com.kudari.app.model.SpeedLimits.ENABLED) return
         val posted = state.manualSpeedLimitOverride != null || (state.speedLimitFromRoadTag && !state.speedLimitOffRoad)
         if (!posted || state.currentSpeedMph <= state.activeSpeedLimitMph + STAGE_OVER_MPH) return
         val seconds = state.stageOverLimitSeconds + 1
-        val voiceOn = state.voiceDirectionsEnabled
-        when {
-            seconds >= STAGE_END_SECONDS -> {
-                ghost = null
-                _session.update {
-                    it.copy(
-                        stageStartedAtMs = null,
-                        stageOverLimitSeconds = 0,
-                        ghostDeltaMs = null,
-                        lastStageTimeMs = null,
-                        stageOverLimit = false,
-                        statusMessage = "Stage run ended: $STAGE_END_SECONDS seconds over the posted limit."
-                    )
-                }
-                if (voiceOn) voiceAnnouncer?.speak("Stage run ended. Too long over the limit.", true)
+        if (seconds >= STAGE_WARN_SECONDS && !stageOverLimitWarned) {
+            stageOverLimitWarned = true
+            val timed = localPrefsStore.backupSettings.value.timeStagesOverLimit
+            _session.update {
+                it.copy(
+                    stageOverLimitSeconds = seconds,
+                    statusMessage = if (timed) {
+                        "Over the posted limit. Slow down."
+                    } else {
+                        "Over the posted limit: this run will finish without a time."
+                    }
+                )
             }
-            seconds >= STAGE_WARN_SECONDS && !stageOverLimitWarned -> {
-                stageOverLimitWarned = true
-                _session.update {
-                    it.copy(
-                        stageOverLimitSeconds = seconds,
-                        statusMessage = "Slow down: the run ends after ${STAGE_END_SECONDS - seconds} more seconds over the limit."
-                    )
-                }
-                if (voiceOn) voiceAnnouncer?.speak("Slow down. Over the limit.", true)
-            }
-            else -> _session.update { it.copy(stageOverLimitSeconds = seconds) }
+            if (state.voiceDirectionsEnabled) voiceAnnouncer?.speak("Over the limit.", true)
+        } else {
+            _session.update { it.copy(stageOverLimitSeconds = seconds) }
         }
     }
 
@@ -2482,7 +2473,6 @@ class KudariViewModel(
         const val OFF_ROAD_MAX_MPH = 30.0
         const val STAGE_OVER_MPH = 3.0
         const val STAGE_WARN_SECONDS = 10
-        const val STAGE_END_SECONDS = 20
     }
 }
 

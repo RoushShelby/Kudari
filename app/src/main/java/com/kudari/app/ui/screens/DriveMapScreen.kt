@@ -490,6 +490,14 @@ fun DriveMapScreen(
             }
         }
 
+        // Over the limit during a stage run: a soft red glow around the screen edges instead of
+        // ending the run.
+        OverLimitEdgeGlow(
+            visible = isDriving && session.stageStartedAtMs != null &&
+                com.kudari.app.model.SpeedLimits.ENABLED && session.speedViolationActive,
+            modifier = Modifier.fillMaxSize().zIndex(2f)
+        )
+
         // Stage timer while a custom stage is running, and the last stage time after the finish
         if (session.customStart != null && (session.stageStartedAtMs != null || session.lastStageTimeMs != null)) {
             StageTimerPill(
