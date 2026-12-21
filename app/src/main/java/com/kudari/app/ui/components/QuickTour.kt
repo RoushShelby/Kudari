@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -77,7 +78,7 @@ object QuickTour {
         TourPage(
             Icons.Rounded.RecordVoiceOver,
             "A co-driver's voice",
-            "Turns are read aloud in Casual or Rally style. Pick how early calls come and your voice in Settings > Driving."
+            "Turns are read aloud in Standard or Rally style. Pick how early calls come and your voice in Settings > Driving."
         ),
         TourPage(
             Icons.Rounded.Flag,
@@ -88,6 +89,11 @@ object QuickTour {
             Icons.Rounded.AutoGraph,
             "After the drive",
             "Trip Stats has your latest drive, replays, a share card and GPX export. Drives start and stop on their own if you leave auto start on."
+        ),
+        TourPage(
+            Icons.Rounded.Info,
+            "Made with AI",
+            "Kudari is designed by me, with ideas from family and friends. The code is written with AI (Claude), which is why this version is free. More in Settings."
         )
     )
 }

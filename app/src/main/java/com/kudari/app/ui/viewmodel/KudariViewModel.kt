@@ -133,6 +133,8 @@ data class DriveSessionUiState(
     val showCurrentSpeedWhileDriving: Boolean = true,
     /** Spoken turn-by-turn directions; the mute button on the drive screen flips this. */
     val voiceDirectionsEnabled: Boolean = true,
+    /** Directions, alerts only, or off; alerts are read unless it is off. */
+    val voiceMode: com.kudari.app.navigation.VoiceMode = com.kudari.app.navigation.VoiceMode.DIRECTIONS,
     val unsyncedLocalCount: Int = 0,
     val backingUpLocalDrives: Boolean = false,
     /** Next rally pace note on the active route (turn, distance to it, road name). */
@@ -233,7 +235,8 @@ class KudariViewModel(
             isSignedIn = !currentUserId.isNullOrBlank(),
             cloudBackupEnabled = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled,
             showCurrentSpeedWhileDriving = localPrefsStore.backupSettings.value.showCurrentSpeedWhileDriving,
-            voiceDirectionsEnabled = localPrefsStore.backupSettings.value.voiceDirectionsEnabled
+            voiceDirectionsEnabled = localPrefsStore.backupSettings.value.voiceDirectionsEnabled,
+            voiceMode = localPrefsStore.backupSettings.value.voiceMode
         )
     )
     val session: StateFlow<DriveSessionUiState> = _session.asStateFlow()
@@ -517,6 +520,23 @@ class KudariViewModel(
         }
     }
 
+    /**
+     * Gives a place the driver's own label ("Work"), or removes it when [label] is blank. The place
+     * is saved to favourites if it wasn't, and the picked destination shows the new label at once.
+     */
+    fun setPlaceLabel(place: DestinationSuggestion, label: String?) {
+        val store = savedPlacesStore ?: return
+        val clean = SavedPlacesStore.cleanLabel(label)
+        store.setLabel(place, clean)
+        _session.update { s ->
+            val dest = s.selectedDestination
+            s.copy(
+                selectedDestination = if (dest != null && SavedPlacesStore.samePlace(dest, place)) dest.copy(label = clean) else dest,
+                statusMessage = if (clean != null) "Labeled ${place.shortName} as \"$clean\"" else "Label removed from ${place.shortName}"
+            )
+        }
+    }
+
     fun clearRecentPlaces() {
         savedPlacesStore?.clearRecents()
     }
@@ -599,8 +619,11 @@ class KudariViewModel(
     }
 
     /** Picks a search result or saved place for whichever planner field is active. */
-    fun selectPlace(place: DestinationSuggestion) {
+    fun selectPlace(picked: DestinationSuggestion) {
         val state = _session.value
+        // A saved place keeps the driver's label wherever it was picked from (search, map, recents).
+        val savedLabel = picked.label ?: state.favoritePlaces.firstOrNull { SavedPlacesStore.samePlace(it, picked) }?.label
+        val place = if (savedLabel != picked.label) picked.copy(label = savedLabel) else picked
         if (state.routePlannerOpen && state.plannerActiveField == PlannerField.START) {
             savedPlacesStore?.addRecent(place)
             destinationSearchJob?.cancel()
@@ -653,7 +676,8 @@ class KudariViewModel(
                     it.copy(
                         cloudBackupEnabled = backupActive,
                         showCurrentSpeedWhileDriving = settings.showCurrentSpeedWhileDriving,
-                        voiceDirectionsEnabled = settings.voiceDirectionsEnabled
+                        voiceDirectionsEnabled = settings.voiceDirectionsEnabled,
+                        voiceMode = settings.voiceMode
                     )
                 }
             }
@@ -1217,9 +1241,21 @@ class KudariViewModel(
 
     /** Turns spoken directions on or off; muting cuts off anything mid-sentence. */
     fun setVoiceDirectionsEnabled(enabled: Boolean) {
-        localPrefsStore.setVoiceDirectionsEnabled(enabled)
-        _session.update { it.copy(voiceDirectionsEnabled = enabled) }
-        if (!enabled) voiceAnnouncer?.stop()
+        setVoiceMode(if (enabled) com.kudari.app.navigation.VoiceMode.DIRECTIONS else com.kudari.app.navigation.VoiceMode.OFF)
+    }
+
+    /** Directions, alerts only, or off. Anything mid-sentence stops when directions go quiet. */
+    fun setVoiceMode(mode: com.kudari.app.navigation.VoiceMode) {
+        localPrefsStore.setVoiceMode(mode)
+        _session.update { it.copy(voiceMode = mode, voiceDirectionsEnabled = mode.speaksDirections) }
+        if (!mode.speaksDirections) voiceAnnouncer?.stop()
+    }
+
+    /** The drive screen's speaker button: Directions, then Alerts only, then Off. */
+    fun cycleVoiceMode() {
+        val next = _session.value.voiceMode.next()
+        setVoiceMode(next)
+        _session.update { it.copy(statusMessage = "Voice: ${next.label}") }
     }
 
     /** Where the car went during the running stage, for the best-against-latest replay. */
@@ -1412,41 +1448,32 @@ class KudariViewModel(
     }
 
     /**
-     * Speeding ends a stage run: 20 seconds in all at more than 3 mph over a posted limit ends it,
-     * with a warning at 10 seconds. Estimated limits never count.
+     * Speeding during a stage run no longer ends it: the screen edges glow red while over the
+     * limit (drawn by the map screen), and one warning is given after [STAGE_WARN_SECONDS] over
+     * a posted limit. What it means for the result is unchanged: unless the driver opted in to
+     * timing runs over the limit, the run finishes untimed. Estimated limits never count.
      */
     private fun checkStageSpeeding(state: DriveSessionUiState) {
         if (state.stageStartedAtMs == null || !com.kudari.app.model.SpeedLimits.ENABLED) return
         val posted = state.manualSpeedLimitOverride != null || (state.speedLimitFromRoadTag && !state.speedLimitOffRoad)
         if (!posted || state.currentSpeedMph <= state.activeSpeedLimitMph + STAGE_OVER_MPH) return
         val seconds = state.stageOverLimitSeconds + 1
-        val voiceOn = state.voiceDirectionsEnabled
-        when {
-            seconds >= STAGE_END_SECONDS -> {
-                ghost = null
-                _session.update {
-                    it.copy(
-                        stageStartedAtMs = null,
-                        stageOverLimitSeconds = 0,
-                        ghostDeltaMs = null,
-                        lastStageTimeMs = null,
-                        stageOverLimit = false,
-                        statusMessage = "Stage run ended: $STAGE_END_SECONDS seconds over the posted limit."
-                    )
-                }
-                if (voiceOn) voiceAnnouncer?.speak("Stage run ended. Too long over the limit.", true)
+        if (seconds >= STAGE_WARN_SECONDS && !stageOverLimitWarned) {
+            stageOverLimitWarned = true
+            val timed = localPrefsStore.backupSettings.value.timeStagesOverLimit
+            _session.update {
+                it.copy(
+                    stageOverLimitSeconds = seconds,
+                    statusMessage = if (timed) {
+                        "Over the posted limit. Slow down."
+                    } else {
+                        "Over the posted limit: this run will finish without a time."
+                    }
+                )
             }
-            seconds >= STAGE_WARN_SECONDS && !stageOverLimitWarned -> {
-                stageOverLimitWarned = true
-                _session.update {
-                    it.copy(
-                        stageOverLimitSeconds = seconds,
-                        statusMessage = "Slow down: the run ends after ${STAGE_END_SECONDS - seconds} more seconds over the limit."
-                    )
-                }
-                if (voiceOn) voiceAnnouncer?.speak("Slow down. Over the limit.", true)
-            }
-            else -> _session.update { it.copy(stageOverLimitSeconds = seconds) }
+            if (state.voiceMode.speaksAlerts) voiceAnnouncer?.speak("Over the limit.", true)
+        } else {
+            _session.update { it.copy(stageOverLimitSeconds = seconds) }
         }
     }
 
@@ -1914,6 +1941,25 @@ class KudariViewModel(
         }
     }
 
+    /**
+     * The driver tapped the speed limit sign: look the limit up again from scratch (fresh road
+     * data, a new TomTom answer, no saved correction). A manual limit, if picked, stays.
+     */
+    fun recheckSpeedLimit() {
+        val engine = speedLimitEngine ?: return
+        if (!com.kudari.app.model.SpeedLimits.ENABLED) return
+        val here = _session.value.currentLocation ?: run {
+            _session.update { it.copy(statusMessage = "Waiting for GPS to check the speed limit") }
+            return
+        }
+        val started = engine.recheck(here.lat, here.lng)
+        _session.update {
+            it.copy(
+                statusMessage = if (started) "Checking the speed limit again…" else "Speed limit was just checked. Try again in a few seconds."
+            )
+        }
+    }
+
     // --- Real-Time Traffic & Nearby-First Destination Search ---
 
     /**
@@ -1970,7 +2016,8 @@ class KudariViewModel(
         viewRadiusMeters: Double? = null
     ) {
         val home = _session.value.homePlace
-        val homeFirst = SavedPlacesStore.withHome(query, home, emptyList())
+        val favorites = _session.value.favoritePlaces
+        val homeFirst = SavedPlacesStore.withSaved(query, home, favorites, emptyList())
         val nearForCorrection = _session.value.currentLocation
         val correction = com.kudari.app.data.FuzzyPlaceMatcher.correction(
             query,
@@ -2011,7 +2058,7 @@ class KudariViewModel(
                     }
                 }
             ).collect { found ->
-                val suggestions = SavedPlacesStore.withHome(query, home, found)
+                val suggestions = SavedPlacesStore.withSaved(query, home, favorites, found)
                 latest = suggestions
                 if (suggestions.isNotEmpty()) {
                     _session.update { it.copy(destinationSuggestions = suggestions) }
@@ -2293,7 +2340,7 @@ class KudariViewModel(
         val message = RouteTrafficWarning.message(fresh, delayMin, firstLook) ?: return
         _session.update { it.copy(statusMessage = message.text) }
         val state = _session.value
-        if (state.voiceDirectionsEnabled) {
+        if (state.voiceMode.speaksAlerts) {
             val rally = localPrefsStore.backupSettings.value.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
             voiceAnnouncer?.speak(message.spoken, rally)
         }
@@ -2461,7 +2508,6 @@ class KudariViewModel(
         const val OFF_ROAD_MAX_MPH = 30.0
         const val STAGE_OVER_MPH = 3.0
         const val STAGE_WARN_SECONDS = 10
-        const val STAGE_END_SECONDS = 20
     }
 }
 

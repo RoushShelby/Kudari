@@ -41,7 +41,7 @@ class PaceNotesTest {
         assertEquals("Turn right", offRampTurn.instruction)
         // A slight fork is still a keep, and a slight turn is never squared up.
         assertEquals("Keep left", PaceNoteGrader.grade(maneuver("fork", "slight left", 0, 345))!!.instruction)
-        assertEquals("Bear right", PaceNoteGrader.grade(maneuver("turn", "slight right", 0, 95))!!.instruction)
+        assertEquals("Slight right", PaceNoteGrader.grade(maneuver("turn", "slight right", 0, 95))!!.instruction)
         // A name change that OSRM says turns left is called.
         assertEquals("Turn left", PaceNoteGrader.grade(maneuver("continue", "left", 0, 345))!!.instruction)
     }
@@ -52,14 +52,14 @@ class PaceNotesTest {
         val note = PaceNoteGrader.grade(m)!!
         assertEquals(PaceNoteGrade.EXIT, note.grade)
         assertEquals(PaceDirection.RIGHT, note.direction)
-        assertEquals("Exit using the right lane", note.instruction)
-        assertEquals("Take exit 251 using the right lane", note.spokenInstruction)
+        assertEquals("Take the exit on the right", note.instruction)
+        assertEquals("Take exit 251 on the right", note.spokenInstruction)
     }
 
     @Test
     fun cardWordingIsPlain() {
         assertEquals("Turn left", PaceNoteGrader.grade(maneuver("turn", "left", 90, 0))!!.instruction)
-        assertEquals("Bear right", PaceNoteGrader.grade(maneuver("turn", "slight right", 0, 20))!!.instruction)
+        assertEquals("Slight right", PaceNoteGrader.grade(maneuver("turn", "slight right", 0, 20))!!.instruction)
         assertEquals("Arrive", PaceNoteGrader.grade(maneuver("arrive", null, 0, 0))!!.shortInstruction)
     }
 

@@ -54,6 +54,8 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MoneyOff
 import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import com.kudari.app.navigation.VoiceDirectionStyle
 import com.kudari.app.audio.VoiceChoice
 import com.kudari.app.data.LocalBackupPreferencesStore
@@ -175,6 +177,9 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     voiceDirectionsEnabled: Boolean = true,
     onVoiceDirectionsChanged: (Boolean) -> Unit = {},
+    voiceMode: com.kudari.app.navigation.VoiceMode =
+        if (voiceDirectionsEnabled) com.kudari.app.navigation.VoiceMode.DIRECTIONS else com.kudari.app.navigation.VoiceMode.OFF,
+    onVoiceModeChanged: (com.kudari.app.navigation.VoiceMode) -> Unit = { onVoiceDirectionsChanged(it.speaksDirections) },
     voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.CASUAL,
     onVoiceDirectionStyleChanged: (VoiceDirectionStyle) -> Unit = {},
     voiceChoices: List<VoiceChoice> = emptyList(),
@@ -296,6 +301,8 @@ fun SettingsScreen(
                         onOpen = { openPage = it }
                     )
                 }
+                // Up front on the main Settings page, not tucked away: how the app is made.
+                item { HowKudariIsMadeCard() }
                 item {
                     Text(
                         text = "MORE",
@@ -326,6 +333,8 @@ fun SettingsScreen(
                             onAvoidTollsChanged = onAvoidTollsChanged,
                             voiceDirectionsEnabled = voiceDirectionsEnabled,
                             onVoiceDirectionsChanged = onVoiceDirectionsChanged,
+                            voiceMode = voiceMode,
+                            onVoiceModeChanged = onVoiceModeChanged,
                             voiceDirectionStyle = voiceDirectionStyle,
                             onVoiceDirectionStyleChanged = onVoiceDirectionStyleChanged,
                             voiceChoices = voiceChoices,
@@ -388,6 +397,7 @@ fun SettingsScreen(
                                     .testTag("replay_quick_tour_button")
                             ) { Text("Replay quick tour") }
                         }
+                        item { HowKudariIsMadeCard() }
                         item { SafetyPrivacyCreditsCard() }
                         item { DeleteAllDataCard() }
                         item { AppVersionCard() }
@@ -548,6 +558,8 @@ private fun DrivingTelemetryCard(
     onAvoidTollsChanged: (Boolean) -> Unit,
     voiceDirectionsEnabled: Boolean,
     onVoiceDirectionsChanged: (Boolean) -> Unit,
+    voiceMode: com.kudari.app.navigation.VoiceMode,
+    onVoiceModeChanged: (com.kudari.app.navigation.VoiceMode) -> Unit,
     voiceDirectionStyle: VoiceDirectionStyle,
     onVoiceDirectionStyleChanged: (VoiceDirectionStyle) -> Unit,
     voiceChoices: List<VoiceChoice>,
@@ -650,14 +662,44 @@ private fun DrivingTelemetryCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            SettingsToggleRow(
-                icon = Icons.Rounded.RecordVoiceOver,
-                title = "Voice directions",
-                description = "Read turns out loud. Music dips while it talks",
-                checked = voiceDirectionsEnabled,
-                onCheckedChange = onVoiceDirectionsChanged,
-                testTag = "voice_directions_switch"
-            )
+            // What is read out loud: everything, only warnings, or nothing. The speaker button on
+            // the drive screen steps through the same three.
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "VOICE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(kudariShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, kudariShape(8.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    com.kudari.app.navigation.VoiceMode.entries.forEach { mode ->
+                        ThemeModeSegment(
+                            label = mode.label,
+                            icon = when (mode) {
+                                com.kudari.app.navigation.VoiceMode.DIRECTIONS -> Icons.Rounded.RecordVoiceOver
+                                com.kudari.app.navigation.VoiceMode.ALERTS_ONLY -> Icons.Rounded.NotificationsActive
+                                com.kudari.app.navigation.VoiceMode.OFF -> Icons.AutoMirrored.Rounded.VolumeOff
+                            },
+                            selected = voiceMode == mode,
+                            testTag = if (mode == com.kudari.app.navigation.VoiceMode.DIRECTIONS) "voice_directions_switch" else "voice_mode_${mode.name.lowercase()}",
+                            onClick = { onVoiceModeChanged(mode) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Text(
+                    text = voiceMode.description + if (voiceMode != com.kudari.app.navigation.VoiceMode.OFF) ". Music dips while it talks" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
             SettingsToggleRow(
                 icon = Icons.Rounded.MusicOff,
@@ -1341,6 +1383,30 @@ private fun AppVersionCard() {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("settings_version_text")
+            )
+        }
+    }
+}
+
+/** The person's own note on who designs Kudari and how the code is written. */
+@Composable
+private fun HowKudariIsMadeCard() {
+    Surface(
+        shape = kudariShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.testTag("settings_how_made_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp)
+        ) {
+            LegalNoticeRow(
+                icon = Icons.Rounded.Info,
+                tint = MaterialTheme.colorScheme.primary,
+                title = stringResource(R.string.how_made_title),
+                body = stringResource(R.string.how_made_body)
             )
         }
     }

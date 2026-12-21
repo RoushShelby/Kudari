@@ -104,4 +104,11 @@ class TurnAlertPlannerTest {
         assertFalse(DriveRules.closeDriveSearch(searchOpen = true, passengerMode = true, speedMph = 40.0))
         assertFalse(DriveRules.closeDriveSearch(searchOpen = false, passengerMode = false, speedMph = 40.0))
     }
+
+    @Test fun driveSearchNeverShowsWhileMovingWithoutAPassenger() {
+        assertTrue(DriveRules.driveSearchAllowed(passengerMode = false, speedMph = 0.0))
+        assertTrue(DriveRules.driveSearchAllowed(passengerMode = false, speedMph = 4.0))
+        assertFalse(DriveRules.driveSearchAllowed(passengerMode = false, speedMph = 20.0))
+        assertTrue(DriveRules.driveSearchAllowed(passengerMode = true, speedMph = 60.0))
+    }
 }

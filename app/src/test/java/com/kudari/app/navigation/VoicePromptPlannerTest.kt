@@ -24,7 +24,7 @@ class VoicePromptPlannerTest {
     )
 
     @Test
-    fun `calls at 2 miles, half a mile and 500 feet, once each`() {
+    fun `highway calls at 2 miles, half a mile, then the turn with no distance`() {
         val p = VoicePromptPlanner()
         fun at(d: Double) = p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, d, cornerAt = 9_000.0), 60.0, false, rally = false)
         assertNull(at(4_000.0))
@@ -32,18 +32,38 @@ class VoicePromptPlannerTest {
         assertNull(at(2_000.0))
         assertEquals("In half a mile, turn left onto Main Street.", at(800.0))
         assertNull(at(400.0))
-        assertEquals("In 500 feet, turn left onto Main Street.", at(150.0))
+        // 60 mph x 7 s is about 190 m: the turn call itself.
+        assertEquals("Turn left onto Main Street.", at(185.0))
         assertNull(at(60.0))
         assertNull(at(10.0))
+    }
+
+    @Test
+    fun `city streets get a quarter mile call, then the turn`() {
+        val p = VoicePromptPlanner()
+        fun at(d: Double) = p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, d), 30.0, false, rally = false)
+        assertNull(at(600.0))
+        assertEquals("In a quarter mile, turn right onto Main Street.", at(400.0))
+        assertNull(at(200.0))
+        assertEquals("Turn right onto Main Street.", at(90.0))
     }
 
     @Test
     fun `a corner that shows up close only gets the calls still ahead`() {
         val p = VoicePromptPlanner()
         fun at(d: Double) = p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, d), 30.0, false, rally = false)
+        assertEquals("In 800 feet, turn right onto Main Street.", at(250.0))
+        assertNull(at(200.0))
+        assertEquals("Turn right onto Main Street.", at(90.0))
+    }
+
+    @Test
+    fun `then is added only to the turn call`() {
+        val p = VoicePromptPlanner()
+        val into = PaceNote(PaceNoteGrade.SQUARE, PaceDirection.LEFT, -90)
+        fun at(d: Double) = p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, d, into = into), 30.0, false, rally = false)
         assertEquals("In a quarter mile, turn right onto Main Street.", at(400.0))
-        assertNull(at(300.0))
-        assertEquals("In 500 feet, turn right onto Main Street.", at(150.0))
+        assertEquals("Turn right onto Main Street, then turn left.", at(90.0))
     }
 
     @Test
@@ -66,10 +86,10 @@ class VoicePromptPlannerTest {
             destinations = "Hester's Crossing"
         )
         assertEquals(
-            "In half a mile, take exit 251 using the right lane toward Hester's Crossing.",
+            "In half a mile, take exit 251 on the right toward Hester's Crossing.",
             VoicePromptPlanner.modernCall(exit, 800.0, false)
         )
-        assertEquals("Exit using the right lane", exit.note.instruction)
+        assertEquals("Take the exit on the right", exit.note.instruction)
     }
 
     @Test
@@ -109,6 +129,12 @@ class VoicePromptPlannerTest {
         assertEquals("1.5 miles", VoicePromptPlanner.spokenDistance(2414.0, false))
         assertEquals("200 meters", VoicePromptPlanner.spokenDistance(203.0, true))
         assertEquals("2.5 kilometers", VoicePromptPlanner.spokenDistance(2500.0, true))
+        // Rounded to the usual steps, so a call never sounds like "1.3 miles" or "650 feet".
+        assertEquals("2 miles", VoicePromptPlanner.spokenDistance(3_190.0, false))
+        assertEquals("1 mile", VoicePromptPlanner.spokenDistance(2_000.0, false))
+        assertEquals("600 feet", VoicePromptPlanner.spokenDistance(195.0, false))
+        assertEquals("1,000 feet", VoicePromptPlanner.spokenDistance(300.0, false))
+        assertEquals("12 miles", VoicePromptPlanner.spokenDistance(19_500.0, false))
     }
 
     @Test
@@ -117,5 +143,16 @@ class VoicePromptPlannerTest {
         assertEquals(VoiceDirectionStyle.PACE_NOTES, VoiceDirectionStyle.fromKey("PACE_NOTES"))
         assertEquals(VoiceDirectionStyle.CASUAL, VoiceDirectionStyle.fromKey(null))
         assertEquals(VoiceDirectionStyle.CASUAL, VoiceDirectionStyle.fromKey("junk"))
+    }
+
+    @Test
+    fun `voice mode steps through directions, alerts only and off`() {
+        assertEquals(VoiceMode.ALERTS_ONLY, VoiceMode.DIRECTIONS.next())
+        assertEquals(VoiceMode.OFF, VoiceMode.ALERTS_ONLY.next())
+        assertEquals(VoiceMode.DIRECTIONS, VoiceMode.OFF.next())
+        assertEquals(true, VoiceMode.ALERTS_ONLY.speaksAlerts)
+        assertEquals(false, VoiceMode.ALERTS_ONLY.speaksDirections)
+        assertEquals(false, VoiceMode.OFF.speaksAlerts)
+        assertEquals(null, VoiceMode.fromKey("junk"))
     }
 }
