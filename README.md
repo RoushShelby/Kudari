@@ -68,14 +68,20 @@ Kudari is designed by me, with ideas from family and friends. The code is writte
 ## Install
 
 1. On your Android phone, open the [**latest release**](../../releases/latest).
-2. Under **Assets**, download the file ending in **`.apk`** (named like `Kudari-Ver.1.0.123.apk`).
-   Do not download the `.aab` file; that one is only for uploading to Google Play and cannot be installed directly.
+2. Under **Assets**, download **`Kudari-Ver.1.0.N.apk`** (for example `Kudari-Ver.1.0.359.apk`).
+   Skip the `Kudari-1.0.N-play-upload.aab` file next to it: that one is only for uploading to Google Play and can't be installed on a phone.
 3. Open the downloaded APK. If Android asks, allow your browser or file manager to **install unknown apps**.
-4. Launch Kudari, choose your theme, and grant **precise location** so it can track your drive.
+4. Open Kudari and follow the short setup: pick a look (Minimal, Rally or Modern), pick Kudari's colors or your phone's, pick how directions sound (Standard or Rally pace notes), then allow **precise location** so it can track your drive. A quick tour follows, and you can replay it from Settings > About & Updates.
 
-**Updating:** download and install the newer APK the same way. It installs over the old version and keeps your drives.
+**Updating:** install the newer APK the same way. It installs over the old version and keeps your drives. You can also check for updates in Settings > About & Updates (automatic update checks are off unless you turn them on).
 
 Requires Android 7.0 (API 24) or newer.
+
+### Kudari Lite (old phones)
+
+**Kudari Lite** is a separate, simpler app for phones on Android 4.0.4 to 6, which the main app can't run on. It works fully offline, with its own Texas road map, speed limits, search and turn-by-turn directions. It isn't an update to Kudari and installs next to it.
+
+Download `kudari-lite.apk` from the newest **Lite pre-release** at the top of the [Releases page](../../releases) (tagged `v1.1.0-lite.N`).
 
 ## Building from source
 
