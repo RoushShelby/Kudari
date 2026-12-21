@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+  <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+  <uses-feature android:name="android.hardware.sensor.accelerometer" android:required="false" />
+
+  <application
+      android:allowBackup="true"
+      android:largeHeap="true"
+      android:icon="@drawable/ic_launcher"
+      android:label="Kudari Lite"
+      android:theme="@android:style/Theme.Holo.NoActionBar">
+    <activity
+        android:name=".MainActivity"
+        android:exported="true"
+        android:screenOrientation="portrait">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <!-- Shows "Recording your trip" so a trip keeps recording with the screen off. -->
+    <service
+        android:name=".TripService"
+        android:exported="false"
+        android:foregroundServiceType="location" />
+    <!-- Hands a trip's GPX file to the app the user shares it with. -->
+    <provider
+        android:name=".ExportProvider"
+        android:authorities="com.kudari.lite.export"
+        android:exported="false"
+        android:grantUriPermissions="true" />
+  </application>
+</manifest>

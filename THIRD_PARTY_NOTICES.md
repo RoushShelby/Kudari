@@ -9,7 +9,7 @@ Kudari is built on open source software, open map data and public web services. 
 | [Android Jetpack (AndroidX)](https://developer.android.com/jetpack/androidx): Activity, Compose UI, Material 3, Material Icons, Core, Lifecycle, Room, DataStore, Car App Library | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Kotlin standard library](https://kotlinlang.org/) and [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [MapLibre Native for Android](https://github.com/maplibre/maplibre-native) | [BSD 2-Clause License](https://github.com/maplibre/maplibre-native/blob/main/LICENSE.md) |
-| [OkHttp](https://square.github.io/okhttp/), [Retrofit](https://square.github.io/retrofit/), [Moshi](https://github.com/square/moshi) (Square) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| [OkHttp](https://square.github.io/okhttp/) (Square) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Coil](https://coil-kt.github.io/coil/) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Google Play services](https://developers.google.com/android/guides/overview): Auth, Location | [Android Software Development Kit License](https://developer.android.com/studio/terms) and [Google APIs Terms of Service](https://developers.google.com/terms) |
 
@@ -39,8 +39,10 @@ Kudari does not bundle map data. It requests it at runtime from these services, 
 | [Nominatim](https://nominatim.org/) | Place search | [Nominatim Usage Policy](https://operations.osmfoundation.org/policies/nominatim/) |
 | [Photon](https://photon.komoot.io/) by Komoot | Place search | Data © OpenStreetMap contributors |
 | [OSRM](https://project-osrm.org/) | Driving routes | [OSRM demo server terms](https://github.com/Project-OSRM/osrm-backend/wiki/Demo-server) |
-| [Overpass API](https://overpass-api.de/) (overpass-api.de, overpass.kumi.systems) | Speed limits and road markers | Data © OpenStreetMap contributors |
+| [Valhalla](https://valhalla.github.io/valhalla/) (public server run by FOSSGIS) | Driving routes, including avoid tolls | Data © OpenStreetMap contributors; subject to the FOSSGIS server's usage terms |
+| [Overpass API](https://overpass-api.de/) (overpass-api.de, maps.mail.ru, overpass.private.coffee, overpass.kumi.systems) | Speed limits and road markers | Data © OpenStreetMap contributors |
 | [TomTom Traffic API](https://developer.tomtom.com/traffic-api) (optional) | Live traffic incidents | © TomTom, [TomTom terms](https://www.tomtom.com/legal/) |
+| [TomTom Reverse Geocoding API](https://developer.tomtom.com/reverse-geocoding-api) (optional) | Posted speed limits where OpenStreetMap has none | © TomTom, [TomTom terms](https://www.tomtom.com/legal/) |
 | [Google Drive API](https://developers.google.com/drive) (optional) | Trip backup | [Google APIs Terms of Service](https://developers.google.com/terms) |
 
 ## Images

@@ -311,6 +311,8 @@ internal fun SpeedAndLimitCornerCluster(
     currentSpeedMph: Double,
     speedLimitMph: Int,
     estimatedLimit: Boolean = false,
+    /** In a parking lot or off road: the sign shows no number. */
+    noLimit: Boolean = false,
     upcomingLimitMph: Int? = null,
     isViolating: Boolean,
     useMetric: Boolean,
@@ -355,13 +357,14 @@ internal fun SpeedAndLimitCornerCluster(
             }
         }
 
-        Column(
+        // Speed limits are off: no sign, the live speed sits in the corner on its own.
+        if (com.kudari.app.model.SpeedLimits.ENABLED) Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             // Heads-up for the next posted limit, a few seconds before the sign
             AnimatedVisibility(
-                visible = upcomingLimitMph != null,
+                visible = upcomingLimitMph != null && !noLimit,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -385,6 +388,7 @@ internal fun SpeedAndLimitCornerCluster(
             SpeedLimitRoadSign(
                 speedLimitMph = speedLimitMph,
                 estimatedLimit = estimatedLimit,
+                noLimit = noLimit,
                 isViolating = isViolating,
                 useMetric = useMetric,
                 onClick = onTapSpeedLimit
@@ -393,11 +397,43 @@ internal fun SpeedAndLimitCornerCluster(
     }
 }
 
+/**
+ * Speed limits are off. Instead of a card on the map (one more thing to look at while driving),
+ * the driver agrees to obey the laws of the road now and then, when the app opens.
+ */
+@Composable
+internal fun RoadLawsAgreementDialog(onAgree: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = {},
+        properties = androidx.compose.ui.window.DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        ),
+        title = { Text("Drive safely", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Text(
+                "${com.kudari.app.model.SpeedLimits.ROAD_LAWS_NOTICE}. Kudari doesn't show speed limits. " +
+                    "Watch for posted signs, follow traffic laws and road conditions, and don't use your phone while driving."
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = onAgree,
+                modifier = Modifier.testTag("road_laws_agree")
+            ) { Text("I agree", fontWeight = FontWeight.Bold) }
+        },
+        modifier = Modifier.testTag("road_laws_dialog")
+    )
+}
+
 @Composable
 internal fun StageTimerPill(
     startedAtMs: Long?,
     lastStageTimeMs: Long?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    ghostDeltaMs: Long? = null,
+    bestMs: Long? = null,
+    overLimitSeconds: Int = 0
 ) {
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(startedAtMs) {
@@ -419,13 +455,51 @@ internal fun StageTimerPill(
         shadowElevation = kudariShadow(4.dp),
         modifier = modifier.testTag("stage_timer_pill")
     ) {
-        Text(
-            text = text,
-            style = TelemetryNumberStyle.copy(fontSize = 18.sp, lineHeight = 20.sp),
-            color = if (running) HyperMint else Color.White,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = text,
+                style = TelemetryNumberStyle.copy(fontSize = 18.sp, lineHeight = 20.sp),
+                color = if (running) HyperMint else Color.White
+            )
+            // Live gap to the best run: green ahead, red behind.
+            if (running && ghostDeltaMs != null) {
+                val ahead = ghostDeltaMs <= 0L
+                Text(
+                    text = (if (ahead) "-" else "+") + formatGhostDelta(kotlin.math.abs(ghostDeltaMs)),
+                    style = TelemetryNumberStyle.copy(fontSize = 15.sp, lineHeight = 18.sp),
+                    color = if (ahead) HyperMint else SignalCrimson,
+                    modifier = Modifier.testTag("ghost_delta")
+                )
+            } else if (!running && bestMs != null) {
+                Text(
+                    text = "BEST ${formatStageTime(bestMs)}",
+                    style = TelemetryNumberStyle.copy(fontSize = 13.sp, lineHeight = 16.sp),
+                    color = Color(0xFFA1A1AA)
+                )
+            }
+            if (running && overLimitSeconds > 0) {
+                Text(
+                    text = "OVER ${overLimitSeconds}s",
+                    style = TelemetryNumberStyle.copy(fontSize = 13.sp, lineHeight = 16.sp),
+                    color = SignalCrimson
+                )
+            }
+        }
     }
+}
+
+/** Gap to the ghost: "1.4" under a minute, "1:02.3" above. */
+internal fun formatGhostDelta(ms: Long): String {
+    val tenths = (ms / 100L)
+    val minutes = tenths / 600L
+    val secTenths = tenths % 600L
+    val sec = secTenths / 10L
+    val t = secTenths % 10L
+    return if (minutes > 0) "$minutes:${sec.toString().padStart(2, '0')}.$t" else "$sec.$t"
 }
 
 /** What TalkBack reads for the speed limit sign, e.g. "Speed limit 45 mph, over the limit". */
@@ -446,6 +520,8 @@ internal fun SpeedLimitRoadSign(
     speedLimitMph: Int,
     /** True when no posted limit is known and the number is a guess from the road type. */
     estimatedLimit: Boolean = false,
+    /** True in a parking lot, on a driveway or off road, where there is no limit: shows a dash. */
+    noLimit: Boolean = false,
     isViolating: Boolean,
     useMetric: Boolean,
     onClick: () -> Unit,
@@ -456,13 +532,17 @@ internal fun SpeedLimitRoadSign(
         color = Color.White,
         border = BorderStroke(
             width = 2.5.dp,
-            color = if (isViolating) SignalCrimson else if (estimatedLimit) InkPrimary.copy(alpha = 0.35f) else InkPrimary
+            color = if (isViolating) SignalCrimson else if (estimatedLimit || noLimit) InkPrimary.copy(alpha = 0.35f) else InkPrimary
         ),
         shadowElevation = kudariShadow(4.dp),
         modifier = modifier
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) {
-                contentDescription = speedLimitSpoken(speedLimitMph, estimatedLimit, isViolating, useMetric)
+                contentDescription = if (noLimit) {
+                    "No speed limit here"
+                } else {
+                    speedLimitSpoken(speedLimitMph, estimatedLimit, isViolating, useMetric)
+                }
             }
             .testTag("speed_limit_sign")
     ) {
@@ -474,21 +554,22 @@ internal fun SpeedLimitRoadSign(
             Text(
                 text = when {
                     isViolating -> "OVER"
+                    noLimit -> "LIMIT"
                     estimatedLimit -> "EST."
                     else -> "LIMIT"
                 },
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 13.sp),
                 color = when {
                     isViolating -> SignalCrimson
-                    estimatedLimit -> InkPrimary.copy(alpha = 0.55f)
+                    estimatedLimit || noLimit -> InkPrimary.copy(alpha = 0.55f)
                     else -> InkPrimary
                 },
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
-                text = UnitFormatter.formatSpeedInt(speedLimitMph.toDouble(), useMetric),
+                text = if (noLimit) "--" else UnitFormatter.formatSpeedInt(speedLimitMph.toDouble(), useMetric),
                 style = TelemetryNumberStyle.copy(fontSize = 24.sp, lineHeight = 25.sp),
-                color = if (isViolating) SignalCrimson else if (estimatedLimit) InkPrimary.copy(alpha = 0.55f) else InkPrimary
+                color = if (isViolating) SignalCrimson else if (estimatedLimit || noLimit) InkPrimary.copy(alpha = 0.55f) else InkPrimary
             )
         }
     }
@@ -598,5 +679,47 @@ internal fun OsmAttributionPill(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
         )
+    }
+}
+
+/**
+ * The only thing on screen when the car is moving but no drive was started: a big live speed.
+ * Tapping it brings the rest of the map controls back for a little while.
+ */
+@Composable
+internal fun CruiseSpeedometer(
+    currentSpeedMph: Double,
+    useMetric: Boolean,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = kudariShape(16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = kudariShadow(4.dp),
+        modifier = modifier
+            .clickable(onClickLabel = "Show map controls", onClick = onTap)
+            .testTag("cruise_speedometer")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = UnitFormatter.formatSpeedInt(rememberSmoothedTelemetry(currentSpeedMph), useMetric),
+                style = TelemetryNumberStyle.copy(fontSize = 44.sp, lineHeight = 44.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .semantics { contentDescription = liveSpeedSpoken(currentSpeedMph, false, useMetric) }
+                    .testTag("cruise_speed_readout")
+            )
+            Text(
+                text = UnitFormatter.speedUnit(useMetric).uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }

@@ -1,6 +1,7 @@
 package com.kudari.app.ui.screens
 
 import com.kudari.app.ui.components.AppUpdateCard
+import com.kudari.app.ui.components.PastUpdatesCard
 import com.kudari.app.ui.theme.kudariShape
 import android.net.Uri
 import android.os.Build
@@ -52,6 +53,12 @@ import androidx.compose.material.icons.rounded.GpsNotFixed
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MoneyOff
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import com.kudari.app.navigation.VoiceDirectionStyle
+import com.kudari.app.audio.VoiceChoice
+import com.kudari.app.data.LocalBackupPreferencesStore
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -60,6 +67,9 @@ import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.AutoMode
+import androidx.compose.material.icons.rounded.MusicOff
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material.icons.rounded.Vibration
@@ -74,6 +84,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -159,7 +172,19 @@ fun SettingsScreen(
     timeStagesOverLimit: Boolean,
     onTimeStagesOverLimitChanged: (Boolean) -> Unit,
     onSignOut: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    voiceDirectionsEnabled: Boolean = true,
+    onVoiceDirectionsChanged: (Boolean) -> Unit = {},
+    voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.CASUAL,
+    onVoiceDirectionStyleChanged: (VoiceDirectionStyle) -> Unit = {},
+    voiceChoices: List<VoiceChoice> = emptyList(),
+    voiceName: String? = null,
+    voiceRate: Float = 1.0f,
+    voicePitch: Float = 1.0f,
+    onVoiceNameChanged: (String?) -> Unit = {},
+    onVoiceRateChanged: (Float) -> Unit = {},
+    onVoicePitchChanged: (Float) -> Unit = {},
+    onTestVoice: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -255,7 +280,7 @@ fun SettingsScreen(
                                 SettingsPage.DRIVING -> listOfNotNull(
                                     if (driverPreferences.useMetricUnits) "km/h" else "mph",
                                     if (driverPreferences.avoidTolls) "No tolls" else null,
-                                    if (driverPreferences.vibrationAlertEnabled) "Speed buzz on" else null
+                                    if (com.kudari.app.model.SpeedLimits.ENABLED && driverPreferences.vibrationAlertEnabled) "Speed buzz on" else null
                                 ).joinToString(" • ")
                                 SettingsPage.APPEARANCE ->
                                     "${if (isDarkThemeActive) "Dark" else "Light"} • ${activeMapStyle.displayName} • ${themeSettings.uiStyle.label}"
@@ -298,7 +323,19 @@ fun SettingsScreen(
                             onToggleShowCurrentSpeedWhileDriving = onToggleShowCurrentSpeedWhileDriving,
                             onUnitsChanged = onUnitsChanged,
                             onVibrationChanged = onVibrationChanged,
-                            onAvoidTollsChanged = onAvoidTollsChanged
+                            onAvoidTollsChanged = onAvoidTollsChanged,
+                            voiceDirectionsEnabled = voiceDirectionsEnabled,
+                            onVoiceDirectionsChanged = onVoiceDirectionsChanged,
+                            voiceDirectionStyle = voiceDirectionStyle,
+                            onVoiceDirectionStyleChanged = onVoiceDirectionStyleChanged,
+                            voiceChoices = voiceChoices,
+                            voiceName = voiceName,
+                            voiceRate = voiceRate,
+                            voicePitch = voicePitch,
+                            onVoiceNameChanged = onVoiceNameChanged,
+                            onVoiceRateChanged = onVoiceRateChanged,
+                            onVoicePitchChanged = onVoicePitchChanged,
+                            onTestVoice = onTestVoice
                         )
                     }
                     SettingsPage.APPEARANCE -> {
@@ -342,10 +379,20 @@ fun SettingsScreen(
                         )
                     }
                     SettingsPage.ABOUT -> {
+                        item {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { com.kudari.app.ui.components.QuickTour.requestReplay() },
+                                shape = kudariShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("replay_quick_tour_button")
+                            ) { Text("Replay quick tour") }
+                        }
                         item { SafetyPrivacyCreditsCard() }
                         item { DeleteAllDataCard() }
                         item { AppVersionCard() }
                         item { AppUpdateCard() }
+                        item { PastUpdatesCard() }
                     }
                     SettingsPage.FUN -> {
                         item {
@@ -498,7 +545,19 @@ private fun DrivingTelemetryCard(
     onToggleShowCurrentSpeedWhileDriving: (Boolean) -> Unit,
     onUnitsChanged: (Boolean) -> Unit,
     onVibrationChanged: (Boolean) -> Unit,
-    onAvoidTollsChanged: (Boolean) -> Unit
+    onAvoidTollsChanged: (Boolean) -> Unit,
+    voiceDirectionsEnabled: Boolean,
+    onVoiceDirectionsChanged: (Boolean) -> Unit,
+    voiceDirectionStyle: VoiceDirectionStyle,
+    onVoiceDirectionStyleChanged: (VoiceDirectionStyle) -> Unit,
+    voiceChoices: List<VoiceChoice>,
+    voiceName: String?,
+    voiceRate: Float,
+    voicePitch: Float,
+    onVoiceNameChanged: (String?) -> Unit,
+    onVoiceRateChanged: (Float) -> Unit,
+    onVoicePitchChanged: (Float) -> Unit,
+    onTestVoice: () -> Unit
 ) {
     Surface(
         shape = kudariShape(12.dp),
@@ -532,7 +591,7 @@ private fun DrivingTelemetryCard(
             SettingsToggleRow(
                 icon = Icons.Rounded.Speed,
                 title = "Metric Units (km/h & km)",
-                description = "Switch speedometer, limits, and trip distances",
+                description = "Switch speedometer and trip distances",
                 checked = driverPreferences.useMetricUnits,
                 onCheckedChange = onUnitsChanged,
                 testTag = "settings_metric_units_switch"
@@ -540,16 +599,44 @@ private fun DrivingTelemetryCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+            val drivePrefs = com.kudari.app.AppContainer.get(androidx.compose.ui.platform.LocalContext.current).backupPrefsStore
+            val driveSettings by drivePrefs.backupSettings.collectAsStateWithLifecycle()
+
             SettingsToggleRow(
-                icon = Icons.Rounded.Vibration,
-                title = "Haptic Speed Limit Warning",
-                description = "Vibrate briefly when active limit is exceeded",
-                checked = driverPreferences.vibrationAlertEnabled,
-                onCheckedChange = onVibrationChanged,
-                testTag = "settings_haptic_switch"
+                icon = Icons.Rounded.AutoMode,
+                title = "Auto start and stop drives",
+                description = "Start recording once you're clearly driving, and save after 5 minutes parked",
+                checked = driveSettings.autoDriveDetection,
+                onCheckedChange = { drivePrefs.setAutoDriveDetection(it) },
+                testTag = "settings_auto_drive_switch"
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsToggleRow(
+                icon = Icons.Rounded.Speed,
+                title = "Show speed limits",
+                description = "Posted limits from OpenStreetMap; EST marks a guess from the road type",
+                checked = driveSettings.showSpeedLimits,
+                onCheckedChange = { drivePrefs.setShowSpeedLimits(it) },
+                testTag = "settings_show_speed_limits_switch"
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Speed limits are off, so there's nothing to warn about.
+            if (driveSettings.showSpeedLimits) {
+                SettingsToggleRow(
+                    icon = Icons.Rounded.Vibration,
+                    title = "Haptic Speed Limit Warning",
+                    description = "Vibrate briefly when active limit is exceeded",
+                    checked = driverPreferences.vibrationAlertEnabled,
+                    onCheckedChange = onVibrationChanged,
+                    testTag = "settings_haptic_switch"
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
 
             // Moved here from the map so the drive screen stays clean.
             SettingsToggleRow(
@@ -559,6 +646,117 @@ private fun DrivingTelemetryCard(
                 checked = driverPreferences.avoidTolls,
                 onCheckedChange = onAvoidTollsChanged,
                 testTag = "avoid_tolls_switch"
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsToggleRow(
+                icon = Icons.Rounded.RecordVoiceOver,
+                title = "Voice directions",
+                description = "Read turns out loud. Music dips while it talks",
+                checked = voiceDirectionsEnabled,
+                onCheckedChange = onVoiceDirectionsChanged,
+                testTag = "voice_directions_switch"
+            )
+
+            SettingsToggleRow(
+                icon = Icons.Rounded.MusicOff,
+                title = "Pause music for directions",
+                description = "Off: music drops low and the voice is boosted. On: music pauses while a direction is read",
+                checked = driveSettings.pauseMusicForDirections,
+                onCheckedChange = { drivePrefs.setPauseMusicForDirections(it) },
+                testTag = "settings_pause_music_switch"
+            )
+
+            // Voice style is its own choice, not tied to the Rally or Minimal look.
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "VOICE STYLE",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(kudariShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, kudariShape(8.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    VoiceDirectionStyle.entries.forEach { style ->
+                        ThemeModeSegment(
+                            label = style.label,
+                            icon = if (style == VoiceDirectionStyle.PACE_NOTES) Icons.Rounded.SportsScore else Icons.Rounded.RecordVoiceOver,
+                            selected = voiceDirectionStyle == style,
+                            testTag = "voice_style_${style.name.lowercase()}",
+                            onClick = { onVoiceDirectionStyleChanged(style) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                Text(
+                    text = voiceDirectionStyle.example,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // How early turn calls and pace notes come.
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "CALLOUT TIMING",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(kudariShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, kudariShape(8.dp))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    com.kudari.app.navigation.CalloutTiming.entries.forEach { timing ->
+                        val selected = driveSettings.calloutTiming == timing
+                        Surface(
+                            onClick = { drivePrefs.setCalloutTiming(timing) },
+                            shape = kudariShape(6.dp),
+                            color = if (selected) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
+                            border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_callout_${timing.name.lowercase()}")
+                        ) {
+                            Text(
+                                text = timing.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "How far before each turn or corner its call comes. Rally stages use it too.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            VoiceTuningSection(
+                voiceChoices = voiceChoices,
+                voiceName = voiceName,
+                voiceRate = voiceRate,
+                voicePitch = voicePitch,
+                onVoiceNameChanged = onVoiceNameChanged,
+                onVoiceRateChanged = onVoiceRateChanged,
+                onVoicePitchChanged = onVoicePitchChanged,
+                onTestVoice = onTestVoice
             )
         }
     }
@@ -1238,6 +1436,121 @@ private fun SectionHeader(
     }
 }
 
+/**
+ * Voice picker, speed and pitch, and a Test voice button, so testers never have to dig through
+ * Android's own text-to-speech settings.
+ */
+@Composable
+private fun VoiceTuningSection(
+    voiceChoices: List<VoiceChoice>,
+    voiceName: String?,
+    voiceRate: Float,
+    voicePitch: Float,
+    onVoiceNameChanged: (String?) -> Unit,
+    onVoiceRateChanged: (Float) -> Unit,
+    onVoicePitchChanged: (Float) -> Unit,
+    onTestVoice: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    // Sliders move freely and save when the finger lifts.
+    var rate by remember(voiceRate) { mutableStateOf(voiceRate) }
+    var pitch by remember(voicePitch) { mutableStateOf(voicePitch) }
+    val selectedLabel = voiceChoices.firstOrNull { it.name == voiceName }?.label ?: "Phone default"
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "VOICE",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Box {
+            Surface(
+                onClick = { menuOpen = true },
+                shape = kudariShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("voice_picker")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = selectedLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Choose voice")
+                }
+            }
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("Phone default") },
+                    onClick = {
+                        menuOpen = false
+                        onVoiceNameChanged(null)
+                    }
+                )
+                voiceChoices.forEach { choice ->
+                    DropdownMenuItem(
+                        text = { Text(choice.label) },
+                        onClick = {
+                            menuOpen = false
+                            onVoiceNameChanged(choice.name)
+                        }
+                    )
+                }
+            }
+        }
+        if (voiceChoices.isEmpty()) {
+            Text(
+                text = "Loading voices. If none show up, this phone has no text-to-speech voices for its language.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Text(
+            text = "Speed ${String.format(java.util.Locale.US, "%.1f", rate)}×",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Slider(
+            value = rate,
+            onValueChange = { rate = it },
+            onValueChangeFinished = { onVoiceRateChanged(rate) },
+            valueRange = LocalBackupPreferencesStore.VOICE_TUNE_MIN..LocalBackupPreferencesStore.VOICE_TUNE_MAX,
+            modifier = Modifier.testTag("voice_speed_slider")
+        )
+        Text(
+            text = "Pitch ${String.format(java.util.Locale.US, "%.1f", pitch)}×",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Slider(
+            value = pitch,
+            onValueChange = { pitch = it },
+            onValueChangeFinished = { onVoicePitchChanged(pitch) },
+            valueRange = LocalBackupPreferencesStore.VOICE_TUNE_MIN..LocalBackupPreferencesStore.VOICE_TUNE_MAX,
+            modifier = Modifier.testTag("voice_pitch_slider")
+        )
+        OutlinedButton(
+            onClick = onTestVoice,
+            shape = kudariShape(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("voice_test_button")
+        ) {
+            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Test voice")
+        }
+    }
+}
+
 @Composable
 private fun SettingsToggleRow(
     icon: ImageVector,
@@ -1508,13 +1821,13 @@ private fun ProfilePictureDialog(
     )
 }
 
-/** The top-level Settings menus. Fun settings holds the tinkering options, kept out of the way. */
+/** The top-level Settings menus. Fun Settings holds the tinkering options, kept out of the way. */
 internal enum class SettingsPage(val title: String, val blurb: String, val icon: ImageVector, val testTag: String) {
     DRIVING("Driving", "Speed display, units, alerts and tolls", Icons.Rounded.Speed, "settings_menu_driving"),
     APPEARANCE("Appearance", "Light or dark, map style, UI style and colors", Icons.Rounded.Palette, "settings_menu_appearance"),
-    BACKUP("Backup & account", "Google sign-in and Drive backup", Icons.Rounded.CloudDone, "settings_menu_backup"),
-    ABOUT("About & legal", "Safety, privacy, map credits and version", Icons.Rounded.Info, "settings_menu_about"),
-    FUN("Fun settings", "Route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
+    BACKUP("Backup & Account", "Google sign-in and Drive backup", Icons.Rounded.CloudDone, "settings_menu_backup"),
+    ABOUT("About & Updates", "Safety, privacy, map credits and version", Icons.Rounded.Info, "settings_menu_about"),
+    FUN("Fun Settings", "Route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
 }
 
 @Composable

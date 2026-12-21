@@ -21,6 +21,7 @@ import com.kudari.app.model.MapStyle
 import com.kudari.app.model.MinuteUpdateItem
 import com.kudari.app.model.OsmRoadMarker
 import com.kudari.app.data.LiveTrafficIncidentService
+import com.kudari.app.data.LiveTrafficTimeService
 import com.kudari.app.model.RecordingState
 import com.kudari.app.model.RoadReport
 import com.kudari.app.model.EnforcementAlerts
@@ -28,10 +29,16 @@ import com.kudari.app.model.RoadReportType
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.model.RouteOption
+import com.kudari.app.model.RouteTrafficWarning
 import com.kudari.app.model.RoutePointSample
 import com.kudari.app.model.SpeedSample
 import com.kudari.app.model.UnitFormatter
+import com.kudari.app.navigation.MapLink
+import com.kudari.app.navigation.MapLinkSearch
 import com.kudari.app.navigation.PaceNoteGuidance
+import com.kudari.app.navigation.VoicePromptPlanner
+import com.kudari.app.navigation.VoiceDirectionStyle
+import com.kudari.app.audio.VoiceAnnouncer
 import com.kudari.app.navigation.RouteProgressTracker
 import com.kudari.app.navigation.formatStageTime
 import com.kudari.app.model.Timestamp
@@ -45,6 +52,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -89,6 +97,8 @@ data class DriveSessionUiState(
     val activeSpeedLimitMph: Int = 45,
     val activeRoadName: String? = null,
     val speedLimitFromRoadTag: Boolean = false,
+    /** Off road, away from any road or parking lot: there is no limit, so none is shown. */
+    val speedLimitOffRoad: Boolean = false,
     val manualSpeedLimitOverride: Int? = null,
     val speedViolationActive: Boolean = false,
     val excessSpeedMph: Double = 0.0,
@@ -121,6 +131,8 @@ data class DriveSessionUiState(
     val isSignedIn: Boolean = false,
     val cloudBackupEnabled: Boolean = false,
     val showCurrentSpeedWhileDriving: Boolean = true,
+    /** Spoken turn-by-turn directions; the mute button on the drive screen flips this. */
+    val voiceDirectionsEnabled: Boolean = true,
     val unsyncedLocalCount: Int = 0,
     val backingUpLocalDrives: Boolean = false,
     /** Next rally pace note on the active route (turn, distance to it, road name). */
@@ -145,8 +157,34 @@ data class DriveSessionUiState(
     val favoritePlaces: List<DestinationSuggestion> = emptyList(),
     val homePlace: DestinationSuggestion? = null,
     /** Set when Google needs the driver to re-approve Drive access (e.g. after 7-day test expiry). */
-    val driveConsentIntent: android.app.PendingIntent? = null
-)
+    val driveConsentIntent: android.app.PendingIntent? = null,
+    /** Where the shown speed limit came from (posted sign, same road, or an estimate). */
+    val speedLimitSource: com.kudari.app.speedlimit.LimitSource = com.kudari.app.speedlimit.LimitSource.NONE,
+    /** "Showing results for McDonald's" when the typed name looked like a typo. */
+    val searchCorrection: String? = null,
+    /** Saved rally stages. */
+    val savedStages: List<com.kudari.app.data.SavedStage> = emptyList(),
+    /** The saved stage being run or previewed (its start and finish match the set lines). */
+    val activeStageId: String? = null,
+    /** Live time against the stage's best run: negative is ahead. Null without a best run. */
+    val ghostDeltaMs: Long? = null,
+    /** Best time on the active stage, if it has one. */
+    val stageBestMs: Long? = null,
+    /** Seconds the running stage has spent more than 3 mph over a posted limit. */
+    val stageOverLimitSeconds: Int = 0,
+    /** True while the drive was started automatically (auto start and stop). */
+    val autoStartedDrive: Boolean = false
+) {
+    /** A rally stage is set: both a start line and a finish line. */
+    val stageMode: Boolean get() = customStart != null && customFinish != null
+
+    /** The sign shows a real limit (not the default, an off-road "--" or an EST. guess). */
+    fun hasKnownSpeedLimit(): Boolean = com.kudari.app.model.SpeedLimits.isKnown(
+        fromRoadTag = speedLimitFromRoadTag,
+        offRoad = speedLimitOffRoad,
+        manualOverride = manualSpeedLimitOverride != null
+    )
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class KudariViewModel(
@@ -158,8 +196,29 @@ class KudariViewModel(
     private val savedPlacesStore: SavedPlacesStore? = null,
     private val liveIncidentService: LiveTrafficIncidentService = LiveTrafficIncidentService(),
     // App-lifetime scope for saving a finished drive, so closing the screen cannot cancel the save.
-    private val saveScope: CoroutineScope? = null
+    private val saveScope: CoroutineScope? = null,
+    // Reads directions aloud; null in tests and previews.
+    private val voiceAnnouncer: VoiceAnnouncer? = null,
+    // Live traffic drive times (TomTom), so the ETA counts rush hour and crashes.
+    private val liveTrafficTimeService: LiveTrafficTimeService = LiveTrafficTimeService(),
+    // Rebuilt speed limit system; null in tests (no limits are looked up).
+    private val speedLimitEngine: com.kudari.app.speedlimit.SpeedLimitEngine? = null,
+    // Saved rally stages and best runs; null in tests.
+    private val stageStore: com.kudari.app.data.StageStore? = null,
+    // Where places seen on the map are kept between launches.
+    private val placeIndexFile: java.io.File? = null
 ) : ViewModel() {
+
+    private val autoDrive = com.kudari.app.model.AutoDriveDetector()
+    private var ghost: com.kudari.app.data.GhostRun? = null
+    private var stageOverLimitWarned = false
+    private var lastPoiCellKey: String? = null
+
+    // Crashes and jams already announced for the current destination, so each is said once.
+    private var trafficAlertDestKey: String? = null
+    private val announcedTrafficAlertIds = mutableSetOf<String>()
+
+    private val voicePlanner = VoicePromptPlanner()
 
     // A finished drive whose save failed. Kept so the drive is retried, never wiped by the next start.
     private var pendingSave: (suspend () -> Result<DriveTrip>)? = null
@@ -173,7 +232,8 @@ class KudariViewModel(
             currentUserId = currentUserId.orEmpty(),
             isSignedIn = !currentUserId.isNullOrBlank(),
             cloudBackupEnabled = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled,
-            showCurrentSpeedWhileDriving = localPrefsStore.backupSettings.value.showCurrentSpeedWhileDriving
+            showCurrentSpeedWhileDriving = localPrefsStore.backupSettings.value.showCurrentSpeedWhileDriving,
+            voiceDirectionsEnabled = localPrefsStore.backupSettings.value.voiceDirectionsEnabled
         )
     )
     val session: StateFlow<DriveSessionUiState> = _session.asStateFlow()
@@ -230,13 +290,7 @@ class KudariViewModel(
     private var rerouteJob: Job? = null
     private var userPickedAlternate = false
 
-    // Speed limit timing
-    private var pendingLimitMph: Int? = null
-    private var pendingLimitHits = 0
-    private var activeZoneKey: String? = null
-    /** OSM way the limit currently comes from, so the next match prefers staying on it. */
-    private var activeWayId: Long? = null
-    private var activeHighwayClass: String? = null
+    // Speed limit timing: a short grace after the limit drops before speeding is flagged.
     private var limitDropGraceUntilMs = 0L
 
     // Rolling window accumulators for every-minute update summaries
@@ -259,6 +313,16 @@ class KudariViewModel(
 
         override fun onCarSessionStarted() {
             resumeSensorsIfPaused()
+            // S8: plugging into Android Auto starts recording when auto start and stop is on.
+            val st = _session.value
+            if (localPrefsStore.backupSettings.value.autoDriveDetection &&
+                st.hasLocationPermission &&
+                st.recordingState == RecordingState.IDLE &&
+                !DriveAutoBridge.isStandaloneDriveActive()
+            ) {
+                startDrive()
+                _session.update { it.copy(autoStartedDrive = true, statusMessage = "Android Auto connected: drive started") }
+            }
         }
     }
 
@@ -273,9 +337,123 @@ class KudariViewModel(
         observeUserPreferences()
         observeCommunityRoadReports()
         observeSavedPlaces()
+        observeStages()
         retryPendingBackupsAtStart()
+        removeTinyDrivesAtStart()
         startMasterClockLoop()
+        viewModelScope.launch {
+            localPrefsStore.backupSettings.collect { s ->
+                com.kudari.app.model.SpeedLimits.enabled = s.showSpeedLimits
+                if (!s.showSpeedLimits) {
+                    _session.update { it.copy(speedViolationActive = false, excessSpeedMph = 0.0, upcomingSpeedLimitMph = null) }
+                }
+            }
+        }
     }
+
+    private fun observeStages() {
+        val store = stageStore ?: return
+        viewModelScope.launch {
+            store.stages.collect { list ->
+                _session.update { it.copy(savedStages = list.sortedBy { s -> s.name.lowercase(Locale.US) }) }
+                refreshActiveStage()
+            }
+        }
+    }
+
+    /** Matches the set start and finish lines to a saved stage, for its name and best time. */
+    private fun refreshActiveStage() {
+        val st = _session.value
+        val start = st.customStart
+        val finish = st.customFinish
+        val match = if (start != null && finish != null) stageStore?.find(start, finish) else null
+        _session.update { it.copy(activeStageId = match?.id, stageBestMs = match?.bestTimeMs) }
+    }
+
+    /** Drives under 10 seconds or 50 meters (saved by older versions) are removed once at start. */
+    private fun removeTinyDrivesAtStart() {
+        val backupActive = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
+        viewModelScope.launch {
+            val trips = runCatching {
+                tripRepository.observeTrips(currentUserId, backupActive).first()
+            }.getOrNull() ?: return@launch
+            trips.filter {
+                com.kudari.app.model.DriveRules.tooShortToSave(it.durationSeconds, it.distanceMeters) &&
+                    !it.title.endsWith("(unfinished)")
+            }.forEach { trip ->
+                tripRepository.deleteTrip(currentUserId, backupActive, trip.id)
+            }
+        }
+    }
+
+    // --- Saved rally stages ---
+
+    /** Saves the current start and finish lines as a named stage. */
+    fun saveCurrentStage(name: String) {
+        val store = stageStore ?: return
+        val st = _session.value
+        val start = st.customStart ?: return
+        val finish = st.customFinish ?: return
+        val existing = store.find(start, finish)
+        val stage = existing?.copy(name = name.ifBlank { existing.name })
+            ?: com.kudari.app.data.SavedStage(
+                id = UUID.randomUUID().toString(),
+                name = name.ifBlank { "Stage ${st.savedStages.size + 1}" },
+                start = start,
+                finish = finish
+            )
+        store.save(stage)
+        _session.update { it.copy(statusMessage = "Saved stage \"${stage.name}\"") }
+        refreshActiveStage()
+    }
+
+    /** Loads a saved stage: sets its start and finish lines and routes through it. */
+    fun loadStage(stage: com.kudari.app.data.SavedStage) {
+        stageVia = stage.via
+        _session.update {
+            it.copy(
+                routePlannerOpen = true,
+                customStart = stage.start,
+                customStartLabel = stage.name + " start",
+                customFinish = stage.finish,
+                stageStartedAtMs = null,
+                lastStageTimeMs = null
+            )
+        }
+        selectDestination(
+            DestinationSuggestion(
+                displayName = stage.name + " finish",
+                shortName = stage.name,
+                lat = stage.finish.lat,
+                lng = stage.finish.lng,
+                category = "Custom stage"
+            )
+        )
+        refreshActiveStage()
+    }
+
+    fun deleteStage(id: String) {
+        stageStore?.delete(id)
+    }
+
+    fun renameStage(id: String, name: String) {
+        stageStore?.rename(id, name)
+    }
+
+    /** Imports a GPX track or route as a saved stage. */
+    fun importStageGpx(xml: String, fallbackName: String) {
+        val parsed = com.kudari.app.data.GpxCodec.parse(xml)
+        if (parsed == null) {
+            _session.update { it.copy(statusMessage = "That file has no GPX track or route to import.") }
+            return
+        }
+        val stage = com.kudari.app.data.GpxCodec.toStage(parsed, fallbackName)
+        stageStore?.save(stage)
+        _session.update { it.copy(statusMessage = "Imported stage \"${stage.name}\"") }
+    }
+
+    /** Points the stage route must pass through (GPX imports), cleared when the stage changes. */
+    private var stageVia: List<GeoPointData> = emptyList()
 
     /** Drives whose Drive backup failed earlier are uploaded again each time the app starts. */
     private fun retryPendingBackupsAtStart() {
@@ -385,7 +563,12 @@ class KudariViewModel(
         }
     }
 
-    fun onStartQueryChanged(query: String, fallbackLat: Double? = null, fallbackLng: Double? = null) {
+    fun onStartQueryChanged(
+        query: String,
+        fallbackLat: Double? = null,
+        fallbackLng: Double? = null,
+        viewRadiusMeters: Double? = null
+    ) {
         _session.update {
             it.copy(
                 startQuery = query,
@@ -401,7 +584,7 @@ class KudariViewModel(
         }
         destinationSearchJob = viewModelScope.launch {
             delay(180L)
-            executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false)
+            executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false, viewRadiusMeters = viewRadiusMeters)
         }
     }
 
@@ -469,7 +652,8 @@ class KudariViewModel(
                 _session.update {
                     it.copy(
                         cloudBackupEnabled = backupActive,
-                        showCurrentSpeedWhileDriving = settings.showCurrentSpeedWhileDriving
+                        showCurrentSpeedWhileDriving = settings.showCurrentSpeedWhileDriving,
+                        voiceDirectionsEnabled = settings.voiceDirectionsEnabled
                     )
                 }
             }
@@ -549,6 +733,9 @@ class KudariViewModel(
         if (visible) {
             resumeSensorsIfPaused()
             return
+        }
+        placeIndexFile?.let { f ->
+            viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { com.kudari.app.data.LocalPlaceIndex.save(f) }
         }
         if (!shouldPauseSensorsInBackground(
                 recording = _session.value.recordingState != RecordingState.IDLE,
@@ -723,42 +910,26 @@ class KudariViewModel(
         // Follow the active route first so the speed-limit lookahead can use the road ahead.
         updateRouteGuidance(enrichedPoint, fix.accuracyMeters)
 
-        // Posted OSM speed limit, matched slightly ahead of the GPS fix to cancel out fix latency
+        // Speed limit for the road the car is on (rebuilt system: road matching on cached map data).
         val currentState = _session.value
-        if (currentState.manualSpeedLimitOverride == null && speedLimitLookupJob?.isActive != true) {
+        val engine = speedLimitEngine
+        if (engine != null && com.kudari.app.model.SpeedLimits.ENABLED &&
+            currentState.manualSpeedLimitOverride == null && speedLimitLookupJob?.isActive != true
+        ) {
             speedLimitLookupJob = viewModelScope.launch {
-                val moving = computedSpeedMph >= 2.0 && computedBearing > 0f
-                val bearingForMatch = if (moving) computedBearing else null
-                val speedMs = computedSpeedMph / 2.23693629
-                // ~1.2 s of travel: GPS fix age plus lookup time, so limit changes land at the sign.
-                val leadMeters = if (moving) (speedMs * 1.2).coerceIn(0.0, 40.0) else 0.0
-                val matchPoint = pointAheadOf(enrichedPoint, computedBearing, leadMeters, moving)
-                val prefetchPoint = pointAheadOf(enrichedPoint, computedBearing, 900.0, moving)
-                val fallback = _session.value.preferences.defaultSpeedLimitMph.toInt()
-                val limitRes = trafficService.lookupRoadSpeedLimit(
-                    lat = matchPoint.lat,
-                    lng = matchPoint.lng,
-                    fallbackMph = fallback,
-                    bearingDeg = bearingForMatch,
-                    prefetchLat = prefetchPoint.lat,
-                    prefetchLng = prefetchPoint.lng,
-                    previousWayId = activeWayId,
-                    previousRoadName = _session.value.activeRoadName
+                val moving = computedSpeedMph >= 4.0 && computedBearing > 0f
+                val ahead = pointAheadOf(enrichedPoint, computedBearing, 1_200.0, moving)
+                val reading = engine.onFix(
+                    lat = enrichedPoint.lat,
+                    lng = enrichedPoint.lng,
+                    speedMph = computedSpeedMph,
+                    bearingDeg = computedBearing,
+                    accuracyMeters = fix.accuracyMeters,
+                    aheadLat = ahead.lat,
+                    aheadLng = ahead.lng
                 )
-                // Preview the limit a few seconds ahead (cache only, no network).
-                val upcoming = if (moving) {
-                    val aheadMeters = (speedMs * 8.0).coerceIn(120.0, 320.0)
-                    val aheadPt = pointAheadOf(enrichedPoint, computedBearing, aheadMeters, true)
-                    trafficService.peekCachedSpeedLimit(aheadPt.lat, aheadPt.lng, bearingForMatch, fallback)
-                        ?.takeIf { it.fromRoadTag }?.speedLimitMph
-                } else {
-                    null
-                }
-                // Parked or stopped at a light, there's no heading to tell roads apart, so keep the
-                // road we were on instead of snapping to whatever is closest (often a highway).
-                val holdWhileStopped = !moving && activeWayId != null
-                if (_session.value.manualSpeedLimitOverride == null && !holdWhileStopped) {
-                    _session.update { st -> applySpeedLimitResult(st, limitRes, upcoming) }
+                if (_session.value.manualSpeedLimitOverride == null && com.kudari.app.model.SpeedLimits.ENABLED) {
+                    _session.update { st -> applySpeedLimitReading(st, reading) }
                 }
             }
         }
@@ -791,26 +962,72 @@ class KudariViewModel(
         }
 
         // Fetch live OSM food places, auto parts stores, fuel stations & local shops nearby
-        if (nearbyPoisLookupJob?.isActive != true) {
+        // Places come per ~3 km cell: the screen only updates when the car enters a new cell (not
+        // on every fix), and the cell ahead is loaded early so its places are ready on arrival.
+        val poiCell = trafficService.poiCellKey(enrichedPoint.lat, enrichedPoint.lng)
+        if (poiCell != lastPoiCellKey && nearbyPoisLookupJob?.isActive != true) {
             nearbyPoisLookupJob = viewModelScope.launch {
                 val res = trafficService.fetchNearbyMapPois(enrichedPoint.lat, enrichedPoint.lng)
                 res.getOrNull()?.let { pois ->
+                    lastPoiCellKey = poiCell
                     com.kudari.app.data.LocalPlaceIndex.remember(pois)
                     _session.update { it.copy(nearbyPois = pois) }
+                }
+                if (computedSpeedMph >= 10.0 && computedBearing > 0f) {
+                    val ahead = pointAheadOf(enrichedPoint, computedBearing, 2_500.0, true)
+                    if (trafficService.cachedPois(ahead.lat, ahead.lng) == null) {
+                        trafficService.fetchNearbyMapPois(ahead.lat, ahead.lng).getOrNull()?.let {
+                            com.kudari.app.data.LocalPlaceIndex.remember(it)
+                        }
+                    }
                 }
             }
         }
 
+        // Auto start and stop: begin a drive once the car is clearly driving, end it after a long stop.
+        if (localPrefsStore.backupSettings.value.autoDriveDetection && _session.value.hasLocationPermission) {
+            val rs = _session.value.recordingState
+            when (autoDrive.onFix(
+                speedMph = computedSpeedMph,
+                movedMeters = deltaMeters,
+                recording = rs == RecordingState.RECORDING,
+                paused = rs == RecordingState.PAUSED,
+                nowMs = fix.point.timestampMs
+            )) {
+                com.kudari.app.model.AutoDriveDetector.Action.START -> {
+                    startDrive()
+                    _session.update { it.copy(autoStartedDrive = true, statusMessage = "Driving detected: drive started") }
+                }
+                com.kudari.app.model.AutoDriveDetector.Action.STOP -> {
+                    stopAndSaveDrive(auto = true)
+                }
+                com.kudari.app.model.AutoDriveDetector.Action.NONE -> Unit
+            }
+        }
+
+        // Ghost: distance along the running stage, and the live gap to the best run.
+        val stageStartedAt = _session.value.stageStartedAtMs
+        val ghostRun = ghost
+        if (stageStartedAt != null && ghostRun != null) {
+            val delta = ghostRun.onProgress(deltaMeters, System.currentTimeMillis() - stageStartedAt)
+            if (delta != _session.value.ghostDeltaMs) _session.update { it.copy(ghostDeltaMs = delta) }
+        }
+
         _session.update { state ->
             val limit = state.activeSpeedLimitMph.toDouble()
-            val excess = (computedSpeedMph - limit).coerceAtLeast(0.0)
+            val noLimitHere = state.speedLimitOffRoad && state.manualSpeedLimitOverride == null
+            val excess = if (noLimitHere || !com.kudari.app.model.SpeedLimits.ENABLED) 0.0
+                else (computedSpeedMph - limit).coerceAtLeast(0.0)
             // Require 1.5 mph grace tolerance & 2 consecutive GPS ticks to prevent false alarms at zone transitions.
             // Right after the limit drops, give the driver a few seconds to slow down before flagging.
             val inDropGrace = System.currentTimeMillis() < limitDropGraceUntilMs
             // Only a posted limit (from map data, TomTom or the driver) counts as speeding. A limit
             // guessed from the road type is shown as an estimate and never flags the driver.
-            val postedLimit = state.speedLimitFromRoadTag || state.manualSpeedLimitOverride != null
-            val rawExceeding = postedLimit && computedSpeedMph > limit + 1.5 && !inDropGrace
+            val postedLimit = state.manualSpeedLimitOverride != null ||
+                (state.speedLimitFromRoadTag && !state.speedLimitOffRoad)
+            // Speed limits are off: speeding is never flagged.
+            val rawExceeding = com.kudari.app.model.SpeedLimits.ENABLED &&
+                postedLimit && computedSpeedMph > limit + 1.5 && !inDropGrace
             if (rawExceeding) {
                 consecutiveViolationTicks += 1
             } else {
@@ -880,76 +1097,38 @@ class KudariViewModel(
         }
     }
 
-    private fun applySpeedLimitResult(
+    private fun applySpeedLimitReading(
         st: DriveSessionUiState,
-        limitRes: com.kudari.app.data.SpeedLimitResult,
-        upcoming: Int?
+        reading: com.kudari.app.speedlimit.SpeedLimitReading
     ): DriveSessionUiState {
-        // Keep the previous posted limit across a short untagged piece of the same road (a bridge or
-        // culvert split off as its own way). An unnamed road only counts as "the same road" when it
-        // is the same kind of road; turning onto an unnamed side road takes that road's limit.
-        val sameRoadUntagged = !limitRes.fromRoadTag &&
-            st.speedLimitFromRoadTag &&
-            if (limitRes.roadName == null) {
-                limitRes.highwayClass != null && limitRes.highwayClass == activeHighwayClass
-            } else {
-                limitRes.roadName.equals(st.activeRoadName, ignoreCase = true)
-            }
-        val candidate = if (sameRoadUntagged) st.activeSpeedLimitMph else limitRes.speedLimitMph
-        // Drop the old name once we've turned onto an unnamed road, so it isn't shown there.
-        val nextRoadName = when {
-            limitRes.roadName != null -> limitRes.roadName
-            limitRes.wayId == null -> st.activeRoadName
-            limitRes.highwayClass == activeHighwayClass -> st.activeRoadName
-            else -> null
-        }
-        val nextFromTag = if (sameRoadUntagged) true else limitRes.fromRoadTag
-
-        // Entering a different road piece (a turn, or the point where OSM splits the road at a
-        // speed-limit sign) or passing a mapped sign switches the limit on this very fix. Only a
-        // change with no such boundary behind it has to repeat on a second fix, so GPS jitter
-        // can't flash a wrong number.
-        val roadChanged = limitRes.roadName != null &&
-            !limitRes.roadName.equals(st.activeRoadName, ignoreCase = true)
-        val zoneChanged = limitRes.zoneKey != null && limitRes.zoneKey != activeZoneKey
-        if (limitRes.wayId != null) {
-            activeWayId = limitRes.wayId
-            activeZoneKey = limitRes.zoneKey
-            activeHighwayClass = limitRes.highwayClass
-        }
-        val nextLimit = if (candidate == st.activeSpeedLimitMph) {
-            pendingLimitMph = null
-            pendingLimitHits = 0
-            candidate
-        } else {
-            if (pendingLimitMph == candidate) pendingLimitHits += 1 else {
-                pendingLimitMph = candidate
-                pendingLimitHits = 1
-            }
-            if (pendingLimitHits >= 2 || roadChanged || zoneChanged || !st.speedLimitFromRoadTag) {
-                pendingLimitMph = null
-                pendingLimitHits = 0
-                if (candidate < st.activeSpeedLimitMph) {
-                    limitDropGraceUntilMs = System.currentTimeMillis() + 5_000L
-                }
-                candidate
-            } else {
-                st.activeSpeedLimitMph
-            }
-        }
-
-        // Re-evaluate speeding instantly so stepping from 45 -> 50 -> 55 -> 60 mph clears alerts immediately
-        val nextExcess = (st.currentSpeedMph - nextLimit.toDouble()).coerceAtLeast(0.0)
-        val stillExceeding = nextFromTag && st.currentSpeedMph > nextLimit.toDouble() + 1.5
-        if (!stillExceeding) {
+        val mph = reading.mph
+        if (mph == null) {
             consecutiveViolationTicks = 0
+            return st.copy(
+                speedLimitOffRoad = true,
+                speedLimitFromRoadTag = false,
+                speedLimitSource = reading.source,
+                activeRoadName = reading.roadName,
+                upcomingSpeedLimitMph = null,
+                excessSpeedMph = 0.0,
+                speedViolationActive = false
+            )
         }
+        val posted = reading.isPostedOrInferred
+        if (mph < st.activeSpeedLimitMph && st.speedLimitFromRoadTag) {
+            // Give the driver a few seconds to slow down after a lower limit starts.
+            limitDropGraceUntilMs = System.currentTimeMillis() + 5_000L
+        }
+        val stillExceeding = posted && st.currentSpeedMph > mph + 1.5
+        if (!stillExceeding) consecutiveViolationTicks = 0
         return st.copy(
-            activeSpeedLimitMph = nextLimit,
-            activeRoadName = nextRoadName,
-            speedLimitFromRoadTag = nextFromTag,
-            upcomingSpeedLimitMph = upcoming?.takeIf { it != nextLimit },
-            excessSpeedMph = nextExcess,
+            activeSpeedLimitMph = mph,
+            activeRoadName = reading.roadName,
+            speedLimitFromRoadTag = posted,
+            speedLimitOffRoad = false,
+            speedLimitSource = reading.source,
+            upcomingSpeedLimitMph = null,
+            excessSpeedMph = (st.currentSpeedMph - mph).coerceAtLeast(0.0),
             speedViolationActive = if (!stillExceeding) false else st.speedViolationActive
         )
     }
@@ -985,11 +1164,13 @@ class KudariViewModel(
             trackedRoute = null
             lastRouteAlongMeters = null
             offRouteTicks = 0
+            voicePlanner.reset()
             if (state.paceNote != null) _session.update { it.copy(paceNote = null) }
             return
         }
         if (activeRoute !== trackedRoute) {
-            routeTracker = RouteProgressTracker(activeRoute.points, activeRoute.maneuvers)
+            // A rally stage calls every corner in the road, like real pace notes.
+            routeTracker = RouteProgressTracker(activeRoute.points, activeRoute.maneuvers, stageCorners = state.stageMode)
             trackedRoute = activeRoute
             offRouteTicks = 0
         }
@@ -1008,6 +1189,7 @@ class KudariViewModel(
 
         val guidance = tracker.guidanceAt(lastRouteAlongMeters ?: match.alongMeters, offRoute)
         _session.update { it.copy(paceNote = guidance) }
+        announce(guidance, point.speedMph, state)
 
         val now = System.currentTimeMillis()
         val arrived = tracker.totalMeters - match.alongMeters < 35.0 && !offRoute
@@ -1022,13 +1204,49 @@ class KudariViewModel(
         }
     }
 
+    /** Speaks the next direction when it is due, as rally pace notes or casual sentences (Settings > Driving). */
+    private fun announce(guidance: PaceNoteGuidance?, speedMph: Double, state: DriveSessionUiState) {
+        val announcer = voiceAnnouncer ?: return
+        val settings = localPrefsStore.backupSettings.value
+        // Rally stages are always read as pace notes; normal routes use the driver's chosen style.
+        val rally = state.stageMode || settings.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
+        // The planner still runs while muted, so unmuting doesn't replay a corner already passed.
+        val phrase = voicePlanner.next(guidance, speedMph, state.preferences.useMetricUnits, rally, settings.calloutTiming) ?: return
+        if (state.voiceDirectionsEnabled) announcer.speak(phrase, rally)
+    }
+
+    /** Turns spoken directions on or off; muting cuts off anything mid-sentence. */
+    fun setVoiceDirectionsEnabled(enabled: Boolean) {
+        localPrefsStore.setVoiceDirectionsEnabled(enabled)
+        _session.update { it.copy(voiceDirectionsEnabled = enabled) }
+        if (!enabled) voiceAnnouncer?.stop()
+    }
+
+    /** Where the car went during the running stage, for the best-against-latest replay. */
+    private val stageTrace = ArrayList<com.kudari.app.data.TracePoint>()
+
     private fun updateStageTimer(point: GeoPointData, state: DriveSessionUiState) {
         val start = state.customStart ?: return
         val now = System.currentTimeMillis()
         val dStart = GpsTelemetryManager.haversineMeters(point.lat, point.lng, start.lat, start.lng)
         if (state.stageStartedAtMs == null) {
             if (dStart <= 30.0 && point.speedMph >= 2.0) {
-                _session.update { it.copy(stageStartedAtMs = now, stageOverLimit = false) }
+                val saved = state.customFinish?.let { f -> stageStore?.find(start, f) }
+                ghost = com.kudari.app.data.GhostRun(saved?.bestSplitsMs.orEmpty())
+                stageTrace.clear()
+                stageTrace += com.kudari.app.data.TracePoint(point.lat, point.lng, 0L)
+                stageOverLimitWarned = false
+                _session.update {
+                    it.copy(
+                        stageStartedAtMs = now,
+                        stageOverLimit = false,
+                        stageOverLimitSeconds = 0,
+                        ghostDeltaMs = null,
+                        activeStageId = saved?.id,
+                        stageBestMs = saved?.bestTimeMs
+                    )
+                }
+                if (state.voiceDirectionsEnabled) voiceAnnouncer?.speak("Go!", true)
                 // Past the start line: route straight to the finish from here.
                 if (state.customFinish != null) {
                     viewModelScope.launch { refreshTrafficRoutesInternal(silent = true, isReroute = true) }
@@ -1037,6 +1255,7 @@ class KudariViewModel(
             return
         }
         val finish = state.customFinish ?: return
+        stageTrace += com.kudari.app.data.TracePoint(point.lat, point.lng, now - state.stageStartedAtMs)
         val dFinish = GpsTelemetryManager.haversineMeters(point.lat, point.lng, finish.lat, finish.lng)
         if (dFinish <= 30.0 && now - state.stageStartedAtMs > 5_000L) {
             val (timeMs, message) = stageFinish(
@@ -1044,13 +1263,32 @@ class KudariViewModel(
                 overLimit = state.stageOverLimit,
                 timeOverLimit = localPrefsStore.backupSettings.value.timeStagesOverLimit
             )
+            // Saved stage: keep the run, and a new best becomes the ghost for next time.
+            var finalMessage = message
+            val stageId = state.activeStageId
+            val splits = ghost?.recordedSplits.orEmpty()
+            if (timeMs != null && stageId != null) {
+                val before = state.stageBestMs
+                stageStore?.recordRun(stageId, timeMs, splits, stageTrace.toList())
+                finalMessage = when {
+                    before == null -> "$message. First time on this stage."
+                    timeMs < before -> "$message. New best by ${formatStageTime(before - timeMs)}!"
+                    else -> "$message (+${formatStageTime(timeMs - before)} on your best)"
+                }
+            }
+            ghost = null
             _session.update {
                 it.copy(
                     stageStartedAtMs = null,
                     lastStageTimeMs = timeMs,
                     stageOverLimit = false,
-                    statusMessage = message
+                    stageOverLimitSeconds = 0,
+                    ghostDeltaMs = null,
+                    statusMessage = finalMessage
                 )
+            }
+            if (state.voiceDirectionsEnabled && timeMs != null) {
+                voiceAnnouncer?.speak("Stage time ${spokenStageTime(timeMs)}.", true)
             }
         }
     }
@@ -1058,6 +1296,7 @@ class KudariViewModel(
     // --- Custom Stage Start / Finish (long-press on the map) ---
 
     fun setCustomStart(lat: Double, lng: Double, label: String = "Dropped pin") {
+        stageVia = emptyList()
         _session.update {
             it.copy(
                 customStart = GeoPointData(lat, lng),
@@ -1066,12 +1305,14 @@ class KudariViewModel(
                 stageStartedAtMs = null
             )
         }
+        refreshActiveStage()
         if (_session.value.selectedDestination != null) {
             viewModelScope.launch { refreshTrafficRoutesInternal(silent = false) }
         }
     }
 
     fun setCustomFinish(lat: Double, lng: Double) {
+        stageVia = emptyList()
         val finish = GeoPointData(lat, lng)
         val here = _session.value.currentLocation
         val dist = here?.let { GpsTelemetryManager.haversineMeters(it.lat, it.lng, lat, lng) }
@@ -1086,9 +1327,11 @@ class KudariViewModel(
                 category = "Custom stage"
             )
         )
+        refreshActiveStage()
     }
 
     fun clearCustomStage() {
+        stageVia = emptyList()
         val hadFinish = _session.value.customFinish != null
         _session.update {
             it.copy(customStart = null, customStartLabel = null, customFinish = null, stageStartedAtMs = null)
@@ -1125,6 +1368,7 @@ class KudariViewModel(
                 val state = _session.value
                 val recording = state.recordingState == RecordingState.RECORDING
                 val hasRoute = state.selectedDestination != null
+                checkStageSpeeding(state)
 
                 if (recording) {
                     val nextElapsed = state.elapsedSeconds + 1L
@@ -1139,7 +1383,8 @@ class KudariViewModel(
                         speedLimitMph = state.activeSpeedLimitMph.toDouble(),
                         accelerationMs2 = state.currentAccelMs2,
                         lateralG = state.currentLateralG,
-                        longitudinalG = state.currentLongitudinalG
+                        longitudinalG = state.currentLongitudinalG,
+                        limitKnown = state.hasKnownSpeedLimit()
                     )
                     _session.update {
                         it.copy(
@@ -1163,6 +1408,45 @@ class KudariViewModel(
                     _session.update { it.copy(secondsUntilNextUpdate = 60) }
                 }
             }
+        }
+    }
+
+    /**
+     * Speeding ends a stage run: 20 seconds in all at more than 3 mph over a posted limit ends it,
+     * with a warning at 10 seconds. Estimated limits never count.
+     */
+    private fun checkStageSpeeding(state: DriveSessionUiState) {
+        if (state.stageStartedAtMs == null || !com.kudari.app.model.SpeedLimits.ENABLED) return
+        val posted = state.manualSpeedLimitOverride != null || (state.speedLimitFromRoadTag && !state.speedLimitOffRoad)
+        if (!posted || state.currentSpeedMph <= state.activeSpeedLimitMph + STAGE_OVER_MPH) return
+        val seconds = state.stageOverLimitSeconds + 1
+        val voiceOn = state.voiceDirectionsEnabled
+        when {
+            seconds >= STAGE_END_SECONDS -> {
+                ghost = null
+                _session.update {
+                    it.copy(
+                        stageStartedAtMs = null,
+                        stageOverLimitSeconds = 0,
+                        ghostDeltaMs = null,
+                        lastStageTimeMs = null,
+                        stageOverLimit = false,
+                        statusMessage = "Stage run ended: $STAGE_END_SECONDS seconds over the posted limit."
+                    )
+                }
+                if (voiceOn) voiceAnnouncer?.speak("Stage run ended. Too long over the limit.", true)
+            }
+            seconds >= STAGE_WARN_SECONDS && !stageOverLimitWarned -> {
+                stageOverLimitWarned = true
+                _session.update {
+                    it.copy(
+                        stageOverLimitSeconds = seconds,
+                        statusMessage = "Slow down: the run ends after ${STAGE_END_SECONDS - seconds} more seconds over the limit."
+                    )
+                }
+                if (voiceOn) voiceAnnouncer?.speak("Slow down. Over the limit.", true)
+            }
+            else -> _session.update { it.copy(stageOverLimitSeconds = seconds) }
         }
     }
 
@@ -1255,6 +1539,7 @@ class KudariViewModel(
             return
         }
         activeDriveId = TripRepository.newTripId()
+        autoDrive.reset()
         speedSum = 0.0
         speedCount = 0L
         accelSum = 0.0
@@ -1288,7 +1573,8 @@ class KudariViewModel(
                 speedSamples = emptyList(),
                 secondsUntilNextUpdate = 60,
                 lastSavedTrip = null,
-                statusMessage = "Live GPS route tracking started"
+                autoStartedDrive = false,
+                statusMessage = "Drive started"
             )
         }
         // Directions begin now: show the first pace note without waiting for the next GPS fix.
@@ -1307,19 +1593,65 @@ class KudariViewModel(
         }
     }
 
-    fun stopAndSaveDrive() {
+    /**
+     * Ends the drive. Directions to the destination end with it (ending the drive means the trip is
+     * over). Drives under 10 seconds or 50 meters aren't kept. [auto] is true when auto stop ended it.
+     */
+    fun stopAndSaveDrive(auto: Boolean = false) {
         val state = _session.value
         if (state.recordingState == RecordingState.IDLE) return
         val driveId = activeDriveId
+        if (!auto) autoDrive.onManualStop(state.currentSpeedMph)
+        val tooShort = com.kudari.app.model.DriveRules.tooShortToSave(state.elapsedSeconds, state.distanceMeters)
+
+        // Ending the drive ends navigation too, so the route doesn't reopen afterwards.
+        clearDestinationRoute()
+        _session.update {
+            it.copy(
+                routePlannerOpen = false,
+                startQuery = "",
+                customStart = null,
+                customStartLabel = null,
+                customFinish = null,
+                stageStartedAtMs = null,
+                ghostDeltaMs = null,
+                activeStageId = null,
+                stageBestMs = null
+            )
+        }
+        stageVia = emptyList()
+        ghost = null
+        voiceAnnouncer?.stop()
 
         (saveScope ?: viewModelScope).launch {
-            _session.update { it.copy(savingTrip = true, recordingState = RecordingState.IDLE) }
+            // The save works from `state`, so the live map can drop the finished drive's trail now.
+            _session.update {
+                it.copy(
+                    savingTrip = !tooShort,
+                    recordingState = RecordingState.IDLE,
+                    trackedPath = emptyList(),
+                    autoStartedDrive = false
+                )
+            }
+            if (tooShort) {
+                saveMutex.withLock {
+                    // Drop the autosave row a checkpoint may already have written.
+                    if (driveId != null) {
+                        val backupActive = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
+                        tripRepository.deleteTrip(currentUserId, backupActive, driveId)
+                    }
+                    if (activeDriveId == driveId) activeDriveId = null
+                }
+                _session.update { it.copy(statusMessage = "Drive too short to save") }
+                return@launch
+            }
 
             val (save, backupActive) = driveSave(state, driveId, checkpoint = false)
             saveMutex.withLock {
                 finishSave(retryOnce { save() }, save, backupActive)
                 if (activeDriveId == driveId) activeDriveId = null
             }
+            if (auto) _session.update { it.copy(statusMessage = "Parked: drive ended and saved") }
         }
     }
 
@@ -1357,7 +1689,8 @@ class KudariViewModel(
                     speedLimitMph = state.activeSpeedLimitMph.toDouble(),
                     accelerationMs2 = state.currentAccelMs2,
                     lateralG = state.currentLateralG,
-                    longitudinalG = state.currentLongitudinalG
+                    longitudinalG = state.currentLongitudinalG,
+                    limitKnown = state.hasKnownSpeedLimit()
                 )
             )
         }
@@ -1535,6 +1868,15 @@ class KudariViewModel(
         _session.update { it.copy(statusMessage = null) }
     }
 
+    /** Shows a short message in the snackbar. */
+    fun showMessage(message: String) {
+        _session.update { it.copy(statusMessage = message) }
+    }
+
+    fun setCalloutTiming(timing: com.kudari.app.navigation.CalloutTiming) {
+        localPrefsStore.setCalloutTiming(timing)
+    }
+
     // --- Customization Actions (Interchangeable Route Line & Map Styles) ---
 
     fun updatePreferences(transform: (DriverPreferences) -> DriverPreferences) {
@@ -1574,10 +1916,15 @@ class KudariViewModel(
 
     // --- Real-Time Traffic & Nearby-First Destination Search ---
 
+    /**
+     * [fallbackLat]/[fallbackLng] is the middle of the map on screen and [viewRadiusMeters] how much
+     * of the map is showing: search looks there first, then farther out.
+     */
     fun onDestinationQueryChanged(
         query: String,
         fallbackLat: Double? = null,
-        fallbackLng: Double? = null
+        fallbackLng: Double? = null,
+        viewRadiusMeters: Double? = null
     ) {
         _session.update {
             it.copy(
@@ -1594,44 +1941,54 @@ class KudariViewModel(
         }
         destinationSearchJob = viewModelScope.launch {
             delay(180L)
-            executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false)
+            executeDestinationSearch(trimmed, fallbackLat, fallbackLng, showEmptyError = false, viewRadiusMeters = viewRadiusMeters)
         }
     }
 
     fun searchDestinations(
         fallbackLat: Double? = null,
-        fallbackLng: Double? = null
+        fallbackLng: Double? = null,
+        viewRadiusMeters: Double? = null
     ) {
         val query = _session.value.destinationQuery.trim()
         if (query.length < 2) return
         destinationSearchJob?.cancel()
         destinationSearchJob = viewModelScope.launch {
-            executeDestinationSearch(query, fallbackLat, fallbackLng, showEmptyError = true)
+            executeDestinationSearch(query, fallbackLat, fallbackLng, showEmptyError = true, viewRadiusMeters = viewRadiusMeters)
         }
     }
 
     fun dismissDestinationSuggestions() {
-        _session.update { it.copy(destinationSuggestions = emptyList(), searchingDestinations = false) }
+        _session.update { it.copy(destinationSuggestions = emptyList(), searchingDestinations = false, searchCorrection = null) }
     }
 
     private suspend fun executeDestinationSearch(
         query: String,
         fallbackLat: Double?,
         fallbackLng: Double?,
-        showEmptyError: Boolean
+        showEmptyError: Boolean,
+        viewRadiusMeters: Double? = null
     ) {
         val home = _session.value.homePlace
         val homeFirst = SavedPlacesStore.withHome(query, home, emptyList())
+        val nearForCorrection = _session.value.currentLocation
+        val correction = com.kudari.app.data.FuzzyPlaceMatcher.correction(
+            query,
+            com.kudari.app.data.LocalPlaceIndex.knownNames(nearForCorrection?.lat ?: fallbackLat, nearForCorrection?.lng ?: fallbackLng)
+        )
         _session.update {
             it.copy(
+                searchCorrection = correction,
                 searchingDestinations = true,
                 trafficError = null,
                 destinationSuggestions = if (homeFirst.isNotEmpty()) homeFirst else it.destinationSuggestions
             )
         }
         val loc = _session.value.currentLocation
-        val nearLat = loc?.lat ?: fallbackLat
-        val nearLng = loc?.lng ?: fallbackLng
+        // Search the part of the map on screen first (the screen passes its middle), then outward.
+        // While the map follows the car its middle is the car, so this is "near you" as before.
+        val nearLat = if (fallbackLat != null && fallbackLng != null) fallbackLat else loc?.lat
+        val nearLng = if (fallbackLat != null && fallbackLng != null) fallbackLng else loc?.lng
         var latest: List<DestinationSuggestion> = homeFirst
         try {
             // Suggestions appear as each source answers instead of after the slowest one.
@@ -1639,7 +1996,20 @@ class KudariViewModel(
                 query = query,
                 nearLat = nearLat,
                 nearLng = nearLng,
-                fullSearch = showEmptyError
+                fullSearch = showEmptyError,
+                userLat = loc?.lat,
+                userLng = loc?.lng,
+                viewRadiusMeters = viewRadiusMeters,
+                // "heb georgetown": tell the driver the search looked in Georgetown.
+                onArea = { match ->
+                    _session.update {
+                        if (it.destinationQuery.trim() == query) {
+                            it.copy(searchCorrection = "${match.placeLabel} near ${match.area.name}")
+                        } else {
+                            it
+                        }
+                    }
+                }
             ).collect { found ->
                 val suggestions = SavedPlacesStore.withHome(query, home, found)
                 latest = suggestions
@@ -1704,6 +2074,49 @@ class KudariViewModel(
         }
     }
 
+    /**
+     * Another app opened Kudari with a place ("Open with" on an address or a map link). A spot
+     * becomes the destination at once. Words are searched like typed ones; the result is picked
+     * when it is clearly the one ([MapLinkSearch.pick]), otherwise the list stays open.
+     */
+    fun openMapLink(link: MapLink) {
+        // A tap on a result goes to the destination, not the planner's start field.
+        if (_session.value.routePlannerOpen) {
+            _session.update { it.copy(plannerActiveField = PlannerField.DESTINATION) }
+        }
+        when (link) {
+            is MapLink.Coordinates -> {
+                val title = link.label ?: MapLinkSearch.spotLabel(link.lat, link.lng)
+                selectDestination(
+                    DestinationSuggestion(displayName = title, shortName = title, lat = link.lat, lng = link.lng)
+                )
+            }
+            is MapLink.Search -> {
+                destinationSearchJob?.cancel()
+                _session.update {
+                    it.copy(
+                        destinationQuery = link.query,
+                        destinationSuggestions = emptyList(),
+                        searchCorrection = null,
+                        trafficError = null
+                    )
+                }
+                destinationSearchJob = viewModelScope.launch {
+                    executeDestinationSearch(
+                        link.query,
+                        link.nearLat,
+                        link.nearLng,
+                        showEmptyError = true
+                    )
+                    val state = _session.value
+                    if (state.destinationQuery == link.query) {
+                        MapLinkSearch.pick(link.query, state.destinationSuggestions)?.let { selectDestination(it) }
+                    }
+                }
+            }
+        }
+    }
+
     fun selectRouteOption(index: Int) {
         _session.update { state ->
             val safeIdx = index.coerceIn(0, (state.routeOptions.size - 1).coerceAtLeast(0))
@@ -1749,16 +2162,16 @@ class KudariViewModel(
         when {
             customStart != null && !stageRunning && gps == null -> {
                 origin = customStart
-                via = emptyList()
+                via = stageVia
             }
             customStart != null && !stageRunning && gps != null &&
                 GpsTelemetryManager.haversineMeters(gps.lat, gps.lng, customStart.lat, customStart.lng) > 60.0 -> {
                 origin = gps
-                via = listOf(customStart)
+                via = listOf(customStart) + stageVia
             }
             gps != null -> {
                 origin = gps
-                via = emptyList()
+                via = if (stageRunning || customStart == null) stageVia.takeIf { stateNow.stageMode }.orEmpty() else emptyList()
             }
             else -> {
                 if (!silent) {
@@ -1779,6 +2192,12 @@ class KudariViewModel(
             lastRouteAlongMeters?.let { t.totalMeters - it }
         }
 
+        // Live crashes and jams near both ends of the trip feed the ETA, not just the map.
+        val liveIncidents = routeLiveIncidents(origin, dest.lat, dest.lng)
+        val destKey = String.format(Locale.US, "%.4f_%.4f_%b", dest.lat, dest.lng, stateNow.preferences.avoidTolls)
+        val fetchLiveTimes = liveTrafficTimeService.shouldFetch(destKey, force = !silent || isReroute)
+        if (fetchLiveTimes) liveTrafficTimeService.markFetched(destKey)
+
         val result = trafficService.fetchBestRoutes(
             originLat = origin.lat,
             originLng = origin.lng,
@@ -1786,7 +2205,13 @@ class KudariViewModel(
             destLng = dest.lng,
             activeReports = stateNow.roadReports,
             viaPoints = via,
-            avoidTolls = stateNow.preferences.avoidTolls
+            avoidTolls = stateNow.preferences.avoidTolls,
+            liveIncidents = liveIncidents,
+            liveTrafficTime = if (liveTrafficTimeService.isEnabled) {
+                { slot, pts, freeFlow -> liveTrafficTimeService.forRoute(destKey, slot, pts, freeFlow, fetchLiveTimes) }
+            } else {
+                null
+            }
         )
 
         result.fold(
@@ -1814,6 +2239,19 @@ class KudariViewModel(
                         lastTrafficRefreshLabel = refreshedAt
                     )
                 }
+                // Avoid tolls is on but every route found uses one: say so instead of
+                // quietly sending the driver through a toll. Only once per route search.
+                val tollWarning = stateNow.preferences.avoidTolls &&
+                    options.getOrNull(keepIdx)?.tollAvoidanceUnavailable == true &&
+                    (!silent || previousRoute?.tollAvoidanceUnavailable != true)
+                if (tollWarning) {
+                    _session.update {
+                        it.copy(statusMessage = "No toll-free route found. This route uses a toll road.")
+                    }
+                }
+                if (!tollWarning) {
+                    warnAboutRouteTraffic(destKey, options.getOrNull(keepIdx), firstLook = !silent)
+                }
                 // Refresh the pace note right away rather than waiting for the next fix.
                 _session.value.currentLocation?.let { loc ->
                     updateRouteGuidance(loc, _session.value.gpsAccuracyMeters)
@@ -1828,6 +2266,37 @@ class KudariViewModel(
                 }
             }
         )
+    }
+
+    /** Live TomTom incidents around the start and, for longer trips, the destination. */
+    private suspend fun routeLiveIncidents(origin: GeoPointData, destLat: Double, destLng: Double): List<OsmRoadMarker> {
+        if (!liveIncidentService.isEnabled) return emptyList()
+        val nearStart = liveIncidentService.fetchNearby(origin.lat, origin.lng).getOrNull() ?: liveIncidentMarkers
+        val farTrip = GpsTelemetryManager.haversineMeters(origin.lat, origin.lng, destLat, destLng) > 15_000.0
+        val nearEnd = if (farTrip) liveIncidentService.fetchNearby(destLat, destLng).getOrNull().orEmpty() else emptyList()
+        return (nearStart + nearEnd).distinctBy { it.id }
+    }
+
+    /**
+     * Tells the driver about crashes and jams on their route, once each, and about heavy traffic
+     * when a route is first planned, on screen and by voice when voice directions are on.
+     */
+    private fun warnAboutRouteTraffic(destKey: String, route: RouteOption?, firstLook: Boolean) {
+        if (route == null) return
+        if (trafficAlertDestKey != destKey) {
+            trafficAlertDestKey = destKey
+            announcedTrafficAlertIds.clear()
+        }
+        val fresh = route.trafficAlerts.filter { it.id !in announcedTrafficAlertIds }
+        announcedTrafficAlertIds += fresh.map { it.id }
+        val delayMin = route.trafficDelaySeconds / 60L
+        val message = RouteTrafficWarning.message(fresh, delayMin, firstLook) ?: return
+        _session.update { it.copy(statusMessage = message.text) }
+        val state = _session.value
+        if (state.voiceDirectionsEnabled) {
+            val rally = localPrefsStore.backupSettings.value.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
+            voiceAnnouncer?.speak(message.spoken, rally)
+        }
     }
 
     // --- Live Community Road Reports (Police, Accidents, Hazards, Jams, Speed Cams) ---
@@ -1967,6 +2436,7 @@ class KudariViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        placeIndexFile?.let { f -> (saveScope ?: viewModelScope).launch(kotlinx.coroutines.Dispatchers.IO) { com.kudari.app.data.LocalPlaceIndex.save(f) } }
         DriveAutoBridge.detachPhoneHandler(autoCommandHandler)
         gpsJob?.cancel()
         sensorJob?.cancel()
@@ -1976,6 +2446,8 @@ class KudariViewModel(
         liveIncidentsLookupJob?.cancel()
         nearbyPoisLookupJob?.cancel()
         destinationSearchJob?.cancel()
+        // The voice is app-wide (Settings uses it too), so only silence it here.
+        voiceAnnouncer?.stop()
     }
 
     private fun publishRoadMarkers() {
@@ -1985,6 +2457,11 @@ class KudariViewModel(
 
     private companion object {
         const val TAG = "KudariVM"
+        /** Faster than this, "no road nearby" is GPS drift rather than a parking lot. */
+        const val OFF_ROAD_MAX_MPH = 30.0
+        const val STAGE_OVER_MPH = 3.0
+        const val STAGE_WARN_SECONDS = 10
+        const val STAGE_END_SECONDS = 20
     }
 }
 
@@ -2020,3 +2497,11 @@ internal fun shouldPauseSensorsInBackground(
     carSessionActive: Boolean,
     sensorsRunning: Boolean
 ): Boolean = sensorsRunning && !recording && !carSessionActive
+
+/** A stage time read aloud: "2 minutes 41.7 seconds". */
+internal fun spokenStageTime(ms: Long): String {
+    val minutes = ms / 60_000L
+    val seconds = (ms % 60_000L) / 1000.0
+    val secText = String.format(Locale.US, "%.1f", seconds).removeSuffix(".0")
+    return if (minutes > 0) "$minutes minute${if (minutes == 1L) "" else "s"} $secText seconds" else "$secText seconds"
+}

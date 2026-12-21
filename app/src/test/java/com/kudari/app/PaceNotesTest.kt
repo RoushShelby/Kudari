@@ -29,6 +29,41 @@ class PaceNotesTest {
     }
 
     @Test
+    fun osrmTurnTypeWinsOverJunctionBearings() {
+        // A real left turn whose junction bearings look shallow (turn lane, slip road) is still a turn.
+        val shallowLeft = PaceNoteGrader.grade(maneuver("turn", "left", 0, 340))!!
+        assertEquals(PaceNoteGrade.THREE, shallowLeft.grade)
+        assertEquals("Turn left", shallowLeft.instruction)
+        // A fork or ramp that OSRM calls a full turn is not "Keep left".
+        val forkTurn = PaceNoteGrader.grade(maneuver("fork", "left", 0, 335))!!
+        assertEquals("Turn left", forkTurn.instruction)
+        val offRampTurn = PaceNoteGrader.grade(maneuver("off ramp", "right", 0, 20))!!
+        assertEquals("Turn right", offRampTurn.instruction)
+        // A slight fork is still a keep, and a slight turn is never squared up.
+        assertEquals("Keep left", PaceNoteGrader.grade(maneuver("fork", "slight left", 0, 345))!!.instruction)
+        assertEquals("Bear right", PaceNoteGrader.grade(maneuver("turn", "slight right", 0, 95))!!.instruction)
+        // A name change that OSRM says turns left is called.
+        assertEquals("Turn left", PaceNoteGrader.grade(maneuver("continue", "left", 0, 345))!!.instruction)
+    }
+
+    @Test
+    fun offRampsAreExitsWithTheirNumber() {
+        val m = RouteManeuver(0.0, 0.0, "off ramp", "slight right", 0, 12, null, 0.0, exitNumber = "251", destinations = "Hester's Crossing")
+        val note = PaceNoteGrader.grade(m)!!
+        assertEquals(PaceNoteGrade.EXIT, note.grade)
+        assertEquals(PaceDirection.RIGHT, note.direction)
+        assertEquals("Exit using the right lane", note.instruction)
+        assertEquals("Take exit 251 using the right lane", note.spokenInstruction)
+    }
+
+    @Test
+    fun cardWordingIsPlain() {
+        assertEquals("Turn left", PaceNoteGrader.grade(maneuver("turn", "left", 90, 0))!!.instruction)
+        assertEquals("Bear right", PaceNoteGrader.grade(maneuver("turn", "slight right", 0, 20))!!.instruction)
+        assertEquals("Arrive", PaceNoteGrader.grade(maneuver("arrive", null, 0, 0))!!.shortInstruction)
+    }
+
+    @Test
     fun skipsDepartAndStraightAndMarksStartFinish() {
         assertNull(PaceNoteGrader.grade(maneuver("depart", null, 0, 0)))
         assertNull(PaceNoteGrader.grade(maneuver("turn", "straight", 0, 2)))

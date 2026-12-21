@@ -6,6 +6,7 @@ import com.kudari.app.model.DriverPreferences
 import com.kudari.app.model.MapStyle
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
+import com.kudari.app.navigation.VoiceDirectionStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,7 +41,25 @@ data class BackupStorageSettings(
     val driveFolderName: String? = null,
     val lastDriveBackupAtMs: Long = 0L,
     /** Opt-in: time custom stages even after going over a posted limit. Off by default. */
-    val timeStagesOverLimit: Boolean = false
+    val timeStagesOverLimit: Boolean = false,
+    /** Read turn-by-turn directions out loud while following a route. On by default. */
+    val voiceDirectionsEnabled: Boolean = true,
+    /** Casual sentences or rally pace notes, independent of the app's look. */
+    val voiceDirectionStyle: VoiceDirectionStyle = VoiceDirectionStyle.CASUAL,
+    /** Text-to-speech voice picked in Settings > Driving; null uses the phone's default voice. */
+    val voiceName: String? = null,
+    /** Speech speed, 1.0 is normal. */
+    val voiceRate: Float = 1.0f,
+    /** Voice pitch, 1.0 is normal. */
+    val voicePitch: Float = 1.0f,
+    /** Start a drive when the car starts moving and end it after a long stop. On by default. */
+    val autoDriveDetection: Boolean = true,
+    /** Pause music and podcasts while a direction is read, instead of only lowering them. */
+    val pauseMusicForDirections: Boolean = false,
+    /** How early spoken directions and pace notes come (Very early, Early, Normal, Late). */
+    val calloutTiming: com.kudari.app.navigation.CalloutTiming = com.kudari.app.navigation.CalloutTiming.NORMAL,
+    /** Show the speed limit sign (posted limits, and estimates marked EST). On by default. */
+    val showSpeedLimits: Boolean = true
 )
 
 class LocalBackupPreferencesStore(context: Context) {
@@ -54,6 +73,14 @@ class LocalBackupPreferencesStore(context: Context) {
     val localDriverPreferences: StateFlow<DriverPreferences> = _localDriverPreferences.asStateFlow()
 
     private fun loadBackupSettings(): BackupStorageSettings {
+        // One-time switch to casual directions: rally pace notes were the old default, and a
+        // proper rally voice comes later. Drivers can still pick pace notes in Settings.
+        if (!prefs.getBoolean(KEY_CASUAL_VOICE_APPLIED, false)) {
+            prefs.edit()
+                .putString(KEY_VOICE_STYLE, VoiceDirectionStyle.CASUAL.name)
+                .putBoolean(KEY_CASUAL_VOICE_APPLIED, true)
+                .apply()
+        }
         val rawPath = prefs.getString(KEY_CUSTOM_AVATAR_PATH, null)?.takeIf { path ->
             path.isNotBlank() && File(path).exists()
         }
@@ -72,7 +99,16 @@ class LocalBackupPreferencesStore(context: Context) {
             driveFolderId = prefs.getString(KEY_DRIVE_FOLDER_ID, null)?.takeIf { it.isNotBlank() },
             driveFolderName = prefs.getString(KEY_DRIVE_FOLDER_NAME, null)?.takeIf { it.isNotBlank() },
             lastDriveBackupAtMs = prefs.getLong(KEY_LAST_DRIVE_BACKUP, 0L),
-            timeStagesOverLimit = prefs.getBoolean(KEY_TIME_STAGES_OVER_LIMIT, false)
+            timeStagesOverLimit = prefs.getBoolean(KEY_TIME_STAGES_OVER_LIMIT, false),
+            voiceDirectionsEnabled = prefs.getBoolean(KEY_VOICE_DIRECTIONS, true),
+            voiceDirectionStyle = VoiceDirectionStyle.fromKey(prefs.getString(KEY_VOICE_STYLE, null)),
+            voiceName = prefs.getString(KEY_VOICE_NAME, null)?.takeIf { it.isNotBlank() },
+            voiceRate = prefs.getFloat(KEY_VOICE_RATE, 1.0f).coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX),
+            voicePitch = prefs.getFloat(KEY_VOICE_PITCH, 1.0f).coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX),
+            autoDriveDetection = prefs.getBoolean(KEY_AUTO_DRIVE, true),
+            pauseMusicForDirections = prefs.getBoolean(KEY_PAUSE_MUSIC, false),
+            calloutTiming = com.kudari.app.navigation.CalloutTiming.fromKey(prefs.getString(KEY_CALLOUT_TIMING, null)),
+            showSpeedLimits = prefs.getBoolean(KEY_SHOW_SPEED_LIMITS, true)
         )
     }
 
@@ -130,6 +166,53 @@ class LocalBackupPreferencesStore(context: Context) {
     fun setTimeStagesOverLimit(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_TIME_STAGES_OVER_LIMIT, enabled).apply()
         _backupSettings.update { it.copy(timeStagesOverLimit = enabled) }
+    }
+
+    fun setVoiceDirectionsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VOICE_DIRECTIONS, enabled).apply()
+        _backupSettings.update { it.copy(voiceDirectionsEnabled = enabled) }
+    }
+
+    fun setVoiceDirectionStyle(style: VoiceDirectionStyle) {
+        prefs.edit().putString(KEY_VOICE_STYLE, style.name).apply()
+        _backupSettings.update { it.copy(voiceDirectionStyle = style) }
+    }
+
+    fun setVoiceName(name: String?) {
+        prefs.edit().putString(KEY_VOICE_NAME, name).apply()
+        _backupSettings.update { it.copy(voiceName = name) }
+    }
+
+    fun setVoiceRate(rate: Float) {
+        val safe = rate.coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX)
+        prefs.edit().putFloat(KEY_VOICE_RATE, safe).apply()
+        _backupSettings.update { it.copy(voiceRate = safe) }
+    }
+
+    fun setVoicePitch(pitch: Float) {
+        val safe = pitch.coerceIn(VOICE_TUNE_MIN, VOICE_TUNE_MAX)
+        prefs.edit().putFloat(KEY_VOICE_PITCH, safe).apply()
+        _backupSettings.update { it.copy(voicePitch = safe) }
+    }
+
+    fun setPauseMusicForDirections(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_PAUSE_MUSIC, enabled).apply()
+        _backupSettings.update { it.copy(pauseMusicForDirections = enabled) }
+    }
+
+    fun setAutoDriveDetection(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_DRIVE, enabled).apply()
+        _backupSettings.update { it.copy(autoDriveDetection = enabled) }
+    }
+
+    fun setCalloutTiming(timing: com.kudari.app.navigation.CalloutTiming) {
+        prefs.edit().putString(KEY_CALLOUT_TIMING, timing.name).apply()
+        _backupSettings.update { it.copy(calloutTiming = timing) }
+    }
+
+    fun setShowSpeedLimits(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_SPEED_LIMITS, enabled).apply()
+        _backupSettings.update { it.copy(showSpeedLimits = enabled) }
     }
 
     fun setShowCurrentSpeedWhileDriving(enabled: Boolean) {
@@ -251,5 +334,18 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_DRIVE_FOLDER_NAME = "drive_backup_folder_name"
         private const val KEY_LAST_DRIVE_BACKUP = "drive_last_backup_at_ms"
         private const val KEY_TIME_STAGES_OVER_LIMIT = "time_stages_over_limit"
+        private const val KEY_VOICE_DIRECTIONS = "voice_directions_enabled"
+        private const val KEY_VOICE_STYLE = "voice_direction_style"
+        private const val KEY_CASUAL_VOICE_APPLIED = "casual_voice_default_applied"
+        private const val KEY_VOICE_NAME = "voice_name"
+        private const val KEY_VOICE_RATE = "voice_rate"
+        private const val KEY_VOICE_PITCH = "voice_pitch"
+        private const val KEY_AUTO_DRIVE = "auto_drive_detection"
+        private const val KEY_PAUSE_MUSIC = "pause_music_for_directions"
+        private const val KEY_CALLOUT_TIMING = "callout_timing"
+        private const val KEY_SHOW_SPEED_LIMITS = "show_speed_limits"
+        /** Range of the speed and pitch sliders. */
+        const val VOICE_TUNE_MIN = 0.5f
+        const val VOICE_TUNE_MAX = 2.0f
     }
 }

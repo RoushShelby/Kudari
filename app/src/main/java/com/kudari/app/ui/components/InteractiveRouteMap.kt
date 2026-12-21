@@ -4,6 +4,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import android.graphics.Paint
 import android.graphics.PointF
 import androidx.compose.animation.core.Animatable
@@ -118,6 +122,7 @@ import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sinh
+import kotlin.math.roundToInt
 import kotlin.math.tan
 
 private const val TILE_SIZE_PX = 256.0
@@ -127,8 +132,22 @@ private const val MAX_ZOOM = 19.5
 /** Camera pitch used by the tilted 3D view, in degrees. */
 const val MAP_3D_TILT_DEG = 58f
 
-/** Frame rate for the follow camera and map rendering. Kept low to save battery and heat. */
-private const val MAP_FPS = 30
+/**
+ * The phone's fastest screen refresh rate (60, 90, 120 Hz...). The map and follow camera run at
+ * this rate so the map is as smooth as the screen allows at speed.
+ */
+@Suppress("DEPRECATION")
+private fun maxDisplayRefreshHz(context: Context): Int {
+    val display = (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
+    val best = display?.supportedModes?.maxOfOrNull { it.refreshRate } ?: display?.refreshRate ?: 60f
+    return best.roundToInt().coerceAtLeast(60)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 /** Below this speed with no route shown, the GPS pulse holds still to save battery. */
 private const val OVERLAY_IDLE_SPEED_MPH = 2.0
@@ -192,6 +211,15 @@ class MapCameraState(
         val wx = lngToWorldX(centerLng, worldSize) + ox
         val wy = latToWorldY(centerLat, worldSize) + oy
         return worldYToLat(wy, worldSize).coerceIn(-85.0, 85.0) to wrapLng(worldXToLng(wx, worldSize))
+    }
+
+    /**
+     * Rough distance in meters from the middle of the map to a corner of a [viewportW] x
+     * [viewportH] pixel view: how much ground is on screen. Search uses it to look there first.
+     */
+    fun viewRadiusMeters(viewportW: Float, viewportH: Float): Double {
+        val metersPerPixel = 40_075_016.686 * cos(Math.toRadians(centerLat)) / worldSizeAt(zoomLevel)
+        return metersPerPixel * kotlin.math.hypot(viewportW.toDouble(), viewportH.toDouble()) / 2.0
     }
 
     fun zoomBy(delta: Double) {
@@ -549,10 +577,11 @@ fun InteractiveRouteMap(
         var lastFrameMs = 0L
         var idle = false
         while (isActive) {
-            // Move the camera at MAP_FPS rather than every display frame: each camera move makes
-            // MapLibre redraw the tilted 3D map, and 30 fps still looks smooth for a car on a map.
             // With nothing moving, check far less often.
-            delay(if (idle) 150L else 1000L / MAP_FPS)
+            if (idle) delay(150L)
+            // While moving, step on every display frame (vsync), at the screen's full refresh rate.
+            // A fixed delay() before each frame landed between vsyncs, so camera moves came at
+            // uneven 33/50 ms gaps and the map stuttered at speed.
             withFrameMillis { frameMs ->
                 val dtSec = if (lastFrameMs == 0L) 0.016 else ((frameMs - lastFrameMs) / 1000.0).coerceIn(0.001, 0.1)
                 lastFrameMs = frameMs
@@ -647,21 +676,10 @@ fun InteractiveRouteMap(
             places = shownPois
         )
 
-        // Layer 2: Rally waypoint pins for nearby POIs, projected through the live camera.
-        PoiPinsCanvas(
-            cameraState = cameraState,
-            bridge = bridge,
-            tiltState = tiltState,
-            focusFractionState = focusFractionState,
-            isDarkTheme = isDarkTheme,
-            ringColor = mapStyle.resolveVectorTheme(isDarkTheme)?.ground ?: Color(0xFF10141C),
-            nearbyPois = shownPois,
-            renderedPoiTargets = renderedPoiTargets,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // Layer 3: Lightweight Live Telemetry, Routes, Reports & Animated GPS Puck Overlay
+        // Layer 2: route lines and the driven trail, under the place pins so a line never cuts
+        // through a name like "McDonald's".
         LiveMapOverlayCanvas(
+            part = OverlayPart.LINES,
             cameraState = cameraState,
             bridge = bridge,
             tiltState = tiltState,
@@ -683,7 +701,44 @@ fun InteractiveRouteMap(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Layer 4: Transparent gesture surface on top, so pans, pinches, rotations, taps and long
+        // Layer 3: Rally waypoint pins for nearby POIs, projected through the live camera.
+        PoiPinsCanvas(
+            cameraState = cameraState,
+            bridge = bridge,
+            tiltState = tiltState,
+            focusFractionState = focusFractionState,
+            isDarkTheme = isDarkTheme,
+            ringColor = mapStyle.resolveVectorTheme(isDarkTheme)?.ground ?: Color(0xFF10141C),
+            nearbyPois = shownPois,
+            renderedPoiTargets = renderedPoiTargets,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Layer 4: alerts, destination and stage markers and the GPS puck, above the place pins.
+        LiveMapOverlayCanvas(
+            part = OverlayPart.MARKERS,
+            cameraState = cameraState,
+            bridge = bridge,
+            tiltState = tiltState,
+            focusFractionState = focusFractionState,
+            lineStyle = lineStyle,
+            lineColor = lineColor,
+            lineWidthDp = lineWidthDp,
+            currentLocationState = smoothedLocation,
+            compassHeadingState = compassHeading,
+            trackedPath = trackedPath,
+            activeSpeedLimitMph = activeSpeedLimitMph,
+            routeOptions = routeOptions,
+            selectedRouteIndex = selectedRouteIndex,
+            selectedDestination = selectedDestination,
+            roadReports = roadReports,
+            osmMarkers = osmMarkers,
+            customStart = customStart,
+            customFinish = customFinish,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Layer 5: Transparent gesture surface on top, so pans, pinches, rotations, taps and long
         // presses always drive MapCameraState (the GL map never handles touches itself).
         Box(
             modifier = Modifier
@@ -692,12 +747,50 @@ fun InteractiveRouteMap(
                     val tapSlopPx = 8.dp.toPx()
                     val pinHitRadiusPx = 30.dp.toPx()
                     val labelHitHalfHeightPx = 18.dp.toPx()
+                    // Multi-tap zoom: double tap zooms in one level, triple tap zooms out one level.
+                    // The double-tap zoom waits out the double-tap window so a third tap can turn
+                    // it into a zoom out instead of zooming in and then back out.
+                    val multiTapSlopPx = 40.dp.toPx()
+                    val multiTapWindowMs = viewConfiguration.doubleTapTimeoutMillis
+                    var tapCount = 0
+                    var lastTapUpMs = 0L
+                    var lastTapPos = Offset.Zero
+                    var pendingDoubleTap: Job? = null
+                    var tapZoomJob: Job? = null
+                    fun animateTapZoom(at: Offset, levels: Double) {
+                        val w = size.width.toFloat()
+                        val h = size.height.toFloat()
+                        // While following the car, zoom around the screen center and keep following.
+                        val anchor = if (followGpsState.value) Offset(w / 2f, h / 2f) else at
+                        tapZoomJob?.cancel()
+                        tapZoomJob = scope.launch {
+                            val durationNs = 260_000_000L
+                            var startNs = 0L
+                            var applied = 0.0
+                            while (isActive && applied != levels) {
+                                withFrameNanos { frameNs ->
+                                    if (startNs == 0L) startNs = frameNs
+                                    val t = ((frameNs - startNs).toDouble() / durationNs).coerceIn(0.0, 1.0)
+                                    val eased = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+                                    val target = levels * eased
+                                    val before = cameraState.zoomLevel
+                                    cameraState.applyGesture(bridge, anchor, anchor, target - applied, 0.0, w, h)
+                                    applied = if (t >= 1.0 || (cameraState.zoomLevel == before && target != applied)) {
+                                        levels
+                                    } else {
+                                        target
+                                    }
+                                }
+                            }
+                        }
+                    }
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         onMapTouchState.value(true)
                         val downPos = down.position
                         flingJob?.cancel()
                         flingJob = null
+                        tapZoomJob?.cancel()
                         val w = size.width.toFloat()
                         val h = size.height.toFloat()
                         val screenCenter = Offset(w / 2f, h / 2f)
@@ -807,10 +900,38 @@ fun InteractiveRouteMap(
                             if (event.changes.none { it.pressed }) break
                         }
 
+                        if (longPressFired || didMove || didMultiTouch) {
+                            // Anything but a clean tap ends a double/triple tap sequence.
+                            pendingDoubleTap?.cancel()
+                            pendingDoubleTap = null
+                            tapCount = 0
+                        }
                         if (longPressFired) {
                             // Long press handled: no tap, no fling.
                         } else if (!didMove && !didMultiTouch) {
-                            // Hit-test visible POI pins & labels for one-tap routing
+                            val inSequence = tapCount > 0 &&
+                                lastEventMs - lastTapUpMs <= multiTapWindowMs &&
+                                hypot(downPos.x - lastTapPos.x, downPos.y - lastTapPos.y) <= multiTapSlopPx
+                            tapCount = if (inSequence) tapCount + 1 else 1
+                            lastTapUpMs = lastEventMs
+                            lastTapPos = downPos
+                            when (tapCount) {
+                                2 -> {
+                                    pendingDoubleTap?.cancel()
+                                    pendingDoubleTap = scope.launch {
+                                        delay(multiTapWindowMs)
+                                        tapCount = 0
+                                        animateTapZoom(downPos, 1.0)
+                                    }
+                                }
+                                3 -> {
+                                    pendingDoubleTap?.cancel()
+                                    pendingDoubleTap = null
+                                    tapCount = 0
+                                    animateTapZoom(downPos, -1.0)
+                                }
+                            }
+                            // Hit-test visible POI pins & labels for one-tap routing (first tap only)
                             var bestTarget: RenderedPoiTarget? = null
                             var bestDist = Float.MAX_VALUE
                             for (i in 0 until renderedPoiTargets.size) {
@@ -826,7 +947,7 @@ fun InteractiveRouteMap(
                                     }
                                 }
                             }
-                            if (bestTarget != null) {
+                            if (bestTarget != null && tapCount == 1) {
                                 onPoiTappedState.value(bestTarget.poi)
                             }
                         } else if (didMultiTouch) {
@@ -923,8 +1044,30 @@ private fun MapLibreBaseMap(
             .compassEnabled(false)
         MapView(context, options).apply {
             onCreate(null)
-            // The camera only moves at MAP_FPS, so rendering faster just burns battery and heat.
-            setMaximumFps(MAP_FPS)
+            // Render as fast as the screen refreshes, matching the follow camera, so the map never
+            // lags the Compose puck and route drawn over it.
+            setMaximumFps(maxDisplayRefreshHz(context))
+        }
+    }
+
+    // Many phones (adaptive refresh) keep an app at 60 Hz unless it asks for more. While the map
+    // is on screen, ask for the screen's fastest mode at the current resolution.
+    DisposableEffect(context) {
+        val window = context.findActivity()?.window
+        @Suppress("DEPRECATION")
+        val display = (context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay
+        val previousModeId = window?.attributes?.preferredDisplayModeId ?: 0
+        val current = display?.mode
+        val fastest = display?.supportedModes
+            ?.filter { current == null || (it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight) }
+            ?.maxByOrNull { it.refreshRate }
+        if (window != null && fastest != null) {
+            window.attributes = window.attributes.also { it.preferredDisplayModeId = fastest.modeId }
+        }
+        onDispose {
+            if (window != null && fastest != null) {
+                window.attributes = window.attributes.also { it.preferredDisplayModeId = previousModeId }
+            }
         }
     }
 
@@ -1095,6 +1238,7 @@ private fun PoiPinsCanvas(
     val poiTagBgPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL } }
     val poiTagBorderPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE } }
     val iconPainters: Map<PoiCategory, Painter> = PoiCategory.entries.associateWith { rememberVectorPainter(it.icon) }
+    val rallyStyle = com.kudari.app.ui.theme.isRallyUi
 
     Canvas(modifier = modifier) {
         val zoomLevel = cameraState.zoomLevel
@@ -1141,14 +1285,24 @@ private fun PoiPinsCanvas(
                 poiTagBorderPaint = poiTagBorderPaint,
                 iconPainters = iconPainters,
                 poiShadowShapePath = poiShadowShapePath,
-                poiMarkerShapePath = poiMarkerShapePath
+                poiMarkerShapePath = poiMarkerShapePath,
+                rallyStyle = rallyStyle
             )
         }
     }
 }
 
+/** The overlay is drawn in two parts, with the place pins between them. */
+private enum class OverlayPart {
+    /** Route choices, the active route and the driven trail. */
+    LINES,
+    /** Road alerts, destination and stage markers, and the GPS puck. */
+    MARKERS
+}
+
 @Composable
 private fun LiveMapOverlayCanvas(
+    part: OverlayPart,
     cameraState: MapCameraState,
     bridge: MapLibreCameraBridge,
     tiltState: State<Float>,
@@ -1292,67 +1446,70 @@ private fun LiveMapOverlayCanvas(
             }
         }
 
-        // 1. Real-Time Traffic Route Alternatives & Recommended Route
-        routeOptions.forEachIndexed { idx, route ->
-            if (route.points.size >= 2 && idx != selectedRouteIndex) {
-                fillPath(reusableAltPath, projectRuns(route.points))
-                drawPath(
-                    path = reusableAltPath,
-                    color = Color(0xFF71717A).copy(alpha = 0.45f),
-                    style = Stroke(
-                        width = 6.dp.toPx(),
-                        cap = StrokeCap.Round,
-                        join = StrokeJoin.Round,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
+        if (part == OverlayPart.LINES) {
+            // 1. Real-Time Traffic Route Alternatives & Recommended Route
+            routeOptions.forEachIndexed { idx, route ->
+                if (route.points.size >= 2 && idx != selectedRouteIndex) {
+                    fillPath(reusableAltPath, projectRuns(route.points))
+                    drawPath(
+                        path = reusableAltPath,
+                        color = Color(0xFF71717A).copy(alpha = 0.45f),
+                        style = Stroke(
+                            width = 6.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), 0f)
+                        )
                     )
+                }
+            }
+
+            val activeRoute = routeOptions.getOrNull(selectedRouteIndex)
+            if (activeRoute != null && activeRoute.points.size >= 2) {
+                val routeColor = when (activeRoute.congestionLevel) {
+                    CongestionLevel.CLEAR -> ElectricCyan
+                    CongestionLevel.MODERATE -> SolarAmber
+                    CongestionLevel.HEAVY -> SignalCrimson
+                }
+                fillPath(reusableRoutePath, projectRuns(activeRoute.points))
+                drawPath(
+                    path = reusableRoutePath,
+                    color = Color(0xFF0B0E14).copy(alpha = 0.75f),
+                    style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = reusableRoutePath,
+                    color = routeColor,
+                    style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
             }
-        }
 
-        val activeRoute = routeOptions.getOrNull(selectedRouteIndex)
-        if (activeRoute != null && activeRoute.points.size >= 2) {
-            val routeColor = when (activeRoute.congestionLevel) {
-                CongestionLevel.CLEAR -> ElectricCyan
-                CongestionLevel.MODERATE -> SolarAmber
-                CongestionLevel.HEAVY -> SignalCrimson
-            }
-            fillPath(reusableRoutePath, projectRuns(activeRoute.points))
-            drawPath(
-                path = reusableRoutePath,
-                color = Color(0xFF0B0E14).copy(alpha = 0.75f),
-                style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-            drawPath(
-                path = reusableRoutePath,
-                color = routeColor,
-                style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-        }
-
-        // 2. Interchangeable Live Tracked GPS Route Line
-        if (trackedPath.size >= 2) {
-            // Keep the trail attached to the gliding puck between GPS fixes.
-            val puck = currentLocation
-            val last = trackedPath.last()
-            val trail = if (puck != null &&
-                GpsTelemetryManager.haversineMeters(last.lat, last.lng, puck.lat, puck.lng) in 0.5..80.0
-            ) {
-                trackedPath + puck
-            } else {
-                trackedPath
-            }
-            projectRuns(trail).forEach { run ->
-                drawInterchangeableRouteLine(
-                    points = run,
-                    lineStyle = lineStyle,
-                    baseColor = lineColor.color,
-                    strokeWidthPx = lineWidthDp.dp.toPx(),
-                    speedLimitMph = activeSpeedLimitMph.toDouble(),
-                    dashPhase = dashPhaseState.value,
-                    reusablePath = reusableTrackPath
-                )
+            // 2. Interchangeable Live Tracked GPS Route Line
+            if (trackedPath.size >= 2) {
+                // Keep the trail attached to the gliding puck between GPS fixes.
+                val puck = currentLocation
+                val last = trackedPath.last()
+                val trail = if (puck != null &&
+                    GpsTelemetryManager.haversineMeters(last.lat, last.lng, puck.lat, puck.lng) in 0.5..80.0
+                ) {
+                    trackedPath + puck
+                } else {
+                    trackedPath
+                }
+                projectRuns(trail).forEach { run ->
+                    drawInterchangeableRouteLine(
+                        points = run,
+                        lineStyle = lineStyle,
+                        baseColor = lineColor.color,
+                        strokeWidthPx = lineWidthDp.dp.toPx(),
+                        speedLimitMph = activeSpeedLimitMph.toDouble(),
+                        dashPhase = dashPhaseState.value,
+                        reusablePath = reusableTrackPath
+                    )
+                }
             }
         }
+        if (part == OverlayPart.LINES) return@Canvas
 
         // 3. Road alerts (driver reports + mapped speed cameras etc.): a colored badge with a white
         // icon on a small pointer whose tip sits on the spot. Driver reports also get a soft
@@ -1554,7 +1711,8 @@ private fun DrawScope.drawPoiOverlayPass(
     poiTagBorderPaint: Paint,
     iconPainters: Map<PoiCategory, Painter>,
     poiShadowShapePath: Path,
-    poiMarkerShapePath: Path
+    poiMarkerShapePath: Path,
+    rallyStyle: Boolean = true
 ) {
     val maxPois = when {
         zoomLevel >= 15.6 -> 24
@@ -1598,6 +1756,113 @@ private fun DrawScope.drawPoiOverlayPass(
         poiDiamondPath.close()
     }
 
+    fun drawPoiIcon(poi: MapPoiItem, cx: Float, cy: Float, iconPx: Float, tint: Color) {
+        iconPainters[poi.category]?.let { painter ->
+            translate(left = cx - iconPx / 2f, top = cy - iconPx / 2f) {
+                with(painter) {
+                    draw(
+                        size = androidx.compose.ui.geometry.Size(iconPx, iconPx),
+                        colorFilter = ColorFilter.tint(tint)
+                    )
+                }
+            }
+        }
+    }
+
+    // Rally: a route-book stage board. Black diamond marker with a livery-colored edge, and a
+    // chamfered plate with a color bar, the category code in mono and the name in caps.
+    fun drawRallyPoi(
+        nc: android.graphics.Canvas,
+        poi: MapPoiItem,
+        sx: Float,
+        sy: Float,
+        label: String,
+        tagLeft: Float,
+        tagRight: Float,
+        accent: Color
+    ) {
+        val plate = if (isDarkTheme) Color(0xF00B0F17) else Color(0xF5FFFFFF)
+        val ink = if (isDarkTheme) Color(0xFFF4F4F5) else Color(0xFF0B0F17)
+        val cut = 5.dp.toPx()
+        val top = sy - tagHalfH
+        val bottom = sy + tagHalfH
+        // Plate shadow, then plate (cut top-right and bottom-left corners)
+        poiDiamondPath.rewind()
+        poiDiamondPath.moveTo(tagLeft, top + shadowOffY)
+        poiDiamondPath.lineTo(tagRight - cut, top + shadowOffY)
+        poiDiamondPath.lineTo(tagRight, top + cut + shadowOffY)
+        poiDiamondPath.lineTo(tagRight, bottom + shadowOffY)
+        poiDiamondPath.lineTo(tagLeft + cut, bottom + shadowOffY)
+        poiDiamondPath.lineTo(tagLeft, bottom - cut + shadowOffY)
+        poiDiamondPath.close()
+        nc.drawPath(poiDiamondPath, poiShadowPaint)
+        poiDiamondPath.offset(0f, -shadowOffY)
+        poiTagBgPaint.color = plate.toArgb()
+        nc.drawPath(poiDiamondPath, poiTagBgPaint)
+        poiTagBorderPaint.color = accent.copy(alpha = 0.7f).toArgb()
+        nc.drawPath(poiDiamondPath, poiTagBorderPaint)
+        // Livery bar on the left edge
+        poiPinFillPaint.color = accent.toArgb()
+        poiTagRectF.set(tagLeft, top + 2.dp.toPx(), tagLeft + 2.5.dp.toPx(), bottom - cut)
+        nc.drawRect(poiTagRectF, poiPinFillPaint)
+        // Text: CODE in mono + NAME in caps
+        val code = poi.category.rallyCode
+        poiCodePaint.color = accent.toArgb()
+        val textX = tagLeft + tagPadLeft
+        nc.drawText(code, textX, sy + poiCodePx * 0.36f, poiCodePaint)
+        poiLabelPaint.color = ink.toArgb()
+        poiLabelPaint.letterSpacing = 0.04f
+        nc.drawText(label, textX + poiCodePaint.measureText(code) + codeGap, sy + poiTextPx * 0.34f, poiLabelPaint)
+        // Diamond marker
+        setDiamondPath(sx, sy + shadowOffY, diamondR + 0.8f)
+        nc.drawPath(poiDiamondPath, poiShadowPaint)
+        setDiamondPath(sx, sy, diamondR)
+        poiPinFillPaint.color = Color(0xFF0B0F17).toArgb()
+        nc.drawPath(poiDiamondPath, poiPinFillPaint)
+        poiPinBorderPaint.color = accent.toArgb()
+        poiPinBorderPaint.strokeWidth = 2.dp.toPx()
+        nc.drawPath(poiDiamondPath, poiPinBorderPaint)
+        drawPoiIcon(poi, sx, sy, diamondR * 0.95f, accent)
+    }
+
+    // Minimal: quiet and premium. A solid category dot with a crisp ring and a soft shadow, and a
+    // neutral pill label with a hairline border, like a shadcn badge.
+    fun drawMinimalPoi(
+        nc: android.graphics.Canvas,
+        poi: MapPoiItem,
+        sx: Float,
+        sy: Float,
+        label: String,
+        tagLeft: Float,
+        tagRight: Float,
+        accent: Color
+    ) {
+        val pill = if (isDarkTheme) Color(0xF218181B) else Color(0xF7FFFFFF)
+        val hairline = if (isDarkTheme) Color(0xFF3F3F46) else Color(0xFFE4E4E7)
+        val ink = if (isDarkTheme) Color(0xFFFAFAFA) else Color(0xFF18181B)
+        val ring = if (isDarkTheme) Color(0xFF09090B) else Color.White
+        val r = diamondR * 0.9f
+        // Label pill
+        poiTagRectF.set(tagLeft, sy - tagHalfH + shadowOffY, tagRight, sy + tagHalfH + shadowOffY)
+        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiShadowPaint)
+        poiTagRectF.set(tagLeft, sy - tagHalfH, tagRight, sy + tagHalfH)
+        poiTagBgPaint.color = pill.toArgb()
+        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiTagBgPaint)
+        poiTagBorderPaint.color = hairline.toArgb()
+        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiTagBorderPaint)
+        poiLabelPaint.color = ink.toArgb()
+        poiLabelPaint.letterSpacing = 0f
+        nc.drawText(label, tagLeft + tagPadLeft, sy + poiTextPx * 0.34f, poiLabelPaint)
+        // Dot marker: soft shadow, ring, fill, white glyph
+        poiPinFillPaint.color = android.graphics.Color.argb(40, 0, 0, 0)
+        nc.drawCircle(sx, sy + shadowOffY * 1.5f, r + 2.5.dp.toPx(), poiPinFillPaint)
+        poiPinFillPaint.color = ring.toArgb()
+        nc.drawCircle(sx, sy, r + 2.dp.toPx(), poiPinFillPaint)
+        poiPinFillPaint.color = accent.toArgb()
+        nc.drawCircle(sx, sy, r, poiPinFillPaint)
+        drawPoiIcon(poi, sx, sy, r * 1.15f, Color.White)
+    }
+
     fun tryDrawSinglePoi(
         sx: Float,
         sy: Float,
@@ -1609,8 +1874,12 @@ private fun DrawScope.drawPoiOverlayPass(
         val dedupName = poi.name.lowercase(Locale.US)
         if (dedupName in drawnNames) return
 
-        val displayLabel = if (poi.name.length > 19) "${poi.name.take(17).trimEnd()}…" else poi.name
-        val textW = poiLabelPaint.measureText(displayLabel)
+        val shortName = if (poi.name.length > 19) "${poi.name.take(17).trimEnd()}…" else poi.name
+        val displayLabel = if (rallyStyle) shortName.uppercase(Locale.US) else shortName
+        poiLabelPaint.letterSpacing = if (rallyStyle) 0.04f else 0f
+        poiLabelPaint.typeface = if (rallyStyle) RALLY_POI_TYPEFACE else MINIMAL_POI_TYPEFACE
+        val codeW = if (rallyStyle) poiCodePaint.measureText(poi.category.rallyCode) + codeGap else 0f
+        val textW = poiLabelPaint.measureText(displayLabel) + codeW
 
         val tagLeft = sx + diamondR + 3.dp.toPx()
         val labelStartX = tagLeft + tagPadLeft
@@ -1633,35 +1902,10 @@ private fun DrawScope.drawPoiOverlayPass(
         drawnPoiCount += 1
 
         val accentColor = if (isDarkTheme) poi.category.pinColorDark else poi.category.pinColorLight
-
-        // 1. Name label pill beside the marker
-        poiTagRectF.set(tagLeft, sy - tagHalfH + shadowOffY, tagRight, sy + tagHalfH + shadowOffY)
-        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiShadowPaint)
-        poiTagRectF.set(tagLeft, sy - tagHalfH, tagRight, sy + tagHalfH)
-        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiTagBgPaint)
-        poiTagBorderPaint.color = accentColor.copy(alpha = if (isDarkTheme) 0.55f else 0.45f).toArgb()
-        nc.drawRoundRect(poiTagRectF, tagHalfH, tagHalfH, poiTagBorderPaint)
-        nc.drawText(displayLabel, labelStartX, sy + poiTextPx * 0.34f, poiLabelPaint)
-
-        // 2. Category marker: its own shape and color (circle = food, diamond = gas, ...)
-        val shadowPath = poiShapePath(poi.category.shape, sx, sy + shadowOffY, diamondR + 0.5f, poiShadowShapePath).asAndroidPath()
-        nc.drawPath(shadowPath, poiShadowPaint)
-        val shapePath = poiShapePath(poi.category.shape, sx, sy, diamondR, poiMarkerShapePath).asAndroidPath()
-        poiPinFillPaint.color = accentColor.toArgb()
-        nc.drawPath(shapePath, poiPinFillPaint)
-        nc.drawPath(shapePath, poiPinBorderPaint)
-
-        // 3. White category icon inside the marker
-        iconPainters[poi.category]?.let { painter ->
-            val iconPx = diamondR * 1.05f
-            translate(left = sx - iconPx / 2f, top = sy - iconPx / 2f) {
-                with(painter) {
-                    draw(
-                        size = androidx.compose.ui.geometry.Size(iconPx, iconPx),
-                        colorFilter = ColorFilter.tint(Color.White)
-                    )
-                }
-            }
+        if (rallyStyle) {
+            drawRallyPoi(nc, poi, sx, sy, displayLabel, tagLeft, tagRight, accentColor)
+        } else {
+            drawMinimalPoi(nc, poi, sx, sy, displayLabel, tagLeft, tagRight, accentColor)
         }
 
         renderedPoiTargets.add(
@@ -1859,3 +2103,7 @@ private fun worldYToLat(worldY: Double, worldSize: Double): Double {
     val n = PI - 2.0 * PI * worldY / worldSize
     return Math.toDegrees(atan(sinh(n)))
 }
+
+// Lazy: Android typefaces can't be built in plain JVM unit tests that load this file.
+private val RALLY_POI_TYPEFACE: Typeface by lazy { Typeface.create("sans-serif-condensed", Typeface.BOLD) }
+private val MINIMAL_POI_TYPEFACE: Typeface by lazy { Typeface.create("sans-serif-medium", Typeface.NORMAL) }

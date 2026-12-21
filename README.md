@@ -37,10 +37,12 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 - **Map looks**: Minimal (clean screens and a neutral grey map), Rally (stage styling with a dirt-road 3D world map) and Modern (a themed map with 3D buildings), plus satellite imagery.
 - **Interchangeable route lines**: Neon Glow, Speed Heat (green to red by speed), Tactical Dash, Pulse Dots and Twin Rail, in your choice of color and thickness.
 - **Rally pace notes** that turn your route into stage-style callouts for the corners ahead.
-- **Speed limits** shown as a road sign next to your speed, with a warning and an optional haptic buzz when you go over.
+- **Speed limits** from OpenStreetMap, matched to the road you're on by position, heading and continuity. Untagged pieces of a road take its posted limit; anything else is marked EST as a guess from the road type. Can be turned off in Settings.
+- **Rally stages**: long-press a start and a finish, save the stage, and every corner is called like real pace notes. Callouts can come Very early, Early, Normal or Late. Each run is timed against a ghost of your best, and going 3 mph over a posted limit for 20 seconds ends the run.
+- **Auto start and stop**: a drive starts once you're clearly driving and saves after five minutes parked.
 - **Imperial or metric** units (mph or km/h).
 - **G meter** showing lateral and longitudinal g-force in real time.
-- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark.
+- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. Typos are forgiven ("McDonnalds" finds McDonald's).
 - **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute.
 - **Background recording** that keeps tracking with the screen off.
 
@@ -48,6 +50,9 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 - **Trip stats**: distance, elapsed time, max and average speed, and speeding graphs.
 - **Replays** that redraw a trip on the map, with a scrubber you can drag to any point.
 - **Rename and delete** any trip.
+- **Share card**: save or share a picture of a trip in four styles, light or dark.
+- **GPX export and import** for trips and rally stages.
+- Drives under 10 seconds or 50 m aren't saved.
 
 ### Make it yours
 - **First-launch setup** to pick your theme before your first drive.
@@ -113,7 +118,7 @@ Read the full [privacy policy](PRIVACY.md).
 - Satellite imagery: Source: [Esri](https://www.esri.com/), Maxar, Earthstar Geographics, and the GIS User Community
 - Routing by [OSRM](https://project-osrm.org/)
 - Place search by [Nominatim](https://nominatim.org/) and [Photon](https://photon.komoot.io/) (Komoot)
-- Speed limits and road data from the [Overpass API](https://overpass-api.de/)
+- Road data from the [Overpass API](https://overpass-api.de/)
 - Live traffic incidents by [TomTom](https://developer.tomtom.com/traffic-api) (optional)
 - Fonts: [Geist](https://vercel.com/font) and [Saira Condensed](https://fonts.google.com/specimen/Saira+Condensed), both under the SIL Open Font License (see [`licenses/`](licenses))
 - UI design inspired by [shadcn/ui](https://ui.shadcn.com/) (MIT)
@@ -122,7 +127,7 @@ Full details of every library, font and service and its license are in [THIRD_PA
 
 ## Safety
 
-Map data, routes, traffic and speed limits may be inaccurate or out of date. Always obey posted signs, traffic laws and real road conditions, and never interact with your phone while driving. Kudari is for logging and enjoying your drives, not for racing on public roads.
+Map data, routes and traffic may be inaccurate or out of date. Always obey posted signs, traffic laws and real road conditions, and never interact with your phone while driving. Kudari is for logging and enjoying your drives, not for racing on public roads.
 
 ## License
 

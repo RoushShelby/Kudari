@@ -1,7 +1,7 @@
 package com.kudari.app
 
 import com.kudari.app.data.UpdateCheckWorker
-import com.kudari.app.ui.components.AppUpdatePrompt
+import com.kudari.app.ui.components.StartupUpdateDialogs
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.Close
@@ -44,11 +44,9 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.filled.AutoGraph
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.outlined.AutoGraph
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Traffic
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +78,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -111,15 +111,18 @@ import com.kudari.app.data.SavedPlacesStore
 import com.kudari.app.data.MapTileCache
 import com.kudari.app.data.ProfileAvatarMode
 import com.kudari.app.data.TrafficAndRoutingService
+import com.kudari.app.model.DriveRules
+import kotlinx.coroutines.delay
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.ui.components.SwipeRightToDismiss
 import androidx.compose.material3.Snackbar
 import com.kudari.app.model.RecordingState
+import com.kudari.app.model.RouteLineColor
+import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.tracking.DriveTrackingService
 import com.kudari.app.ui.screens.DriveMapScreen
 import com.kudari.app.ui.screens.FirstRunSetupScreen
 import com.kudari.app.ui.screens.SettingsScreen
-import com.kudari.app.ui.screens.TrafficRoutingScreen
 import com.kudari.app.ui.screens.TripStatsScreen
 import com.kudari.app.ui.components.RallyBottomBar
 import com.kudari.app.ui.components.RallyNavItem
@@ -128,16 +131,22 @@ import com.kudari.app.ui.theme.isRallyUi
 import com.kudari.app.ui.theme.AppThemeSettings
 import com.kudari.app.ui.theme.KudariTheme
 import com.kudari.app.ui.theme.LocalThemePreferencesStore
+import com.kudari.app.navigation.VoiceDirectionStyle
 import com.kudari.app.ui.theme.ThemePreferencesStore
 import com.kudari.app.ui.viewmodel.KudariViewModel
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Keep map tiles and other caches within about 200 MB.
+        com.kudari.app.data.StorageBudget.apply(this)
         val themeStore = ThemePreferencesStore(applicationContext)
         val backupPrefsStore = AppContainer.get(this).backupPrefsStore
         // Sideloaded installs: check once a day for a new release and notify.
         UpdateCheckWorker.schedule(applicationContext)
+        // Opened from "Open with" on an address or map link. Not again after a rotation, which
+        // re-delivers the same intent.
+        if (savedInstanceState == null) IncomingMapLinks.offer(intent)
 
         setContent {
             val themeSettings by themeStore.settings.collectAsStateWithLifecycle()
@@ -184,6 +193,36 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        IncomingMapLinks.offer(intent)
+    }
+}
+
+/**
+ * A place another app sent with "Open with" (a geo: or google.navigation: link), waiting for the
+ * drive screen to take it. singleTask in the manifest brings the running Kudari forward, so a
+ * second tap arrives in onNewIntent instead of opening another copy.
+ */
+internal object IncomingMapLinks {
+    private val _pending = kotlinx.coroutines.flow.MutableStateFlow<com.kudari.app.navigation.MapLink?>(null)
+    val pending: kotlinx.coroutines.flow.StateFlow<com.kudari.app.navigation.MapLink?> = _pending
+
+    fun offer(intent: android.content.Intent?) {
+        if (intent?.action != android.content.Intent.ACTION_VIEW) return
+        val scheme = intent.data?.scheme?.lowercase() ?: return
+        if (scheme !in com.kudari.app.navigation.MapLinkParser.SCHEMES) return
+        com.kudari.app.navigation.MapLinkParser.parse(intent.dataString)?.let { _pending.value = it }
+    }
+
+    /** Takes the waiting link, so it is used once. */
+    fun take(): com.kudari.app.navigation.MapLink? {
+        val link = _pending.value
+        _pending.value = null
+        return link
+    }
 }
 
 private enum class DriveTab(
@@ -193,7 +232,6 @@ private enum class DriveTab(
     val testTag: String
 ) {
     DRIVE(R.string.nav_drive, Icons.Filled.Navigation, Icons.Outlined.Navigation, "nav_tab_drive"),
-    TRAFFIC(R.string.nav_traffic, Icons.Filled.Traffic, Icons.Outlined.Traffic, "nav_tab_traffic"),
     STATS(R.string.nav_stats, Icons.Filled.AutoGraph, Icons.Outlined.AutoGraph, "nav_tab_stats"),
     SETTINGS(R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_settings")
 }
@@ -283,7 +321,11 @@ private fun KudariShell(
                     gpsManager = GpsTelemetryManager(app),
                     currentUserId = currentUserId,
                     savedPlacesStore = SavedPlacesStore(app),
-                    saveScope = AppContainer.get(app).appScope
+                    saveScope = AppContainer.get(app).appScope,
+                    voiceAnnouncer = AppContainer.get(app).voiceSpeaker,
+                    speedLimitEngine = AppContainer.get(app).speedLimitEngine,
+                    stageStore = AppContainer.get(app).stageStore,
+                    placeIndexFile = AppContainer.get(app).placeIndexFile
                 )
             }
         }
@@ -349,16 +391,44 @@ private fun KudariShell(
     // GPS and the drive tick running while it is off.
     val driveActive = session.recordingState != RecordingState.IDLE
     val hostView = LocalView.current
+    // One owner for keeping the screen awake (it used to be set in two places that undid each
+    // other): a running drive, a route being followed, or moving in the last five minutes.
+    val navigatingNow = session.selectedDestination != null && session.routeOptions.isNotEmpty()
+    var lastMovingAtMs by remember { mutableStateOf(0L) }
+    var awakeClock by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(session.currentSpeedMph) {
+        if (session.currentSpeedMph > DriveRules.MOVING_MPH) lastMovingAtMs = System.currentTimeMillis()
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            awakeClock = System.currentTimeMillis()
+        }
+    }
+    val keepAwake = DriveRules.keepScreenAwake(
+        driveActive = driveActive,
+        navigating = navigatingNow,
+        lastMovingAtMs = lastMovingAtMs,
+        nowMs = maxOf(awakeClock, lastMovingAtMs)
+    )
+    DisposableEffect(keepAwake) {
+        val window = (context as? ComponentActivity)?.window
+        if (keepAwake) {
+            window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            hostView.keepScreenOn = true
+        } else {
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            hostView.keepScreenOn = false
+        }
+        onDispose { }
+    }
     DisposableEffect(driveActive) {
         if (driveActive) {
-            hostView.keepScreenOn = true
             DriveTrackingService.start(context.applicationContext)
         } else {
-            hostView.keepScreenOn = false
             DriveTrackingService.stop(context.applicationContext)
         }
         onDispose {
-            hostView.keepScreenOn = false
             // Leaving the app for good ends the drive's view model, so end the service with it.
             // (A rotation or other config change also disposes, but must not stop tracking.)
             if ((context as? ComponentActivity)?.isFinishing == true) {
@@ -432,24 +502,69 @@ private fun KudariShell(
         val themeStore = LocalThemePreferencesStore.current
         FirstRunSetupScreen(
             materialColorsSupported = ThemePreferencesStore.dynamicColorSupported,
-            onFinish = { look, colors ->
+            onFinish = { look, colors, voiceStyle ->
                 viewModel.updatePreferences { it.copy(mapStyle = look.mapStyle.name) }
+                backupPrefsStore.setVoiceDirectionStyle(voiceStyle)
                 themeStore?.completeSetup(look.uiStyle, colors)
             }
         )
         return
     }
 
-    // Sideloaded installs: offer a newer GitHub release once per app start.
-    AppUpdatePrompt()
+    // A place sent from another app with "Open with": show it on the drive screen, routed.
+    val incomingLink by IncomingMapLinks.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(incomingLink) {
+        if (incomingLink == null) return@LaunchedEffect
+        val link = IncomingMapLinks.take() ?: return@LaunchedEffect
+        activeTab = DriveTab.DRIVE
+        selectedTrip = null
+        viewModel.openMapLink(link)
+    }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    // "What's new" after an update, then (sideloaded installs) the new-update pop-up.
+    StartupUpdateDialogs(
+        driving = session.recordingState != RecordingState.IDLE || session.currentSpeedMph > DriveRules.MOVING_MPH
+    )
+
+    // The bottom tab bar hides on the map while driving (a drive running, or faster than 5 mph)
+    // and comes back for a few seconds when the screen is touched.
+    var navPeekAtMs by remember { mutableStateOf(0L) }
+    var navPeeking by remember { mutableStateOf(false) }
+    LaunchedEffect(navPeekAtMs) {
+        if (navPeekAtMs > 0L) {
+            navPeeking = true
+            delay(DriveRules.NAV_BAR_PEEK_MS)
+            navPeeking = false
+        }
+    }
+    val hideTabs = activeTab == DriveTab.DRIVE && DriveRules.hideBottomBar(
+        driveActive = driveActive,
+        speedMph = session.currentSpeedMph,
+        peeking = navPeeking
+    )
+    val currentHideTabs by rememberUpdatedState(hideTabs)
+    val peekOnTouch = Modifier.pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                if (event.type == androidx.compose.ui.input.pointer.PointerEventType.Press && currentHideTabs) {
+                    navPeekAtMs = System.currentTimeMillis()
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().then(peekOnTouch)) {
         val useNavRail = maxWidth >= 560.dp || (maxWidth > maxHeight && maxHeight < 500.dp)
 
         if (useNavRail) {
             Row(modifier = Modifier.fillMaxSize()) {
-                NavigationRail(
+                // No camera-cutout inset: in landscape Android reserves a whole band down the
+                // left edge for a small camera hole, which pushed the rail's buttons right and left
+                // a wide empty strip. The status and navigation bars are still kept clear below.
+                if (!hideTabs) NavigationRail(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    windowInsets = WindowInsets(0, 0, 0, 0),
                     modifier = Modifier
                         .fillMaxHeight()
                         .statusBarsPadding()
@@ -482,7 +597,7 @@ private fun KudariShell(
                         )
                     }
                 }
-                VerticalDivider(
+                if (!hideTabs) VerticalDivider(
                     thickness = 1.dp,
                     color = MaterialTheme.colorScheme.outlineVariant
                 )
@@ -556,6 +671,11 @@ private fun KudariShell(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     val tabs = DriveTab.entries
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = !hideTabs,
+                        enter = androidx.compose.animation.expandVertically(expandFrom = Alignment.Top) + androidx.compose.animation.fadeIn(),
+                        exit = androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Top) + androidx.compose.animation.fadeOut()
+                    ) {
                     if (!isRallyUi) {
                         Column {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -608,6 +728,7 @@ private fun KudariShell(
                             if (tab != DriveTab.STATS) selectedTrip = null
                         }
                     )
+                    }
                 }
             ) { innerPadding ->
                 DriveTabBody(
@@ -713,14 +834,7 @@ private fun DriveTabBody(
                 viewModel = viewModel,
                 isDarkThemeActive = isDarkThemeActive,
                 onRequestLocationPermission = onRequestLocation,
-                onOpenTrafficTab = { onSwitchTab(DriveTab.TRAFFIC) },
                 onInspectSavedTrip = onSelectTrip
-            )
-
-            DriveTab.TRAFFIC -> TrafficRoutingScreen(
-                session = session,
-                viewModel = viewModel,
-                onOpenMap = { onSwitchTab(DriveTab.DRIVE) }
             )
 
             DriveTab.STATS -> TripStatsScreen(
@@ -737,10 +851,17 @@ private fun DriveTabBody(
                 onSelectTrip = onSelectTrip,
                 onClearSelectedTrip = onClearSelectedTrip,
                 onRenameTrip = { id, title -> viewModel.renameTrip(id, title) },
-                onDeleteTrip = { id -> viewModel.deleteTrip(id) }
+                onDeleteTrip = { id -> viewModel.deleteTrip(id) },
+                routeLineStyle = RouteLineStyle.fromKey(session.preferences.lineStyle),
+                routeLineColor = RouteLineColor.fromKey(session.preferences.lineColorKey)
             )
 
-            DriveTab.SETTINGS -> SettingsScreen(
+            DriveTab.SETTINGS -> {
+            val voiceSpeaker = AppContainer.get(LocalContext.current).voiceSpeaker
+            // Start the voice engine so the voice list is ready when the Driving page opens.
+            LaunchedEffect(voiceSpeaker) { voiceSpeaker.warmUp() }
+            val voiceChoices by voiceSpeaker.voices.collectAsStateWithLifecycle()
+            SettingsScreen(
                 themeSettings = themeSettings,
                 isDarkThemeActive = isDarkThemeActive,
                 driverPreferences = session.preferences,
@@ -792,8 +913,27 @@ private fun DriveTabBody(
                 },
                 timeStagesOverLimit = backupSettings.timeStagesOverLimit,
                 onTimeStagesOverLimitChanged = { on -> prefsStore.setTimeStagesOverLimit(on) },
+                voiceDirectionsEnabled = session.voiceDirectionsEnabled,
+                onVoiceDirectionsChanged = { on -> viewModel.setVoiceDirectionsEnabled(on) },
+                voiceDirectionStyle = backupSettings.voiceDirectionStyle,
+                onVoiceDirectionStyleChanged = { style -> prefsStore.setVoiceDirectionStyle(style) },
+                voiceChoices = voiceChoices,
+                voiceName = backupSettings.voiceName,
+                voiceRate = backupSettings.voiceRate,
+                voicePitch = backupSettings.voicePitch,
+                onVoiceNameChanged = { name -> prefsStore.setVoiceName(name) },
+                onVoiceRateChanged = { rate -> prefsStore.setVoiceRate(rate) },
+                onVoicePitchChanged = { pitch -> prefsStore.setVoicePitch(pitch) },
+                onTestVoice = {
+                    val pace = backupSettings.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
+                    voiceSpeaker.speak(
+                        if (pace) "150, 4 left into square right." else "In half a mile, turn left onto Main Street.",
+                        pace
+                    )
+                },
                 onSignOut = onSignOut
             )
+            }
         }
     }
 }

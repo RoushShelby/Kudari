@@ -28,7 +28,11 @@ object CarRoutingInfo {
             }
             setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, iconFor(note))).build())
         }.build()
-        val cue = note.callout + (guidance.roadName?.takeIf { it.isNotBlank() }?.let { " onto $it" } ?: "")
+        val cue = note.spokenInstruction + (
+            guidance.roadName?.takeIf { it.isNotBlank() }?.let { " onto $it" }
+                ?: guidance.destinations?.takeIf { it.isNotBlank() }?.let { " toward $it" }
+                ?: ""
+            )
         val step = Step.Builder(cue).setManeuver(maneuver).apply {
             guidance.roadName?.takeIf { it.isNotBlank() }?.let { setRoad(it) }
         }.build()
@@ -46,6 +50,8 @@ object CarRoutingInfo {
             PaceNoteGrade.ROUNDABOUT ->
                 if (note.roundaboutExit != null) Maneuver.TYPE_ROUNDABOUT_ENTER_AND_EXIT_CCW
                 else Maneuver.TYPE_ROUNDABOUT_ENTER_CCW
+            PaceNoteGrade.EXIT ->
+                if (note.direction == PaceDirection.LEFT) Maneuver.TYPE_OFF_RAMP_NORMAL_LEFT else Maneuver.TYPE_OFF_RAMP_NORMAL_RIGHT
             PaceNoteGrade.KEEP -> when (note.direction) {
                 PaceDirection.LEFT -> Maneuver.TYPE_KEEP_LEFT
                 PaceDirection.RIGHT -> Maneuver.TYPE_KEEP_RIGHT
@@ -53,9 +59,10 @@ object CarRoutingInfo {
             }
             else -> when {
                 note.direction == PaceDirection.STRAIGHT -> Maneuver.TYPE_STRAIGHT
-                note.grade == PaceNoteGrade.HAIRPIN ->
+                note.grade in setOf(PaceNoteGrade.HAIRPIN, PaceNoteGrade.ONE, PaceNoteGrade.TWO) ->
                     if (left) Maneuver.TYPE_TURN_SHARP_LEFT else Maneuver.TYPE_TURN_SHARP_RIGHT
-                note.grade in setOf(PaceNoteGrade.FOUR, PaceNoteGrade.FIVE, PaceNoteGrade.SIX) ->
+                // Same split as the card's wording: "Bear" for 5 and 6, "Turn" from 4 up.
+                note.grade in setOf(PaceNoteGrade.FIVE, PaceNoteGrade.SIX) ->
                     if (left) Maneuver.TYPE_TURN_SLIGHT_LEFT else Maneuver.TYPE_TURN_SLIGHT_RIGHT
                 else -> if (left) Maneuver.TYPE_TURN_NORMAL_LEFT else Maneuver.TYPE_TURN_NORMAL_RIGHT
             }

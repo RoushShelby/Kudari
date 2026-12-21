@@ -1,6 +1,6 @@
 # Kudari Privacy Policy
 
-_Last updated: December 7, 2026_
+_Last updated: December 17, 2026_
 
 ## Summary
 
@@ -8,7 +8,7 @@ Kudari has no servers and no accounts of its own. Your drives are stored on your
 
 ## Data stored on your device
 
-Kudari saves the drives you record (route, speed, acceleration, g-force, speed-limit events, trip names), your settings, saved and recent places, and any profile photo you choose. This data stays in the app's private storage on your phone until you delete it or uninstall the app.
+Kudari saves the drives you record (route, speed, acceleration, g-force, speed-limit events, trip names), your settings, saved and recent places, the last place the map showed your car (so the map opens there next time), and any profile photo you choose. This data stays in the app's private storage on your phone until you delete it or uninstall the app.
 
 ## Location
 
@@ -16,11 +16,15 @@ Kudari uses your device's location while you drive to show your position, record
 
 ## Map, search and routing services
 
-To draw maps, search for places and calculate routes, Kudari sends the needed coordinates or search text to public mapping services: OpenStreetMap tiles and Nominatim, Humanitarian OSM Team tiles (hosted by OpenStreetMap France), OpenFreeMap, Esri ArcGIS map tiles, Photon (Komoot), OSRM routing, and the Overpass API. To show live crashes, jams and closures, Kudari also sends the map area around you to the TomTom Traffic API. These requests do not include your name or Google account. Each service has its own privacy policy.
+To draw maps, search for places and calculate routes, Kudari sends the needed coordinates or search text to public mapping services: OpenStreetMap tiles and Nominatim, Humanitarian OSM Team tiles (hosted by OpenStreetMap France), OpenFreeMap, Esri ArcGIS map tiles, Photon (Komoot), OSRM routing, Valhalla routing (a public server run by FOSSGIS), and the Overpass API. To show live crashes, jams and closures, Kudari also sends the map area around you to the TomTom Traffic API, and where OpenStreetMap has no posted speed limit it sends your current position and heading to TomTom's Reverse Geocoding API to look one up. These requests do not include your name or Google account. Each service has its own privacy policy.
+
+## Update checks
+
+Kudari checks GitHub (api.github.com) for a newer Kudari release, and downloads the APK from GitHub if you choose to update. These requests include the Kudari version you are running and your IP address, as any web request does. They do not include your location or your drives.
 
 ## Android backup
 
-Your recorded drives, saved places and Google account details are excluded from Android's automatic cloud backup to Google. Your app settings may be included in it if you have device backup turned on. A cable or phone-to-phone transfer that you start yourself copies everything, as it does for any app.
+Your recorded drives, saved places, your last map position and Google account details are excluded from Android's automatic cloud backup to Google. Your app settings may be included in it if you have device backup turned on. A cable or phone-to-phone transfer that you start yourself copies everything, as it does for any app.
 
 ## Google sign-in and Google Drive backup (optional)
 

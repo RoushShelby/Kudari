@@ -63,8 +63,10 @@ class KudariCarSurfaceRenderer(
     private var visibleArea: Rect? = null
     private var stableArea: Rect? = null
 
-    private var cameraLat: Double = 37.7749
-    private var cameraLng: Double = -122.4194
+    // Start where the car was last seen, not on a default city, until the first GPS fix.
+    private val startLocation = com.kudari.app.data.LastLocationStore.get(carContext)
+    private var cameraLat: Double = startLocation?.first ?: 37.7749
+    private var cameraLng: Double = startLocation?.second ?: -122.4194
     private var zoomLevel: Double = 15.5
     private var followGps: Boolean = true
     private var hasSnappedToGps: Boolean = false
@@ -539,10 +541,10 @@ class KudariCarSurfaceRenderer(
             com.kudari.app.navigation.PaceNoteGrader.formatDistance(guidance.distanceToTurnMeters, snap.useMetricUnits)
         }
         val callText = buildString {
-            append(note.callout.uppercase(Locale.US))
-            guidance.intoNote?.let { append("  INTO  ").append(it.callout.uppercase(Locale.US)) }
+            append(note.instruction.uppercase(Locale.US))
+            guidance.intoNote?.let { append(", THEN ").append(it.shortInstruction.uppercase(Locale.US)) }
         }
-        val roadText = (guidance.roadName ?: "Unnamed road").let { if (it.length > 28) it.take(27) + "…" else it }
+        val roadText = com.kudari.app.ui.components.roadLine(guidance).let { if (it.length > 28) it.take(27) + "…" else it }
 
         textPaint.textAlign = Paint.Align.LEFT
         textPaint.textSkewX = -0.18f
@@ -607,7 +609,9 @@ class KudariCarSurfaceRenderer(
         val label = when (note.grade) {
             com.kudari.app.navigation.PaceNoteGrade.START -> "START"
             com.kudari.app.navigation.PaceNoteGrade.FINISH -> "FIN"
-            com.kudari.app.navigation.PaceNoteGrade.STRAIGHT -> ""
+            com.kudari.app.navigation.PaceNoteGrade.STRAIGHT,
+            com.kudari.app.navigation.PaceNoteGrade.KEEP -> ""
+            com.kudari.app.navigation.PaceNoteGrade.EXIT -> ""
             com.kudari.app.navigation.PaceNoteGrade.ROUNDABOUT -> note.roundaboutExit?.let { "R$it" } ?: "Rb"
             else -> note.grade.label
         }
@@ -787,39 +791,42 @@ class KudariCarSurfaceRenderer(
         val signLeft = signRight - signW
         val signTop = signBottom - signH
 
-        // Drop shadow
-        signRectF.set(signLeft, signTop + 2.5f * density, signRight, signBottom + 2.5f * density)
-        bgPaint.color = 0x60000000
-        canvas.drawRoundRect(signRectF, signCorner, signCorner, bgPaint)
+        // Speed limits are off: no sign, the live speed sits in the corner on its own.
+        if (com.kudari.app.model.SpeedLimits.ENABLED) {
+            // Drop shadow
+            signRectF.set(signLeft, signTop + 2.5f * density, signRight, signBottom + 2.5f * density)
+            bgPaint.color = 0x60000000
+            canvas.drawRoundRect(signRectF, signCorner, signCorner, bgPaint)
 
-        // Crisp white road sign background
-        signRectF.set(signLeft, signTop, signRight, signBottom)
-        bgPaint.color = Color.WHITE
-        canvas.drawRoundRect(signRectF, signCorner, signCorner, bgPaint)
+            // Crisp white road sign background
+            signRectF.set(signLeft, signTop, signRight, signBottom)
+            bgPaint.color = Color.WHITE
+            canvas.drawRoundRect(signRectF, signCorner, signCorner, bgPaint)
 
-        // Thick outer frame (flashes Signal Crimson when speeding!)
-        strokePaint.color = if (violating) 0xFFDC2626.toInt() else 0xFF111827.toInt()
-        strokePaint.strokeWidth = (if (violating) 4.2f else 3.2f) * density
-        canvas.drawRoundRect(signRectF, signCorner, signCorner, strokePaint)
+            // Thick outer frame (flashes Signal Crimson when speeding!)
+            strokePaint.color = if (violating) 0xFFDC2626.toInt() else 0xFF111827.toInt()
+            strokePaint.strokeWidth = (if (violating) 4.2f else 3.2f) * density
+            canvas.drawRoundRect(signRectF, signCorner, signCorner, strokePaint)
 
-        val signCenterX = (signLeft + signRight) * 0.5f
-        textPaint.textAlign = Paint.Align.CENTER
-        textPaint.textSize = 9.5f * density
-        textPaint.color = if (violating) 0xFFDC2626.toInt() else 0xFF111827.toInt()
-        canvas.drawText("SPEED", signCenterX, signTop + 17f * density, textPaint)
-        canvas.drawText("LIMIT", signCenterX, signTop + 28f * density, textPaint)
+            val signCenterX = (signLeft + signRight) * 0.5f
+            textPaint.textAlign = Paint.Align.CENTER
+            textPaint.textSize = 9.5f * density
+            textPaint.color = if (violating) 0xFFDC2626.toInt() else 0xFF111827.toInt()
+            canvas.drawText("SPEED", signCenterX, signTop + 17f * density, textPaint)
+            canvas.drawText("LIMIT", signCenterX, signTop + 28f * density, textPaint)
 
-        val limitStr = UnitFormatter.formatSpeedInt(snap.activeSpeedLimitMph.toDouble(), useMetric)
-        monoPaint.textAlign = Paint.Align.CENTER
-        monoPaint.textSize = 36f * density
-        monoPaint.color = if (violating) 0xFFDC2626.toInt() else 0xFF09090B.toInt()
-        canvas.drawText(limitStr, signCenterX, signBottom - 16f * density, monoPaint)
+            val limitStr = if (snap.speedLimitOffRoad) "--" else UnitFormatter.formatSpeedInt(snap.activeSpeedLimitMph.toDouble(), useMetric)
+            monoPaint.textAlign = Paint.Align.CENTER
+            monoPaint.textSize = 36f * density
+            monoPaint.color = if (violating) 0xFFDC2626.toInt() else 0xFF09090B.toInt()
+            canvas.drawText(limitStr, signCenterX, signBottom - 16f * density, monoPaint)
+        }
 
         // 2. Compact Live Speed Badge immediately left of the Speed Limit sign
         val speedW = 68f * density
         val speedH = 60f * density
         val speedGap = 10f * density
-        val speedRight = signLeft - speedGap
+        val speedRight = if (com.kudari.app.model.SpeedLimits.ENABLED) signLeft - speedGap else signRight
         val speedLeft = speedRight - speedW
         val speedBottom = signBottom
         val speedTop = speedBottom - speedH

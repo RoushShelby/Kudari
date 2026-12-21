@@ -1,0 +1,107 @@
+package com.kudari.app.bigupdate
+
+import com.kudari.app.model.AutoDriveDetector
+import com.kudari.app.model.DriveRules
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DriveRulesTest {
+    @Test fun tinyDrivesAreNotSaved() {
+        assertTrue(DriveRules.tooShortToSave(9, 500.0))
+        assertTrue(DriveRules.tooShortToSave(120, 10.0))
+        assertFalse(DriveRules.tooShortToSave(60, 800.0))
+    }
+
+    @Test fun screenStaysAwakeWhileDrivingAndShortlyAfter() {
+        assertTrue(DriveRules.keepScreenAwake(true, false, 0L, 1_000L))
+        assertTrue(DriveRules.keepScreenAwake(false, true, 0L, 1_000L))
+        assertTrue(DriveRules.keepScreenAwake(false, false, 1_000L, 1_000L + 4 * 60_000L))
+        assertFalse(DriveRules.keepScreenAwake(false, false, 1_000L, 1_000L + 6 * 60_000L))
+        assertFalse(DriveRules.keepScreenAwake(false, false, 0L, 1_000L))
+    }
+
+    @Test fun bottomBarHidesWhenDrivingUnlessPeeking() {
+        assertTrue(DriveRules.hideBottomBar(driveActive = true, speedMph = 0.0, peeking = false))
+        assertTrue(DriveRules.hideBottomBar(driveActive = false, speedMph = 20.0, peeking = false))
+        assertFalse(DriveRules.hideBottomBar(driveActive = false, speedMph = 2.0, peeking = false))
+        assertFalse(DriveRules.hideBottomBar(driveActive = true, speedMph = 40.0, peeking = true))
+    }
+
+    private fun AutoDriveDetector.feed(speed: Double, seconds: Int, recording: Boolean, startMs: Long, paused: Boolean = false): Pair<AutoDriveDetector.Action, Long> {
+        var t = startMs
+        var last = AutoDriveDetector.Action.NONE
+        repeat(seconds) {
+            t += 1_000L
+            val a = onFix(speed, speed * 0.44704, recording, paused, t)
+            if (a != AutoDriveDetector.Action.NONE) last = a
+        }
+        return last to t
+    }
+
+    @Test fun startsAfterSustainedDriving() {
+        val d = AutoDriveDetector()
+        val (a, _) = d.feed(30.0, 25, recording = false, startMs = 0L)
+        assertEquals(AutoDriveDetector.Action.START, a)
+    }
+
+    @Test fun walkingNeverStarts() {
+        val d = AutoDriveDetector()
+        val (a, _) = d.feed(4.0, 300, recording = false, startMs = 0L)
+        assertEquals(AutoDriveDetector.Action.NONE, a)
+    }
+
+    @Test fun stopsAfterFiveMinutesParkedButNotAtALight() {
+        val d = AutoDriveDetector()
+        val (light, t) = d.feed(0.0, 90, recording = true, startMs = 0L)
+        assertEquals(AutoDriveDetector.Action.NONE, light)
+        val (_, t2) = d.feed(25.0, 10, recording = true, startMs = t)
+        val (parked, _) = d.feed(0.0, 301, recording = true, startMs = t2)
+        assertEquals(AutoDriveDetector.Action.STOP, parked)
+    }
+
+    @Test fun pausedDrivesAreNeverEnded() {
+        val d = AutoDriveDetector()
+        val (a, _) = d.feed(0.0, 900, recording = false, startMs = 0L, paused = true)
+        assertEquals(AutoDriveDetector.Action.NONE, a)
+    }
+
+    @Test fun manualStopWhileMovingWaitsForAStop() {
+        val d = AutoDriveDetector()
+        d.onManualStop(30.0)
+        val (a, t) = d.feed(30.0, 60, recording = false, startMs = 0L)
+        assertEquals(AutoDriveDetector.Action.NONE, a)
+        d.feed(0.0, 2, recording = false, startMs = t)
+        val (again, _) = d.feed(30.0, 25, recording = false, startMs = t + 2_000L)
+        assertEquals(AutoDriveDetector.Action.START, again)
+    }
+}
+
+class TurnAlertPlannerTest {
+    @Test fun streetTurnsAlertAtATenthOfAMileOnce() {
+        val p = com.kudari.app.auto.TurnAlertPlanner()
+        assertFalse(p.shouldAlert("a", 300.0, 30.0, isExit = false))
+        assertTrue(p.shouldAlert("a", 150.0, 30.0, isExit = false))
+        assertFalse(p.shouldAlert("a", 100.0, 30.0, isExit = false))
+        assertTrue(p.shouldAlert("b", 120.0, 25.0, isExit = false))
+    }
+
+    @Test fun freewayTurnsAlertAtHalfAMile() {
+        val p = com.kudari.app.auto.TurnAlertPlanner()
+        assertTrue(p.shouldAlert("x", 780.0, 65.0, isExit = false))
+        assertTrue(p.shouldAlert("y", 700.0, 20.0, isExit = true))
+        assertFalse(p.shouldAlert("z", 900.0, 70.0, isExit = false))
+    }
+
+    @Test fun openDriveSearchClosesWhenTheCarPullsAway() {
+        // Stopped or creeping at a light: stays open.
+        assertFalse(DriveRules.closeDriveSearch(searchOpen = true, passengerMode = false, speedMph = 0.0))
+        assertFalse(DriveRules.closeDriveSearch(searchOpen = true, passengerMode = false, speedMph = 4.0))
+        // Driving off: closes.
+        assertTrue(DriveRules.closeDriveSearch(searchOpen = true, passengerMode = false, speedMph = 12.0))
+        // A passenger can keep typing, and a closed search has nothing to close.
+        assertFalse(DriveRules.closeDriveSearch(searchOpen = true, passengerMode = true, speedMph = 40.0))
+        assertFalse(DriveRules.closeDriveSearch(searchOpen = false, passengerMode = false, speedMph = 40.0))
+    }
+}

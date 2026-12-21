@@ -60,15 +60,15 @@ private val DayVectorTheme = VectorMapTheme(
     parkRim = Color(0xFFB3DBA3),
     buildingFill = Color(0xFFE3E6EB),
     buildingRim = Color(0xFFD2D7DF),
-    roadCasing = Color(0xFFC9CFD8),
+    roadCasing = Color(0xFF7C8696),
     roadMinor = Color(0xFFFFFFFF),
     roadSecondary = Color(0xFFFFFBEB),
     roadPrimary = Color(0xFFFEF08A),
     roadPrimaryCasing = Color(0xFFCA8A04),
     motorwayFill = Color(0xFFFDBA74),
     motorwayCasing = Color(0xFFEA580C),
-    railColor = Color(0xFFB4BBC6),
-    labelText = Color(0xFF27272A),
+    railColor = Color(0xFF9AA2AF),
+    labelText = Color(0xFF18181B),
     labelHalo = Color(0xFFFFFFFF),
     shieldBg = Color(0xFFFFFFFF),
     shieldBorder = Color(0xFF52525B),
@@ -85,15 +85,15 @@ private val LightVectorTheme = VectorMapTheme(
     parkRim = Color(0xFFDFE3E8),
     buildingFill = Color(0xFFF0F0F2),
     buildingRim = Color(0xFFE4E4E7),
-    roadCasing = Color(0xFFD4D4D8),
+    roadCasing = Color(0xFF8E8E98),
     roadMinor = Color(0xFFFFFFFF),
     roadSecondary = Color(0xFFFFFFFF),
-    roadPrimary = Color(0xFFF4F4F5),
-    roadPrimaryCasing = Color(0xFFA1A1AA),
+    roadPrimary = Color(0xFFFFFFFF),
+    roadPrimaryCasing = Color(0xFF52525B),
     motorwayFill = Color(0xFF52525B),
     motorwayCasing = Color(0xFF27272A),
-    railColor = Color(0xFFD4D4D8),
-    labelText = Color(0xFF3F3F46),
+    railColor = Color(0xFFB4B4BC),
+    labelText = Color(0xFF27272A),
     labelHalo = Color(0xFFFFFFFF),
     shieldBg = Color(0xFFFFFFFF),
     shieldBorder = Color(0xFF71717A),
@@ -111,15 +111,15 @@ private val MinimalDarkVectorTheme = VectorMapTheme(
     parkRim = Color(0xFF222E28),
     buildingFill = Color(0xFF17171C),
     buildingRim = Color(0xFF24242C),
-    roadCasing = Color(0xFF08080A),
-    roadMinor = Color(0xFF1D1D23),
-    roadSecondary = Color(0xFF26262E),
-    roadPrimary = Color(0xFF30303B),
-    roadPrimaryCasing = Color(0xFF454554),
-    motorwayFill = Color(0xFF3A3A47),
-    motorwayCasing = Color(0xFF58586B),
+    roadCasing = Color(0xFF26262E),
+    roadMinor = Color(0xFF4A4A56),
+    roadSecondary = Color(0xFF5A5A68),
+    roadPrimary = Color(0xFF6C6C7C),
+    roadPrimaryCasing = Color(0xFF8A8A9C),
+    motorwayFill = Color(0xFF7A7A8C),
+    motorwayCasing = Color(0xFFA1A1B4),
     railColor = Color(0xFF32323D),
-    labelText = Color(0xFFE4E4E7),
+    labelText = Color(0xFFF4F4F5),
     labelHalo = Color(0xFF09090B),
     shieldBg = Color(0xFF18181B),
     shieldBorder = Color(0xFF52525B),
@@ -189,15 +189,15 @@ private val NavyVectorTheme = VectorMapTheme(
     parkRim = Color(0xFF131A1E),
     buildingFill = Color(0xFF242A35),
     buildingRim = Color(0xFF3A4251),
-    roadCasing = Color(0xFF0B0E14),
-    roadMinor = Color(0xFF161B25),
-    roadSecondary = Color(0xFF1D2330),
-    roadPrimary = Color(0xFF283041),
-    roadPrimaryCasing = Color(0xFF131822),
-    motorwayFill = Color(0xFF323B4E),
-    motorwayCasing = Color(0xFF161B25),
+    roadCasing = Color(0xFF1E2532),
+    roadMinor = Color(0xFF465068),
+    roadSecondary = Color(0xFF566179),
+    roadPrimary = Color(0xFF6A7690),
+    roadPrimaryCasing = Color(0xFF8792AC),
+    motorwayFill = Color(0xFF7C89A6),
+    motorwayCasing = Color(0xFF9AA6C2),
     railColor = Color(0xFF2A303C),
-    labelText = Color(0xFF98A1B0),
+    labelText = Color(0xFFD3DAE6),
     labelHalo = Color(0xFF0B0E14),
     shieldBg = Color(0xFF1A2030),
     shieldBorder = Color(0xFF4A5468),
@@ -377,16 +377,24 @@ data class SpeedSample(
     val speedLimitMph: Double,
     val accelerationMs2: Double,
     val lateralG: Double = 0.0,
-    val longitudinalG: Double = 0.0
+    val longitudinalG: Double = 0.0,
+    /**
+     * False when no real limit was known for this second (limits off, off road, or only a guess
+     * from the road type). [speedLimitMph] then holds whatever the sign showed, often the default,
+     * and must not be read as the limit: stats and graphs skip it.
+     */
+    val limitKnown: Boolean = true
 ) {
-    fun toFirestoreMap(): Map<String, Any> = mapOf(
-        "t" to elapsedSeconds,
-        "speed" to speedMph,
-        "limit" to speedLimitMph,
-        "accel" to accelerationMs2,
-        "latG" to lateralG,
-        "lonG" to longitudinalG
-    )
+    fun toFirestoreMap(): Map<String, Any> = buildMap<String, Any> {
+        put("t", elapsedSeconds)
+        put("speed", speedMph)
+        put("limit", speedLimitMph)
+        put("accel", accelerationMs2)
+        put("latG", lateralG)
+        put("lonG", longitudinalG)
+        // Only written when false, so older trips and backups read as known, as they always did.
+        if (!limitKnown) put("limitKnown", false)
+    }
 
     companion object {
         fun fromMap(map: Map<*, *>): SpeedSample = SpeedSample(
@@ -395,7 +403,8 @@ data class SpeedSample(
             speedLimitMph = (map["limit"] as? Number)?.toDouble() ?: 45.0,
             accelerationMs2 = (map["accel"] as? Number)?.toDouble() ?: 0.0,
             lateralG = (map["latG"] as? Number)?.toDouble() ?: 0.0,
-            longitudinalG = (map["lonG"] as? Number)?.toDouble() ?: 0.0
+            longitudinalG = (map["lonG"] as? Number)?.toDouble() ?: 0.0,
+            limitKnown = map["limitKnown"] as? Boolean ?: true
         )
     }
 }
@@ -432,7 +441,16 @@ data class RouteOption(
     val sourceLabel: String,
     val maneuvers: List<com.kudari.app.navigation.RouteManeuver> = emptyList(),
     /** True when the driver asked to avoid tolls but the router could not honour it. */
-    val tollAvoidanceUnavailable: Boolean = false
+    val tollAvoidanceUnavailable: Boolean = false,
+    /** Crashes, jams and closures on this route, for the "on your route" warning. */
+    val trafficAlerts: List<RouteTrafficAlert> = emptyList()
+)
+
+/** One crash, jam or hazard found along a route. */
+data class RouteTrafficAlert(
+    val id: String,
+    val type: RoadReportType,
+    val label: String
 )
 
 data class DestinationSuggestion(
@@ -441,7 +459,12 @@ data class DestinationSuggestion(
     val lat: Double,
     val lng: Double,
     val distanceMeters: Double? = null,
-    val category: String? = null
+    val category: String? = null,
+    /**
+     * True when the source gave only an address and [shortName] is the words the driver typed.
+     * A result from another source with the place's real name replaces it.
+     */
+    val nameGuessed: Boolean = false
 )
 
 data class MinuteUpdateItem(
@@ -523,7 +546,9 @@ data class OsmRoadMarker(
     val type: RoadReportType,
     val label: String,
     val lat: Double,
-    val lng: Double
+    val lng: Double,
+    /** Delay the source reports for this incident, in seconds (0 when unknown). */
+    val delaySeconds: Long = 0L
 )
 
 /** Marker outline used for a place category, so categories read at a glance by shape and color. */

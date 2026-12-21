@@ -77,7 +77,7 @@ class LiveTrafficIncidentService(
         private const val LNG_SPAN = 0.24
         private const val FIELDS =
             "{incidents{type,geometry{type,coordinates},properties{id,iconCategory," +
-                "magnitudeOfDelay,events{description},from,to,roadNumbers}}}"
+                "magnitudeOfDelay,delay,events{description},from,to,roadNumbers}}}"
     }
 }
 
@@ -143,7 +143,11 @@ object TomTomIncidentParser {
                 ?.let { append(" • ").append(it) }
             append(" (TomTom)")
         }
-        return OsmRoadMarker(id = "tomtom_$id", type = type, label = label, lat = lat, lng = lng)
+        val delaySeconds = props.optLong("delay", 0L).coerceAtLeast(0L)
+        return OsmRoadMarker(
+            id = "tomtom_$id", type = type, label = label, lat = lat, lng = lng,
+            delaySeconds = delaySeconds
+        )
     }
 
     /** Point incidents use their point; line incidents (jams, closures) use where they begin. */

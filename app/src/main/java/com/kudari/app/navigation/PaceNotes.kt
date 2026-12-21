@@ -23,7 +23,11 @@ data class RouteManeuver(
     val distanceFromStartMeters: Double,
     val roundaboutExit: Int? = null,
     /** True for an intermediate stop (the custom start line), not the final destination. */
-    val isWaypoint: Boolean = false
+    val isWaypoint: Boolean = false,
+    /** Highway exit number from the road signs ("261"), when OSRM has one. */
+    val exitNumber: String? = null,
+    /** Where the ramp or fork leads, from the road signs ("I 35 North: Georgetown"). */
+    val destinations: String? = null
 )
 
 enum class PaceDirection { LEFT, RIGHT, STRAIGHT }
@@ -42,6 +46,7 @@ enum class PaceNoteGrade(val label: String) {
     SQUARE("Sq"),
     HAIRPIN("Hp"),
     KEEP("Kp"),
+    EXIT("Exit"),
     ROUNDABOUT("Rb"),
     STRAIGHT("Str"),
     START("Start"),
@@ -50,7 +55,9 @@ enum class PaceNoteGrade(val label: String) {
     /** Colour of the sign: green for fast corners, through yellow and orange, to red for hairpins. */
     val colorArgb: Long
         get() = when (this) {
-            SIX, FIVE, KEEP, STRAIGHT -> 0xFF22E06B
+            SIX, FIVE, STRAIGHT -> 0xFF22E06B
+            // Keeps and exits are lane choices, not corners: their own colour and a diagonal arrow.
+            KEEP, EXIT -> 0xFFB48CFF
             FOUR -> 0xFFC6E01F
             THREE -> 0xFFFFC21A
             SQUARE, TWO -> 0xFFFF7A1A
@@ -66,7 +73,9 @@ data class PaceNote(
     val direction: PaceDirection,
     /** Signed turn angle in degrees, negative for left. */
     val turnAngleDeg: Int,
-    val roundaboutExit: Int? = null
+    val roundaboutExit: Int? = null,
+    /** Highway exit number for [PaceNoteGrade.EXIT], such as "261". */
+    val exitNumber: String? = null
 ) {
     /** Spoken-style call, such as "6 Left", "Sq Right", "Hp Left", "Finish". */
     val callout: String
@@ -76,7 +85,50 @@ data class PaceNote(
             PaceNoteGrade.STRAIGHT -> "Straight"
             PaceNoteGrade.ROUNDABOUT -> "Roundabout" + (roundaboutExit?.let { " exit $it" } ?: "")
             PaceNoteGrade.KEEP -> "Keep " + dirWord()
+            PaceNoteGrade.EXIT -> "Exit " + dirWord()
             else -> "${grade.label} ${dirWord()}"
+        }
+
+    /**
+     * Plain driving wording for the on-screen card and Android Auto, such as "Turn left",
+     * "Bear right", "Keep left". The rally grade stays on the sign badge and in rally voice calls.
+     */
+    val instruction: String
+        get() {
+            val side = when (direction) {
+                PaceDirection.LEFT -> "left"
+                PaceDirection.RIGHT -> "right"
+                PaceDirection.STRAIGHT -> "straight"
+            }
+            return when (grade) {
+                PaceNoteGrade.START -> "Stage start"
+                PaceNoteGrade.FINISH -> "Arrive at your destination"
+                PaceNoteGrade.STRAIGHT -> "Continue straight"
+                PaceNoteGrade.KEEP -> "Keep $side"
+                PaceNoteGrade.EXIT -> "Exit using the $side lane"
+                PaceNoteGrade.ROUNDABOUT ->
+                    "At the roundabout, take the " + (roundaboutExit?.let { VoicePromptPlanner.ordinal(it) + " exit" } ?: "exit")
+                PaceNoteGrade.SIX, PaceNoteGrade.FIVE -> "Bear $side"
+                PaceNoteGrade.FOUR, PaceNoteGrade.THREE, PaceNoteGrade.SQUARE -> "Turn $side"
+                PaceNoteGrade.TWO, PaceNoteGrade.ONE -> "Turn sharp $side"
+                PaceNoteGrade.HAIRPIN -> if (abs(turnAngleDeg) >= 170) "Make a U-turn" else "Turn sharp $side"
+            }
+        }
+
+    /** What is read out loud: the card wording, with the exit number when there is one. */
+    val spokenInstruction: String
+        get() = if (grade == PaceNoteGrade.EXIT && !exitNumber.isNullOrBlank()) {
+            "Take exit $exitNumber using the ${dirWord().lowercase()} lane"
+        } else {
+            instruction
+        }
+
+    /** Short form of [instruction] for the "then ..." part of a card. */
+    val shortInstruction: String
+        get() = when (grade) {
+            PaceNoteGrade.FINISH -> "Arrive"
+            PaceNoteGrade.ROUNDABOUT -> "Roundabout" + (roundaboutExit?.let { ", exit $it" } ?: "")
+            else -> instruction
         }
 
     private fun dirWord(): String = when (direction) {
@@ -91,6 +143,8 @@ data class PaceNoteGuidance(
     val note: PaceNote,
     val distanceToTurnMeters: Double,
     val roadName: String?,
+    /** Where an exit or fork leads, from the road signs, for when the ramp itself has no name. */
+    val destinations: String? = null,
     /** A second corner close behind the first ("6 Left into Sq Right"). */
     val intoNote: PaceNote? = null,
     val remainingMeters: Double = 0.0,
@@ -120,7 +174,11 @@ object PaceNoteGrader {
             angle > 8 -> PaceDirection.RIGHT
             else -> PaceDirection.STRAIGHT
         }
-        val absAngle = abs(angle)
+        // OSRM's modifier is its own classification of the turn and is more reliable than the two
+        // bearings at the junction point, which follow turn lanes and slip roads. Keep the graded
+        // angle inside the range the modifier allows, so "turn left" is never called as a gentle
+        // bend (or a keep) and "slight right" is never called as a square.
+        val absAngle = adjustedAngleForModifier(abs(angle), modifier)
 
         return when (maneuver.type) {
             "depart" -> null
@@ -135,8 +193,20 @@ object PaceNoteGrader {
                 } else {
                     PaceNote(PaceNoteGrade.ROUNDABOUT, direction, angle, maneuver.roundaboutExit)
                 }
-            "fork", "off ramp", "on ramp", "merge" ->
-                if (absAngle < 35) {
+            "off ramp" ->
+                // Leaving the highway: "Exit using the right lane", unless OSRM says it is a real turn.
+                if (absAngle < 35 && !isRealTurnModifier(modifier)) {
+                    PaceNote(
+                        PaceNoteGrade.EXIT,
+                        if (direction == PaceDirection.STRAIGHT) PaceDirection.RIGHT else direction,
+                        angle,
+                        exitNumber = maneuver.exitNumber
+                    )
+                } else {
+                    PaceNote(gradeForAngle(absAngle, atJunction = false, modifier = modifier), direction, angle)
+                }
+            "fork", "on ramp", "merge" ->
+                if (absAngle < 35 && !isRealTurnModifier(modifier)) {
                     PaceNote(PaceNoteGrade.KEEP, if (direction == PaceDirection.STRAIGHT) PaceDirection.RIGHT else direction, angle)
                 } else {
                     PaceNote(gradeForAngle(absAngle, atJunction = false, modifier = modifier), direction, angle)
@@ -153,6 +223,17 @@ object PaceNoteGrader {
                 }
             }
         }
+    }
+
+    /** "left", "right", "sharp left", "sharp right", "uturn": the driver really turns, not just bears. */
+    private fun isRealTurnModifier(modifier: String): Boolean =
+        modifier == "uturn" || ((modifier.contains("left") || modifier.contains("right")) && !modifier.startsWith("slight"))
+
+    internal fun adjustedAngleForModifier(absAngle: Int, modifier: String): Int = when {
+        modifier.startsWith("sharp") -> absAngle.coerceIn(110, 179)
+        modifier.startsWith("slight") -> absAngle.coerceAtMost(44)
+        modifier == "left" || modifier == "right" -> absAngle.coerceIn(60, 149)
+        else -> absAngle
     }
 
     internal fun gradeForAngle(absAngle: Int, atJunction: Boolean, modifier: String): PaceNoteGrade = when {
@@ -191,13 +272,25 @@ object PaceNoteGrader {
  */
 class RouteProgressTracker(
     val routePoints: List<GeoPointData>,
-    maneuvers: List<RouteManeuver>
+    maneuvers: List<RouteManeuver>,
+    /**
+     * Rally stage mode: also call every corner found in the road's shape ([StageCorners]), not only
+     * the router's junction turns.
+     */
+    stageCorners: Boolean = false
 ) {
     private val cumulative = DoubleArray(routePoints.size)
     val totalMeters: Double
     private var lastIndex = 0
-    private val gradedNotes: List<Pair<RouteManeuver, PaceNote>> =
-        maneuvers.mapNotNull { m -> PaceNoteGrader.grade(m)?.let { m to it } }
+    private val gradedNotes: List<Pair<RouteManeuver, PaceNote>> = run {
+        val router = maneuvers.mapNotNull { m -> PaceNoteGrader.grade(m)?.let { m to it } }
+        if (!stageCorners) {
+            router
+        } else {
+            val extra = StageCorners.asManeuverNotes(routePoints, router.map { it.first.distanceFromStartMeters })
+            (router + extra).sortedBy { it.first.distanceFromStartMeters }
+        }
+    }
 
     init {
         var acc = 0.0
@@ -269,6 +362,7 @@ class RouteProgressTracker(
             note = note,
             distanceToTurnMeters = dist,
             roadName = maneuver.roadName,
+            destinations = maneuver.destinations,
             intoNote = into,
             remainingMeters = (totalMeters - alongMeters).coerceAtLeast(0.0),
             offRoute = offRoute
@@ -320,6 +414,9 @@ object PaceSignGeometry {
         return when (note.grade) {
             PaceNoteGrade.START, PaceNoteGrade.FINISH -> Shape(emptyList(), null, null, null)
             PaceNoteGrade.STRAIGHT -> build(0.5f, 0.86f, 0.66f, 0f, 0f, 0f)
+            // Lane choice: one straight diagonal arrow, like the ↗ / ↖ on a road sign.
+            PaceNoteGrade.KEEP, PaceNoteGrade.EXIT ->
+                build(0.5f - dir * 0.2f, 0.78f, 0.56f, 0f, 0f, 0f, initialHeading = dir * 45f)
             PaceNoteGrade.HAIRPIN -> build(0.5f - dir * 0.15f, 0.86f, 0.32f, dir * 180f, 0.47f, 0.12f)
             PaceNoteGrade.SQUARE -> build(0.5f - dir * 0.16f, 0.86f, 0.42f, dir * 90f, 0.02f, 0.30f)
             PaceNoteGrade.ROUNDABOUT -> {
@@ -343,7 +440,6 @@ object PaceSignGeometry {
             }
             else -> {
                 val theta = when (note.grade) {
-                    PaceNoteGrade.KEEP -> 22f
                     PaceNoteGrade.SIX -> 25f
                     PaceNoteGrade.FIVE -> 38f
                     PaceNoteGrade.FOUR -> 52f

@@ -17,6 +17,7 @@ import com.kudari.app.model.PoiCategory
 import com.kudari.app.model.RoadReport
 import com.kudari.app.model.RoadReportType
 import com.kudari.app.model.RouteOption
+import com.kudari.app.model.RouteTrafficAlert
 import com.kudari.app.navigation.RouteManeuver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -29,8 +30,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -46,6 +49,15 @@ import kotlin.coroutines.resume
  */
 internal class OsrmRoutingProvider(private val client: OkHttpClient) {
 
+    private companion object {
+        /** FOSSGIS public Valhalla server: first choice with Avoid tolls, else the backup. */
+        const val VALHALLA_ROUTE_URL = "https://valhalla1.openstreetmap.de/route"
+        const val ROUTING_FAILED_MESSAGE =
+            "Couldn't reach the route servers. Check your connection and try again."
+        const val MAX_CORRIDOR_SAMPLES = 200
+        const val CORRIDOR_RADIUS_M = 350.0
+    }
+
     suspend fun fetchBestRoutes(
         originLat: Double,
         originLng: Double,
@@ -53,7 +65,9 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         destLng: Double,
         activeReports: List<RoadReport> = emptyList(),
         viaPoints: List<GeoPointData> = emptyList(),
-        avoidTolls: Boolean = false
+        avoidTolls: Boolean = false,
+        liveIncidents: List<OsmRoadMarker> = emptyList(),
+        liveTrafficTime: (suspend (slot: Int, points: List<GeoPointData>, freeFlowSeconds: Long) -> LiveTrafficTime?)? = null
     ): Result<List<RouteOption>> = withContext(Dispatchers.IO) {
         try {
             val waypoints = buildList {
@@ -70,56 +84,84 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                 "https://router.project-osrm.org/route/v1/driving/$coords" +
                     "?overview=full&geometries=geojson&alternatives=$alternatives&steps=true&annotations=speed"
 
+            val routesArr: JSONArray
             var tollAvoidanceUnavailable = false
-            var root: JSONObject? = null
             if (avoidTolls) {
-                root = executeOsrm("$baseUrl&exclude=toll")
-                if (root == null) tollAvoidanceUnavailable = true
+                // The public OSRM server does not honour exclude=toll, and its alternatives
+                // all use the same tolled main road (e.g. 183A), so filtering them leaves
+                // nothing toll-free. Ask Valhalla first: it routes around tolls and answers
+                // in the same OSRM format. Fall back to OSRM, still checking for toll roads.
+                val valhalla = executeValhalla(waypoints, viaPoints.isEmpty(), avoidTolls = true)
+                val excluded by lazy { executeOsrm("$baseUrl&exclude=toll")?.optJSONArray("routes") }
+                val plain by lazy { executeOsrm(baseUrl)?.optJSONArray("routes") }
+                val tollFree = valhalla?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
+                    ?: excluded?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
+                    ?: plain?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
+                if (tollFree != null) {
+                    routesArr = tollFree
+                } else {
+                    tollAvoidanceUnavailable = true
+                    routesArr = valhalla?.takeIf { it.length() > 0 } ?: excluded ?: plain
+                        ?: return@withContext Result.failure(Exception(ROUTING_FAILED_MESSAGE))
+                }
+            } else {
+                // The public OSRM server is busy or rate-limited at times. Try it twice,
+                // then ask Valhalla, before telling the driver no route could be found.
+                routesArr = executeOsrm(baseUrl)?.optJSONArray("routes")?.takeIf { it.length() > 0 }
+                    ?: executeOsrm(baseUrl)?.optJSONArray("routes")?.takeIf { it.length() > 0 }
+                    ?: executeValhalla(waypoints, viaPoints.isEmpty(), avoidTolls = false)
+                    ?: return@withContext Result.failure(Exception(ROUTING_FAILED_MESSAGE))
             }
-            if (root == null) {
-                root = executeOsrm(baseUrl)
-                    ?: return@withContext Result.failure(Exception("OSRM routing failed"))
-            }
-
-            val routesArr = root.optJSONArray("routes")
-                ?: return@withContext Result.success(emptyList())
             val options = mutableListOf<RouteOption>()
             for (i in 0 until routesArr.length()) {
                 val route = routesArr.getJSONObject(i)
                 val distMeters = route.optDouble("distance", 0.0)
                 val baseDurationSec = route.optDouble("duration", 0.0).toLong()
-                val pts = parseGeoJsonPoints(route.optJSONObject("geometry"))
+                val pts = route.optJSONObject("geometry")?.let { parseGeoJsonPoints(it) }
+                    ?: decodePolyline6(route.optString("geometry"))
                 val maneuvers = parseManeuvers(route.optJSONArray("legs"))
 
-                val (incidentCount, incidentPenaltySec) = scoreCorridorReports(pts, activeReports)
-                val adjustedDurationSec = baseDurationSec + incidentPenaltySec
+                val (crowdCount, crowdPenaltySec) = scoreCorridorReports(pts, activeReports)
+                val liveAlerts = liveIncidentsAlong(pts, liveIncidents)
+                val livePenaltySec = liveAlerts.sumOf { (_, marker) -> incidentPenaltySeconds(marker) }
+                val incidentCount = crowdCount + liveAlerts.size
+                // TomTom's live time already counts its own crashes and jams, so only Kudari's own
+                // crowd reports are added on top. Without it, every alert adds its own delay.
+                val live = liveTrafficTime?.invoke(i, pts, baseDurationSec)
+                val adjustedDurationSec: Long
+                val estDelaySec: Long
+                if (live != null) {
+                    adjustedDurationSec = live.travelTimeSeconds + crowdPenaltySec
+                    estDelaySec = (adjustedDurationSec - baseDurationSec).coerceAtLeast(live.trafficDelaySeconds + crowdPenaltySec)
+                } else {
+                    val incidentPenaltySec = crowdPenaltySec + livePenaltySec
+                    adjustedDurationSec = baseDurationSec + incidentPenaltySec
+                    estDelaySec = incidentPenaltySec
+                }
                 val avgSpeedMs = if (adjustedDurationSec > 0L) distMeters / adjustedDurationSec else 12.0
                 val congestion = when {
-                    incidentPenaltySec >= 300L || avgSpeedMs < 7.5 -> CongestionLevel.HEAVY
-                    incidentPenaltySec >= 90L || avgSpeedMs < 13.5 -> CongestionLevel.MODERATE
+                    estDelaySec >= 300L || avgSpeedMs < 7.5 -> CongestionLevel.HEAVY
+                    estDelaySec >= 90L || avgSpeedMs < 13.5 -> CongestionLevel.MODERATE
                     else -> CongestionLevel.CLEAR
                 }
-                val estDelaySec = incidentPenaltySec + when {
-                    incidentPenaltySec > 0L -> 0L
-                    congestion == CongestionLevel.HEAVY -> (baseDurationSec * 0.20).toLong()
-                    congestion == CongestionLevel.MODERATE -> (baseDurationSec * 0.08).toLong()
-                    else -> 0L
-                }
+                val trafficAlerts = liveAlerts.map { (_, m) -> RouteTrafficAlert(m.id, m.type, m.label) }
 
                 val label = when {
                     viaPoints.isNotEmpty() -> "Custom Stage Route"
                     i == 0 -> "OpenStreetMap Optimal Route"
                     else -> "Alternative Stage ${i + 1}"
                 }
+                val usesTolls = routeUsesTolls(route)
                 val tollNote = when {
-                    avoidTolls && !tollAvoidanceUnavailable -> " • No tolls"
-                    tollAvoidanceUnavailable -> " • Tolls could not be avoided"
-                    else -> ""
+                    !avoidTolls -> ""
+                    usesTolls -> " • Tolls could not be avoided"
+                    else -> " • No tolls"
                 }
+                val base = if (live != null) "OpenStreetMap + TomTom live traffic" else "OpenStreetMap Live"
                 val sourceNote = if (incidentCount > 0) {
-                    "OSM/OSRM + $incidentCount Crowd Alert${if (incidentCount == 1) "" else "s"}$tollNote"
+                    "$base + $incidentCount Traffic Alert${if (incidentCount == 1) "" else "s"}$tollNote"
                 } else {
-                    "OpenStreetMap / OSRM Live$tollNote"
+                    "$base$tollNote"
                 }
                 options.add(
                     RouteOption(
@@ -133,7 +175,8 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                         recommended = i == 0,
                         sourceLabel = sourceNote,
                         maneuvers = maneuvers,
-                        tollAvoidanceUnavailable = tollAvoidanceUnavailable
+                        tollAvoidanceUnavailable = avoidTolls && (tollAvoidanceUnavailable || usesTolls),
+                        trafficAlerts = trafficAlerts
                     )
                 )
             }
@@ -145,6 +188,92 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
             Log.w("TrafficRouting", "OSRM routing error: ${e.message}")
             Result.failure(e)
         }
+    }
+
+    /** Keeps only the routes that never touch a road OSRM classes as toll. */
+    internal fun withoutTolls(routes: JSONArray): JSONArray {
+        val out = JSONArray()
+        for (i in 0 until routes.length()) {
+            val route = routes.optJSONObject(i) ?: continue
+            if (!routeUsesTolls(route)) out.put(route)
+        }
+        return out
+    }
+
+    /** True when any intersection on the route is on a road OSRM classes as toll. */
+    internal fun routeUsesTolls(route: JSONObject): Boolean {
+        val legs = route.optJSONArray("legs") ?: return false
+        for (l in 0 until legs.length()) {
+            val steps = legs.optJSONObject(l)?.optJSONArray("steps") ?: continue
+            for (s in 0 until steps.length()) {
+                val intersections = steps.optJSONObject(s)?.optJSONArray("intersections") ?: continue
+                for (n in 0 until intersections.length()) {
+                    val classes = intersections.optJSONObject(n)?.optJSONArray("classes") ?: continue
+                    for (c in 0 until classes.length()) {
+                        if (classes.optString(c) == "toll") return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    /**
+     * Routes from the FOSSGIS Valhalla server, in OSRM's JSON shape so the rest of the
+     * parsing is shared. With [avoidTolls], use_tolls=0 makes Valhalla route around toll
+     * roads whenever a toll-free way exists. Returns null if the server fails.
+     */
+    private fun executeValhalla(
+        waypoints: List<Pair<Double, Double>>,
+        wantAlternatives: Boolean,
+        avoidTolls: Boolean
+    ): JSONArray? {
+        val body = buildValhallaRequest(waypoints, wantAlternatives, avoidTolls).toString()
+        val request = Request.Builder()
+            .url(VALHALLA_ROUTE_URL)
+            .header("User-Agent", AppIdentity.USER_AGENT)
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    Log.d("TrafficRouting", "Valhalla HTTP ${response.code}: ${text.take(160)}")
+                    return null
+                }
+                val json = JSONObject(text)
+                if (json.optString("code") != "Ok") null
+                else json.optJSONArray("routes")?.takeIf { it.length() > 0 }
+            }
+        } catch (e: Exception) {
+            e.rethrowIfCancellation()
+            Log.d("TrafficRouting", "Valhalla request failed: ${e.message}")
+            null
+        }
+    }
+
+    /** The Valhalla request body: car costing (avoiding tolls if asked), answered as OSRM JSON. */
+    internal fun buildValhallaRequest(
+        waypoints: List<Pair<Double, Double>>,
+        wantAlternatives: Boolean,
+        avoidTolls: Boolean
+    ): JSONObject {
+        val locations = JSONArray()
+        waypoints.forEach { (lng, lat) ->
+            locations.put(JSONObject().put("lat", lat).put("lon", lng).put("type", "break"))
+        }
+        return JSONObject()
+            .put("locations", locations)
+            .put("costing", "auto")
+            .apply {
+                if (avoidTolls) {
+                    put("costing_options", JSONObject().put("auto", JSONObject().put("use_tolls", 0.0)))
+                }
+            }
+            .put("format", "osrm")
+            .put("shape_format", "geojson")
+            .put("directions_options", JSONObject().put("language", "en-US"))
+            .apply { if (wantAlternatives) put("alternates", 2) }
     }
 
     private fun executeOsrm(url: String): JSONObject? {
@@ -201,7 +330,12 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                             roadName = roadName,
                             distanceFromStartMeters = along,
                             roundaboutExit = if (maneuver.has("exit")) maneuver.optInt("exit") else null,
-                            isWaypoint = type == "arrive" && !isLastLeg
+                            isWaypoint = type == "arrive" && !isLastLeg,
+                            // Highway exits: the exit number and the sign text ("251", "Hester's Crossing").
+                            exitNumber = step.optString("exits").takeIf { it.isNotBlank() }
+                                ?.substringBefore(';')?.trim(),
+                            destinations = step.optString("destinations").takeIf { it.isNotBlank() }
+                                ?.replace(";", ", ")?.trim()
                         )
                     )
                 }
@@ -227,18 +361,44 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         return pts
     }
 
+    /** Decodes a polyline6 string (Valhalla's default shape) into points. */
+    internal fun decodePolyline6(encoded: String): List<GeoPointData> {
+        val pts = mutableListOf<GeoPointData>()
+        var index = 0
+        var lat = 0L
+        var lng = 0L
+        while (index < encoded.length) {
+            var result = 0L
+            var shift = 0
+            var b: Int
+            do {
+                if (index >= encoded.length) return pts
+                b = encoded[index++].code - 63
+                result = result or ((b and 0x1f).toLong() shl shift)
+                shift += 5
+            } while (b >= 0x20)
+            lat += if ((result and 1L) != 0L) (result shr 1).inv() else result shr 1
+            result = 0L
+            shift = 0
+            do {
+                if (index >= encoded.length) return pts
+                b = encoded[index++].code - 63
+                result = result or ((b and 0x1f).toLong() shl shift)
+                shift += 5
+            } while (b >= 0x20)
+            lng += if ((result and 1L) != 0L) (result shr 1).inv() else result shr 1
+            pts.add(GeoPointData(lat = lat / 1e6, lng = lng / 1e6))
+        }
+        return pts
+    }
+
     internal fun scoreCorridorReports(
         pts: List<GeoPointData>,
         activeReports: List<RoadReport>
     ): Pair<Int, Long> {
         var incidentPenaltySec = 0L
         var incidentCount = 0
-        val sampledPts = if (pts.size > 40) {
-            val step = (pts.size / 40).coerceAtLeast(1)
-            pts.filterIndexed { idx, _ -> idx % step == 0 }
-        } else {
-            pts
-        }
+        val sampledPts = corridorSamples(pts)
         activeReports.forEach { report ->
             val type = RoadReportType.fromKey(report.reportType)
             val affectsFlow = type == RoadReportType.ACCIDENT ||
@@ -257,5 +417,43 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
             }
         }
         return incidentCount to incidentPenaltySec
+    }
+
+    /** Route points to test alerts against: dense enough that a 350 m radius doesn't skip roads. */
+    private fun corridorSamples(pts: List<GeoPointData>): List<GeoPointData> =
+        if (pts.size > MAX_CORRIDOR_SAMPLES) {
+            val step = (pts.size / MAX_CORRIDOR_SAMPLES).coerceAtLeast(1)
+            pts.filterIndexed { idx, _ -> idx % step == 0 || idx == pts.lastIndex }
+        } else {
+            pts
+        }
+
+    /** Live crashes, jams and hazards (TomTom) that sit on this route, in route order. */
+    internal fun liveIncidentsAlong(
+        pts: List<GeoPointData>,
+        incidents: List<OsmRoadMarker>
+    ): List<Pair<Int, OsmRoadMarker>> {
+        if (incidents.isEmpty() || pts.isEmpty()) return emptyList()
+        val sampled = corridorSamples(pts)
+        return incidents.mapNotNull { marker ->
+            val affectsFlow = marker.type == RoadReportType.ACCIDENT ||
+                marker.type == RoadReportType.TRAFFIC_JAM ||
+                marker.type == RoadReportType.HAZARD
+            if (!affectsFlow) return@mapNotNull null
+            val idx = sampled.indexOfFirst { pt ->
+                GpsTelemetryManager.haversineMeters(pt.lat, pt.lng, marker.lat, marker.lng) <= CORRIDOR_RADIUS_M
+            }
+            if (idx < 0) null else idx to marker
+        }.sortedBy { it.first }
+    }
+
+    /** Delay to add for one live incident: what TomTom reports, or a typical figure for its kind. */
+    internal fun incidentPenaltySeconds(marker: OsmRoadMarker): Long {
+        val typical = when (marker.type) {
+            RoadReportType.ACCIDENT -> 360L
+            RoadReportType.TRAFFIC_JAM -> 240L
+            else -> 90L
+        }
+        return if (marker.delaySeconds > 0L) marker.delaySeconds else typical
     }
 }
