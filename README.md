@@ -30,6 +30,10 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 
 > Kudari was formerly called **DrivePulse**. The earliest releases (v1.0.5 to v1.0.15) were published under that name. Updating from any of them moves saved trips and settings over to Kudari automatically.
 
+## How Kudari is made
+
+Kudari is designed by me, with ideas from family and friends. The code is written with AI (Claude), because I don't have the time to learn to build all of this myself. That's why this version of Kudari is free. Map and road data come from OpenStreetMap contributors.
+
 ## Features
 
 ### On the road
