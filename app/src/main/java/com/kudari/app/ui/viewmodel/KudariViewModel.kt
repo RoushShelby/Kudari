@@ -133,6 +133,8 @@ data class DriveSessionUiState(
     val showCurrentSpeedWhileDriving: Boolean = true,
     /** Spoken turn-by-turn directions; the mute button on the drive screen flips this. */
     val voiceDirectionsEnabled: Boolean = true,
+    /** Directions, alerts only, or off; alerts are read unless it is off. */
+    val voiceMode: com.kudari.app.navigation.VoiceMode = com.kudari.app.navigation.VoiceMode.DIRECTIONS,
     val unsyncedLocalCount: Int = 0,
     val backingUpLocalDrives: Boolean = false,
     /** Next rally pace note on the active route (turn, distance to it, road name). */
@@ -233,7 +235,8 @@ class KudariViewModel(
             isSignedIn = !currentUserId.isNullOrBlank(),
             cloudBackupEnabled = !currentUserId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled,
             showCurrentSpeedWhileDriving = localPrefsStore.backupSettings.value.showCurrentSpeedWhileDriving,
-            voiceDirectionsEnabled = localPrefsStore.backupSettings.value.voiceDirectionsEnabled
+            voiceDirectionsEnabled = localPrefsStore.backupSettings.value.voiceDirectionsEnabled,
+            voiceMode = localPrefsStore.backupSettings.value.voiceMode
         )
     )
     val session: StateFlow<DriveSessionUiState> = _session.asStateFlow()
@@ -673,7 +676,8 @@ class KudariViewModel(
                     it.copy(
                         cloudBackupEnabled = backupActive,
                         showCurrentSpeedWhileDriving = settings.showCurrentSpeedWhileDriving,
-                        voiceDirectionsEnabled = settings.voiceDirectionsEnabled
+                        voiceDirectionsEnabled = settings.voiceDirectionsEnabled,
+                        voiceMode = settings.voiceMode
                     )
                 }
             }
@@ -1237,9 +1241,21 @@ class KudariViewModel(
 
     /** Turns spoken directions on or off; muting cuts off anything mid-sentence. */
     fun setVoiceDirectionsEnabled(enabled: Boolean) {
-        localPrefsStore.setVoiceDirectionsEnabled(enabled)
-        _session.update { it.copy(voiceDirectionsEnabled = enabled) }
-        if (!enabled) voiceAnnouncer?.stop()
+        setVoiceMode(if (enabled) com.kudari.app.navigation.VoiceMode.DIRECTIONS else com.kudari.app.navigation.VoiceMode.OFF)
+    }
+
+    /** Directions, alerts only, or off. Anything mid-sentence stops when directions go quiet. */
+    fun setVoiceMode(mode: com.kudari.app.navigation.VoiceMode) {
+        localPrefsStore.setVoiceMode(mode)
+        _session.update { it.copy(voiceMode = mode, voiceDirectionsEnabled = mode.speaksDirections) }
+        if (!mode.speaksDirections) voiceAnnouncer?.stop()
+    }
+
+    /** The drive screen's speaker button: Directions, then Alerts only, then Off. */
+    fun cycleVoiceMode() {
+        val next = _session.value.voiceMode.next()
+        setVoiceMode(next)
+        _session.update { it.copy(statusMessage = "Voice: ${next.label}") }
     }
 
     /** Where the car went during the running stage, for the best-against-latest replay. */
@@ -1455,7 +1471,7 @@ class KudariViewModel(
                     }
                 )
             }
-            if (state.voiceDirectionsEnabled) voiceAnnouncer?.speak("Over the limit.", true)
+            if (state.voiceMode.speaksAlerts) voiceAnnouncer?.speak("Over the limit.", true)
         } else {
             _session.update { it.copy(stageOverLimitSeconds = seconds) }
         }
@@ -2324,7 +2340,7 @@ class KudariViewModel(
         val message = RouteTrafficWarning.message(fresh, delayMin, firstLook) ?: return
         _session.update { it.copy(statusMessage = message.text) }
         val state = _session.value
-        if (state.voiceDirectionsEnabled) {
+        if (state.voiceMode.speaksAlerts) {
             val rally = localPrefsStore.backupSettings.value.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
             voiceAnnouncer?.speak(message.spoken, rally)
         }

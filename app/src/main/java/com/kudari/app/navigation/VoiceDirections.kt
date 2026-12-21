@@ -14,6 +14,28 @@ enum class VoiceDirectionStyle(val label: String, val example: String) {
 }
 
 /**
+ * How much the app says out loud while driving. Picked in Settings > Driving, and the speaker
+ * button on the drive screen steps through them.
+ */
+enum class VoiceMode(val label: String, val description: String) {
+    DIRECTIONS("Directions", "Turns, traffic and speed alerts"),
+    ALERTS_ONLY("Alerts only", "Traffic and speed alerts, no turns"),
+    OFF("Off", "Nothing is read out loud");
+
+    /** Turn-by-turn calls (and stage calls) are read. */
+    val speaksDirections: Boolean get() = this == DIRECTIONS
+    /** Warnings (crashes and jams ahead, over the limit) are read. */
+    val speaksAlerts: Boolean get() = this != OFF
+
+    /** The next mode for the drive screen's speaker button: Directions, Alerts only, Off, again. */
+    fun next(): VoiceMode = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromKey(raw: String?): VoiceMode? = entries.firstOrNull { it.name == raw }
+    }
+}
+
+/**
  * Decides what to say, and when, for spoken turn-by-turn directions. Pure logic with no Android
  * types, so the timing and phrasing are unit tested; [com.kudari.app.audio.VoiceDirectionsSpeaker]
  * does the talking.

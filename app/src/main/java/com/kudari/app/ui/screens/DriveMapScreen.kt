@@ -24,6 +24,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -690,14 +691,19 @@ fun DriveMapScreen(
 
                 // Voice directions mute, only while following a route.
                 if (session.paceNote != null && session.selectedDestination != null) {
-                    val voiceOn = session.voiceDirectionsEnabled
+                    val voiceMode = session.voiceMode
                     ShadcnMapIconButton(
-                        icon = if (voiceOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                        contentDescription = if (voiceOn) "Mute voice directions" else "Unmute voice directions",
+                        // One tap steps through Directions, Alerts only and Off.
+                        icon = when (voiceMode) {
+                            com.kudari.app.navigation.VoiceMode.DIRECTIONS -> Icons.AutoMirrored.Rounded.VolumeUp
+                            com.kudari.app.navigation.VoiceMode.ALERTS_ONLY -> Icons.Rounded.NotificationsActive
+                            com.kudari.app.navigation.VoiceMode.OFF -> Icons.AutoMirrored.Rounded.VolumeOff
+                        },
+                        contentDescription = "Voice: ${voiceMode.label}. Tap for ${voiceMode.next().label}",
                         highlighted = false,
                         size = 44.dp,
                         testTag = "voice_directions_mute",
-                        onClick = { viewModel.setVoiceDirectionsEnabled(!voiceOn) }
+                        onClick = { viewModel.cycleVoiceMode() }
                     )
                 }
             }

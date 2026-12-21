@@ -144,4 +144,15 @@ class VoicePromptPlannerTest {
         assertEquals(VoiceDirectionStyle.CASUAL, VoiceDirectionStyle.fromKey(null))
         assertEquals(VoiceDirectionStyle.CASUAL, VoiceDirectionStyle.fromKey("junk"))
     }
+
+    @Test
+    fun `voice mode steps through directions, alerts only and off`() {
+        assertEquals(VoiceMode.ALERTS_ONLY, VoiceMode.DIRECTIONS.next())
+        assertEquals(VoiceMode.OFF, VoiceMode.ALERTS_ONLY.next())
+        assertEquals(VoiceMode.DIRECTIONS, VoiceMode.OFF.next())
+        assertEquals(true, VoiceMode.ALERTS_ONLY.speaksAlerts)
+        assertEquals(false, VoiceMode.ALERTS_ONLY.speaksDirections)
+        assertEquals(false, VoiceMode.OFF.speaksAlerts)
+        assertEquals(null, VoiceMode.fromKey("junk"))
+    }
 }
