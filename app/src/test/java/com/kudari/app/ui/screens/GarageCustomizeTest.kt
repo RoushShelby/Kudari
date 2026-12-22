@@ -52,7 +52,8 @@ import org.robolectric.annotation.Config
 
 /** Taps through the choices for the Garage, the car card and the shared drive card. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+// Tall enough to see the options under the card: performScrollTo only scrolls the nearest row or column.
+@Config(sdk = [36], qualifiers = "w412dp-h1600dp")
 class GarageCustomizeTest {
     @get:Rule val compose = createComposeRule()
 
