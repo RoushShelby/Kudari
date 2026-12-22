@@ -117,6 +117,32 @@ class VoicePromptPlannerTest {
     }
 
     @Test
+    fun `a turn at the end of a short street gets one call with its distance`() {
+        // A left into a street about 90 m long, then a right at its end, with a path or an unmapped
+        // road just before it. "Turn right" alone would be heard beside the wrong one.
+        for (firstSeenAt in listOf(98.0, 86.0)) {
+            val p = VoicePromptPlanner()
+            var now = 0L
+            fun at(d: Double, corner: Double, dir: PaceDirection): String? {
+                now += 1_000L
+                return p.next(guidance(PaceNoteGrade.SQUARE, dir, d, cornerAt = corner), 15.0, false, rally = false, nowMs = now)
+            }
+            at(10.0, 3_000.0, PaceDirection.LEFT)
+            assertEquals(
+                if (firstSeenAt > 90.0) "In 300 feet, turn right onto Main Street." else "In 200 feet, turn right onto Main Street.",
+                at(firstSeenAt, 3_100.0, PaceDirection.RIGHT)
+            )
+            for (d in listOf(84.0, 60.0, 40.0, 25.0, 8.0)) assertNull(at(d, 3_100.0, PaceDirection.RIGHT))
+        }
+    }
+
+    @Test
+    fun `a turn right after another one is still just called`() {
+        val p = VoicePromptPlanner()
+        assertEquals("Turn right onto Main Street.", p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, 40.0), 15.0, false, rally = false))
+    }
+
+    @Test
     fun `turns at a light or stop sign say so`() {
         val light = guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, 400.0).copy(control = RoadControlType.TRAFFIC_LIGHT)
         assertEquals("In a quarter mile, at the light, turn left onto Main Street.", VoicePromptPlanner.modernCall(light, 400.0, false))

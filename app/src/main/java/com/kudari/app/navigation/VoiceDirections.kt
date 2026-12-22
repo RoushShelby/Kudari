@@ -48,6 +48,7 @@ enum class VoiceMode(val label: String, val description: String) {
  *     When another road or entrance on the same side comes first, the call gives the distance
  *     ("In 500 feet, turn right onto Main Street") and "Turn right onto Main Street" follows once
  *     the car is past it, so it can't be taken for the wrong one.
+ *     A turn first announced this late, just after another one, gets its distance too.
  * A turn made at a traffic light or stop sign says so: "At the light, turn left onto Main Street."
  * Spoken distances are rounded to the usual steps (500 feet, a quarter mile, half a mile, 1 mile,
  * 1.5 miles...) so the same corner always sounds the same. Rally pace-note style: one co-driver pace note per corner, read early
@@ -126,13 +127,17 @@ class VoicePromptPlanner {
         val stages = if (confirm == null) calls else calls + (CONFIRM_LEVEL to confirm)
         // Deepest call point already reached; earlier ones that were skipped stay unsaid.
         val reached = stages.lastOrNull { dist <= it.second } ?: return null
-        val level = reached.first
+        // First seen just short of the turn call: one call with the distance does for both, instead
+        // of a second one a moment later.
+        val nearlyDue = !rally && spokenStage < 0 && reached.first < FINAL_LEVEL && dist <= calls.last().second * NEARLY_DUE
+        val level = if (nearlyDue) FINAL_LEVEL else reached.first
         if (level <= spokenStage) return null
         // Let the turn call finish before repeating it, unless the corner is nearly here.
         if (level == CONFIRM_LEVEL && spokenStage == FINAL_LEVEL && nowMs - lastPhraseAtMs < CONFIRM_GAP_MS) {
             if (dist < approach * MPH_TO_MS * CONFIRM_LEAD_SECONDS) spokenStage = level
             return null
         }
+        val firstMention = spokenStage < 0
         spokenStage = level
         val last = level >= FINAL_LEVEL
         val phrase = if (rally) {
@@ -143,7 +148,11 @@ class VoicePromptPlanner {
             // out for where the car will be when the words are heard.
             val wrongTurnFirst = guidance.otherTurnsBeforeMeters.any { it < dist - PASSED_METERS }
             val heardAt = (dist - approach * MPH_TO_MS * SPEECH_DELAY_SECONDS).coerceAtLeast(30.0)
-            modernCall(guidance, if (!last) dist else heardAt.takeIf { wrongTurnFirst }, useMetric)
+            // A turn right after another one was never announced with a distance. Said alone, "turn
+            // right" would sound like right here, even when it is still a short street away.
+            val sayDistance = wrongTurnFirst || (firstMention && dist > CLOSE_METERS)
+            val arriving = guidance.note.grade == PaceNoteGrade.FINISH
+            modernCall(guidance, if (!last) dist else heardAt.takeIf { sayDistance && !arriving }, useMetric, finalCall = last)
         }
         // A reroute that lands on the same corner must not read the same call twice in a row.
         if (phrase == lastPhrase && nowMs - lastPhraseAtMs < REPEAT_WINDOW_MS) return null
@@ -164,6 +173,9 @@ class VoicePromptPlanner {
         private const val CONFIRM_LEAD_SECONDS = 3.5
         private const val SPEECH_DELAY_SECONDS = 2.5
         private const val MPH_TO_MS = 0.44704
+        /** Nearer than this (about 150 feet), a turn is simply "turn right". */
+        private const val CLOSE_METERS = 45.0
+        private const val NEARLY_DUE = 1.25
         /** Allowance for GPS lagging behind the car. */
         private const val PASSED_METERS = 5.0
         private const val REPEAT_WINDOW_MS = 45_000L
@@ -224,7 +236,12 @@ class VoicePromptPlanner {
         fun callPointsMeters(useMetric: Boolean): List<Double> =
             if (useMetric) listOf(3000.0, 800.0, 150.0) else listOf(3218.7, 804.7, 152.4)
 
-        fun modernCall(g: PaceNoteGuidance, distanceMeters: Double?, useMetric: Boolean): String {
+        fun modernCall(
+            g: PaceNoteGuidance,
+            distanceMeters: Double?,
+            useMetric: Boolean,
+            finalCall: Boolean = distanceMeters == null
+        ): String {
             val prefix = distanceMeters?.let { "In ${spokenDistance(it, useMetric)}, " }.orEmpty()
             val road = g.roadName?.takeIf { it.isNotBlank() }
             val action = modernAction(g.note)
@@ -236,7 +253,7 @@ class VoicePromptPlanner {
             // On the turn call an earlier light would be taken for the one meant, so then it isn't said.
             val control = g.control?.takeIf { prefix.isNotEmpty() || g.controlIsNext }?.let { "${it.spoken}, " }.orEmpty()
             // "Then ..." only on the turn call, when the next move comes right after this one.
-            val then = g.intoNote?.takeIf { prefix.isEmpty() }?.let { ", then ${modernAction(it).replaceFirstChar { c -> c.lowercase() }}" }.orEmpty()
+            val then = g.intoNote?.takeIf { finalCall }?.let { ", then ${modernAction(it).replaceFirstChar { c -> c.lowercase() }}" }.orEmpty()
             val sentence = prefix + control +
                 (if (prefix.isEmpty() && control.isEmpty()) body else body.replaceFirstChar { it.lowercase() }) + then
             return sentence.replaceFirstChar { it.uppercase() } + "."
