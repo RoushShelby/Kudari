@@ -393,7 +393,7 @@ private fun EmptyGarage(onAdd: () -> Unit) {
     val sample = rememberPresetArt(GaragePreset(GaragePreset.Body.HATCH, GaragePreset.Paint.RED))
     Surface(color = GaragePanel, shape = kudariShape(16.dp), border = BorderStroke(1.dp, GarageLine)) {
         Column {
-            GarageScene(GarageBackground.RALLY, sample, Modifier.clip(kudariShape(16.dp)))
+            GarageScene(GarageBackground.RALLY, sample, Modifier.insetPicture())
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     "Your Garage is empty",
@@ -424,6 +424,12 @@ private fun EmptyGarage(onAdd: () -> Unit) {
     }
 }
 
+/** Sets a card's picture in from the card's edge by a small gap, with rounded corners of its own. */
+@Composable
+private fun Modifier.insetPicture(): Modifier = this
+    .padding(start = 6.dp, top = 6.dp, end = 6.dp)
+    .clip(kudariShape(10.dp))
+
 @Composable
 private fun HeroCard(
     car: GarageCarEntity,
@@ -443,8 +449,8 @@ private fun HeroCard(
         modifier = Modifier.testTag("garage_hero_card")
     ) {
         Column {
-            Box {
-                GarageScene(background, art, Modifier.clip(kudariShape(16.dp)))
+            Box(Modifier.insetPicture()) {
+                GarageScene(background, art)
                 if (isDriving) {
                     Text(
                         garageCase("Driving"),
@@ -791,7 +797,7 @@ private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int, onClick
             .testTag("garage_car_${car.id}")
     ) {
         Column {
-            GarageScene(GarageBackground.fromKey(car.backgroundKey), art, Modifier.clip(kudariShape(12.dp)))
+            GarageScene(GarageBackground.fromKey(car.backgroundKey), art, Modifier.insetPicture())
             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     car.name,
