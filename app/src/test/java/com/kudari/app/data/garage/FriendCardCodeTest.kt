@@ -106,7 +106,7 @@ class FriendCardCodeTest {
             }
             assertTrue(rounds < 20)
         }
-        assertEquals(sent, state!!.card)
+        assertEquals(sent, state.card)
         assertArrayEquals(picture, state.picture)
     }
 

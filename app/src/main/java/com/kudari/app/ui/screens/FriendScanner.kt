@@ -194,11 +194,11 @@ internal fun BrightScreen() {
     DisposableEffect(view) {
         val window = (view.parent as? DialogWindowProvider)?.window
         val before = window?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-        window?.attributes = window?.attributes?.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL }
+        window?.attributes = window.attributes.apply { screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL }
         view.keepScreenOn = true
         onDispose {
             view.keepScreenOn = false
-            window?.attributes = window?.attributes?.apply { screenBrightness = before }
+            window?.attributes = window.attributes.apply { screenBrightness = before }
         }
     }
 }
