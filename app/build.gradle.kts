@@ -17,7 +17,8 @@ android {
     // CI numbers every build with its run number so each release installs over the last one.
     val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
     versionCode = runNumber ?: 6
-    versionName = if (runNumber != null) "1.0.$runNumber" else "6.0"
+    val appVersion = providers.gradleProperty("kudari.version").get()
+    versionName = if (runNumber != null) "$appVersion.$runNumber" else "$appVersion-dev"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
