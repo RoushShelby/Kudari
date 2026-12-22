@@ -234,9 +234,14 @@ class AppUpdater(context: Context) {
         private const val KEY_WHATS_NEW_SEEN = "whats_new_seen_version_code"
         private const val PLAY_STORE = "com.android.vending"
 
-        /** Release tags are v1.0.<CI run number>; the run number is the app's versionCode. */
+        /** Release tags are v1.5.<CI run number>; the run number is the app's versionCode. */
         fun versionCodeFromTag(tag: String): Int? =
             Regex("""^v?\d+\.\d+\.(\d+)$""").find(tag.trim())?.groupValues?.get(1)?.toIntOrNull()
+
+        /** The version people see: from the release's name ("Kudari v1.5.0, ..."), or else its tag. */
+        fun versionNameOf(release: JSONObject): String =
+            Regex("""\bv(\d+\.\d+\.\d+)\b""").find(release.optString("name"))?.groupValues?.get(1)
+                ?: release.optString("tag_name").removePrefix("v")
 
         fun isNewer(candidate: Int, installed: Int): Boolean = candidate > installed
 
@@ -255,7 +260,7 @@ class AppUpdater(context: Context) {
                     val notes = root.optString("body").takeUnless { root.isNull("body") }.orEmpty().trim()
                     return AvailableUpdate(
                         versionCode = code,
-                        versionName = tag.removePrefix("v"),
+                        versionName = versionNameOf(root),
                         notes = notes,
                         apkUrl = url,
                         apkSizeBytes = asset.optLong("size", 0L)
