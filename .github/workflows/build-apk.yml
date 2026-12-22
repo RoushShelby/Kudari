@@ -45,12 +45,11 @@ jobs:
           # Public certificate fingerprints only; these are what the Google OAuth client must list.
           keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android | grep -E "SHA1:|SHA256:"
 
-      # "1.5" and ", The Garage Update", from gradle.properties.
+      # What people see (1.5.0) and the release tag (v1.5.<run number>) are not the same: see the script.
       - name: Read the version
-        run: |
-          title="$(sed -n 's/^kudari\.versionTitle=//p' gradle.properties)"
-          echo "KUDARI_VERSION=$(sed -n 's/^kudari\.version=//p' gradle.properties)" >> "$GITHUB_ENV"
-          echo "KUDARI_VERSION_TITLE=${title:+, $title}" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/version.sh
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -118,16 +117,16 @@ jobs:
         if: ${{ !contains(github.event.pull_request.labels.*.name, 'checks only') }}
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/Kudari-Ver.${{ env.KUDARI_VERSION }}.${{ github.run_number }}.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "dist/Kudari-${{ env.KUDARI_VERSION }}.${{ github.run_number }}-play-upload.aab"
+          cp app/build/outputs/apk/release/app-release.apk "dist/Kudari-${{ env.KUDARI_VERSION }}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "dist/Kudari-${{ env.KUDARI_VERSION }}-play-upload.aab"
           # R8 mapping: decodes obfuscated crash stack traces for this exact build.
-          cp app/build/outputs/mapping/release/mapping.txt "dist/Kudari-${{ env.KUDARI_VERSION }}.${{ github.run_number }}-mapping.txt"
+          cp app/build/outputs/mapping/release/mapping.txt "dist/Kudari-${{ env.KUDARI_VERSION }}-mapping.txt"
 
       - name: Upload build files
         if: ${{ !contains(github.event.pull_request.labels.*.name, 'checks only') }}
         uses: actions/upload-artifact@v4
         with:
-          name: kudari-${{ env.KUDARI_VERSION }}.${{ github.run_number }}
+          name: kudari-${{ env.KUDARI_VERSION }}
           path: dist/
 
       # Pull request builds also go up as a pre-release (tag pr<number>-test) with a fixed file name,
@@ -142,10 +141,10 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           tag="pr${PR}-test"
-          cp "dist/Kudari-Ver.${{ env.KUDARI_VERSION }}.${{ github.run_number }}.apk" "dist/kudari-pr${PR}-test.apk"
+          cp "dist/Kudari-${{ env.KUDARI_VERSION }}.apk" "dist/kudari-pr${PR}-test.apk"
           gh release delete "$tag" --cleanup-tag --yes 2>/dev/null || true
           gh release create "$tag" "dist/kudari-pr${PR}-test.apk" --prerelease --target "$SHA" \
-            --title "Test build for PR #${PR} (${{ env.KUDARI_VERSION }}.${{ github.run_number }})" \
+            --title "Test build for PR #${PR} (${{ env.KUDARI_VERSION }})" \
             --notes "Test build of pull request #${PR}, commit ${SHA:0:7}. Not a release."
 
       # "New features" and "Bug fixes" since the last release. The app shows them in its update
@@ -159,9 +158,9 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ env.KUDARI_VERSION }}.${{ github.run_number }}
-          name: Kudari v${{ env.KUDARI_VERSION }}.${{ github.run_number }}${{ env.KUDARI_VERSION_TITLE }}
+          tag_name: ${{ env.KUDARI_TAG }}
+          name: Kudari v${{ env.KUDARI_VERSION }}${{ env.KUDARI_VERSION_TITLE }}
           body_path: release-notes.md
           files: |
-            dist/Kudari-Ver.${{ env.KUDARI_VERSION }}.${{ github.run_number }}.apk
-            dist/Kudari-${{ env.KUDARI_VERSION }}.${{ github.run_number }}-play-upload.aab
+            dist/Kudari-${{ env.KUDARI_VERSION }}.apk
+            dist/Kudari-${{ env.KUDARI_VERSION }}-play-upload.aab

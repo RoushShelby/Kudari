@@ -69,8 +69,8 @@ Kudari is designed by me, with ideas from family and friends. The code is writte
 ## Install
 
 1. On your Android phone, open the [**latest release**](../../releases/latest).
-2. Under **Assets**, download **`Kudari-Ver.1.5.N.apk`** (for example `Kudari-Ver.1.5.400.apk`).
-   Skip the `Kudari-1.5.N-play-upload.aab` file next to it: that one is only for uploading to Google Play and can't be installed on a phone.
+2. Under **Assets**, download the **`Kudari-….apk`** file (for example `Kudari-1.5.0.apk`).
+   Skip the `…-play-upload.aab` file next to it: that one is only for uploading to Google Play and can't be installed on a phone.
 3. Open the downloaded APK. If Android asks, allow your browser or file manager to **install unknown apps**.
 4. Open Kudari and follow the short setup: pick a look (Minimal, Rally or Modern), pick Kudari's colors or your phone's, pick how directions sound (Standard or Rally pace notes), then allow **precise location** so it can track your drive. A quick tour follows, and you can replay it from Settings > About & Updates.
 
@@ -115,7 +115,7 @@ No API keys are needed for maps, search or routing. Live traffic incidents use T
 
 ### Releases
 
-GitHub Actions ([`build-apk.yml`](.github/workflows/build-apk.yml)) runs the tests and lint on every pull request and push. Each push to `main` builds the sideload APK and the Play AAB and publishes them as a new GitHub release, versioned `1.5.<run number>` (the `1.5` comes from `gradle.properties`).
+GitHub Actions ([`build-apk.yml`](.github/workflows/build-apk.yml)) runs the tests and lint on every pull request and push. Each push to `main` builds the sideload APK and the Play AAB and publishes them as a new GitHub release, versioned from `gradle.properties` (`1.5.0`, then `1.5.1` and so on by itself). The release tag ends in the build number instead (`v1.5.<run number>`), because installed apps read it from there.
 
 ## Privacy
 
