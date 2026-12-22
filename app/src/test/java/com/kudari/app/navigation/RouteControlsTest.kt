@@ -6,7 +6,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+/** Runs with Robolectric for a working org.json, which plain unit tests only have as stubs. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
 class RouteControlsTest {
     // North for about 1,110 m, then right (east) for about 890 m. 0.0001 degrees of latitude is 11 m.
     private val corner = GeoPointData(30.01, -97.0)
