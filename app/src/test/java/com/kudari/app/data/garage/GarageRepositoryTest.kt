@@ -18,6 +18,7 @@ import com.kudari.app.data.TripRepository
 import com.kudari.app.model.MapStyle
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -26,6 +27,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -38,7 +40,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.io.File
+import org.robolectric.annotation.GraphicsMode
 
 /** The Garage from adding a car to bringing it back from a backup, with real pictures and a real database. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -149,12 +151,11 @@ class GarageRepositoryTest {
         assertTrue(garage.saveOwnScene(photo, SceneCrop()))
         val first = garage.ownSceneFile()!!
         val scene = garage.scene(GarageBackground.OWN)!!
-        assertEquals(800, scene.width)
-        assertEquals(450, scene.height)
+        assertEquals("every picture is kept at one size", 1280 to 720, scene.width to scene.height)
 
         assertTrue(garage.saveOwnScene(photo, SceneCrop(zoom = 2f)))
         assertFalse("only the newest is kept", first.exists())
-        assertEquals(400, garage.scene(GarageBackground.OWN)!!.width)
+        assertEquals(1280, garage.scene(GarageBackground.OWN)!!.width)
 
         val id = garage.ownPictures().keys.single()
         val bytes = garage.ownSceneFile()!!.readBytes()
@@ -164,7 +165,51 @@ class GarageRepositoryTest {
         garage.restore(json) { null }
         assertNull("nothing to bring back", garage.store.ownSceneId)
         garage.restore(json) { asked -> bytes.takeIf { asked == id } }
-        assertEquals(400, garage.scene(GarageBackground.OWN)!!.width)
+        assertEquals(1280, garage.scene(GarageBackground.OWN)!!.width)
+    }
+
+    @Test fun aPhotoOfTheRealCarIsKeptWithItsCar() = runTest {
+        val car = addPreset("Hatch")
+        val photo = garage.loadScenePicture(picture(withCar = true))!!
+        assertTrue(garage.savePhoto(car.id, photo, SceneCrop()))
+        val first = garage.photoFile(car.id)!!
+        Thread.sleep(5)
+        assertTrue(garage.savePhoto(car.id, photo, SceneCrop(zoom = 2f)))
+        assertFalse("only the newest is kept", first.exists())
+
+        val bytes = garage.photoFile(car.id)!!.readBytes()
+        val id = garage.ownPictures().keys.single()
+        assertTrue("fits the backup's file names", GarageBackup.isCarId(id))
+        val json = garage.backupJson()
+        garage.deleteCar(car.id)
+        assertNull("goes with its car", garage.photoFile(car.id))
+        garage.restore(json) { asked -> bytes.takeIf { asked == id } }
+        assertArrayEquals(bytes, garage.photoFile(car.id)!!.readBytes())
+        garage.removePhoto(car.id)
+        assertNull(garage.photoFile(car.id))
+    }
+
+    // Android's own drawing code, or the pictures wouldn't really be scaled and compressed.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aBusyBackgroundStaysUnderItsLimits() = runTest {
+        val random = java.util.Random(4)
+        val busy = Bitmap.createBitmap(1600, 900, Bitmap.Config.ARGB_8888)
+        val colors = IntArray(1600 * 900) { Color.rgb(random.nextInt(256), random.nextInt(256), random.nextInt(256)) }
+        busy.setPixels(colors, 0, 1600, 0, 0, 1600, 900)
+        assertTrue(garage.saveOwnScene(busy, SceneCrop()))
+        // Pure noise is the hardest picture there is to compress.
+        assertTrue(garage.ownSceneFile()!!.length() <= 300_000)
+
+        assertTrue(garage.saveOwnScene(garage.loadScenePicture(picture(withCar = true))!!, SceneCrop()))
+        assertTrue(garage.ownSceneFile()!!.length() < 300_000)
+        val car = GarageCarEntity("mine", "Mine", 1, 1, preset.key, GarageBackground.OWN.key)
+        val small = garage.shareScene(car)!!
+        assertTrue(small.size <= FriendCardCode.MAX_SCENE_BYTES)
+        val image = BitmapFactory.decodeByteArray(small, 0, small.size)
+        assertEquals(1.5f, image.width.toFloat() / image.height, 0.02f)
+        assertNull(garage.shareScene(car.copy(backgroundKey = "rally")))
+        garage.store.carCardStyle = CarCardStyle(scene = GarageBackground.RALLY)
+        assertNull(garage.shareScene(car))
     }
 
     @Test fun aSidewaysPhotoIsTurnedAndItsLocationIsNotKept() = runTest {

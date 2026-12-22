@@ -84,8 +84,30 @@ internal class OwnBackground(
 @Composable
 internal fun rememberOwnBackground(art: CarArt?, onUse: () -> Unit): OwnBackground {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val repo = remember { GarageRepository(context) }
+    val openPictures = rememberPicturePicker(
+        repo = repo,
+        title = "Your background",
+        note = "Any picture works: Kudari crops and shrinks it for you. All your cars and drive cards share this one. " +
+            "It's kept on this phone and in your own Drive backup, without the photo's location. Friends who scan your " +
+            "car card get a small copy, unless you pick another scene for the card in Customize.",
+        art = art,
+        onSave = { picture, crop -> repo.saveOwnScene(picture, crop).also { if (it) onUse() } }
+    )
+    return OwnBackground(repo, openPictures, onUse)
+}
+
+/** Pick a picture from the phone and position it. Returns what opens the pictures. */
+@Composable
+internal fun rememberPicturePicker(
+    repo: GarageRepository,
+    title: String,
+    note: String,
+    art: CarArt?,
+    onSave: suspend (Bitmap, SceneCrop) -> Boolean
+): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var picture by remember { mutableStateOf<Bitmap?>(null) }
     val pictures = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) scope.launch {
@@ -94,27 +116,22 @@ internal fun rememberOwnBackground(art: CarArt?, onUse: () -> Unit): OwnBackgrou
         }
     }
     picture?.let { chosen ->
-        FullScreen(title = "Your background", onDismiss = { picture = null }) {
-            PositionPicture(chosen, art) { crop ->
-                if (repo.saveOwnScene(chosen, crop)) {
+        FullScreen(title = title, onDismiss = { picture = null }) {
+            PositionPicture(chosen, art, note) { crop ->
+                if (onSave(chosen, crop)) {
                     picture = null
-                    onUse()
                 } else {
                     Toast.makeText(context, "Kudari couldn't save that picture", Toast.LENGTH_SHORT).show()
                 }
             }
         }
     }
-    return OwnBackground(
-        repo,
-        openPictures = { pictures.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        onUse = onUse
-    )
+    return { pictures.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }
 
-/** Move and zoom [picture] behind the car, which stands where it does in every scene. */
+/** Move and zoom [picture] in its frame. With [art], the car stands in front of it as in every scene. */
 @Composable
-internal fun PositionPicture(picture: Bitmap, art: CarArt?, onSave: suspend (SceneCrop) -> Unit) {
+internal fun PositionPicture(picture: Bitmap, art: CarArt?, note: String, onSave: suspend (SceneCrop) -> Unit) {
     val scope = rememberCoroutineScope()
     val image = remember(picture) { picture.asImageBitmap() }
     var crop by remember(picture) { mutableStateOf(SceneCrop()) }
@@ -134,7 +151,7 @@ internal fun PositionPicture(picture: Bitmap, art: CarArt?, onSave: suspend (Sce
                         crop = crop.moved(pan.x / size.width, pan.y / size.height, zoomBy, picture.width, picture.height)
                     }
                 }
-                .semantics { contentDescription = "Your picture behind the car" }
+                .semantics { contentDescription = if (art == null) "Your picture" else "Your picture behind the car" }
                 .testTag("own_bg_frame")
         ) {
             val part = crop.window(image.width, image.height)
@@ -155,11 +172,7 @@ internal fun PositionPicture(picture: Bitmap, art: CarArt?, onSave: suspend (Sce
                 .semantics { contentDescription = "Zoom" }
                 .testTag("own_bg_zoom")
         )
-        Text(
-            "All your cars and drive cards share this one picture. It stays on this phone and in your own Drive backup, " +
-                "without the photo's location. Friends who scan your code see a built-in scene.",
-            color = GarageMuted
-        )
+        Text(note, color = GarageMuted)
         Button(
             onClick = {
                 saving = true

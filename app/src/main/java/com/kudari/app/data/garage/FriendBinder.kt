@@ -48,8 +48,8 @@ data class BinderCard(val card: FriendCard, val code: String, val metAtMs: Long,
 }
 
 /**
- * Friends' cards, kept on this phone in `files/garage/friends/`: `binder.json`, and one small
- * picture for each friend who uses their own. One copy is shared by the whole app.
+ * Friends' cards, kept on this phone in `files/garage/friends/`: `binder.json`, and the
+ * small pictures of friends who use their own car picture or background. One copy is shared by the whole app.
  */
 class FriendBinder private constructor(context: Context) {
     // Inside the Garage folder, which is already left out of Android's automatic backup.
@@ -76,11 +76,22 @@ class FriendBinder private constructor(context: Context) {
     fun pictureFile(card: FriendCard): File? =
         card.picture?.let { File(dir, "${card.id}.${it.checksum.toString(16)}.webp") }
 
+    /** The friend's own background, named the same way. */
+    fun sceneFile(card: FriendCard): File? =
+        card.scene?.let { File(dir, "${card.id}.$SCENE.${it.checksum.toString(16)}.webp") }
+
+    fun hasScene(card: FriendCard): Boolean = sceneFile(card)?.isFile == true
+
     fun hasPicture(card: FriendCard): Boolean = pictureFile(card)?.isFile == true
 
     /** Saves the picture that came with [card]. False when it isn't a usable image. */
-    suspend fun savePicture(card: FriendCard, bytes: ByteArray): Boolean = withContext(Dispatchers.IO) {
-        val target = pictureFile(card) ?: return@withContext false
+    suspend fun savePicture(card: FriendCard, bytes: ByteArray): Boolean = save(card, pictureFile(card), bytes)
+
+    /** Saves the background that came with [card]. False when it isn't a usable image. */
+    suspend fun saveScene(card: FriendCard, bytes: ByteArray): Boolean = save(card, sceneFile(card), bytes)
+
+    private suspend fun save(card: FriendCard, target: File?, bytes: ByteArray): Boolean = withContext(Dispatchers.IO) {
+        if (target == null) return@withContext false
         // It comes from someone else's phone, so its size is checked before it is ever drawn.
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -88,7 +99,9 @@ class FriendBinder private constructor(context: Context) {
         mutex.withLock {
             runCatching {
                 dir.mkdirs()
-                dir.listFiles { f -> f.name.startsWith("${card.id}.") }?.forEach { it.delete() }
+                // Only what the card no longer has, so its car picture and its background don't remove each other.
+                val current = setOfNotNull(pictureFile(card), sceneFile(card))
+                dir.listFiles { f -> f.name.startsWith("${card.id}.") && f !in current }?.forEach { it.delete() }
                 writeSafely(target, bytes)
                 // Lets the screens know that the picture is here.
                 state.value = state.value.map { if (it.card.id == card.id) it.copy(updatedAtMs = System.currentTimeMillis()) else it }
@@ -104,8 +117,10 @@ class FriendBinder private constructor(context: Context) {
                 for (entry in state.value) {
                     val json = entry.toJson()
                     // A picture that can't be read never holds up the backup of the drives.
-                    runCatching { pictureFile(entry.card)?.takeIf { it.isFile }?.readBytes() }.getOrNull()?.let {
-                        json.put("picture", Base64.encodeToString(it, Base64.NO_WRAP))
+                    for ((key, file) in listOf("picture" to pictureFile(entry.card), SCENE to sceneFile(entry.card))) {
+                        runCatching { file?.takeIf { it.isFile }?.readBytes() }.getOrNull()?.let {
+                            json.put(key, Base64.encodeToString(it, Base64.NO_WRAP))
+                        }
                     }
                     put(json)
                 }
@@ -117,20 +132,18 @@ class FriendBinder private constructor(context: Context) {
     suspend fun restore(array: JSONArray?) {
         val backedUp = BinderCard.listFromJson(array)
         if (backedUp.isEmpty()) return
-        val pictures = HashMap<String, String>()
-        for (i in 0 until array!!.length()) {
-            val json = array.optJSONObject(i) ?: continue
-            json.optString("picture").takeIf { it.isNotEmpty() }?.let { pictures[json.optString("code")] = it }
-        }
+        val saved = (0 until array!!.length()).mapNotNull { array.optJSONObject(it) }.associateBy { it.optString("code") }
         change { here ->
             val ids = here.mapTo(HashSet()) { it.card.id }
             (here + backedUp.filter { it.card.id !in ids }).sortedByDescending { it.updatedAtMs }
         }
         for (entry in backedUp) {
-            val picture = pictures[entry.code] ?: continue
-            if (state.value.any { it.code == entry.code } && !hasPicture(entry.card)) {
-                runCatching { Base64.decode(picture, Base64.DEFAULT) }.getOrNull()?.let { savePicture(entry.card, it) }
-            }
+            val json = saved[entry.code] ?: continue
+            if (state.value.none { it.code == entry.code }) continue
+            fun image(key: String) = json.optString(key).takeIf { it.isNotEmpty() }
+                ?.let { runCatching { Base64.decode(it, Base64.DEFAULT) }.getOrNull() }
+            if (!hasPicture(entry.card)) image("picture")?.let { savePicture(entry.card, it) }
+            if (!hasScene(entry.card)) image(SCENE)?.let { saveScene(entry.card, it) }
         }
     }
 
@@ -169,6 +182,7 @@ class FriendBinder private constructor(context: Context) {
 
     companion object {
         private const val TAG = "FriendBinder"
+        private const val SCENE = "scene"
         private const val MAX_PICTURE_PX = 1024
 
         @Volatile private var instance: FriendBinder? = null

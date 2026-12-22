@@ -27,9 +27,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -41,6 +44,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kudari.app.data.garage.CardFinish
@@ -52,6 +57,7 @@ import com.kudari.app.ui.theme.RallyFontFamily
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // A card looks the same on every phone, whatever the app's own style and theme, so a friend sees
@@ -67,7 +73,7 @@ private val CARD_HEIGHT = 420.dp
 
 /**
  * A Garage trading card, as wide as it is given. [tilt] moves the light over a foil or holofoil
- * card, from -1 to 1 each way.
+ * card, from -1 to 1 each way. [scene] is the owner's own background, when the card has one.
  */
 @Composable
 internal fun FriendCardView(
@@ -75,6 +81,7 @@ internal fun FriendCardView(
     art: CarArt?,
     useMetric: Boolean,
     modifier: Modifier = Modifier,
+    scene: ImageBitmap? = null,
     tilt: () -> Offset = { Offset.Zero }
 ) {
     val accent = card.accentRgb?.let { Color(0xFF000000 or it.toLong()) } ?: Color(card.rarity.color)
@@ -92,14 +99,14 @@ internal fun FriendCardView(
         Box(Modifier.size(maxWidth, CARD_HEIGHT * scale)) {
             // The phone's text size is left out, or the words would grow out of the card.
             CompositionLocalProvider(LocalDensity provides Density(density.density * scale, 1f)) {
-                CardFace(card, art, accent, useMetric, tilt)
+                CardFace(card, art, scene, accent, useMetric, tilt)
             }
         }
     }
 }
 
 @Composable
-private fun CardFace(card: FriendCard, art: CarArt?, accent: Color, useMetric: Boolean, tilt: () -> Offset) {
+private fun CardFace(card: FriendCard, art: CarArt?, scene: ImageBitmap?, accent: Color, useMetric: Boolean, tilt: () -> Offset) {
     val shape = RoundedCornerShape(16.dp)
     Box(
         Modifier
@@ -128,7 +135,7 @@ private fun CardFace(card: FriendCard, art: CarArt?, accent: Color, useMetric: B
                 CardLettering(card.level.toString(), size = 27, modifier = Modifier.alignByBaseline())
             }
             Spacer(Modifier.height(6.dp))
-            CardPictureBox(card, art, accent)
+            CardPictureBox(card, art, scene, accent)
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CardLettering(card.rank.label.uppercase(Locale.getDefault()), size = 16, color = accent, modifier = Modifier.weight(1f))
@@ -163,7 +170,7 @@ private fun CardFace(card: FriendCard, art: CarArt?, accent: Color, useMetric: B
 }
 
 @Composable
-private fun CardPictureBox(card: FriendCard, art: CarArt?, accent: Color) {
+private fun CardPictureBox(card: FriendCard, art: CarArt?, scene: ImageBitmap?, accent: Color) {
     val height = 186.dp
     Box(
         contentAlignment = Alignment.Center,
@@ -174,7 +181,12 @@ private fun CardPictureBox(card: FriendCard, art: CarArt?, accent: Color) {
             .border(1.5.dp, accent, RoundedCornerShape(8.dp))
     ) {
         // The scene is wider than the card, so its sides are cut off and the car in the middle is bigger.
-        GarageScene(GarageBackground.shared(card.backgroundKey), art, Modifier.requiredSize(height * 16 / 9, height))
+        val size = Modifier.requiredSize(height * 16 / 9, height)
+        if (scene != null) {
+            GarageStage(art, size) { drawMiddle(scene) }
+        } else {
+            GarageScene(GarageBackground.shared(card.backgroundKey), art, size)
+        }
         if (art == null && card.picture != null) {
             Text(
                 "Scan again to get the picture",
@@ -187,6 +199,17 @@ private fun CardPictureBox(card: FriendCard, art: CarArt?, accent: Color) {
             )
         }
     }
+}
+
+/** Draws [image] as high as the canvas. A friend's background is only the middle of the scene. */
+private fun DrawScope.drawMiddle(image: ImageBitmap) {
+    val width = size.height * image.width / image.height
+    drawImage(
+        image = image,
+        dstOffset = IntOffset(((size.width - width) / 2).roundToInt(), 0),
+        dstSize = IntSize(width.roundToInt(), size.height.roundToInt()),
+        filterQuality = FilterQuality.Medium
+    )
 }
 
 @Composable

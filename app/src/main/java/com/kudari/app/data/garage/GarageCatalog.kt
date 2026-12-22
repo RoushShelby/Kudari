@@ -22,7 +22,7 @@ enum class GarageBackground(val key: String, val label: String) {
         /** The scenes every Kudari has. */
         val builtIn: List<GarageBackground> = entries - OWN
 
-        /** A scene for a card that is shared. The driver's own picture never leaves their phone with one. */
+        /** The built-in scene for a shared card, which stands in for an own background that isn't there. */
         fun shared(key: String?): GarageBackground = fromKey(key).takeIf { it != OWN } ?: DEFAULT
 
         /** Car width as a share of the scene's width. */

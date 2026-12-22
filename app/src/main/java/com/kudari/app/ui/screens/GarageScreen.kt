@@ -170,9 +170,9 @@ private fun loadAssetBitmap(context: Context, path: String): Bitmap? =
     runCatching { context.assets.open(path).use { BitmapFactory.decodeStream(it) } }.getOrNull()
 
 @Composable
-private fun rememberScene(background: GarageBackground): ImageBitmap? {
+internal fun rememberScene(background: GarageBackground): ImageBitmap? {
     val repo = rememberGarage()
-    val ownRevision by GarageRepository.ownSceneRevision.collectAsStateWithLifecycle()
+    val ownRevision by GarageRepository.pictureRevision.collectAsStateWithLifecycle()
     val image by produceState<ImageBitmap?>(null, background, if (background == GarageBackground.OWN) ownRevision else 0) {
         value = withContext(Dispatchers.IO) { repo.scene(background)?.asImageBitmap() }
     }
@@ -238,7 +238,7 @@ internal fun GarageStage(art: CarArt?, modifier: Modifier = Modifier, backdrop: 
 }
 
 /** Draws [image] to fill the canvas, cropping whatever doesn't fit (the scenes are already 16:9). */
-private fun DrawScope.drawFitted(image: ImageBitmap) {
+internal fun DrawScope.drawFitted(image: ImageBitmap) {
     val scale = maxOf(size.width / image.width, size.height / image.height)
     val w = image.width * scale
     val h = image.height * scale
@@ -319,6 +319,7 @@ fun GarageScreen(
             if (loadedCars != null) EmptyGarage(onAdd = { adding = true })
         } else {
             HeroCard(
+                repo = repo,
                 car = active,
                 art = rememberCarArt(repo.artFile(active.id), active.updatedAtMs),
                 progress = progress?.let { it[active.id] ?: GarageXp.EMPTY },
@@ -326,6 +327,7 @@ fun GarageScreen(
                 layout = layout,
                 isDriving = active.id == activeId,
                 onBackground = { bg -> scope.launch { repo.setBackground(active.id, bg); onChanged() } },
+                onChanged = onChanged,
                 onRename = { renaming = active },
                 onDelete = { deleting = active }
             )
@@ -516,6 +518,7 @@ private fun Modifier.insetPicture(): Modifier = this
 
 @Composable
 private fun HeroCard(
+    repo: GarageRepository,
     car: GarageCarEntity,
     art: CarArt?,
     progress: GarageCarProgress?,
@@ -523,6 +526,7 @@ private fun HeroCard(
     layout: GarageLayout,
     isDriving: Boolean,
     onBackground: (GarageBackground) -> Unit,
+    onChanged: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -534,7 +538,7 @@ private fun HeroCard(
         modifier = Modifier.testTag("garage_hero_card")
     ) {
         Column {
-            Box(Modifier.insetPicture()) {
+            FlipCard(repo, car, onChanged, Modifier.insetPicture()) {
                 GarageScene(background, art)
                 if (isDriving) {
                     Text(

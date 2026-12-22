@@ -2,6 +2,7 @@ package com.kudari.app.ui.screens
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -57,6 +58,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -74,6 +77,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.encoder.Encoder
 import com.kudari.app.data.garage.BinderCard
+import com.kudari.app.data.garage.CarCardStyle
 import com.kudari.app.data.garage.CardPicture
 import com.kudari.app.data.garage.FriendBinder
 import com.kudari.app.data.garage.FriendCard
@@ -87,12 +91,12 @@ import com.kudari.app.data.garage.GarageXp
 import com.kudari.app.data.garage.SocialHandle
 import com.kudari.app.data.garage.SocialPlatform
 import com.kudari.app.ui.theme.kudariShape
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.DateFormat
-import java.util.Date
 
 /** How long each code of an own picture stays up. Slower phones catch what they miss next round. */
 private const val CODE_MS = 130L
@@ -104,6 +108,16 @@ private fun rememberFriendArt(binder: FriendBinder, entry: BinderCard): CarArt? 
     if (preset != null) return rememberPresetArt(preset)
     val file = binder.pictureFile(entry.card) ?: return null
     return rememberCarArt(file, entry.updatedAtMs)
+}
+
+/** The friend's own background, or null when the card has a built-in scene. */
+@Composable
+private fun rememberFriendScene(binder: FriendBinder, entry: BinderCard): ImageBitmap? {
+    val file = binder.sceneFile(entry.card)
+    val scene by produceState<ImageBitmap?>(null, file?.path, entry.updatedAtMs) {
+        value = file?.let { withContext(Dispatchers.IO) { BitmapFactory.decodeFile(it.path)?.asImageBitmap() } }
+    }
+    return scene
 }
 
 /** The Garage's friends part: swap cards in person, and the latest cards in the binder. */
@@ -145,6 +159,7 @@ internal fun FriendsSection(
                 FriendCardView(
                     card = entry.card,
                     art = rememberFriendArt(binder, entry),
+                    scene = rememberFriendScene(binder, entry),
                     useMetric = useMetric,
                     modifier = Modifier
                         .width(150.dp)
@@ -242,6 +257,7 @@ internal fun BinderGrid(binder: FriendBinder, cards: List<BinderCard>, useMetric
                 FriendCardView(
                     card = entry.card,
                     art = rememberFriendArt(binder, entry),
+                    scene = rememberFriendScene(binder, entry),
                     useMetric = useMetric,
                     modifier = Modifier.clickable { onOpen(entry.card.id) }
                 )
@@ -274,6 +290,7 @@ private fun CardDetail(
             FriendCardView(
                 card = entry.card,
                 art = rememberFriendArt(binder, entry),
+                scene = rememberFriendScene(binder, entry),
                 useMetric = useMetric,
                 tilt = { tilt.value },
                 modifier = Modifier.widthIn(max = 380.dp)
@@ -422,16 +439,18 @@ private fun MyCode(
         delay(250) // Waits for a pause in typing.
         value = withContext(Dispatchers.Default) {
             val picture = repo.sharePicture(car)
+            val scene = repo.shareScene(car)
             val card = FriendCard.of(
                 car = car,
                 progress = progress[car.id] ?: GarageXp.EMPTY,
                 driver = driver,
                 betaTester = repo.store.betaTester,
                 picture = picture?.let { CardPicture(FriendCardCode.checksum(it), it.size) },
+                scene = scene?.let { CardPicture(FriendCardCode.checksum(it), it.size) },
                 style = repo.store.carCardStyle,
                 social = social
             )
-            qrCodes(listOf(FriendCardCode.encodeCard(card)) + picture?.let(FriendCardCode::encodePicture).orEmpty())
+            qrCodes(listOf(FriendCardCode.encodeCard(card)) + listOfNotNull(picture, scene).flatMap(FriendCardCode::encodePicture))
         }
     }
     var showing by remember { mutableIntStateOf(0) }
@@ -472,7 +491,7 @@ private fun MyCode(
     )
     if ((codes?.size ?: 0) > 1) {
         Text(
-            "The code keeps changing because it's sending your car's picture. Your friend holds their camera on it for a few seconds.",
+            "The code keeps changing because it's sending your own ${ownPictures(car, repo.store.carCardStyle)}. Your friend holds their camera on it for a few seconds.",
             color = GarageMuted,
             textAlign = TextAlign.Center
         )
@@ -527,11 +546,20 @@ private fun MyCode(
             .testTag("swap_social_handle")
     )
     Text(
-        "Your card has the car, its level and stats, and what you type here. It never has your location, routes or Google account.",
+        "Your card has the car, its level and stats, and what you type here" +
+            (if (repo.store.carCardStyle.sendsOwnScene(car)) ", with a small copy of your own background. " else ". ") +
+            "It never has your location, routes or Google account.",
         color = GarageMuted,
         fontSize = 13.sp,
         textAlign = TextAlign.Center
     )
+}
+
+/** What the changing code sends, in words. */
+private fun ownPictures(car: GarageCarEntity, style: CarCardStyle): String = when {
+    !style.sendsOwnScene(car) -> "car picture"
+    car.presetKey.isEmpty() -> "car picture and background"
+    else -> "background"
 }
 
 /** [camera] calls back with the text of every code it sees. */
@@ -548,7 +576,7 @@ internal fun ScanFriend(
     val haptics = LocalHapticFeedback.current
     val cards by binder.cards.collectAsStateWithLifecycle()
     var round by remember { mutableIntStateOf(0) }
-    val receiver = remember(round) { FriendCardReceiver(binder::hasPicture) }
+    val receiver = remember(round) { FriendCardReceiver(binder::hasPicture, binder::hasScene) }
     var state by remember(round) { mutableStateOf<FriendCardReceiver.State?>(null) }
     var finished by remember(round) { mutableStateOf(false) }
     var message by remember(round) { mutableStateOf<String?>(null) }
@@ -574,6 +602,7 @@ internal fun ScanFriend(
             scope.launch {
                 if (now.card != before) binder.add(text)
                 now.picture?.let { binder.savePicture(now.card, it) }
+                now.scene?.let { binder.saveScene(now.card, it) }
                 onChanged()
             }
         }
@@ -584,6 +613,7 @@ internal fun ScanFriend(
         FriendCardView(
             card = entry.card,
             art = rememberFriendArt(binder, entry),
+            scene = rememberFriendScene(binder, entry),
             useMetric = useMetric,
             tilt = { tilt.value },
             modifier = Modifier

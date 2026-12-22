@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -98,6 +99,7 @@ internal fun CustomizeGarage(
                     art = art,
                     useMetric = useMetric,
                     style = style,
+                    scene = if (style.sendsOwnScene(car)) rememberScene(GarageBackground.OWN) else null,
                     background = GarageBackground.fromKey(car.backgroundKey),
                     onBackground = { bg -> scope.launch { repo.setBackground(car.id, bg) } },
                     onStyle = {
@@ -172,6 +174,7 @@ internal fun CarCardOptions(
     art: CarArt?,
     useMetric: Boolean,
     style: CarCardStyle,
+    scene: ImageBitmap?,
     background: GarageBackground,
     onBackground: (GarageBackground) -> Unit,
     onStyle: (CarCardStyle) -> Unit
@@ -180,7 +183,7 @@ internal fun CarCardOptions(
     if (card == null) return
     val tilt = rememberCardTilt()
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-        FriendCardView(card, art, useMetric, Modifier.widthIn(max = 250.dp), tilt = { tilt.value })
+        FriendCardView(card, art, useMetric, Modifier.widthIn(max = 250.dp), scene, tilt = { tilt.value })
     }
     Text(
         "This is the card friends get when they scan your code.",
@@ -201,14 +204,18 @@ internal fun CarCardOptions(
             }
             CardTab.BACKGROUND -> {
                 val own = background == GarageBackground.OWN
-                GarageBackground.builtIn.forEach { bg ->
+                (if (own) GarageBackground.entries else GarageBackground.builtIn).forEach { bg ->
                     GarageChip(bg.label, bg == if (own) style.scene else background, "card_bg_${bg.key}") {
                         if (own) onStyle(style.copy(scene = bg)) else onBackground(bg)
                     }
                 }
                 if (own) {
                     Text(
-                        "Your own picture stays in your Garage, because it doesn't fit in the code. Friends see this scene.",
+                        if (style.scene == GarageBackground.OWN) {
+                            "Friends get a small copy of your picture. It makes the scan a few seconds longer."
+                        } else {
+                            "Friends see this scene. Your own picture stays in your Garage."
+                        },
                         color = GarageMuted,
                         fontSize = 13.sp
                     )

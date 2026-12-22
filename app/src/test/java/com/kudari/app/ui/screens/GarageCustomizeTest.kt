@@ -52,7 +52,8 @@ import org.robolectric.annotation.Config
 
 /** Taps through the choices for the Garage, the car card and the shared drive card. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+// Tall enough to see the options under the card: performScrollTo only scrolls the nearest row or column.
+@Config(sdk = [36], qualifiers = "w412dp-h1600dp")
 class GarageCustomizeTest {
     @get:Rule val compose = createComposeRule()
 
@@ -141,11 +142,28 @@ class GarageCustomizeTest {
     @Test fun anOwnPictureCanBePositionedBehindTheCar() {
         val picture = Bitmap.createBitmap(900, 1600, Bitmap.Config.ARGB_8888)
         var saved: SceneCrop? = null
-        compose.setContent { PositionPicture(picture, art = null) { saved = it } }
+        compose.setContent { PositionPicture(picture, art = null, note = "") { saved = it } }
         compose.onNodeWithTag("own_bg_frame").performTouchInput { swipeDown() }
         compose.onNodeWithTag("own_bg_save").performScrollTo().performClick()
         compose.waitUntil(5_000) { saved != null }
         assertTrue("shows a higher part of the picture", saved!!.y < 0.5f)
+    }
+
+    @Test fun aTapTurnsTheCarOverToItsPhoto() {
+        addCar()
+        val id = garage.store.activeCarId!!
+        compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
+        waitFor("garage_level")
+        compose.onNodeWithTag("garage_flip").performClick()
+        waitFor("garage_photo_add")
+        runBlocking { assertTrue(garage.savePhoto(id, Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888), SceneCrop())) }
+        waitFor("garage_photo_change")
+        compose.onNodeWithTag("garage_photo_remove").performClick()
+        waitFor("garage_photo_add")
+        assertNull(garage.photoFile(id))
+        compose.onNodeWithTag("garage_flip").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("garage_photo_add").assertDoesNotExist()
     }
 
     @Test fun nextWalksThroughEverySetOnceThenIsDone() {

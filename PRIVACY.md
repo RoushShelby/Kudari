@@ -34,19 +34,21 @@ Kudari checks GitHub (api.github.com) for a newer Kudari release, and downloads 
 
 Your recorded drives, saved places, your last map position and Google account details are excluded from Android's automatic cloud backup to Google. Your app settings may be included in it if you have device backup turned on. A cable or phone-to-phone transfer that you start yourself copies everything, as it does for any app.
 
-## Garage car pictures
+## Garage pictures
 
 The cars in your Garage and their pictures stay on your phone, apart from the optional Google Drive backup below. If you choose "Make my own", Kudari opens your own Gemini app, or Android's share sheet, with a copy of the photo you picked. The copy leaves out the photo's location. Nothing is sent unless you send it there, and Google's privacy policy covers what happens to it in Gemini.
 
+A picture you pick as your own Garage background is cropped, shrunk and saved on your phone without its location. It is on the drive cards you share only if you choose it there. A photo you add of your real car is saved the same way and is never on a card you share.
+
 ## Swapping cards with friends (optional)
 
-Your card holds one car's name, picture, level, XP and stats (miles, drives and miles on new roads), your Beta Tester badge if you have it, and, only if you type them in, a name and a social media handle. It never holds your location, your routes or your Google account. It goes straight from your screen to your friend's camera as QR codes, without using the internet, and anyone who scans the code gets the card and everything on it. Kudari uses your camera only while you are scanning. Camera images are read on your phone and are never saved or sent. Cards you scan stay on your phone until you remove them, apart from the optional Google Drive backup below.
+Your card holds one car's name, picture, level, XP and stats (miles, drives and miles on new roads), your Beta Tester badge if you have it, and, only if you type them in, a name and a social media handle. If your car stands in front of your own background picture, the card also holds a small copy of that, unless you pick another scene for the card. It never holds your location, your routes or your Google account. It goes straight from your screen to your friend's camera as QR codes, without using the internet, and anyone who scans the code gets the card and everything on it. Kudari uses your camera only while you are scanning. Camera images are read on your phone and are never saved or sent. Cards you scan stay on your phone until you remove them, apart from the optional Google Drive backup below.
 
 ## Google sign-in and Google Drive backup (optional)
 
 You can use Kudari without signing in. If you sign in with Google, Kudari asks for the `drive.file` permission, which only lets the app see and edit files and folders it creates. It cannot see the rest of your Google Drive.
 
-With backup turned on, Kudari writes `kudari_backup.json`, containing your drives, settings, Garage cars and friends' cards, into the Drive folder you choose. Each car picture you added yourself is saved next to it in a `kudari_car_….json` file. It reads your Google account name, email address and profile photo to show who is signed in. This information goes only between your phone and Google. The developer never receives it.
+With backup turned on, Kudari writes `kudari_backup.json`, containing your drives, settings, Garage cars and friends' cards, into the Drive folder you choose. Each car picture you added yourself, your own Garage background and photos of your real cars, is saved next to it in a `kudari_car_….json` file. It reads your Google account name, email address and profile photo to show who is signed in. This information goes only between your phone and Google. The developer never receives it.
 
 Kudari's use of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
 

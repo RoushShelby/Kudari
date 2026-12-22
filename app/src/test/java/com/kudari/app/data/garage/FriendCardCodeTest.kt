@@ -34,6 +34,7 @@ class FriendCardCodeTest {
             betaTester = false,
             presetKey = "",
             picture = CardPicture(0xFFFFFFFFL, 9_000),
+            scene = CardPicture(0xFFFFFFFEL, 3_000),
             finishKey = "foil",
             accentRgb = 0xF97316,
             social = SocialHandle(SocialPlatform.TIKTOK, "tall_e.92"),
@@ -43,7 +44,7 @@ class FriendCardCodeTest {
     }
 
     @Test fun aCardFitsAnEasyToScanCode() {
-        val longest = card.copy(driver = "W".repeat(24), carName = "W".repeat(40), picture = CardPicture(0xFFFFFFFFL, 12_000), accentRgb = 0xFFFFFF, social = SocialHandle(SocialPlatform.TWITCH, "w".repeat(32)))
+        val longest = card.copy(driver = "W".repeat(24), carName = "W".repeat(40), picture = CardPicture(0xFFFFFFFFL, 12_000), scene = CardPicture(0xFFFFFFFFL, 3_000), accentRgb = 0xFFFFFF, social = SocialHandle(SocialPlatform.TWITCH, "w".repeat(32)))
         // Version 13 at medium error correction holds 483 of these characters.
         assertTrue(FriendCardCode.encodeCard(longest).length <= 483)
         assertTrue(FriendCardCode.encodePicture(ByteArray(12_000)).all { it.length <= 483 })
@@ -106,7 +107,7 @@ class FriendCardCodeTest {
             }
             assertTrue(rounds < 20)
         }
-        assertEquals(sent, state!!.card)
+        assertEquals(sent, state.card)
         assertArrayEquals(picture, state.picture)
     }
 
@@ -114,6 +115,39 @@ class FriendCardCodeTest {
         val sent = card.copy(presetKey = "", picture = CardPicture(5, 900))
         val state = FriendCardReceiver(hasPicture = { it.picture?.checksum == 5L }).accept(FriendCardCode.Scan.Card(sent))
         assertTrue(state!!.done)
+    }
+
+    @Test fun aCarPictureAndABackgroundArriveTogether() {
+        val picture = Random(1).nextBytes(1_000)
+        val scene = Random(2).nextBytes(700)
+        val sent = card.copy(
+            presetKey = "",
+            picture = CardPicture(FriendCardCode.checksum(picture), picture.size),
+            scene = CardPicture(FriendCardCode.checksum(scene), scene.size)
+        )
+        val codes = (FriendCardCode.encodePicture(picture) + FriendCardCode.encodePicture(scene)).map(FriendCardCode::decode)
+        val receiver = FriendCardReceiver()
+        // Pieces that come before the card count too.
+        assertNull(receiver.accept(codes[0]))
+        var state = receiver.accept(FriendCardCode.Scan.Card(sent))!!
+        assertEquals(1 to 7, state.have to state.total)
+        for (code in codes.drop(1).dropLast(1)) state = receiver.accept(code)!!
+        assertFalse(state.done)
+        assertArrayEquals(picture, state.picture)
+        assertNull(state.scene)
+        state = receiver.accept(codes.last())!!
+        assertTrue(state.done)
+        assertArrayEquals(scene, state.scene)
+
+        // With the car already here, only the background is collected.
+        val again = FriendCardReceiver(hasPicture = { true }).accept(FriendCardCode.Scan.Card(sent))!!
+        assertEquals(3, again.total)
+        assertFalse(again.done)
+    }
+
+    @Test fun aBackgroundThatIsTooBigIsLeftOut() {
+        val sent = card.copy(scene = CardPicture(5, FriendCardCode.MAX_SCENE_BYTES + 1))
+        assertEquals(card, read(FriendCardCode.encodeCard(sent)))
     }
 
     @Test fun aDamagedPictureStartsOver() {

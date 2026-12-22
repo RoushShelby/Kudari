@@ -12,8 +12,8 @@ import kotlin.random.Random
  * - A **card** is a list of fields, each a tag, a length and a value. Unknown tags are skipped, so
  *   later versions can add fields (more stats, styles) and older apps still read the rest.
  * - A **picture piece** is the picture's checksum, the piece's number, how many there are, and the
- *   data. The owner's own car picture is too big for one QR code, so the phone shows the pieces one
- *   after another and the friend's phone collects them in any order.
+ *   data. The owner's own car picture and background are too big for one QR code, so the phone shows
+ *   the pieces one after another and the friend's phone collects them in any order.
  *
  * Only raise [FORMAT] when older apps could no longer read a card at all.
  */
@@ -23,6 +23,9 @@ object FriendCardCode {
 
     /** The largest own picture that is sent. */
     const val MAX_PICTURE_BYTES = 12_000
+
+    /** The largest own background that is sent. It only fills a small part of the card. */
+    const val MAX_SCENE_BYTES = 3_000
 
     /** Picture bytes per QR code. More makes fewer codes, but each one is finer and harder to scan. */
     const val PIECE_BYTES = 300
@@ -43,6 +46,7 @@ object FriendCardCode {
     private const val TAG_FINISH = 10
     private const val TAG_ACCENT = 11
     private const val TAG_SOCIAL = 12
+    private const val TAG_SCENE = 13
 
     sealed interface Scan {
         data class Card(val card: FriendCard) : Scan
@@ -69,12 +73,8 @@ object FriendCardCode {
             }
         }
         if (card.betaTester) out.field(TAG_BETA_TESTER) {}
-        card.picture?.let {
-            out.field(TAG_PICTURE) {
-                number(it.checksum)
-                number(it.bytes.toLong())
-            }
-        }
+        card.picture?.let { out.picture(TAG_PICTURE, it) }
+        card.scene?.let { out.picture(TAG_SCENE, it) }
         out.text(TAG_FINISH, card.finishKey)
         card.accentRgb?.let { out.field(TAG_ACCENT) { number((it and 0xFFFFFF).toLong()) } }
         card.social?.let {
@@ -151,6 +151,7 @@ object FriendCardCode {
         var stats = emptyList<CardStatValue>()
         var beta = false
         var picture: CardPicture? = null
+        var scene: CardPicture? = null
         var finish = ""
         var accent: Int? = null
         var social: SocialHandle? = null
@@ -174,12 +175,8 @@ object FriendCardCode {
                     stats = read.distinctBy { it.stat }
                 }
                 TAG_BETA_TESTER -> beta = true
-                TAG_PICTURE -> {
-                    val sum = value.number()
-                    val size = value.number()
-                    // A picture this version can't take is left out; the card still works.
-                    if (size in 1..MAX_PICTURE_BYTES) picture = CardPicture(sum, size.toInt())
-                }
+                TAG_PICTURE -> picture = value.picture(MAX_PICTURE_BYTES)
+                TAG_SCENE -> scene = value.picture(MAX_SCENE_BYTES)
                 TAG_FINISH -> finish = value.text().take(MAX_KEY)
                 TAG_SOCIAL -> social = SocialPlatform.fromCode(value.byte())?.let { SocialHandle.read(it, value.text()) }
                 TAG_ACCENT -> accent = (value.number() and 0xFFFFFF).toInt()
@@ -198,6 +195,7 @@ object FriendCardCode {
                 stats = stats,
                 betaTester = beta,
                 picture = picture,
+                scene = scene,
                 finishKey = finish,
                 accentRgb = accent,
                 social = social
@@ -219,6 +217,11 @@ object FriendCardCode {
         /** Empty text is left out. */
         fun text(tag: Int, value: String) {
             if (value.isNotEmpty()) field(tag) { write(value.toByteArray(Charsets.UTF_8)) }
+        }
+
+        fun picture(tag: Int, picture: CardPicture) = field(tag) {
+            number(picture.checksum)
+            number(picture.bytes.toLong())
         }
 
         fun field(tag: Int, content: ByteArrayOutputStream.() -> Unit) {
@@ -263,6 +266,13 @@ object FriendCardCode {
         }
 
         fun text(): String = String(bytes, at, end - at, Charsets.UTF_8)
+
+        /** Null for a picture this version can't take. The card still works without it. */
+        fun picture(maxBytes: Int): CardPicture? {
+            val sum = number()
+            val size = number()
+            return if (size in 1..maxBytes) CardPicture(sum, size.toInt()) else null
+        }
     }
 }
 
@@ -302,22 +312,36 @@ internal object Base45 {
 }
 
 /**
- * Collects what the camera reads off a friend's phone until the card, and the owner's picture if it
- * has one, are complete. [hasPicture] says whether a picture is already here from an earlier scan.
+ * Collects what the camera reads off a friend's phone until the card and the owner's own pictures,
+ * if it has any, are complete. [hasPicture] and [hasScene] say whether the car picture and the
+ * background are already here from an earlier scan.
  */
-class FriendCardReceiver(private val hasPicture: (FriendCard) -> Boolean = { false }) {
-    /** [card] is known. [have] of [total] picture pieces are in; [total] is 0 when none are needed. */
-    data class State(val card: FriendCard, val have: Int, val total: Int, val picture: ByteArray? = null) {
-        val done: Boolean get() = total == 0 || picture != null
-    }
+class FriendCardReceiver(
+    private val hasPicture: (FriendCard) -> Boolean = { false },
+    private val hasScene: (FriendCard) -> Boolean = { false }
+) {
+    /**
+     * [card] is known. [have] of [total] picture pieces are in; [total] is 0 when none are needed.
+     * [picture] and [scene] are there once they are complete.
+     */
+    data class State(
+        val card: FriendCard,
+        val have: Int,
+        val total: Int,
+        val done: Boolean,
+        val picture: ByteArray? = null,
+        val scene: ByteArray? = null
+    )
 
     private class Pieces(count: Int) {
         val parts = arrayOfNulls<ByteArray>(count)
     }
 
     private var card: FriendCard? = null
-    private var pictureIsHere = false
-    private var picture: ByteArray? = null
+
+    /** The pictures of [card] that are not here yet. */
+    private var wanted = emptyList<CardPicture>()
+    private val complete = HashMap<Long, ByteArray>()
     private val pieces = LinkedHashMap<Long, Pieces>()
 
     /** What is known after adding [scan], or null while no card has been read. */
@@ -325,10 +349,13 @@ class FriendCardReceiver(private val hasPicture: (FriendCard) -> Boolean = { fal
         when (scan) {
             is FriendCardCode.Scan.Card -> if (scan.card != card) {
                 card = scan.card
-                pictureIsHere = hasPicture(scan.card)
-                picture = null
+                wanted = listOfNotNull(
+                    scan.card.picture?.takeUnless { hasPicture(scan.card) },
+                    scan.card.scene?.takeUnless { hasScene(scan.card) }
+                ).distinct()
+                complete.keys.retainAll(wanted.mapTo(HashSet()) { it.checksum })
             }
-            is FriendCardCode.Scan.Piece -> {
+            is FriendCardCode.Scan.Piece -> if (scan.checksum !in complete) {
                 val known = pieces[scan.checksum]?.takeIf { it.parts.size == scan.count }
                     ?: Pieces(scan.count).also {
                         pieces[scan.checksum] = it
@@ -344,22 +371,36 @@ class FriendCardReceiver(private val hasPicture: (FriendCard) -> Boolean = { fal
 
     private fun state(): State? {
         val card = card ?: return null
-        val wanted = card.picture
-        if (wanted == null || pictureIsHere) return State(card, 0, 0)
-        val total = (wanted.bytes + FriendCardCode.PIECE_BYTES - 1) / FriendCardCode.PIECE_BYTES
-        picture?.let { return State(card, total, total, it) }
-        val parts = pieces[wanted.checksum]?.parts ?: return State(card, 0, total)
-        val have = parts.count { it != null }
-        if (have == parts.size) {
-            val whole = ByteArrayOutputStream().apply { parts.forEach { write(it!!) } }.toByteArray()
-            pieces.remove(wanted.checksum)
-            // A damaged picture is collected again from the start.
-            if (whole.size != wanted.bytes || FriendCardCode.checksum(whole) != wanted.checksum) return State(card, 0, total)
-            picture = whole
-            return State(card, total, total, whole)
+        wanted.forEach(::putTogether)
+        val total = wanted.sumOf { it.pieces }
+        val have = wanted.sumOf { picture ->
+            if (picture.checksum in complete) {
+                picture.pieces
+            } else {
+                pieces[picture.checksum]?.parts?.count { it != null }?.coerceAtMost(picture.pieces) ?: 0
+            }
         }
-        return State(card, have, parts.size)
+        return State(
+            card = card,
+            have = have,
+            total = total,
+            done = wanted.all { it.checksum in complete },
+            picture = card.picture?.let { complete[it.checksum] },
+            scene = card.scene?.let { complete[it.checksum] }
+        )
     }
+
+    private fun putTogether(picture: CardPicture) {
+        val parts = pieces[picture.checksum]?.parts ?: return
+        if (picture.checksum in complete || parts.any { it == null }) return
+        val whole = ByteArrayOutputStream().apply { parts.forEach { write(it!!) } }.toByteArray()
+        pieces.remove(picture.checksum)
+        // A damaged picture is collected again from the start.
+        if (whole.size == picture.bytes && FriendCardCode.checksum(whole) == picture.checksum) complete[picture.checksum] = whole
+    }
+
+    /** How many codes carry it. */
+    private val CardPicture.pieces: Int get() = (bytes + FriendCardCode.PIECE_BYTES - 1) / FriendCardCode.PIECE_BYTES
 
     private companion object {
         const val MAX_PICTURES = 4
