@@ -146,6 +146,8 @@ object FuzzyPlaceMatcher {
             if (n.isEmpty()) continue
             // Already typed correctly: nothing to correct.
             if (n.startsWith(q) || n == q) return null
+            // "gas station" is part of "H-E-B Gas Station", not a misspelling of it.
+            if (startsAtAWord(name, q)) return null
             val s = score(q, n)
             // A different first letter is rarely a typo ("heb georgetown" is not "Georgetown
             // Oil Exchange"), so only a one-letter slip may change it.
@@ -156,6 +158,12 @@ object FuzzyPlaceMatcher {
             }
         }
         return bestName?.takeIf { bestScore > 0.0 }
+    }
+
+    /** True when [name] from one of its words on starts with [q] (normalized). */
+    private fun startsAtAWord(name: String, q: String): Boolean {
+        val words = name.split(' ').map { LocalPlaceIndex.normalize(it) }
+        return words.indices.any { i -> words.drop(i).joinToString("").startsWith(q) }
     }
 
     /** Optimal string alignment distance: insertions, deletions, substitutions and adjacent swaps. */

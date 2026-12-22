@@ -28,6 +28,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
@@ -141,6 +142,18 @@ class TrafficAndRoutingService(
         }
         val radiusKey = searchRadius?.let { kotlin.math.round(kotlin.math.log2(it)).toInt() } ?: 0
         val cacheKey = "${trimmed.lowercase(Locale.US)}|$cellKey|$radiusKey|$fullSearch"
+        // "gas station", "food", "coffee near me": a type of place, whatever its name, closest first.
+        val kind = GeneralSearch.of(trimmed)
+        if (kind != null && nearLat != null && nearLng != null) {
+            val cached = synchronized(searchCache) { searchCache[cacheKey] }.orEmpty()
+            val found = searchByKind(kind, nearLat, nearLng, fullSearch, cached) { send(forDisplay(it.take(8))) }
+            if (found.places.isNotEmpty()) {
+                if (found.complete) synchronized(searchCache) { searchCache[cacheKey] = found.places }
+                send(forDisplay(found.places.take(8)))
+                return@channelFlow
+            }
+            // Nothing of that type for miles: fall through to a search by name, farther out.
+        }
         // Places already on the map (tiles and live lookup) answer instantly and can't be
         // missed by the online services.
         val onMap = LocalPlaceIndex.search(trimmed, nearLat, nearLng)
@@ -166,18 +179,23 @@ class TrafficAndRoutingService(
 
         fun rankedInArea(): List<DestinationSuggestion> {
             val m = areaMatch.get() ?: return emptyList()
+            val areaKind = GeneralSearch.of(m.place)
+            val raw = synchronized(areaCollected) { areaCollected.toList() }
             return AreaSearch.rankInArea(
-                synchronized(areaCollected) { areaCollected.toList() },
+                if (areaKind != null) GeneralSearch.closestFirst(areaKind, raw, m.area.lat, m.area.lng) else raw,
                 m.area,
                 listOf(m.place, m.placeLabel).distinct(),
                 nearLat,
-                nearLng
+                nearLng,
+                anyName = areaKind != null
             )
         }
 
         fun combined(): List<DestinationSuggestion> {
             val general = deduplicateAndSortByDistance(synchronized(collected) { collected.toList() }, nearLat, nearLng)
             val inArea = rankedInArea()
+            // "gas in georgetown": only that type of place, not everything with those words in its name.
+            if (inArea.isNotEmpty() && areaMatch.get()?.let { GeneralSearch.of(it.place) } != null) return inArea.take(8)
             return if (inArea.isEmpty()) general.take(8) else dedupeInOrder(inArea + general).take(8)
         }
 
@@ -316,7 +334,8 @@ class TrafficAndRoutingService(
             if (explicitOnly && !split.explicit) continue
             val area = lookUpArea(split.area, nearLat, nearLng, split.explicit) ?: continue
             val place = split.place
-            val label = FuzzyPlaceMatcher.canonicalBrand(place)
+            val label = GeneralSearch.of(place)?.label
+                ?: FuzzyPlaceMatcher.canonicalBrand(place)
                 ?: FuzzyPlaceMatcher.correction(place, LocalPlaceIndex.knownNames(area.lat, area.lng))
                 ?: place
             return AreaSearch.Match(place = place, placeLabel = label, area = area)
@@ -449,6 +468,10 @@ class TrafficAndRoutingService(
         fullSearch: Boolean,
         publish: suspend (List<DestinationSuggestion>) -> Unit
     ) {
+        GeneralSearch.of(match.place)?.let { kind ->
+            searchByKind(kind, match.area.lat, match.area.lng, fullSearch) { publish(it) }
+            return
+        }
         coroutineScope {
             val lat = match.area.lat
             val lng = match.area.lng
@@ -474,6 +497,107 @@ class TrafficAndRoutingService(
                 }
             }
             Unit
+        }
+    }
+
+    /** What [searchByKind] found. [complete] is false when an online source didn't answer. */
+    private class KindResult(val places: List<DestinationSuggestion>, val complete: Boolean)
+
+    /**
+     * Finds places of [kind] around a point by what they are, not by name: the ones already seen on
+     * the map at once, then Photon's nearest of that type, then live OpenStreetMap in growing
+     * circles. [onUpdate] gets the whole list so far, closest first, each time it grows.
+     */
+    private suspend fun searchByKind(
+        kind: GeneralSearch.Kind,
+        lat: Double,
+        lng: Double,
+        fullSearch: Boolean,
+        known: List<DestinationSuggestion> = emptyList(),
+        onUpdate: suspend (List<DestinationSuggestion>) -> Unit
+    ): KindResult {
+        val lock = kotlinx.coroutines.sync.Mutex()
+        var places = emptyList<DestinationSuggestion>()
+        val complete = java.util.concurrent.atomic.AtomicBoolean(known.isNotEmpty())
+
+        suspend fun add(batch: List<DestinationSuggestion>) {
+            if (batch.isEmpty()) return
+            lock.lock()
+            try {
+                places = GeneralSearch.closestFirst(kind, places + batch, lat, lng)
+                onUpdate(places)
+            } finally {
+                lock.unlock()
+            }
+        }
+
+        add(LocalPlaceIndex.searchKind(kind, lat, lng) + known)
+        // Asked a moment ago around here: no need to ask the servers again.
+        if (known.isNotEmpty()) return KindResult(places, complete = true)
+
+        coroutineScope {
+            if (GeneralSearch.photonTags(kind).isNotEmpty()) {
+                launch { add(boundedLookup(3000L) { queryPhotonKind(kind, lat, lng) }) }
+            }
+            launch {
+                if (!fullSearch) {
+                    // Still typing: give the quick sources a moment, and leave the slow one alone
+                    // when they already filled the list.
+                    delay(900L)
+                    if (lock.withLock { places.size } >= GeneralSearch.ENOUGH) return@launch
+                }
+                for (radius in GeneralSearch.RADII_METERS) {
+                    val answered = java.util.concurrent.atomic.AtomicBoolean(false)
+                    val batch = boundedLookup(9000L) {
+                        queryOverpassKind(kind, lat, lng, radius)?.also { answered.set(true) }.orEmpty()
+                    }
+                    add(batch)
+                    if (!answered.get()) return@launch
+                    if (batch.size >= GeneralSearch.ENOUGH) break
+                }
+                complete.set(true)
+            }
+        }
+        return KindResult(places, complete.get())
+    }
+
+    /** Places of [kind] within [radiusMeters] from live OpenStreetMap, or null when no server answered. */
+    private fun queryOverpassKind(
+        kind: GeneralSearch.Kind,
+        lat: Double,
+        lng: Double,
+        radiusMeters: Int
+    ): List<DestinationSuggestion>? {
+        return try {
+            overpassCall(searchClient, GeneralSearch.overpassQuery(kind, lat, lng, radiusMeters)) { response ->
+                if (!response.isSuccessful) return null
+                val root = JSONObject(response.body?.string().orEmpty())
+                if (isOverpassError(root.optString("remark"))) return null
+                parseOverpassPlaces(root, lat, lng, unnamed = kind.label)
+            }
+        } catch (e: Exception) {
+            e.rethrowIfCancellation()
+            Log.d("TrafficRouting", "Overpass ${kind.label} search skipped: ${e.message}")
+            null
+        }
+    }
+
+    /** The places of [kind] nearest to a point, from Photon's lookup by OpenStreetMap tag. */
+    private fun queryPhotonKind(kind: GeneralSearch.Kind, lat: Double, lng: Double): List<DestinationSuggestion> {
+        return try {
+            val url = buildString {
+                append(String.format(Locale.US, "https://photon.komoot.io/reverse?lat=%.5f&lon=%.5f&radius=25&limit=15&lang=en", lat, lng))
+                for (tag in GeneralSearch.photonTags(kind)) append("&osm_tag=").append(URLEncoder.encode(tag, "UTF-8"))
+            }
+            val request = Request.Builder().url(url).header("User-Agent", AppIdentity.USER_AGENT).build()
+            searchClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return emptyList()
+                parsePhotonPlaces(JSONObject(response.body?.string().orEmpty()), lat, lng, unnamed = kind.label)
+            }
+        } catch (e: Exception) {
+            e.rethrowIfCancellation()
+            Log.d("TrafficRouting", "Photon ${kind.label} search skipped: ${e.message}")
+            emptyList()
         }
     }
 
@@ -866,55 +990,71 @@ class TrafficAndRoutingService(
             overpassCall(searchClient, overpassQl) { response ->
                 if (!response.isSuccessful) return emptyList()
                 val root = JSONObject(response.body?.string().orEmpty())
-                val elements = root.optJSONArray("elements") ?: return emptyList()
-                val results = mutableListOf<DestinationSuggestion>()
-                for (i in 0 until elements.length()) {
-                    val el = elements.optJSONObject(i) ?: continue
-                    val tags = el.optJSONObject("tags") ?: continue
-                    val center = el.optJSONObject("center")
-                    val lat = if (el.has("lat")) el.optDouble("lat") else center?.optDouble("lat") ?: continue
-                    val lng = if (el.has("lon")) el.optDouble("lon") else center?.optDouble("lon") ?: continue
-                    val name = tags.optString("name").ifBlank { tags.optString("brand") }.trim()
-                    if (name.isBlank()) continue
-
-                    val house = tags.optString("addr:housenumber").trim()
-                    val street = tags.optString("addr:street").trim()
-                    val city = tags.optString("addr:city").trim()
-                    val state = tags.optString("addr:state").trim()
-                    val streetLine = listOf(house, street).filter { it.isNotBlank() }.joinToString(" ")
-                    val displayName = listOf(streetLine, city, state)
-                        .filter { it.isNotBlank() }
-                        .joinToString(", ")
-                        .ifBlank { name }
-
-                    val category = tags.optString("amenity")
-                        .ifBlank { tags.optString("shop") }
-                        .ifBlank { tags.optString("tourism") }
-                        .ifBlank { tags.optString("leisure") }
-                        .trim()
-                        .replace("_", " ")
-                        .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
-                        .takeIf { it.isNotBlank() }
-
-                    val dist = GpsTelemetryManager.haversineMeters(nearLat, nearLng, lat, lng)
-                    results.add(
-                        DestinationSuggestion(
-                            displayName = displayName,
-                            shortName = name,
-                            lat = lat,
-                            lng = lng,
-                            distanceMeters = dist,
-                            category = category
-                        )
-                    )
-                }
-                results
+                parseOverpassPlaces(root, nearLat, nearLng)
             }
         } catch (e: Exception) {
             e.rethrowIfCancellation()
             Log.d("TrafficRouting", "Overpass nearby search skipped: ${e.message}")
             emptyList()
         }
+    }
+
+    /**
+     * Reads the places in an Overpass answer. Ones with no name are called [unnamed], or left out
+     * when that is null.
+     */
+    private fun parseOverpassPlaces(
+        root: JSONObject,
+        nearLat: Double,
+        nearLng: Double,
+        unnamed: String? = null
+    ): List<DestinationSuggestion> {
+        val elements = root.optJSONArray("elements") ?: return emptyList()
+        val results = mutableListOf<DestinationSuggestion>()
+        for (i in 0 until elements.length()) {
+            val el = elements.optJSONObject(i) ?: continue
+            val tags = el.optJSONObject("tags") ?: continue
+            val center = el.optJSONObject("center")
+            val lat = if (el.has("lat")) el.optDouble("lat") else center?.optDouble("lat") ?: continue
+            val lng = if (el.has("lon")) el.optDouble("lon") else center?.optDouble("lon") ?: continue
+            val name = tags.optString("name").ifBlank { tags.optString("brand") }
+                .ifBlank { if (unnamed != null) tags.optString("operator") else "" }
+                .ifBlank { unnamed.orEmpty() }
+                .trim()
+            if (name.isBlank()) continue
+
+            val house = tags.optString("addr:housenumber").trim()
+            val street = tags.optString("addr:street").trim()
+            val city = tags.optString("addr:city").trim()
+            val state = tags.optString("addr:state").trim()
+            val streetLine = listOf(house, street).filter { it.isNotBlank() }.joinToString(" ")
+            val displayName = listOf(streetLine, city, state)
+                .filter { it.isNotBlank() }
+                .joinToString(", ")
+                .ifBlank { name }
+
+            val category = tags.optString("amenity")
+                .ifBlank { tags.optString("shop") }
+                .ifBlank { tags.optString("tourism") }
+                .ifBlank { tags.optString("leisure") }
+                .trim()
+                .replace("_", " ")
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+                .takeIf { it.isNotBlank() }
+
+            val dist = GpsTelemetryManager.haversineMeters(nearLat, nearLng, lat, lng)
+            results.add(
+                DestinationSuggestion(
+                    displayName = displayName,
+                    shortName = name,
+                    lat = lat,
+                    lng = lng,
+                    distanceMeters = dist,
+                    category = category
+                )
+            )
+        }
+        return results
     }
 
     /**
@@ -1002,68 +1142,79 @@ class TrafficAndRoutingService(
             searchClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return emptyList()
                 val root = JSONObject(response.body?.string().orEmpty())
-                val features = root.optJSONArray("features") ?: return emptyList()
-                val results = mutableListOf<DestinationSuggestion>()
-                for (i in 0 until features.length()) {
-                    val feat = features.optJSONObject(i) ?: continue
-                    val coords = feat.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
-                    if (coords.length() < 2) continue
-                    val lng = coords.optDouble(0)
-                    val lat = coords.optDouble(1)
-                    val props = feat.optJSONObject("properties") ?: continue
-
-                    val name = props.optString("name").trim()
-                    val houseNumber = props.optString("housenumber").trim()
-                    val street = props.optString("street").trim()
-                    val city = props.optString("city").trim().ifBlank {
-                        props.optString("town").trim().ifBlank { props.optString("locality").trim() }
-                    }
-                    val state = props.optString("state").trim()
-                    val country = props.optString("country").trim()
-                    val osmValue = props.optString("osm_value").trim()
-                        .replace("_", " ")
-                        .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
-                        .takeIf { it.isNotBlank() && it.lowercase(Locale.US) !in setOf("yes", "residential", "unclassified") }
-
-                    val streetLine = listOf(houseNumber, street).filter { it.isNotBlank() }.joinToString(" ")
-                    val shortName = when {
-                        name.isNotBlank() -> name
-                        streetLine.isNotBlank() -> streetLine
-                        city.isNotBlank() -> city
-                        else -> continue
-                    }
-                    val addressParts = buildList {
-                        if (streetLine.isNotBlank() && !streetLine.equals(shortName, ignoreCase = true)) {
-                            add(streetLine)
-                        }
-                        if (city.isNotBlank() && !city.equals(shortName, ignoreCase = true)) add(city)
-                        if (state.isNotBlank()) add(state)
-                        if (country.isNotBlank() && state.isBlank()) add(country)
-                    }
-                    val displayName = addressParts.joinToString(", ").ifBlank { shortName }
-                    val dist = if (nearLat != null && nearLng != null) {
-                        GpsTelemetryManager.haversineMeters(nearLat, nearLng, lat, lng)
-                    } else {
-                        null
-                    }
-                    results.add(
-                        DestinationSuggestion(
-                            displayName = displayName,
-                            shortName = shortName,
-                            lat = lat,
-                            lng = lng,
-                            distanceMeters = dist,
-                            category = osmValue
-                        )
-                    )
-                }
-                results
+                parsePhotonPlaces(root, nearLat, nearLng)
             }
         } catch (e: Exception) {
             e.rethrowIfCancellation()
             Log.d("TrafficRouting", "Photon search skipped: ${e.message}")
             emptyList()
         }
+    }
+
+    /** Reads the places in a Photon answer. Ones with no name are called [unnamed] when given, else by their address. */
+    private fun parsePhotonPlaces(
+        root: JSONObject,
+        nearLat: Double?,
+        nearLng: Double?,
+        unnamed: String? = null
+    ): List<DestinationSuggestion> {
+        val features = root.optJSONArray("features") ?: return emptyList()
+        val results = mutableListOf<DestinationSuggestion>()
+        for (i in 0 until features.length()) {
+            val feat = features.optJSONObject(i) ?: continue
+            val coords = feat.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+            if (coords.length() < 2) continue
+            val lng = coords.optDouble(0)
+            val lat = coords.optDouble(1)
+            val props = feat.optJSONObject("properties") ?: continue
+
+            val name = props.optString("name").trim()
+            val houseNumber = props.optString("housenumber").trim()
+            val street = props.optString("street").trim()
+            val city = props.optString("city").trim().ifBlank {
+                props.optString("town").trim().ifBlank { props.optString("locality").trim() }
+            }
+            val state = props.optString("state").trim()
+            val country = props.optString("country").trim()
+            val osmValue = props.optString("osm_value").trim()
+                .replace("_", " ")
+                .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
+                .takeIf { it.isNotBlank() && it.lowercase(Locale.US) !in setOf("yes", "residential", "unclassified") }
+
+            val streetLine = listOf(houseNumber, street).filter { it.isNotBlank() }.joinToString(" ")
+            val shortName = when {
+                name.isNotBlank() -> name
+                unnamed != null -> unnamed
+                streetLine.isNotBlank() -> streetLine
+                city.isNotBlank() -> city
+                else -> continue
+            }
+            val addressParts = buildList {
+                if (streetLine.isNotBlank() && !streetLine.equals(shortName, ignoreCase = true)) {
+                    add(streetLine)
+                }
+                if (city.isNotBlank() && !city.equals(shortName, ignoreCase = true)) add(city)
+                if (state.isNotBlank()) add(state)
+                if (country.isNotBlank() && state.isBlank()) add(country)
+            }
+            val displayName = addressParts.joinToString(", ").ifBlank { shortName }
+            val dist = if (nearLat != null && nearLng != null) {
+                GpsTelemetryManager.haversineMeters(nearLat, nearLng, lat, lng)
+            } else {
+                null
+            }
+            results.add(
+                DestinationSuggestion(
+                    displayName = displayName,
+                    shortName = shortName,
+                    lat = lat,
+                    lng = lng,
+                    distanceMeters = dist,
+                    category = osmValue
+                )
+            )
+        }
+        return results
     }
 
     private fun queryNominatim(
@@ -1366,6 +1517,7 @@ class TrafficAndRoutingService(
         internal const val POI_CELL_DEG = 0.03
         internal val OVERPASS_MIRRORS = listOf(
             "https://overpass-api.de/api/interpreter",
+            "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
             "https://overpass.kumi.systems/api/interpreter",
             "https://overpass.private.coffee/api/interpreter"
         )

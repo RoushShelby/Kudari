@@ -2132,10 +2132,15 @@ class KudariViewModel(
         val favorites = _session.value.favoritePlaces
         val homeFirst = SavedPlacesStore.withSaved(query, home, favorites, emptyList())
         val nearForCorrection = _session.value.currentLocation
-        val correction = com.kudari.app.data.FuzzyPlaceMatcher.correction(
-            query,
-            com.kudari.app.data.LocalPlaceIndex.knownNames(nearForCorrection?.lat ?: fallbackLat, nearForCorrection?.lng ?: fallbackLng)
-        )
+        // "gas station" asks for a type of place, so it is never read as a misspelled name.
+        val correction = if (com.kudari.app.data.GeneralSearch.of(query) != null) {
+            null
+        } else {
+            com.kudari.app.data.FuzzyPlaceMatcher.correction(
+                query,
+                com.kudari.app.data.LocalPlaceIndex.knownNames(nearForCorrection?.lat ?: fallbackLat, nearForCorrection?.lng ?: fallbackLng)
+            )
+        }
         _session.update {
             it.copy(
                 searchCorrection = correction,
