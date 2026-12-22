@@ -251,7 +251,7 @@ internal fun CarCardOptions(
 private fun cardStatLabel(stat: CardStat): String = when (stat) {
     CardStat.DISTANCE -> "Distance"
     CardStat.DRIVES -> "Drives"
-    CardStat.NEW_ROAD -> "New roads"
+    CardStat.NEW_ROAD -> "Distance explored"
 }
 
 @Composable

@@ -201,6 +201,53 @@ class RoadBookTest {
         assertEquals(6_000.0, road.totalMeters!!, 50.0)
     }
 
+    @Test fun aShortPieceThatWasNeverSavedLeavesNoHole() {
+        val points = straight(0.0, 0.0, 2_000.0)
+        val south = way(40, "Mill Road", points.subList(0, 21))
+        val tiny = way(41, "Mill Road", points.subList(20, 22), nodes = longArrayOf(south.lastNode, 900_001))
+        val north = way(42, "Mill Road", points.drop(21), nodes = LongArray(points.size - 21) { if (it == 0) tiny.lastNode else nextNode++ })
+        val trace = RoadTrace.of(DoubleArray(points.size) { points[it].first }, DoubleArray(points.size) { points[it].second })
+        // The square with the tiny piece in it went to a side street.
+        val roads = LongArray(trace.cells.size) { c ->
+            val (lat, lng) = RoadTrace.centerOf(trace.cells[c])
+            val along = RoadTrace.metersBetween(at(0.0, 0.0).first, lng, lat, lng)
+            if (along < 980) south.id else if (along < 1_070) 77 else north.id
+        }
+        val side = way(77, "Side Street", listOf(at(0.0, 1_020.0), at(300.0, 1_020.0)))
+        val byId = listOf(south, north, side).associate { it.id to BookWay.of(it) }
+        val drive = GarageDrive("car", 1_000, 2_000.0, trace, "a")
+        val road = RoadBook.build(listOf(drive), { DriveRoads(roads, true) }, byId::get).roads.single()
+        assertEquals(2_000.0, road.drivenMeters, 30.0)
+        assertTrue("only real pieces are looked up", road.wayIds.all { it > 0 })
+        val lines = road.driven.sortedBy { it.lats.min() }
+        lines.zipWithNext().forEach { (a, b) -> assertEquals(a.lats.max(), b.lats.min(), 1e-5) }
+    }
+
+    @Test fun aStretchThatWasNotDrivenStaysOpen() {
+        val south = way(50, "Mill Road", straight(0.0, 0.0, 1_000.0))
+        val north = way(51, "Mill Road", straight(0.0, 1_130.0, 2_000.0))
+        val cells = listOf(straight(0.0, 0.0, 1_000.0), straight(0.0, 1_130.0, 2_000.0)).flatMapTo(HashSet()) { part ->
+            RoadTrace.of(DoubleArray(part.size) { part[it].first }, DoubleArray(part.size) { part[it].second }).cells.toList()
+        }
+        // The gap's own squares were never visited, so nothing says it was driven.
+        val between = RoadTrace.cellAt(at(0.0, 1_065.0).first, at(0.0, 1_065.0).second)
+        assertTrue(RoadBook.bridges(listOf(south, north).map(BookWay::of), cells - between).isEmpty())
+    }
+
+    @Test fun theTwoSidesOfADividedRoadAreNotJoined() {
+        fun side(id: Long, points: List<Pair<Double, Double>>) = BookWay(
+            id, "primary", true, "Wide Road", null, id * 10, id * 10 + 1,
+            DoubleArray(points.size) { points[it].first }, DoubleArray(points.size) { points[it].second }
+        )
+        val up = side(60, straight(0.0, 0.0, 500.0))
+        val down = side(61, straight(-20.0, 0.0, 500.0).reversed())
+        val upNext = side(62, straight(0.0, 560.0, 1_000.0))
+        val all = straight(0.0, 0.0, 1_000.0)
+        val cells = RoadTrace.of(DoubleArray(all.size) { all[it].first }, DoubleArray(all.size) { all[it].second }).cells.toSet()
+        val bridge = RoadBook.bridges(listOf(up, down, upNext), cells).single()
+        assertEquals(up.lastNode to upNext.firstNode, bridge.firstNode to bridge.lastNode)
+    }
+
     @Test fun aCornerCutInTwoIsStillOneCorner() {
         val bend = List(19) { at(100 - 100 * kotlin.math.cos(it * 5 * Math.PI / 180), 100 * sin(it * 5 * Math.PI / 180)) }
         val lead = List(10) { at(0.0, -200.0 + it * 20) }

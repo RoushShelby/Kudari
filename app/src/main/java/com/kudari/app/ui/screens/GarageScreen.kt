@@ -606,7 +606,7 @@ private fun CarStats(progress: GarageCarProgress, useMetric: Boolean, layout: Ga
         if (layout.shows(GarageCarPart.MILES)) add(garageDistance(progress.miles, useMetric) to if (useMetric) "Km" else "Miles")
         if (layout.shows(GarageCarPart.DRIVES)) add(String.format(Locale.US, "%,d", progress.drives) to "Drives")
         if (layout.shows(GarageCarPart.NEW_ROADS)) {
-            add(garageDistance(progress.newRoadMiles, useMetric) to if (useMetric) "New road km" else "New road mi")
+            add(garageDistance(progress.newRoadMiles, useMetric) to if (useMetric) "Km explored" else "Mi explored")
         }
     }
     if (stats.isEmpty()) return
@@ -989,7 +989,7 @@ private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int?, onClic
 }
 
 @Composable
-internal fun GarageChip(label: String, selected: Boolean, tag: String, checkMark: Boolean = true, onClick: () -> Unit) {
+internal fun GarageChip(label: String, selected: Boolean, tag: String, compact: Boolean = false, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -997,10 +997,10 @@ internal fun GarageChip(label: String, selected: Boolean, tag: String, checkMark
             .background(if (selected) GarageAccent else GaragePanel)
             .border(1.dp, if (selected) GarageAccent else GarageLine, kudariShape(10.dp))
             .selectable(selected, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = 8.dp)
             .testTag(tag)
     ) {
-        if (selected && checkMark) {
+        if (selected && !compact) {
             Icon(Icons.Rounded.Check, contentDescription = null, tint = GarageOnAccent, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
         }

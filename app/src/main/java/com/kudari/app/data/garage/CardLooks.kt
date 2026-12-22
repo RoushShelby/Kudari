@@ -154,7 +154,7 @@ enum class GarageCarPart(val label: String) {
     LEVEL("Level and XP"),
     MILES("Distance"),
     DRIVES("Drives"),
-    NEW_ROADS("New roads"),
+    NEW_ROADS("Distance explored"),
     BACKGROUNDS("Background buttons")
 }
 

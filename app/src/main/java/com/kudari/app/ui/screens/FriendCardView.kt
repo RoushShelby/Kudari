@@ -218,7 +218,7 @@ private fun CardStatBox(value: CardStatValue, accent: Color, useMetric: Boolean,
     val (number, label) = when (value.stat) {
         CardStat.DRIVES -> String.format(Locale.US, "%,d", value.value) to "Drives"
         CardStat.DISTANCE -> garageDistance(miles, useMetric) to if (useMetric) "Km" else "Miles"
-        CardStat.NEW_ROAD -> garageDistance(miles, useMetric) to if (useMetric) "New road km" else "New road mi"
+        CardStat.NEW_ROAD -> garageDistance(miles, useMetric) to if (useMetric) "Km explored" else "Mi explored"
     }
     Column(
         modifier

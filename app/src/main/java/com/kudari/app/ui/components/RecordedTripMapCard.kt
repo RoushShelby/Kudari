@@ -245,14 +245,6 @@ private fun computeFitRouteCamera(points: List<RoutePointSample>): FitCameraPara
     return FitCameraParams(centerLat, centerLng, zoom)
 }
 
-/** A road drawn on the map, in one color. */
-class MapRoad(val lats: DoubleArray, val lngs: DoubleArray, val color: Color) {
-    val north = lats.maxOrNull() ?: 0.0
-    val south = lats.minOrNull() ?: 0.0
-    val east = lngs.maxOrNull() ?: 0.0
-    val west = lngs.minOrNull() ?: 0.0
-}
-
 /**
  * Renders the saved drive's recorded route directly on real OpenFreeMap vector tiles (or Satellite
  * imagery) with pinch-to-zoom, two-finger rotation, panning, continuous Speed Heatmap gradient support, and synchronized
@@ -612,19 +604,7 @@ fun RecordedTripMapCanvas(
                 return turned(wx - topLeftWorldX, wy - topLeftWorldY)
             }
 
-            for (road in roads) {
-                if (road.lats.isEmpty()) continue
-                val corner = toScreen(road.north, road.west)
-                val opposite = toScreen(road.south, road.east)
-                if (opposite.x < 0 || opposite.y < 0 || corner.x > size.width || corner.y > size.height) continue
-                val line = Path()
-                for (i in road.lats.indices) {
-                    val at = toScreen(road.lats[i], road.lngs[i])
-                    if (i == 0) line.moveTo(at.x, at.y) else line.lineTo(at.x, at.y)
-                }
-                drawPath(line, Color.Black.copy(alpha = 0.7f), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-                drawPath(line, road.color, style = Stroke(3.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            }
+            drawRoads(roads, ::toScreen)
 
             // 2. Recorded Route Polyline Directly on the Real Map
             if (routePoints.size >= 2) {
