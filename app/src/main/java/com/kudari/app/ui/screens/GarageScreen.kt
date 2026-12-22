@@ -808,8 +808,8 @@ private fun contrast(a: Color, b: Color): Float {
 }
 
 /**
- * The XP track. It fills clockwise from a pointer at the top, with a dot at the current spot.
- * A null [corner] draws a circle.
+ * The XP track. It lies on the edge of the face, half over it, and fills clockwise from a pointer
+ * at the top, with a dot at the current spot. A null [corner] draws a circle.
  */
 @Composable
 private fun LevelTrack(
@@ -821,8 +821,11 @@ private fun LevelTrack(
 ) {
     val earned = GarageAccent
     val face = GarageLine
-    // A pale palette's accent is close to white, so there the part still to earn goes dark.
-    val track = if (contrast(earned, rest) < MIN_TRACK_CONTRAST) GarageInk else rest
+    // A pale palette's accent is close to white, so there the part still to earn is just the face's
+    // edge. A dark track would look like a gap between the face and the line.
+    val track = rest.takeIf { contrast(earned, it) >= MIN_TRACK_CONTRAST }
+    // Thin edges keep the pale parts visible on a light card. On a dark one they would be gaps too.
+    val edged = GarageInk.luminance() > 0.5f
     Canvas(modifier) {
         val band = (if (corner == null) 12.dp else 6.dp).toPx()
         val dot = (if (corner == null) 11.dp else 7.dp).toPx()
@@ -835,9 +838,8 @@ private fun LevelTrack(
         val filled = Path()
         measure.getSegment(0f, earnedLength, filled, true)
         drawPath(path, face)
-        // The thin edge keeps the white part visible on a white card.
-        if (corner != null) drawPath(path, outline, style = Stroke(band + line))
-        drawPath(path, track, style = Stroke(band))
+        if (corner != null && edged) drawPath(if (track == null) filled else path, outline, style = Stroke(band + line))
+        if (track != null) drawPath(path, track, style = Stroke(band))
         drawPath(filled, earned, style = Stroke(band))
 
         val start = measure.getPosition(0f)
@@ -856,7 +858,7 @@ private fun LevelTrack(
         }
 
         val at = if (fraction > 0f) measure.getPosition(earnedLength) else start
-        drawCircle(outline, dot + line, at)
+        if (corner == null || edged) drawCircle(outline, dot + line, at)
         drawCircle(earned, dot, at)
     }
 }
