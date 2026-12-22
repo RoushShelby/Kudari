@@ -1,0 +1,315 @@
+package com.kudari.app.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.kudari.app.data.garage.CarCardStyle
+import com.kudari.app.data.garage.CardFinish
+import com.kudari.app.data.garage.CardRarity
+import com.kudari.app.data.garage.CardScheme
+import com.kudari.app.data.garage.CardStat
+import com.kudari.app.data.garage.FriendCard
+import com.kudari.app.data.garage.GarageBackground
+import com.kudari.app.data.garage.GarageCarEntity
+import com.kudari.app.data.garage.GarageCarPart
+import com.kudari.app.data.garage.GarageCarProgress
+import com.kudari.app.data.garage.GarageLayout
+import com.kudari.app.data.garage.GarageRepository
+import com.kudari.app.data.garage.GarageSection
+import com.kudari.app.ui.theme.kudariShape
+import kotlinx.coroutines.launch
+
+/** Choose what the Garage shows, and how the driver's own cards look to their friends. */
+@Composable
+internal fun CustomizeGarage(
+    repo: GarageRepository,
+    car: GarageCarEntity,
+    art: CarArt?,
+    progress: GarageCarProgress?,
+    useMetric: Boolean,
+    layout: GarageLayout,
+    onLayout: (GarageLayout) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var card by remember { mutableStateOf(false) }
+    var style by remember { mutableStateOf(repo.store.carCardStyle) }
+    FullScreen(title = "Customize", onDismiss = onDismiss) {
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GarageChip("Garage", !card, "customize_garage") { card = false }
+            GarageChip("Car card", card, "customize_card") { card = true }
+        }
+        Column(
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
+        ) {
+            if (!card) {
+                GarageLayoutOptions(layout, onLayout)
+            } else {
+                CarCardOptions(
+                    card = progress?.let {
+                        FriendCard.of(car, it, repo.store.driverName, repo.store.betaTester, null, style, repo.store.social)
+                    },
+                    art = art,
+                    useMetric = useMetric,
+                    style = style,
+                    background = GarageBackground.fromKey(car.backgroundKey),
+                    onBackground = { bg -> scope.launch { repo.setBackground(car.id, bg) } },
+                    onStyle = {
+                        style = it
+                        repo.store.carCardStyle = it
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun GarageLayoutOptions(layout: GarageLayout, onLayout: (GarageLayout) -> Unit) {
+    OptionTitle("On the car you're driving")
+    OptionPanel {
+        GarageCarPart.entries.forEach { part ->
+            OptionRow(part.label) {
+                Switch(
+                    checked = layout.shows(part),
+                    onCheckedChange = { onLayout(layout.with(part, it)) },
+                    modifier = Modifier
+                        .semantics { contentDescription = part.label }
+                        .testTag("customize_part_${part.name.lowercase()}")
+                )
+            }
+        }
+    }
+    OptionTitle("Below it, from top to bottom")
+    OptionPanel {
+        layout.order.forEachIndexed { i, section ->
+            OptionRow(section.label) {
+                IconButton(
+                    onClick = { onLayout(layout.moved(section, -1)) },
+                    enabled = i > 0,
+                    modifier = Modifier.testTag("customize_up_${section.name.lowercase()}")
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowUp, "Move ${section.label} up", tint = GarageText, modifier = Modifier.alpha(if (i > 0) 1f else 0.3f))
+                }
+                val last = i == layout.order.lastIndex
+                IconButton(
+                    onClick = { onLayout(layout.moved(section, 1)) },
+                    enabled = !last,
+                    modifier = Modifier.testTag("customize_down_${section.name.lowercase()}")
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, "Move ${section.label} down", tint = GarageText, modifier = Modifier.alpha(if (last) 0.3f else 1f))
+                }
+                // Greyed out for "Add a car", which always stays.
+                Switch(
+                    checked = section in layout.shownSections,
+                    onCheckedChange = { onLayout(layout.with(section, it)) },
+                    enabled = section.canHide,
+                    modifier = Modifier
+                        .semantics { contentDescription = section.label }
+                        .testTag("customize_section_${section.name.lowercase()}")
+                )
+            }
+        }
+    }
+    if (layout != GarageLayout()) {
+        TextButton(onClick = { onLayout(GarageLayout()) }, modifier = Modifier.testTag("customize_reset_garage")) {
+            Text("Put everything back", color = GarageAccent)
+        }
+    }
+}
+
+@Composable
+internal fun CarCardOptions(
+    card: FriendCard?,
+    art: CarArt?,
+    useMetric: Boolean,
+    style: CarCardStyle,
+    background: GarageBackground,
+    onBackground: (GarageBackground) -> Unit,
+    onStyle: (CarCardStyle) -> Unit
+) {
+    // Its level decides the finishes, so nothing is offered until that is known.
+    if (card == null) return
+    val tilt = rememberCardTilt()
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+        FriendCardView(card, art, useMetric, Modifier.widthIn(max = 250.dp), tilt = { tilt.value })
+    }
+    Text(
+        "This is the card friends get when they scan your code.",
+        color = GarageMuted,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    OptionTitle("Finish")
+    ChipRow {
+        val level = card.level
+        CardFinish.entries.forEach { finish ->
+            if (level >= finish.fromLevel) {
+                GarageChip(finish.label, card.finish == finish, "card_finish_${finish.key}") { onStyle(style.copy(finish = finish)) }
+            } else {
+                LockedChip("${finish.label}, level ${finish.fromLevel}", "card_finish_${finish.key}")
+            }
+        }
+    }
+
+    OptionTitle("Color")
+    ChipRow {
+        Swatch(Color(card.rarity.color), "${card.rarity.label} color", style.scheme == null, "card_color_rarity") {
+            onStyle(style.copy(scheme = null))
+        }
+        CardScheme.entries.forEach { s ->
+            Swatch(Color(s.onDark), s.label, s == style.scheme, "card_color_${s.key}") { onStyle(style.copy(scheme = s)) }
+        }
+    }
+    if (style.scheme == null) {
+        Text("The first color follows the card's rarity: ${CardRarity.entries.joinToString { it.label }}.", color = GarageMuted, fontSize = 13.sp)
+    }
+
+    OptionTitle("Background")
+    ChipRow {
+        GarageBackground.entries.forEach { bg ->
+            GarageChip(bg.label, bg == background, "card_bg_${bg.key}") { onBackground(bg) }
+        }
+    }
+
+    OptionTitle("Stats, in the order you pick them")
+    ChipRow {
+        CardStat.entries.forEach { stat ->
+            val on = stat in style.stats
+            GarageChip(cardStatLabel(stat), on, "card_stat_${stat.name.lowercase()}") {
+                onStyle(style.copy(stats = if (on) style.stats - stat else style.stats + stat))
+            }
+        }
+    }
+    if (style != CarCardStyle()) {
+        TextButton(onClick = { onStyle(CarCardStyle()) }, modifier = Modifier.testTag("customize_reset_card")) {
+            Text("Back to the standard card", color = GarageAccent)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+}
+
+private fun cardStatLabel(stat: CardStat): String = when (stat) {
+    CardStat.DISTANCE -> "Distance"
+    CardStat.DRIVES -> "Drives"
+    CardStat.NEW_ROAD -> "New roads"
+}
+
+@Composable
+private fun OptionTitle(text: String) {
+    Text(text, color = GarageMuted, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun OptionPanel(content: @Composable () -> Unit) {
+    Surface(color = GaragePanel, shape = kudariShape(12.dp), border = BorderStroke(1.dp, GarageLine)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { content() }
+    }
+}
+
+@Composable
+private fun OptionRow(label: String, controls: @Composable () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text(label, color = GarageText, modifier = Modifier.weight(1f))
+        controls()
+    }
+}
+
+@Composable
+private fun ChipRow(content: @Composable () -> Unit) {
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) { content() }
+}
+
+/** A finish the car has yet to unlock. */
+@Composable
+private fun LockedChip(label: String, tag: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .border(1.dp, GarageLine, kudariShape(10.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .testTag(tag)
+    ) {
+        Icon(Icons.Rounded.Lock, contentDescription = "Locked", tint = GarageMuted, modifier = Modifier.size(16.dp))
+        Text(label, color = GarageMuted)
+    }
+}
+
+@Composable
+private fun Swatch(color: Color, label: String, picked: Boolean, tag: String, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(color)
+            .border(3.dp, if (picked) GarageText else Color.Transparent, CircleShape)
+            .clickable(onClick = onClick)
+            .semantics {
+                contentDescription = label
+                selected = picked
+            }
+            .testTag(tag)
+    ) {
+        if (picked) {
+            Icon(Icons.Rounded.Check, contentDescription = null, tint = if (color.luminance() > 0.4f) Color.Black else Color.White)
+        }
+    }
+}

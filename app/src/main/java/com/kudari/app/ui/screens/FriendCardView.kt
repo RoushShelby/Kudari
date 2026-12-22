@@ -79,7 +79,8 @@ internal fun FriendCardView(
 ) {
     val accent = card.accentRgb?.let { Color(0xFF000000 or it.toLong()) } ?: Color(card.rarity.color)
     val summary = "${card.carName}, level ${card.level}, ${card.rarity.label}" +
-        if (card.driver.isEmpty()) "" else ", driven by ${card.driver}"
+        (if (card.driver.isEmpty()) "" else ", driven by ${card.driver}") +
+        card.social?.let { ", ${it.platform.label} ${it.text}" }.orEmpty()
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
@@ -148,14 +149,10 @@ private fun CardFace(card: FriendCard, art: CarArt?, accent: Color, useMetric: B
             }
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (card.driver.isEmpty()) "Kudari" else "Driven by ${card.driver}",
-                    color = CardMuted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(Modifier.weight(1f)) {
+                    CardFooterText(if (card.driver.isEmpty()) "Kudari" else "Driven by ${card.driver}", CardMuted)
+                    card.social?.let { CardFooterText("${it.platform.label} ${it.text}", CardText) }
+                }
                 CardLettering(card.rarity.label.uppercase(Locale.getDefault()), size = 12, color = accent, modifier = Modifier.padding(horizontal = 6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     repeat(card.rarity.stars) { Star(accent, 10.dp) }
@@ -209,6 +206,11 @@ private fun CardStatBox(value: CardStatValue, accent: Color, useMetric: Boolean,
         CardLettering(number, size = 21)
         Text(label, color = CardMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
+}
+
+@Composable
+private fun CardFooterText(text: String, color: Color) {
+    Text(text, color = color, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable

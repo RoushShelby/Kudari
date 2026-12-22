@@ -223,6 +223,8 @@ class GarageRepository(context: Context) {
         GarageBackup(dao.getCars(), store.activeCarId, store.betaTester).toJson()
             .put("driverName", store.driverName)
             .put("looks", store.looksJson())
+            .put("socialPlatform", store.social?.platform?.name.orEmpty())
+            .put("socialHandle", store.social?.handle.orEmpty())
             .put("friends", binder.backupJson())
 
     /** Cars whose own picture has to be backed up. Preset cars come with the app. */
@@ -252,6 +254,10 @@ class GarageRepository(context: Context) {
             if (backup.betaTester) store.betaTester = true
             if (store.driverName.isEmpty()) store.driverName = json.optString("driverName")
             store.restoreLooks(json.optJSONObject("looks"))
+            if (store.social == null) {
+                store.social = SocialPlatform.fromKey(json.optString("socialPlatform"))
+                    ?.let { SocialHandle.read(it, json.optString("socialHandle")) }
+            }
             binder.restore(json.optJSONArray("friends"))
             val cars = dao.getCars()
             if (cars.none { it.id == store.activeCarId }) {

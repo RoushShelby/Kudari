@@ -48,6 +48,44 @@ data class CardStatValue(val stat: CardStat, val value: Long)
 /** Tells which own picture belongs to a card: its checksum and how many bytes it has. */
 data class CardPicture(val checksum: Long, val bytes: Int)
 
+/** Where a handle on a card belongs. [code] is what the QR code carries, so it must never change. */
+enum class SocialPlatform(val code: Int, val label: String) {
+    INSTAGRAM(1, "Instagram"),
+    TIKTOK(2, "TikTok"),
+    YOUTUBE(3, "YouTube"),
+    X(4, "X"),
+    SNAPCHAT(5, "Snapchat"),
+    FACEBOOK(6, "Facebook"),
+    DISCORD(7, "Discord"),
+    TWITCH(8, "Twitch");
+
+    companion object {
+        fun fromCode(code: Int): SocialPlatform? = entries.firstOrNull { it.code == code }
+        fun fromKey(key: String?): SocialPlatform? = entries.firstOrNull { it.name == key }
+    }
+}
+
+/**
+ * A social media handle the owner chose to put on their cards. On a friend's card it is only ever
+ * shown as text: Kudari never makes a link out of it or opens it.
+ */
+data class SocialHandle(val platform: SocialPlatform, val handle: String) {
+    val text: String get() = "@$handle"
+
+    companion object {
+        const val MAX_HANDLE = 32
+        private val ALLOWED = Regex("[A-Za-z0-9._-]{1,$MAX_HANDLE}")
+
+        /** The handle in what the driver typed, with or without an @ or as a profile link. Null when there is none. */
+        fun typed(platform: SocialPlatform, raw: String): SocialHandle? =
+            read(platform, raw.trim().substringBefore('?').trimEnd('/').substringAfterLast('/').removePrefix("@"))
+
+        /** A handle exactly as it should be. Anything else, such as a link or odd characters, is refused. */
+        fun read(platform: SocialPlatform, handle: String): SocialHandle? =
+            if (ALLOWED.matches(handle)) SocialHandle(platform, handle) else null
+    }
+}
+
 /**
  * A car as its owner shares it with a friend, face to face. It holds only what is printed on the
  * card. Where and when the car was driven, its routes and the owner's account are never part of it.
@@ -69,7 +107,9 @@ data class FriendCard(
     /** The finish the owner picked, or empty for the best one unlocked. */
     val finishKey: String = "",
     /** The accent color the owner picked, as RGB, or null for the rarity's own color. */
-    val accentRgb: Int? = null
+    val accentRgb: Int? = null,
+    /** Only when the owner typed one in. */
+    val social: SocialHandle? = null
 ) {
     val level: Int get() = GarageXp.levelFor(xp)
     val rank: GarageRank get() = GarageXp.rankFor(level)
@@ -97,7 +137,8 @@ data class FriendCard(
             driver: String,
             betaTester: Boolean,
             picture: CardPicture?,
-            style: CarCardStyle = CarCardStyle()
+            style: CarCardStyle = CarCardStyle(),
+            social: SocialHandle? = null
         ): FriendCard = FriendCard(
             id = car.id,
             driver = cleanDriver(driver),
@@ -118,7 +159,8 @@ data class FriendCard(
             betaTester = betaTester,
             picture = picture,
             finishKey = style.finish?.key.orEmpty(),
-            accentRgb = style.scheme?.let { (it.onDark and 0xFFFFFF).toInt() }
+            accentRgb = style.scheme?.let { (it.onDark and 0xFFFFFF).toInt() },
+            social = social
         )
 
         const val METERS_PER_MILE = 1609.344

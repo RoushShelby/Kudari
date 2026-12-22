@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -96,10 +98,13 @@ import com.kudari.app.AppContainer
 import com.kudari.app.data.garage.GarageBackground
 import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GarageCarMetrics
+import com.kudari.app.data.garage.GarageCarPart
 import com.kudari.app.data.garage.GarageCarProgress
+import com.kudari.app.data.garage.GarageLayout
 import com.kudari.app.data.garage.GaragePreset
 import com.kudari.app.data.garage.GarageRank
 import com.kudari.app.data.garage.GarageRepository
+import com.kudari.app.data.garage.GarageSection
 import com.kudari.app.data.garage.GarageXp
 import com.kudari.app.data.garage.GeminiHandoff
 import com.kudari.app.data.garage.IncomingCarPicture
@@ -254,6 +259,8 @@ fun GarageScreen(useMetric: Boolean) {
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<GarageCarEntity?>(null) }
     var renaming by remember { mutableStateOf<GarageCarEntity?>(null) }
+    var layout by remember { mutableStateOf(repo.store.layout) }
+    var customizing by remember { mutableStateOf(false) }
 
     val active = cars.firstOrNull { it.id == activeId } ?: cars.lastOrNull()
 
@@ -285,6 +292,9 @@ fun GarageScreen(useMetric: Boolean) {
             )
             if (cars.isNotEmpty()) {
                 Text(garageCase(if (cars.size == 1) "1 car" else "${cars.size} cars"), style = GarageLabel, color = GarageMuted)
+                IconButton(onClick = { customizing = true }, modifier = Modifier.testTag("garage_customize")) {
+                    Icon(Icons.Rounded.Tune, contentDescription = "Customize", tint = GarageMuted)
+                }
             }
         }
 
@@ -296,66 +306,79 @@ fun GarageScreen(useMetric: Boolean) {
                 art = rememberCarArt(repo.artFile(active.id), active.updatedAtMs),
                 progress = progress?.let { it[active.id] ?: GarageXp.EMPTY },
                 useMetric = useMetric,
+                layout = layout,
                 isDriving = active.id == activeId,
                 onBackground = { bg -> scope.launch { repo.setBackground(active.id, bg); trips.onGarageChanged() } },
                 onRename = { renaming = active },
                 onDelete = { deleting = active }
             )
-
-            val others = cars.filter { it.id != active.id }
-            if (others.isNotEmpty()) {
-                Text("Your other cars", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    others.forEach { car ->
-                        SmallCarCard(
-                            car = car,
-                            art = rememberCarArt(repo.artFile(car.id), car.updatedAtMs),
-                            level = progress?.let { (it[car.id] ?: GarageXp.EMPTY).level },
-                            onClick = { scope.launch { repo.setActiveCar(car.id); revision++; trips.onGarageChanged() } }
-                        )
+        }
+        if (loadedCars != null) {
+            layout.shownSections.forEach { section ->
+                key(section) {
+                    when (section) {
+                        GarageSection.OTHER_CARS -> if (active != null) {
+                            val others = cars.filter { it.id != active.id }
+                            if (others.isNotEmpty()) {
+                                Text("Your other cars", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    others.forEach { car ->
+                                        SmallCarCard(
+                                            car = car,
+                                            art = rememberCarArt(repo.artFile(car.id), car.updatedAtMs),
+                                            level = progress?.let { (it[car.id] ?: GarageXp.EMPTY).level },
+                                            onClick = { scope.launch { repo.setActiveCar(car.id); revision++; trips.onGarageChanged() } }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        GarageSection.ACHIEVEMENTS -> if (active != null) {
+                            if (repo.store.betaTester) {
+                                Text("Achievements", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+                                BetaTesterCard()
+                            }
+                        }
+                        GarageSection.MAP_MARKER -> if (active != null) {
+                            Text("Map marker", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GarageChip("My car", markerMode == MapMarkerMode.CAR, "garage_marker_car") {
+                                    scope.launch { repo.setMarkerMode(MapMarkerMode.CAR); revision++ }
+                                }
+                                GarageChip("Classic dot", markerMode == MapMarkerMode.DOT, "garage_marker_dot") {
+                                    scope.launch { repo.setMarkerMode(MapMarkerMode.DOT); revision++ }
+                                }
+                            }
+                        }
+                        GarageSection.ADD_CAR -> if (active != null) {
+                            Button(
+                                onClick = { adding = true },
+                                colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
+                                shape = kudariShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("garage_add_car")
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null)
+                                Text("Add a car", modifier = Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        GarageSection.FRIENDS -> {
+                            FriendsSection(
+                                repo = repo,
+                                cars = cars,
+                                activeCar = active,
+                                progress = progress,
+                                useMetric = useMetric,
+                                onChanged = { trips.onGarageChanged() }
+                            )
+                        }
                     }
                 }
             }
-
-            if (repo.store.betaTester) {
-                Text("Achievements", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-                BetaTesterCard()
-            }
-
-            Text("Map marker", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GarageChip("My car", markerMode == MapMarkerMode.CAR, "garage_marker_car") {
-                    scope.launch { repo.setMarkerMode(MapMarkerMode.CAR); revision++ }
-                }
-                GarageChip("Classic dot", markerMode == MapMarkerMode.DOT, "garage_marker_dot") {
-                    scope.launch { repo.setMarkerMode(MapMarkerMode.DOT); revision++ }
-                }
-            }
-
-            Button(
-                onClick = { adding = true },
-                colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
-                shape = kudariShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("garage_add_car")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null)
-                Text("Add a car", modifier = Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
-            }
-        }
-        if (loadedCars != null) {
-            FriendsSection(
-                repo = repo,
-                cars = cars,
-                activeCar = active,
-                progress = progress,
-                useMetric = useMetric,
-                onChanged = { trips.onGarageChanged() }
-            )
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -373,6 +396,25 @@ fun GarageScreen(useMetric: Boolean) {
             onDismiss = {
                 adding = false
                 sharedPicture = null
+            }
+        )
+    }
+
+    if (customizing && active != null) {
+        CustomizeGarage(
+            repo = repo,
+            car = active,
+            art = rememberCarArt(repo.artFile(active.id), active.updatedAtMs),
+            progress = progress?.let { it[active.id] ?: GarageXp.EMPTY },
+            useMetric = useMetric,
+            layout = layout,
+            onLayout = {
+                layout = it
+                repo.store.layout = it
+            },
+            onDismiss = {
+                customizing = false
+                trips.onGarageChanged()
             }
         )
     }
@@ -466,6 +508,7 @@ private fun HeroCard(
     art: CarArt?,
     progress: GarageCarProgress?,
     useMetric: Boolean,
+    layout: GarageLayout,
     isDriving: Boolean,
     onBackground: (GarageBackground) -> Unit,
     onRename: () -> Unit,
@@ -516,24 +559,27 @@ private fun HeroCard(
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove car", tint = GarageMuted)
                     }
                 }
+                val showLevel = layout.shows(GarageCarPart.LEVEL)
                 if (progress == null) {
-                    Box(
+                    if (showLevel) Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(320.dp)
                     ) { CircularProgressIndicator(color = GarageAccent) }
                 } else {
-                    LevelBlock(progress)
-                    CarStats(progress, useMetric)
+                    if (showLevel) LevelBlock(progress)
+                    CarStats(progress, useMetric, layout)
                 }
-                Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    GarageBackground.entries.forEach { bg ->
-                        GarageChip(bg.label, bg == background, "garage_bg_${bg.key}") { onBackground(bg) }
+                if (layout.shows(GarageCarPart.BACKGROUNDS)) {
+                    Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GarageBackground.entries.forEach { bg ->
+                            GarageChip(bg.label, bg == background, "garage_bg_${bg.key}") { onBackground(bg) }
+                        }
                     }
                 }
             }
@@ -542,12 +588,17 @@ private fun HeroCard(
 }
 
 @Composable
-private fun CarStats(progress: GarageCarProgress, useMetric: Boolean) {
+private fun CarStats(progress: GarageCarProgress, useMetric: Boolean, layout: GarageLayout) {
+    val stats = buildList {
+        if (layout.shows(GarageCarPart.MILES)) add(garageDistance(progress.miles, useMetric) to if (useMetric) "Km" else "Miles")
+        if (layout.shows(GarageCarPart.DRIVES)) add(String.format(Locale.US, "%,d", progress.drives) to "Drives")
+        if (layout.shows(GarageCarPart.NEW_ROADS)) {
+            add(garageDistance(progress.newRoadMiles, useMetric) to if (useMetric) "New road km" else "New road mi")
+        }
+    }
+    if (stats.isEmpty()) return
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val unit = if (useMetric) "Km" else "Miles"
-        Stat(garageDistance(progress.miles, useMetric), unit, Modifier.weight(1f))
-        Stat(String.format(Locale.US, "%,d", progress.drives), "Drives", Modifier.weight(1f))
-        Stat(garageDistance(progress.newRoadMiles, useMetric), if (useMetric) "New road km" else "New road mi", Modifier.weight(1f))
+        stats.forEach { (value, label) -> Stat(value, label, Modifier.weight(1f)) }
     }
 }
 

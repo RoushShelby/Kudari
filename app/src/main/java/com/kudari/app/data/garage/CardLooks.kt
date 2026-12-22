@@ -90,7 +90,9 @@ data class DriveCardLook(
     val finish: CardFinish = CardFinish.PLAIN,
     val showRoute: Boolean = true,
     val showDate: Boolean = true,
-    val showCar: Boolean = false
+    val showCar: Boolean = false,
+    /** The social media handle from the driver's Garage cards, when they have typed one in. */
+    val showHandle: Boolean = false
 ) {
     val shownStats: List<DriveStat> get() = stats[style] ?: style.defaultStats
 
@@ -113,6 +115,7 @@ data class DriveCardLook(
         .put("showRoute", showRoute)
         .put("showDate", showDate)
         .put("showCar", showCar)
+        .put("showHandle", showHandle)
 
     companion object {
         fun fromJson(json: JSONObject): DriveCardLook {
@@ -130,7 +133,8 @@ data class DriveCardLook(
                 finish = CardFinish.fromKey(json.optString("finish")) ?: CardFinish.PLAIN,
                 showRoute = json.optBoolean("showRoute", true),
                 showDate = json.optBoolean("showDate", true),
-                showCar = json.optBoolean("showCar", false)
+                showCar = json.optBoolean("showCar", false),
+                showHandle = json.optBoolean("showHandle", false)
             )
         }
     }
