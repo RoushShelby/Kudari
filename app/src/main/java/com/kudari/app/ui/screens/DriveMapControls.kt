@@ -62,7 +62,7 @@ import com.kudari.app.ui.theme.RallyLabelStyle
 import com.kudari.app.ui.theme.RallyNumberStyle
 import com.kudari.app.ui.viewmodel.PlannerField
 import com.kudari.app.ui.components.SavedPlacesSidebar
-import com.kudari.app.ui.components.SwipeRightToDismiss
+import com.kudari.app.ui.components.SwipeToDismiss
 import com.kudari.app.ui.components.RoutePlannerBox
 import com.kudari.app.ui.components.RouteChoicesSection
 import com.kudari.app.ui.components.RecentPlacesPopup
