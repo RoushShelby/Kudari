@@ -49,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +88,7 @@ import com.kudari.app.data.LiveMotionSmoother
 import com.kudari.app.data.MapTileCache
 import com.kudari.app.model.CongestionLevel
 import com.kudari.app.model.DestinationSuggestion
+import com.kudari.app.model.AlertGroups
 import com.kudari.app.model.GeoPointData
 import com.kudari.app.data.LocalPlaceIndex
 import com.kudari.app.model.MapPlaces
@@ -117,6 +119,7 @@ import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.pow
@@ -1363,6 +1366,16 @@ private fun LiveMapOverlayCanvas(
     val reusableTrackPath = remember { Path() }
     val reusableConePath = remember { Path() }
     val reusableAlertPath = remember { Path() }
+    // Regrouped only when the zoom crosses a half level, not on every frame of a pinch.
+    val alertZoom = remember(cameraState) { derivedStateOf { floor(cameraState.zoomLevel * 2.0) / 2.0 } }
+    val alertGroups = remember(osmMarkers) { derivedStateOf { AlertGroups.of(osmMarkers, alertZoom.value) } }
+    val alertCountPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+    }
     val alertPainters: Map<RoadReportType, Painter> =
         RoadReportType.entries.associateWith { rememberVectorPainter(it.icon) }
 
@@ -1597,11 +1610,40 @@ private fun LiveMapOverlayCanvas(
             }
         }
 
-        osmMarkers.forEach { marker ->
+        /** A round marker with the number of alerts in it. */
+        fun drawAlertCount(at: Offset, count: Int, color: Color, radius: Float) {
+            drawCircle(Color.Black.copy(alpha = 0.28f), radius + 1.5.dp.toPx(), Offset(at.x, at.y + 1.5.dp.toPx()))
+            drawCircle(Color.White, radius + 1.5.dp.toPx(), at)
+            drawCircle(color, radius, at)
+            alertCountPaint.textSize = radius * 1.25f
+            drawContext.canvas.nativeCanvas.drawText(
+                if (count > 99) "99" else count.toString(),
+                at.x,
+                at.y - (alertCountPaint.ascent() + alertCountPaint.descent()) / 2f,
+                alertCountPaint
+            )
+        }
+
+        val dotsOnly = alertZoom.value < AlertGroups.DOT_ZOOM
+        alertGroups.value.forEach { group ->
+            val marker = group.lead
             if (!inFront(marker.lat, marker.lng)) return@forEach
             val off = toScreenOffset(marker.lat, marker.lng)
-            if (off.x in -40f..(size.width + 40f) && off.y in -10f..(size.height + 60f)) {
-                drawAlertBadge(off, marker.type, live = false, scale = 0.8f)
+            if (off.x !in -40f..(size.width + 40f) || off.y !in -10f..(size.height + 60f)) return@forEach
+            when {
+                group.serious -> {
+                    drawAlertBadge(off, marker.type, live = false, scale = 0.8f)
+                    if (group.count > 1) {
+                        val corner = Offset(off.x + 11.dp.toPx(), off.y - 26.dp.toPx())
+                        drawAlertCount(corner, group.count, Color(0xFF1B1D22), 7.dp.toPx())
+                    }
+                }
+                group.count > 1 -> drawAlertCount(off, group.count, marker.type.color, 10.dp.toPx())
+                dotsOnly -> {
+                    drawCircle(Color.White, 5.5.dp.toPx(), off)
+                    drawCircle(marker.type.color, 4.dp.toPx(), off)
+                }
+                else -> drawAlertBadge(off, marker.type, live = false, scale = 0.8f)
             }
         }
 
