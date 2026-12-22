@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -74,6 +76,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,9 +98,11 @@ import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageXp
 import com.kudari.app.data.garage.MapMarkerMode
 import com.kudari.app.data.garage.placeGarageCar
+import com.kudari.app.ui.theme.GeistFontFamily
 import com.kudari.app.ui.theme.RallyFontFamily
 import com.kudari.app.ui.theme.RallyLabelStyle
 import com.kudari.app.ui.theme.RallyNumberStyle
+import com.kudari.app.ui.theme.isRallyUi
 import com.kudari.app.ui.theme.kudariShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -117,6 +122,27 @@ private val GarageMuted @Composable get() = MaterialTheme.colorScheme.onSurfaceV
 private val GarageText @Composable get() = MaterialTheme.colorScheme.onSurface
 private val GarageAccent @Composable get() = MaterialTheme.colorScheme.primary
 private val GarageOnAccent @Composable get() = MaterialTheme.colorScheme.onPrimary
+
+// Slanted stage lettering in the Rally style, plain Geist in Minimal.
+private val GarageFont @Composable get() = if (isRallyUi) RallyFontFamily else GeistFontFamily
+private val GarageSlant @Composable get() = if (isRallyUi) FontStyle.Italic else FontStyle.Normal
+private val GarageLabel: TextStyle
+    @Composable get() = if (isRallyUi) RallyLabelStyle else MaterialTheme.typography.labelLarge
+private val GarageNumber: TextStyle
+    @Composable get() = if (isRallyUi) {
+        RallyNumberStyle
+    } else {
+        TextStyle(
+            fontFamily = GeistFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontFeatureSettings = "tnum",
+            letterSpacing = (-0.5).sp
+        )
+    }
+
+/** Rally writes its headings in capitals; Minimal leaves them as they are. */
+@Composable
+private fun garageCase(text: String): String = if (isRallyUi) text.uppercase(Locale.getDefault()) else text
 
 /** A car picture ready to draw, with where the car sits inside it. */
 private class CarArt(val image: ImageBitmap, val metrics: GarageCarMetrics)
@@ -235,16 +261,16 @@ fun GarageScreen(useMetric: Boolean) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "GARAGE",
+                garageCase("Garage"),
                 color = GarageText,
-                fontFamily = RallyFontFamily,
+                fontFamily = GarageFont,
                 fontWeight = FontWeight.ExtraBold,
-                fontStyle = FontStyle.Italic,
+                fontStyle = GarageSlant,
                 fontSize = 28.sp,
                 modifier = Modifier.weight(1f)
             )
             if (cars.isNotEmpty()) {
-                Text(if (cars.size == 1) "1 CAR" else "${cars.size} CARS", style = RallyLabelStyle, color = GarageMuted)
+                Text(garageCase(if (cars.size == 1) "1 car" else "${cars.size} cars"), style = GarageLabel, color = GarageMuted)
             }
         }
 
@@ -373,9 +399,9 @@ private fun EmptyGarage(onAdd: () -> Unit) {
                 Text(
                     "Your Garage is empty",
                     color = GarageText,
-                    fontFamily = RallyFontFamily,
+                    fontFamily = GarageFont,
                     fontWeight = FontWeight.Bold,
-                    fontStyle = FontStyle.Italic,
+                    fontStyle = GarageSlant,
                     fontSize = 22.sp
                 )
                 Text(
@@ -422,11 +448,11 @@ private fun HeroCard(
                 GarageScene(background, art, Modifier.clip(kudariShape(16.dp)))
                 if (isDriving) {
                     Text(
-                        "DRIVING",
+                        garageCase("Driving"),
                         color = GarageOnAccent,
-                        fontFamily = RallyFontFamily,
+                        fontFamily = GarageFont,
                         fontWeight = FontWeight.Bold,
-                        fontStyle = FontStyle.Italic,
+                        fontStyle = GarageSlant,
                         fontSize = 13.sp,
                         modifier = Modifier
                             .padding(10.dp)
@@ -438,11 +464,11 @@ private fun HeroCard(
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        car.name.uppercase(Locale.getDefault()),
+                        garageCase(car.name),
                         color = GarageText,
-                        fontFamily = RallyFontFamily,
+                        fontFamily = GarageFont,
                         fontWeight = FontWeight.ExtraBold,
-                        fontStyle = FontStyle.Italic,
+                        fontStyle = GarageSlant,
                         fontSize = 24.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -457,10 +483,10 @@ private fun HeroCard(
                 }
                 LevelBlock(progress)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val unit = if (useMetric) "KM" else "MILES"
+                    val unit = if (useMetric) "Km" else "Miles"
                     Stat(garageDistance(progress.miles, useMetric), unit, Modifier.weight(1f))
-                    Stat(String.format(Locale.US, "%,d", progress.drives), "DRIVES", Modifier.weight(1f))
-                    Stat(garageDistance(progress.newRoadMiles, useMetric), if (useMetric) "NEW ROAD KM" else "NEW ROAD MI", Modifier.weight(1f))
+                    Stat(String.format(Locale.US, "%,d", progress.drives), "Drives", Modifier.weight(1f))
+                    Stat(garageDistance(progress.newRoadMiles, useMetric), if (useMetric) "New road km" else "New road mi", Modifier.weight(1f))
                 }
                 Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
                 Row(
@@ -480,11 +506,68 @@ private fun HeroCard(
 private fun garageDistance(miles: Double, useMetric: Boolean): String =
     String.format(Locale.US, "%,d", floor(if (useMetric) miles * 1.609344 else miles).toLong())
 
-/** The car's level inside a ring that fills clockwise from the top as it earns XP. */
+/** The car's level, rank and XP: a ring in the Rally style, a rounded bar in Minimal. */
 @Composable
 private fun LevelBlock(progress: GarageCarProgress) {
-    val fraction =
-        if (progress.atMaxLevel) 1f else (progress.xpIntoLevel.toFloat() / progress.xpForNextLevel).coerceIn(0f, 1f)
+    if (isRallyUi) LevelRing(progress) else LevelBar(progress)
+}
+
+private val GarageCarProgress.levelFraction: Float
+    get() = if (atMaxLevel) 1f else (xpIntoLevel.toFloat() / xpForNextLevel).coerceIn(0f, 1f)
+
+private val GarageCarProgress.xpText: String
+    get() = if (atMaxLevel) {
+        String.format(Locale.US, "%,d XP", xp)
+    } else {
+        String.format(Locale.US, "%,d / %,d XP", xpIntoLevel, xpForNextLevel)
+    }
+
+@Composable
+private fun LevelBar(progress: GarageCarProgress) {
+    val shape = RoundedCornerShape(6.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("garage_level")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RankLine(progress.rank, Modifier.weight(1f))
+            Text("Lvl. ${progress.level}", style = GarageNumber.copy(fontSize = 28.sp), color = GarageText)
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(16.dp)
+                .clip(shape)
+                .background(GarageLine)
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(progress.levelFraction)
+                    .fillMaxHeight()
+                    .background(GarageAccent, shape)
+            )
+        }
+        Row {
+            Text(progress.xpText, color = GarageMuted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            if (!progress.atMaxLevel) Text("Next: Lvl. ${progress.level + 1}", color = GarageMuted, fontSize = 13.sp)
+        }
+    }
+}
+
+/** The rank's name, with the new driver mark while the car is on its first rank. */
+@Composable
+private fun RankLine(rank: GarageRank, modifier: Modifier = Modifier) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+    ) {
+        if (rank == GarageRank.WAKABA) NewDriverMark(Modifier.size(width = 26.dp, height = 36.dp))
+        Text(garageCase(rank.label), style = GarageLabel.copy(fontSize = 18.sp), color = GarageAccent)
+    }
+}
+
+/** The level inside a ring that fills clockwise from the top. */
+@Composable
+private fun LevelRing(progress: GarageCarProgress) {
+    val fraction = progress.levelFraction
     val earned = GarageAccent
     val rest = GarageText
     val face = GarageLine
@@ -531,11 +614,11 @@ private fun LevelBlock(progress: GarageCarProgress) {
                 drawCircle(earned, dot, at)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("XP", style = RallyLabelStyle.copy(fontSize = 18.sp, lineHeight = 20.sp), color = GarageAccent)
+                Text("XP", style = GarageLabel.copy(fontSize = 18.sp, lineHeight = 20.sp), color = GarageAccent)
                 Row {
                     Text(
                         "Lvl.",
-                        style = RallyNumberStyle.copy(fontSize = 22.sp),
+                        style = GarageNumber.copy(fontSize = 22.sp),
                         color = GarageText,
                         modifier = Modifier
                             .alignByBaseline()
@@ -543,38 +626,28 @@ private fun LevelBlock(progress: GarageCarProgress) {
                     )
                     Text(
                         progress.level.toString(),
-                        style = RallyNumberStyle.copy(fontSize = levelSize, lineHeight = 62.sp),
+                        style = GarageNumber.copy(fontSize = levelSize, lineHeight = 62.sp),
                         color = GarageText,
                         modifier = Modifier.alignByBaseline()
                     )
                 }
                 Text(
-                    if (progress.atMaxLevel) {
-                        String.format(Locale.US, "%,d XP", progress.xp)
-                    } else {
-                        String.format(Locale.US, "%,d / %,d XP", progress.xpIntoLevel, progress.xpForNextLevel)
-                    },
-                    style = RallyLabelStyle.copy(fontSize = 15.sp, letterSpacing = 0.5.sp),
+                    progress.xpText,
+                    style = GarageLabel.copy(fontSize = 15.sp, letterSpacing = 0.5.sp),
                     color = GarageText
                 )
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (progress.rank == GarageRank.WAKABA) NewDriverMark(Modifier.size(width = 26.dp, height = 36.dp))
-            Text(
-                progress.rank.label.uppercase(Locale.US),
-                style = RallyLabelStyle.copy(fontSize = 18.sp),
-                color = GarageAccent
-            )
-        }
+        RankLine(progress.rank)
     }
 }
 
 /** Japan's new driver mark (the wakaba): a two-tone leaf, yellow on the left and green on the right. */
 @Composable
 private fun NewDriverMark(modifier: Modifier = Modifier) {
+    val outline = GarageMuted
     Canvas(modifier.semantics { contentDescription = "New driver mark" }) {
-        val edge = size.width * 0.09f
+        val edge = size.width * 0.11f
         val w = size.width - edge * 2
         val h = size.height - edge * 2
         val dip = h * 0.27f
@@ -588,7 +661,11 @@ private fun NewDriverMark(modifier: Modifier = Modifier) {
         }
         val left = half(edge)
         val right = half(edge + w)
-        val rim = Stroke(edge * 2, join = StrokeJoin.Round)
+        // A thin gray line keeps the white rim visible on a white card.
+        val line = Stroke(edge * 2, join = StrokeJoin.Round)
+        val rim = Stroke(edge * 1.4f, join = StrokeJoin.Round)
+        drawPath(left, outline, style = line)
+        drawPath(right, outline, style = line)
         drawPath(left, Color.White, style = rim)
         drawPath(right, Color.White, style = rim)
         drawPath(left, Color(0xFFFFD400))
@@ -606,13 +683,13 @@ private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
         Text(
             value,
             color = GarageText,
-            fontFamily = RallyFontFamily,
+            fontFamily = GarageFont,
             fontWeight = FontWeight.ExtraBold,
-            fontStyle = FontStyle.Italic,
+            fontStyle = GarageSlant,
             fontSize = 24.sp,
             maxLines = 1
         )
-        Text(label, color = GarageMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(garageCase(label), color = GarageMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -652,9 +729,9 @@ private fun BetaTesterCard() {
             Text(
                 "Beta Tester",
                 color = GarageText,
-                fontFamily = RallyFontFamily,
+                fontFamily = GarageFont,
                 fontWeight = FontWeight.Bold,
-                fontStyle = FontStyle.Italic,
+                fontStyle = GarageSlant,
                 fontSize = 18.sp
             )
             Text("Drove with Kudari before its Play Store release", color = GarageMuted, fontSize = 13.sp)
@@ -684,7 +761,7 @@ private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int, onClick
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Text("LV $level", style = RallyLabelStyle, color = GarageAccent, modifier = Modifier.padding(start = 6.dp))
+                Text(if (isRallyUi) "LV $level" else "Lvl. $level", style = GarageLabel, color = GarageAccent, modifier = Modifier.padding(start = 6.dp))
             }
         }
     }
@@ -763,11 +840,11 @@ private fun AddCarDialog(repo: GarageRepository, onDone: () -> Unit, onDismiss: 
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = GarageText)
                     }
                     Text(
-                        "ADD A CAR",
+                        garageCase("Add a car"),
                         color = GarageText,
-                        fontFamily = RallyFontFamily,
+                        fontFamily = GarageFont,
                         fontWeight = FontWeight.ExtraBold,
-                        fontStyle = FontStyle.Italic,
+                        fontStyle = GarageSlant,
                         fontSize = 24.sp
                     )
                 }
