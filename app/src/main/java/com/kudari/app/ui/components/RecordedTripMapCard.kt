@@ -246,7 +246,7 @@ private fun computeFitRouteCamera(points: List<RoutePointSample>): FitCameraPara
 }
 
 /** A road drawn on the map, in one color. */
-class MapRoad(val lats: DoubleArray, val lngs: DoubleArray, val color: Color, val glows: Boolean = false) {
+class MapRoad(val lats: DoubleArray, val lngs: DoubleArray, val color: Color) {
     val north = lats.maxOrNull() ?: 0.0
     val south = lats.minOrNull() ?: 0.0
     val east = lngs.maxOrNull() ?: 0.0
@@ -621,9 +621,6 @@ fun RecordedTripMapCanvas(
                 for (i in road.lats.indices) {
                     val at = toScreen(road.lats[i], road.lngs[i])
                     if (i == 0) line.moveTo(at.x, at.y) else line.lineTo(at.x, at.y)
-                }
-                if (road.glows) {
-                    drawPath(line, road.color.copy(alpha = 0.3f), style = Stroke(13.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
                 drawPath(line, Color.Black.copy(alpha = 0.7f), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
                 drawPath(line, road.color, style = Stroke(3.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
