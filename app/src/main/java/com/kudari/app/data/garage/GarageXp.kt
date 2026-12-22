@@ -27,7 +27,10 @@ enum class GarageRank(val fromLevel: Int, val label: String) {
     POLE_SITTER(70, "Pole Sitter"),
     NIGHT_RUNNER(80, "Night Runner"),
     RALLY_CHAMPION(90, "Rally Champion"),
-    KUDARI_LEGEND(100, "Kudari Legend")
+    KUDARI_LEGEND(100, "Kudari Legend");
+
+    /** The rank after this one, or null at the top. */
+    val next: GarageRank? get() = entries.getOrNull(ordinal + 1)
 }
 
 /** Everything the Garage shows about how far a car has come. */

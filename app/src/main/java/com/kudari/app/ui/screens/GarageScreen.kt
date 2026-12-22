@@ -19,10 +19,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -63,15 +62,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -80,6 +81,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -109,11 +111,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 private val GarageInk @Composable get() = MaterialTheme.colorScheme.background
 private val GaragePanel @Composable get() = MaterialTheme.colorScheme.surface
@@ -506,12 +505,6 @@ private fun HeroCard(
 private fun garageDistance(miles: Double, useMetric: Boolean): String =
     String.format(Locale.US, "%,d", floor(if (useMetric) miles * 1.609344 else miles).toLong())
 
-/** The car's level, rank and XP: a ring in the Rally style, a rounded bar in Minimal. */
-@Composable
-private fun LevelBlock(progress: GarageCarProgress) {
-    if (isRallyUi) LevelRing(progress) else LevelBar(progress)
-}
-
 private val GarageCarProgress.levelFraction: Float
     get() = if (atMaxLevel) 1f else (xpIntoLevel.toFloat() / xpForNextLevel).coerceIn(0f, 1f)
 
@@ -521,35 +514,6 @@ private val GarageCarProgress.xpText: String
     } else {
         String.format(Locale.US, "%,d / %,d XP", xpIntoLevel, xpForNextLevel)
     }
-
-@Composable
-private fun LevelBar(progress: GarageCarProgress) {
-    val shape = RoundedCornerShape(6.dp)
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("garage_level")) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RankLine(progress.rank, Modifier.weight(1f))
-            Text("Lvl. ${progress.level}", style = GarageNumber.copy(fontSize = 28.sp), color = GarageText)
-        }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(16.dp)
-                .clip(shape)
-                .background(GarageLine)
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth(progress.levelFraction)
-                    .fillMaxHeight()
-                    .background(GarageAccent, shape)
-            )
-        }
-        Row {
-            Text(progress.xpText, color = GarageMuted, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            if (!progress.atMaxLevel) Text("Next: Lvl. ${progress.level + 1}", color = GarageMuted, fontSize = 13.sp)
-        }
-    }
-}
 
 /** The rank's name, with the new driver mark while the car is on its first rank. */
 @Composable
@@ -564,20 +528,27 @@ private fun RankLine(rank: GarageRank, modifier: Modifier = Modifier) {
     }
 }
 
-/** The level inside a ring that fills clockwise from the top. */
+/**
+ * A rounded rectangle traced clockwise from the left end of its top edge. With corners of half its
+ * size it is a circle traced from the top.
+ */
+private fun levelTrack(bounds: Rect, corner: Float) = Path().apply {
+    val turn = corner * 2
+    moveTo(bounds.left + corner, bounds.top)
+    lineTo(bounds.right - corner, bounds.top)
+    arcTo(Rect(bounds.right - turn, bounds.top, bounds.right, bounds.top + turn), -90f, 90f, false)
+    lineTo(bounds.right, bounds.bottom - corner)
+    arcTo(Rect(bounds.right - turn, bounds.bottom - turn, bounds.right, bounds.bottom), 0f, 90f, false)
+    lineTo(bounds.left + corner, bounds.bottom)
+    arcTo(Rect(bounds.left, bounds.bottom - turn, bounds.left + turn, bounds.bottom), 90f, 90f, false)
+    lineTo(bounds.left, bounds.top + corner)
+    arcTo(Rect(bounds.left, bounds.top, bounds.left + turn, bounds.top + turn), 180f, 90f, false)
+    close()
+}
+
+/** The car's level, rank and XP: a ring in the Rally style, a rounded rectangle in Minimal. */
 @Composable
-private fun LevelRing(progress: GarageCarProgress) {
-    val fraction = progress.levelFraction
-    val earned = GarageAccent
-    val rest = GarageText
-    val face = GarageLine
-    val outline = GarageInk
-    // Smaller numbers for higher levels, so four digits still fit.
-    val levelSize = when (progress.level.toString().length) {
-        1, 2 -> 60.sp
-        3 -> 52.sp
-        else -> 42.sp
-    }
+private fun LevelBlock(progress: GarageCarProgress) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -585,60 +556,129 @@ private fun LevelRing(progress: GarageCarProgress) {
             .fillMaxWidth()
             .testTag("garage_level")
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(208.dp)) {
-            Canvas(Modifier.fillMaxSize()) {
-                val band = 12.dp.toPx()
-                val dot = 11.dp.toPx()
-                val line = 2.dp.toPx()
-                // Leaves room for the dot and the pointer, which stick out of the ring.
-                val radius = size.minDimension / 2 - dot - line
-                val corner = Offset(center.x - radius, center.y - radius)
-                val arc = Size(radius * 2, radius * 2)
-                drawCircle(face, radius)
-                drawCircle(rest, radius, style = Stroke(band))
-                drawArc(earned, -90f, 360f * fraction, false, corner, arc, style = Stroke(band))
+        if (isRallyUi) RallyLevel(progress) else MinimalLevel(progress)
+        RankLine(progress.rank)
+    }
+}
 
-                val top = center.y - radius
-                val pointer = Path().apply {
-                    moveTo(center.x - 9.dp.toPx(), top - band / 2 - 5.dp.toPx())
-                    lineTo(center.x + 9.dp.toPx(), top - band / 2 - 5.dp.toPx())
-                    lineTo(center.x, top + band / 2 + 6.dp.toPx())
-                    close()
-                }
-                drawPath(pointer, outline, style = Stroke(line * 2))
-                drawPath(pointer, earned)
-
-                val angle = (fraction * 2 * PI - PI / 2).toFloat()
-                val at = Offset(center.x + radius * cos(angle), center.y + radius * sin(angle))
-                drawCircle(outline, dot + line, at)
-                drawCircle(earned, dot, at)
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("XP", style = GarageLabel.copy(fontSize = 18.sp, lineHeight = 20.sp), color = GarageAccent)
-                Row {
-                    Text(
-                        "Lvl.",
-                        style = GarageNumber.copy(fontSize = 22.sp),
-                        color = GarageText,
-                        modifier = Modifier
-                            .alignByBaseline()
-                            .padding(end = 4.dp)
-                    )
-                    Text(
-                        progress.level.toString(),
-                        style = GarageNumber.copy(fontSize = levelSize, lineHeight = 62.sp),
-                        color = GarageText,
-                        modifier = Modifier.alignByBaseline()
-                    )
-                }
+@Composable
+private fun RallyLevel(progress: GarageCarProgress) {
+    // Smaller numbers for higher levels, so four digits still fit.
+    val levelSize = when (progress.level.toString().length) {
+        1, 2 -> 60.sp
+        3 -> 52.sp
+        else -> 42.sp
+    }
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(208.dp)) {
+        LevelTrack(progress.levelFraction, corner = null, rest = GarageText, outline = GarageInk)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("XP", style = GarageLabel.copy(fontSize = 18.sp, lineHeight = 20.sp), color = GarageAccent)
+            Row {
                 Text(
-                    progress.xpText,
-                    style = GarageLabel.copy(fontSize = 15.sp, letterSpacing = 0.5.sp),
-                    color = GarageText
+                    "Lvl.",
+                    style = GarageNumber.copy(fontSize = 22.sp),
+                    color = GarageText,
+                    modifier = Modifier
+                        .alignByBaseline()
+                        .padding(end = 4.dp)
+                )
+                Text(
+                    progress.level.toString(),
+                    style = GarageNumber.copy(fontSize = levelSize, lineHeight = 62.sp),
+                    color = GarageText,
+                    modifier = Modifier.alignByBaseline()
                 )
             }
+            Text(
+                progress.xpText,
+                style = GarageLabel.copy(fontSize = 15.sp, letterSpacing = 0.5.sp),
+                color = GarageText
+            )
         }
-        RankLine(progress.rank)
+    }
+}
+
+@Composable
+private fun MinimalLevel(progress: GarageCarProgress) {
+    val nextRank = progress.rank.next?.let {
+        val levels = it.fromLevel - progress.level
+        "Next rank in $levels ${if (levels == 1) "lvl" else "lvls"}"
+    } ?: "Top rank"
+    // At least the drawn height, and taller when the phone uses large text.
+    Box(
+        Modifier
+            .width(300.dp)
+            .heightIn(min = 200.dp)
+    ) {
+        LevelTrack(
+            progress.levelFraction,
+            corner = 44.dp,
+            rest = Color.White,
+            outline = if (GarageInk.luminance() > 0.5f) GarageMuted else GarageInk,
+            modifier = Modifier.matchParentSize()
+        )
+        Column(Modifier.padding(start = 40.dp, top = 32.dp, end = 32.dp, bottom = 30.dp)) {
+            Text("XP", style = GarageLabel.copy(fontSize = 18.sp, lineHeight = 22.sp), color = GarageAccent)
+            Text(
+                "Lvl ${progress.level}",
+                style = GarageNumber.copy(fontSize = 48.sp, lineHeight = 56.sp),
+                color = GarageText
+            )
+            Text(progress.xpText, color = GarageText, fontSize = 18.sp, lineHeight = 26.sp)
+            Text(nextRank, color = GarageMuted, fontSize = 15.sp, lineHeight = 22.sp)
+        }
+    }
+}
+
+/**
+ * The XP track. It fills clockwise from a pointer at the top, with a dot at the current spot.
+ * A null [corner] draws a circle.
+ */
+@Composable
+private fun LevelTrack(
+    fraction: Float,
+    corner: Dp?,
+    rest: Color,
+    outline: Color,
+    modifier: Modifier = Modifier.fillMaxSize()
+) {
+    val earned = GarageAccent
+    val face = GarageLine
+    Canvas(modifier) {
+        val band = 12.dp.toPx()
+        val dot = 11.dp.toPx()
+        val line = 2.dp.toPx()
+        // Leaves room for the dot and the pointer, which stick out of the track.
+        val bounds = Rect(Offset.Zero, size).deflate(dot + line)
+        val track = levelTrack(bounds, corner?.toPx() ?: (bounds.minDimension / 2))
+        val measure = PathMeasure().apply { setPath(track, false) }
+        val earnedLength = measure.length * fraction
+        val filled = Path()
+        measure.getSegment(0f, earnedLength, filled, true)
+        drawPath(track, face)
+        // The thin edge keeps the white part visible on a white card.
+        if (corner != null) drawPath(track, outline, style = Stroke(band + line))
+        drawPath(track, rest, style = Stroke(band))
+        drawPath(filled, earned, style = Stroke(band))
+
+        val start = measure.getPosition(0f)
+        if (corner == null) {
+            val pointer = Path().apply {
+                moveTo(start.x - 9.dp.toPx(), start.y - band / 2 - 5.dp.toPx())
+                lineTo(start.x + 9.dp.toPx(), start.y - band / 2 - 5.dp.toPx())
+                lineTo(start.x, start.y + band / 2 + 6.dp.toPx())
+                close()
+            }
+            drawPath(pointer, outline, style = Stroke(line * 2))
+            drawPath(pointer, earned)
+        } else {
+            val reach = Offset(0f, band / 2 + 4.dp.toPx())
+            drawLine(earned, start - reach, start + reach, 5.dp.toPx())
+        }
+
+        val at = if (fraction > 0f) measure.getPosition(earnedLength) else start
+        drawCircle(outline, dot + line, at)
+        drawCircle(earned, dot, at)
     }
 }
 

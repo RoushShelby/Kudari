@@ -73,6 +73,8 @@ class GarageXpTest {
         assertEquals(GarageRank.WAKABA, GarageXp.rankFor(9))
         assertEquals(GarageRank.SUNDAY_DRIVER, GarageXp.rankFor(10))
         assertEquals(GarageRank.KUDARI_LEGEND, GarageXp.rankFor(GarageXp.MAX_LEVEL))
+        assertEquals(GarageRank.SUNDAY_DRIVER, GarageRank.WAKABA.next)
+        assertEquals(null, GarageRank.KUDARI_LEGEND.next)
     }
 
     @Test fun veryShortDrivesEarnNoFinishBonus() {
