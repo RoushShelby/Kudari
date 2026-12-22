@@ -25,6 +25,9 @@ class AppUpdaterTest {
     fun `tag maps to the CI run number`() {
         assertEquals(180, AppUpdater.versionCodeFromTag("v1.0.180"))
         assertEquals(7, AppUpdater.versionCodeFromTag("1.0.7"))
+        // 1.5 goes on counting up from 1.0, so installed 1.0.x builds see it as an update.
+        assertEquals(400, AppUpdater.versionCodeFromTag("v1.5.400"))
+        assertTrue(AppUpdater.isNewer(AppUpdater.versionCodeFromTag("v1.5.400")!!, AppUpdater.versionCodeFromTag("v1.0.399")!!))
         assertNull(AppUpdater.versionCodeFromTag("nightly"))
         assertNull(AppUpdater.versionCodeFromTag("v1.0"))
     }

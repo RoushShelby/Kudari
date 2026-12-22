@@ -35,12 +35,22 @@ class GarageStore(context: Context) {
             prefs.edit().putString(KEY_MARKER_MODE, value.name).apply()
         }
 
+    /** Every achievement this driver has, with when it was earned in ms. */
+    val achievements: Map<GarageAchievement, Long>
+        get() = GarageAchievement.entries
+            .filter { prefs.contains(KEY_ACHIEVEMENT + it.key) }
+            .associateWith { prefs.getLong(KEY_ACHIEVEMENT + it.key, 0L) }
+
+    /** Gives an achievement. One the driver already has keeps the earlier time. */
+    fun earn(achievement: GarageAchievement, atMs: Long = System.currentTimeMillis()) {
+        val key = KEY_ACHIEVEMENT + achievement.key
+        if (prefs.contains(key) && prefs.getLong(key, 0L) <= atMs) return
+        prefs.edit().putLong(key, atMs).apply()
+    }
+
     /** The Beta Tester achievement: this driver used Kudari before its Play Store release. */
-    var betaTester: Boolean
-        get() = prefs.getBoolean(KEY_BETA_TESTER, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_BETA_TESTER, value).apply()
-        }
+    val betaTester: Boolean
+        get() = GarageAchievement.BETA_TESTER in achievements
 
     /** The name on the cards this driver shares, or empty. Never filled in from their account. */
     var driverName: String
@@ -118,7 +128,7 @@ class GarageStore(context: Context) {
         private const val KEY_SOCIAL_HANDLE = "social_handle"
         private const val KEY_ACTIVE_CAR = "active_car_id"
         private const val KEY_MARKER_MODE = "map_marker_mode"
-        private const val KEY_BETA_TESTER = "beta_tester"
+        private const val KEY_ACHIEVEMENT = "achievement_"
         private const val KEY_BACKED_UP_ART = "backed_up_art"
 
         /**
