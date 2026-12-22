@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -81,7 +83,7 @@ android {
           events("failed")
           exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
-        it.timeout.set(java.time.Duration.ofMinutes(15))
+        it.timeout.set(Duration.ofMinutes(15))
       }
     }
   }
