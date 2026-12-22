@@ -83,32 +83,28 @@ private fun stickerOf(rank: GarageRank): Sticker = when (rank) {
             Shape("M23.6,29 L24.4,29 L24.7,32 L23.3,32 Z M23.1,34 L24.9,34 L25.2,37.5 L22.8,37.5 Z M22.6,39.5 L25.4,39.5 L25.6,43.9 L22.4,43.9 Z", Paper)
         )
     )
-    // A rally wheel launching to the right: it digs in and throws dirt off its back.
+    // A rally car launching to the right on gravel, dust rolling off its front wheel.
     GarageRank.GRAVEL_ROOKIE -> Sticker(
         circle(24f, 24f, 20f),
         listOf(
             Shape(circle(24f, 24f, 20f), Color(0xFFFDE68A)),
-            // Dust rolling up behind it, and the dirt it throws out of the dust.
-            Shape(circle(11.4f, 30.4f, 5.4f) + circle(16f, 25.6f, 5f) + circle(18f, 32f, 5.5f) + circle(9.6f, 24.2f, 3f), Color(0xFFD6A36A)),
-            Shape("M6.2,33 L41.8,33 A20,20 0 0 1 6.2,33 Z", Dirt),
-            Shape("M26,36.5 C18,34.5 12.6,29 10.6,19.5 C15,26.5 19,30 26,32.5 Z", Dirt),
-            Shape(
-                "M13.4,30.6 L10.4,29.4 L9.4,32 L12,33 Z M17,24.6 L14.4,22.6 L13.2,24.8 L15.4,26.6 Z " +
-                    "M8.8,26.6 L6.2,26.4 L6.4,29 L8.6,29.2 Z M14.4,18.8 L11.4,16.8 L9.4,19 L11.8,21.2 Z " +
-                    "M8.6,20.6 L6.6,20.4 L6.4,22.4 L8.2,22.8 Z M15.4,12.4 L13.2,11 L11.8,13 L13.8,14.6 Z M9.8,14 L8.4,14.4 L8.8,16 L10.2,15.6 Z",
-                Color(0xFF7C2D12)
-            ),
-            // A round tire, with its tread as grooves around the edge.
-            Shape(circle(29f, 22f, 14f), Ink),
-            Shape(spokes(29f, 22f, 11.6f, 13.3f, 26), Color(0xFF71717A), 0.9f),
-            Shape(circle(29f, 22f, 10.4f), Color(0xFF71717A), 0.6f),
-            Shape(circle(29f, 22f, 8.8f), Paper),
-            Shape(circle(29f, 22f, 7.2f), Asphalt),
-            Shape(spokes(29f, 22f, 0f, 7.8f, 6), Paper, 2.8f),
-            Shape(circle(29f, 22f, 2.6f), Red),
-            // Gravel banked up around the bottom of the tire.
-            Shape("M17,37.5 L21,34 L25,35.4 L30,34.2 L35,35.2 L38,33.4 L40.6,35 C36,42.5 28,44 22,43 Z", Dirt),
-            Shape("M22,38 L25,37 L26,39.4 L23,40 Z M31,37.4 L34,36.8 L34.4,39 L32,39.6 Z M14,38 L16.6,37.6 L17,39.6 L15,39.8 Z", Color(0xFFFCD34D))
+            Shape("M7.2,35 L40.8,35 A20,20 0 0 1 7.2,35 Z", Dirt),
+            // The front fender, with the dark of the wheel arch behind the tire.
+            Shape(circle(25f, 26f, 12.6f), Asphalt),
+            Shape("M4.9,30 A20,20 0 0 1 12,8 C21,7.6 33,10.4 40.4,17.4 L41.6,26.4 L37.6,27.4 A12.7,12.7 0 1 0 12.6,29 L11.6,31 L5.3,31 Z", Color(0xFF1D4ED8)),
+            Shape("M33.4,14.6 C36.4,15.4 39,17 40.2,19.4 L35.6,18.2 Z", Paper),
+            // A tall gravel tire on a small gold rim, spinning too fast to see any spokes.
+            Shape(circle(25f, 27f, 11.2f), Ink),
+            Shape("M17.8,21 A9.4,9.4 0 0 1 28.2,18.2", Color(0xFF52525B), 0.9f),
+            Shape(circle(25f, 27f, 6.4f), Gold),
+            Shape(circle(25f, 27f, 5.3f), DeepGold),
+            Shape("M21,25.8 A4.1,4.1 0 0 1 26,23 M29,28.2 A4.1,4.1 0 0 1 24,31", Gold, 0.9f),
+            Shape(circle(25f, 27f, 2.6f), Ink),
+            // Dirt banked up around the tire, dust rolling off the back of it, and clods in the air.
+            Shape("M14,37.5 L18,35.6 L23,36.6 L28,35.6 L33,36.4 L36,35 L40.8,35 A20,20 0 0 1 13,40.7 Z", Dirt),
+            Shape(circle(9.4f, 28.6f, 3.4f) + circle(9.8f, 32.4f, 3.4f) + circle(14f, 32f, 4.6f), Color(0xFFD6A36A)),
+            Shape(circle(12.6f, 35.6f, 3.6f) + circle(17.4f, 36f, 3.6f) + circle(21.4f, 37.4f, 2.4f), Color(0xFFF0D2A8)),
+            Shape("M8.2,21 L10.4,19.8 L11.4,22 L9.2,23 Z M12,24.6 L13.8,23.8 L14.4,25.8 L12.6,26.4 Z M5.8,23.6 L7,23 L7.6,24.4 L6.4,25 Z M7.8,16.6 L9.2,16 L9.8,17.6 L8.4,18.2 Z M12.4,18.8 L13.6,18.2 L14.2,19.6 L13,20.2 Z", Color(0xFFD6A36A))
         )
     )
     // A mountain pass, all hairpins.
@@ -208,16 +204,6 @@ private fun stickerOf(rank: GarageRank): Sticker = when (rank) {
             Shape("M11.5,14 L11,11.5 L37,11.5 L36.5,14 Z", DeepGold)
         )
     )
-}
-
-/** Lines pointing out from the middle: a wheel's spokes, or the grooves in a tire's tread. */
-private fun spokes(x: Float, y: Float, from: Float, to: Float, count: Int): String = buildString {
-    for (i in 0 until count) {
-        val a = 2 * Math.PI * i / count
-        val c = Math.cos(a).toFloat()
-        val s = Math.sin(a).toFloat()
-        append("M${x + from * c},${y + from * s} L${x + to * c},${y + to * s} ")
-    }
 }
 
 /**
