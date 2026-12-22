@@ -9,7 +9,7 @@ enum class GarageBackground(val key: String, val label: String, val carCenterX: 
     RALLY("rally", "Rally start", 0.47f),
     GARAGE("garage", "Garage", 0.5f),
     // Centred so the orange strip on the back wall shows equally on both sides.
-    MINIMAL("minimal", "Minimal", 0.46f);
+    MINIMAL("minimal", "Minimal", 0.49f);
 
     val assetPath: String get() = "garage/backgrounds/$key.webp"
 
