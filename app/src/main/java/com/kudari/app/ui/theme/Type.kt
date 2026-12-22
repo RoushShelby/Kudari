@@ -25,6 +25,12 @@ val PlusJakartaSansFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Bold)
 )
 
+/**
+ * Plus Jakarta Sans in its Light weight, for the back of a car card. A file of its own, because the
+ * one above only holds the Regular weight.
+ */
+val ThinFontFamily = FontFamily(Font(R.font.plus_jakarta_sans_light, FontWeight.Normal))
+
 val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Normal),
     Font(R.font.jetbrains_mono, FontWeight.Medium),

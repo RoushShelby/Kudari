@@ -62,7 +62,9 @@ data class GarageCarProgress(
     val rank: GarageRank,
     /** XP earned since reaching [level], out of [xpForNextLevel]. */
     val xpIntoLevel: Int,
-    val xpForNextLevel: Int
+    val xpForNextLevel: Int,
+    /** When the first drive was finished, or null before it. */
+    val firstDriveAtMs: Long? = null
 ) {
     val atMaxLevel: Boolean get() = level >= GarageXp.MAX_LEVEL
 }
@@ -156,7 +158,8 @@ object GarageXp {
             level = level,
             rank = rankFor(level),
             xpIntoLevel = into,
-            xpForNextLevel = xpToNextLevel(level)
+            xpForNextLevel = xpToNextLevel(level),
+            firstDriveAtMs = own.minOfOrNull { it.first.finishedAtMs }
         )
     }
 }

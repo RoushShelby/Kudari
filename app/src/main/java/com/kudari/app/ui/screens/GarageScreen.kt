@@ -587,7 +587,14 @@ private fun HeroCard(
         modifier = Modifier.testTag("garage_hero_card")
     ) {
         Column {
-            FlipCard(repo, car, art, onChanged, onChibi, Modifier.insetPicture()) {
+            val backLines = cardBackLines(
+                driver = repo.store.driverName,
+                handle = repo.store.social?.text,
+                miles = progress?.miles ?: 0.0,
+                sinceMs = progress?.firstDriveAtMs ?: car.createdAtMs,
+                useMetric = useMetric
+            )
+            FlipCard(repo, car, art, backLines, onChanged, Modifier.insetPicture()) {
                 if (isDriving) {
                     Text(
                         garageCase("Driving"),

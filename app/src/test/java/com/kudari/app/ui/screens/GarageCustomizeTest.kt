@@ -9,11 +9,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -36,9 +40,14 @@ import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageSection
 import com.kudari.app.data.garage.SceneCrop
 import com.kudari.app.data.garage.ShareCardStyle
+import com.kudari.app.data.garage.SocialHandle
+import com.kudari.app.data.garage.SocialPlatform
 import com.kudari.app.ui.components.CardSteps
 import com.kudari.app.ui.components.CardTab
 import com.kudari.app.ui.components.DriveCardOptions
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -165,22 +174,58 @@ class GarageCustomizeTest {
         assertFalse(saved!!.tall)
     }
 
-    @Test fun aTapTurnsTheCarOverToItsPhoto() {
-        addCar()
-        val id = garage.store.activeCarId!!
-        compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
-        waitFor("garage_level")
-        compose.onNodeWithTag("garage_flip").performClick()
-        waitFor("garage_photo_add")
-        runBlocking { assertTrue(garage.savePhoto(id, Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888), SceneCrop())) }
-        waitFor("garage_photo_change")
-        compose.onNodeWithTag("garage_photo_remove").performClick()
-        waitFor("garage_photo_add")
-        assertNull(garage.photoFile(id))
-        // Beside the button in the middle.
+    /** Beside the buttons that a side can have. */
+    private fun turnOver() {
         compose.onNodeWithTag("garage_flip").performTouchInput { click(percentOffset(0.1f, 0.5f)) }
         compose.waitForIdle()
-        compose.onNodeWithTag("garage_photo_add").assertDoesNotExist()
+    }
+
+    private fun hasClickLabel(label: String) =
+        SemanticsMatcher("click label is $label") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label }
+
+    @Test fun aTapTurnsTheCarOverToTheBackOfTheCard() {
+        addCar()
+        garage.store.driverName = "Sam"
+        garage.store.social = SocialHandle.typed(SocialPlatform.INSTAGRAM, "sam")
+        compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
+        waitFor("garage_level")
+        turnOver()
+        waitFor("garage_card_back")
+        val since = SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(Date())
+        compose.onNodeWithContentDescription("Back of the card. Sam. @sam. 0 miles \u00B7 driving since $since").assertExists()
+        turnOver()
+        compose.onNodeWithTag("garage_card_back").assertDoesNotExist()
+        compose.onNodeWithTag("garage_photo_change").assertDoesNotExist()
+    }
+
+    @Test fun theOtherPictureComesAfterTheBack() {
+        addCar()
+        val id = garage.store.activeCarId!!
+        runBlocking { assertTrue(garage.savePhoto(id, Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888), SceneCrop())) }
+        compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
+        waitFor("garage_level")
+        turnOver()
+        waitFor("garage_card_back")
+        // The photo is read in the background.
+        compose.waitUntil(20_000) {
+            compose.onAllNodes(hasClickLabel("Show the photo of the real car")).fetchSemanticsNodes().isNotEmpty()
+        }
+        turnOver()
+        waitFor("garage_photo_change")
+        compose.onNodeWithTag("garage_photo_remove").performClick()
+        compose.waitUntil(20_000) { garage.photoFile(id) == null }
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag("garage_photo_change").fetchSemanticsNodes().isEmpty() }
+        compose.waitForIdle()
+        turnOver()
+        waitFor("garage_card_back")
+    }
+
+    @Test fun emptyLinesAreLeftOffTheBackOfTheCard() {
+        val since = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse("2026-12-05")!!.time
+        val month = SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(Date(since))
+        assertEquals(listOf("512 miles \u00B7 driving since $month"), cardBackLines("", null, 512.9, since, useMetric = false))
+        assertEquals(listOf("Sam", "1 mile \u00B7 driving since $month"), cardBackLines("Sam", null, 1.2, since, useMetric = false))
+        assertEquals(listOf("@sam", "160 km \u00B7 driving since $month"), cardBackLines(" ", "@sam", 100.0, since, useMetric = true))
     }
 
     @Test fun theFrontSwitchesBetweenChibiAndPhoto() {

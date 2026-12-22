@@ -45,6 +45,12 @@ class GarageXpTest {
         assertEquals(0.0, p.getValue("a").newRoadMiles, 0.001)
     }
 
+    @Test fun aCarKnowsItsFirstDrive() {
+        val p = GarageXp.progressByCar(listOf(drive("a", 5.0, 12 * hour), drive("", 5.0, hour), drive("a", 5.0, 3 * hour)))
+        assertEquals(3 * hour, p.getValue("a").firstDriveAtMs)
+        assertEquals(null, GarageXp.EMPTY.firstDriveAtMs)
+    }
+
     @Test fun drivingBackTheSameWayAddsNoNewRoad() {
         val out = DoubleArray(81) { 30.1 + it * 0.0009 }
         val there = RoadTrace.of(out, DoubleArray(81) { -97.0 })
