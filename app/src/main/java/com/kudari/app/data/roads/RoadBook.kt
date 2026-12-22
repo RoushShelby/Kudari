@@ -337,7 +337,7 @@ class RoadBook(
             var sum = 0.0
             val lats = DoubleArray(line.size) { line[it].lat }
             val lngs = DoubleArray(line.size) { line[it].lng }
-            RoadTrace.forEachStep(lats, lngs) { _, _, _, meters -> sum += meters }
+            RoadTrace.forEachStep(lats, lngs, Double.MAX_VALUE) { _, _, _, meters -> sum += meters }
             return sum
         }
 
@@ -401,7 +401,7 @@ class RoadBook(
                 meters = 0.0
             }
             var segment = 0
-            RoadTrace.forEachStep(way.lats, way.lngs) { i, lat, lng, length ->
+            RoadTrace.forEachStep(way.lats, way.lngs, Double.MAX_VALUE) { i, lat, lng, length ->
                 val here = RoadTrace.isWithin(lat, lng, cells, reach)
                 // The way's own corners, so the line keeps its shape between the steps.
                 if (i != segment) {

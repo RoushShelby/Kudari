@@ -214,17 +214,21 @@ class RoadTrace private constructor(val cells: LongArray, val meters: FloatArray
         fun metersBetween(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double =
             hypot(lat2 - lat1, (lng2 - lng1) * cos(lat2 * PI / 180)) * METERS_PER_DEGREE
 
-        /** Walks a line in steps of up to [STEP_METERS], giving each step's middle and length. */
+        /**
+         * Walks a line in steps of up to [STEP_METERS], giving each step's middle and length.
+         * A map's own road has no gaps, only long straights, so it is walked without a [maxGap].
+         */
         inline fun forEachStep(
             lats: DoubleArray,
             lngs: DoubleArray,
+            maxGap: Double = MAX_GAP_METERS,
             step: (segment: Int, lat: Double, lng: Double, meters: Double) -> Unit
         ) {
             for (i in 1 until minOf(lats.size, lngs.size)) {
                 val dLat = lats[i] - lats[i - 1]
                 val dLng = lngs[i] - lngs[i - 1]
                 val length = metersBetween(lats[i - 1], lngs[i - 1], lats[i], lngs[i])
-                if (length <= 0.0 || length > MAX_GAP_METERS) continue
+                if (length <= 0.0 || length > maxGap) continue
                 val steps = ceil(length / STEP_METERS).toInt()
                 for (s in 0 until steps) {
                     val t = (s + 0.5) / steps

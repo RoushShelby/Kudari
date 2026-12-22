@@ -193,6 +193,14 @@ class RoadBookTest {
         assertNull(title("residential", null, null))
     }
 
+    @Test fun aLongStraightWithoutPointsIsStillRoad() {
+        val prairie = way(30, "Prairie Road", listOf(at(3_000.0, 0.0), at(3_000.0, 6_000.0)))
+        val driven = drive("a", 1_000, straight(3_000.0, 0.0, 3_000.0)) { RoadTile(it, listOf(prairie), 0L) }
+        val road = book(driven, whole = listOf(WholeRoad(listOf(BookWay.of(prairie)), goesOn = false))).roads.single()
+        assertEquals(3_000.0, road.drivenMeters, 100.0)
+        assertEquals(6_000.0, road.totalMeters!!, 50.0)
+    }
+
     @Test fun aCornerCutInTwoIsStillOneCorner() {
         val bend = List(19) { at(100 - 100 * kotlin.math.cos(it * 5 * Math.PI / 180), 100 * sin(it * 5 * Math.PI / 180)) }
         val lead = List(10) { at(0.0, -200.0 + it * 20) }
