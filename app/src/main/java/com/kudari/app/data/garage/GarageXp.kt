@@ -5,14 +5,33 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /** One saved drive, as far as the Garage cares about it. */
 data class GarageDrive(
     val vehicleId: String,
     val finishedAtMs: Long,
     val distanceMeters: Double,
-    val trace: RoadTrace
+    val trace: RoadTrace,
+    val id: String = ""
 )
+
+/**
+ * The part of a drive on roads never driven before. [metersByCell] goes with the drive's
+ * [RoadTrace.cells] and adds up to [meters], so anything that splits it by road, like the Road
+ * Book, always agrees with the XP.
+ */
+class NewRoad(val drive: GarageDrive, val metersByCell: FloatArray) {
+    val meters: Double = metersByCell.sumOf { it.toDouble() }
+}
+
+/** What one drive earned. */
+data class DriveXp(val miles: Double, val newRoadMiles: Double) {
+    val forMiles: Int get() = (miles * GarageXp.XP_PER_MILE).roundToInt()
+    val forNewRoads: Int get() = (newRoadMiles * GarageXp.XP_PER_NEW_ROAD_MILE).roundToInt()
+    val forFinishing: Int get() = if (GarageXp.isFinished(miles)) GarageXp.XP_PER_DRIVE else 0
+    val total: Int get() = forMiles + forNewRoads + forFinishing
+}
 
 /** The ranks a car goes through, in order, each from level [fromLevel] on. Add more here. */
 enum class GarageRank(val fromLevel: Int, val label: String) {
@@ -93,29 +112,40 @@ object GarageXp {
 
     fun rankFor(level: Int): GarageRank = GarageRank.entries.last { level >= it.fromLevel }
 
+    fun isFinished(miles: Double): Boolean = miles >= MIN_FINISHED_DRIVE_MILES
+
     /**
-     * Progress for each car in [drives]. A road counts as new only the first time it is driven in
-     * any car, and drives with no car still mark their roads as driven.
+     * The new road in each of [drives], first drive to last. A road counts as new only the first
+     * time it is driven in any car, and drives with no car still mark their roads as driven.
      */
-    fun progressByCar(drives: List<GarageDrive>): Map<String, GarageCarProgress> {
+    fun newRoads(drives: List<GarageDrive>): List<NewRoad> {
         val driven = HashSet<Long>()
-        val byCar = LinkedHashMap<String, MutableList<Pair<GarageDrive, Double>>>()
-        for (drive in drives.sortedBy { it.finishedAtMs }) {
-            val newMeters = drive.trace.newMeters(driven).coerceAtMost(drive.distanceMeters)
+        return drives.sortedBy { it.finishedAtMs }.map { drive ->
+            val meters = drive.trace.newMetersByCell(driven)
             drive.trace.markDriven(driven)
-            if (drive.vehicleId.isNotEmpty()) {
-                byCar.getOrPut(drive.vehicleId) { mutableListOf() } += drive to newMeters / METERS_PER_MILE
+            // GPS wander can make the trace a little longer than the drive.
+            val sum = meters.sumOf { it.toDouble() }
+            if (sum > drive.distanceMeters) {
+                val shrink = (drive.distanceMeters / sum).toFloat()
+                for (i in meters.indices) meters[i] *= shrink
             }
+            NewRoad(drive, meters)
         }
-        return byCar.mapValues { (_, own) -> progress(own) }
     }
+
+    /** Progress for each car in [drives]. */
+    fun progressByCar(drives: List<GarageDrive>): Map<String, GarageCarProgress> =
+        newRoads(drives)
+            .filter { it.drive.vehicleId.isNotEmpty() }
+            .groupBy({ it.drive.vehicleId }, { it.drive to it.meters / METERS_PER_MILE })
+            .mapValues { (_, own) -> progress(own) }
 
     val EMPTY: GarageCarProgress = progress(emptyList())
 
     private fun progress(own: List<Pair<GarageDrive, Double>>): GarageCarProgress {
         val miles = own.sumOf { it.first.distanceMeters } / METERS_PER_MILE
         val newMiles = own.sumOf { it.second }
-        val finished = own.map { it.first }.filter { it.distanceMeters / METERS_PER_MILE >= MIN_FINISHED_DRIVE_MILES }
+        val finished = own.filter { isFinished(it.first.distanceMeters / METERS_PER_MILE) }
         val xp = (miles * XP_PER_MILE + newMiles * XP_PER_NEW_ROAD_MILE + finished.size * XP_PER_DRIVE + 1e-6).toInt()
         val (level, into) = levelAndRest(xp)
         return GarageCarProgress(
@@ -135,43 +165,85 @@ object GarageXp {
  * The roads a drive covered, as roughly 80 m squares in the order they were first entered, with
  * the meters driven on that first pass. Going over the same road again in one drive adds nothing.
  */
-class RoadTrace private constructor(private val cells: LongArray, private val meters: FloatArray) {
+class RoadTrace private constructor(val cells: LongArray, val meters: FloatArray) {
+
+    /** For each square, its meters when it is not near any square in [driven], otherwise 0. */
+    fun newMetersByCell(driven: Set<Long>): FloatArray =
+        FloatArray(cells.size) { if (isNear(cells[it], driven)) 0f else meters[it] }
 
     /** Meters in this drive on roads not near any square in [driven]. */
-    fun newMeters(driven: Set<Long>): Double {
-        var sum = 0.0
-        for (i in cells.indices) if (!nearDriven(cells[i], driven)) sum += meters[i]
-        return sum
-    }
+    fun newMeters(driven: Set<Long>): Double = newMetersByCell(driven).sumOf { it.toDouble() }
 
     fun markDriven(driven: MutableSet<Long>) {
         for (cell in cells) driven += cell
-    }
-
-    /** GPS drifts between drives, so the squares around count as the same road. */
-    private fun nearDriven(cell: Long, driven: Set<Long>): Boolean {
-        val row = (cell shr 32).toInt()
-        val col = cell.toInt()
-        for (dr in -1..1) for (dc in -1..1) if (key(row + dr, col + dc) in driven) return true
-        return false
     }
 
     companion object {
         val EMPTY = RoadTrace(LongArray(0), FloatArray(0))
 
         private const val CELL_DEGREES = 0.0007
-        private const val STEP_METERS = 25.0
-        private const val METERS_PER_DEGREE = 111_320.0
+        const val STEP_METERS = 25.0
+        const val METERS_PER_DEGREE = 111_320.0
 
         /** A longer jump between two points is a gap in the recording, not a road. */
-        private const val MAX_GAP_METERS = 2_000.0
+        const val MAX_GAP_METERS = 2_000.0
 
         private fun key(row: Int, col: Int): Long = (row.toLong() shl 32) or (col.toLong() and 0xFFFFFFFFL)
 
-        private fun cellAt(lat: Double, lng: Double): Long {
-            // One width per degree of latitude, so squares in neighbouring rows line up.
-            val shrink = cos((floor(lat) + 0.5) * PI / 180)
-            return key(floor(lat / CELL_DEGREES).toInt(), floor(lng * shrink / CELL_DEGREES).toInt())
+        /** GPS drifts between drives, so the squares around count as the same road. */
+        fun isNear(cell: Long, driven: Set<Long>): Boolean {
+            val row = (cell shr 32).toInt()
+            val col = cell.toInt()
+            for (dr in -1..1) for (dc in -1..1) if (key(row + dr, col + dc) in driven) return true
+            return false
+        }
+
+        /** Whether a point is in one of [cells] or at most about [reach] meters outside it. */
+        fun isWithin(lat: Double, lng: Double, cells: Set<Long>, reach: Double): Boolean {
+            if (cellAt(lat, lng) in cells) return true
+            val dLat = reach / METERS_PER_DEGREE
+            val dLng = dLat / cos(lat * PI / 180)
+            for (a in -1..1) for (b in -1..1) if (cellAt(lat + a * dLat, lng + b * dLng) in cells) return true
+            return false
+        }
+
+        /** The middle of a square. */
+        fun centerOf(cell: Long): Pair<Double, Double> {
+            val lat = ((cell shr 32).toInt() + 0.5) * CELL_DEGREES
+            return lat to (cell.toInt() + 0.5) * CELL_DEGREES / shrinkAt(lat)
+        }
+
+        /** One width per degree of latitude, so squares in neighbouring rows line up. */
+        private fun shrinkAt(lat: Double): Double = cos((floor(lat) + 0.5) * PI / 180)
+
+        fun cellAt(lat: Double, lng: Double): Long {
+            return key(floor(lat / CELL_DEGREES).toInt(), floor(lng * shrinkAt(lat) / CELL_DEGREES).toInt())
+        }
+
+        fun metersBetween(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double =
+            hypot(lat2 - lat1, (lng2 - lng1) * cos(lat2 * PI / 180)) * METERS_PER_DEGREE
+
+        /**
+         * Walks a line in steps of up to [STEP_METERS], giving each step's middle and length.
+         * A map's own road has no gaps, only long straights, so it is walked without a [maxGap].
+         */
+        inline fun forEachStep(
+            lats: DoubleArray,
+            lngs: DoubleArray,
+            maxGap: Double = MAX_GAP_METERS,
+            step: (segment: Int, lat: Double, lng: Double, meters: Double) -> Unit
+        ) {
+            for (i in 1 until minOf(lats.size, lngs.size)) {
+                val dLat = lats[i] - lats[i - 1]
+                val dLng = lngs[i] - lngs[i - 1]
+                val length = metersBetween(lats[i - 1], lngs[i - 1], lats[i], lngs[i])
+                if (length <= 0.0 || length > maxGap) continue
+                val steps = ceil(length / STEP_METERS).toInt()
+                for (s in 0 until steps) {
+                    val t = (s + 0.5) / steps
+                    step(i, lats[i - 1] + dLat * t, lngs[i - 1] + dLng * t, length / steps)
+                }
+            }
         }
 
         /** Builds a trace from a route's latitudes and longitudes. */
@@ -179,21 +251,13 @@ class RoadTrace private constructor(private val cells: LongArray, private val me
             val seen = LinkedHashMap<Long, Float>()
             var current = 0L
             var firstPass = false
-            for (i in 1 until minOf(lats.size, lngs.size)) {
-                val dLat = lats[i] - lats[i - 1]
-                val dLng = lngs[i] - lngs[i - 1]
-                val length = hypot(dLat, dLng * cos(lats[i] * PI / 180)) * METERS_PER_DEGREE
-                if (length <= 0.0 || length > MAX_GAP_METERS) continue
-                val steps = ceil(length / STEP_METERS).toInt()
-                for (s in 0 until steps) {
-                    val t = (s + 0.5) / steps
-                    val cell = cellAt(lats[i - 1] + dLat * t, lngs[i - 1] + dLng * t)
-                    if (seen.isEmpty() || cell != current) {
-                        firstPass = cell !in seen
-                        current = cell
-                    }
-                    if (firstPass) seen[cell] = (seen[cell] ?: 0f) + (length / steps).toFloat()
+            forEachStep(lats, lngs) { _, lat, lng, length ->
+                val cell = cellAt(lat, lng)
+                if (seen.isEmpty() || cell != current) {
+                    firstPass = cell !in seen
+                    current = cell
                 }
+                if (firstPass) seen[cell] = (seen[cell] ?: 0f) + length.toFloat()
             }
             return RoadTrace(seen.keys.toLongArray(), seen.values.toFloatArray())
         }

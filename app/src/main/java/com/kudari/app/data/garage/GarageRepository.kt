@@ -13,6 +13,7 @@ import android.net.Uri
 import android.util.Log
 import com.kudari.app.data.KudariDatabase
 import com.kudari.app.data.parseRoutePointsJson
+import com.kudari.app.model.RoutePointSample
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -72,20 +73,30 @@ class GarageRepository(
     /** Level, XP and stats for every car with drives, worked out from the saved drives. */
     fun observeProgress(): Flow<Map<String, GarageCarProgress>> =
         dao.observeDrives().distinctUntilChanged().map { rows ->
-            GarageXp.progressByCar(
-                rows.map { row ->
-                    GarageDrive(row.vehicleId, row.createdAtMs, row.distanceMeters, traceOf(row.id))
-                }
-            )
+            GarageXp.progressByCar(rows.map { driveOf(it) })
         }.flowOn(Dispatchers.Default)
 
-    /** The roads of a saved drive. A drive's route never changes, so each is read once. */
-    private suspend fun traceOf(tripId: String): RoadTrace = traces[tripId] ?: run {
-        val points = parseRoutePointsJson(dao.getRouteJson(tripId).orEmpty())
-        RoadTrace.of(
-            DoubleArray(points.size) { points[it].lat },
-            DoubleArray(points.size) { points[it].lng }
-        ).also { traces[tripId] = it }
+    fun observeDrives(): Flow<List<GarageDriveRow>> = dao.observeDrives().distinctUntilChanged()
+
+    suspend fun currentDrives(): List<GarageDriveRow> = dao.observeDrives().first()
+
+    suspend fun routeOf(tripId: String): List<RoutePointSample> =
+        parseRoutePointsJson(dao.getRouteJson(tripId).orEmpty())
+
+    /**
+     * A saved drive with its roads. Each route is read once, and again only if the drive got
+     * longer: a drive being recorded is saved over and over under the same id.
+     */
+    suspend fun driveOf(row: GarageDriveRow): GarageDrive {
+        val known = traces[row.id]?.takeIf { it.first == row.distanceMeters }?.second
+        val trace = known ?: run {
+            val points = routeOf(row.id)
+            RoadTrace.of(
+                DoubleArray(points.size) { points[it].lat },
+                DoubleArray(points.size) { points[it].lng }
+            ).also { traces[row.id] = row.distanceMeters to it }
+        }
+        return GarageDrive(row.vehicleId, row.createdAtMs, row.distanceMeters, trace, row.id)
     }
 
     fun artFile(carId: String): File = File(carDir(carId), ART_FILE)
@@ -491,7 +502,7 @@ class GarageRepository(
         private val SHARE_SIZES_PX = intArrayOf(360, 300, 240, 180, 130, 90)
         private val SHARE_SCENE_SIZES_PX = intArrayOf(300, 270, 225, 180, 120, 90)
         private val SHARE_QUALITIES = intArrayOf(80, 60, 40)
-        private val traces = ConcurrentHashMap<String, RoadTrace>()
+        private val traces = ConcurrentHashMap<String, Pair<Double, RoadTrace>>()
 
         /** Goes up each time the driver's own background or a photo of a car changes, so screens showing it read it again. */
         private val pictureChanges = MutableStateFlow(0)

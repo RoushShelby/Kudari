@@ -6,10 +6,12 @@ import com.kudari.app.data.AppIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -69,10 +71,7 @@ class RoadTileStore(context: Context?) {
         if (!inFlight.add(key)) return
         scope.launch {
             try {
-                val tile = readDisk(key) ?: fetchLock.withLock {
-                    // Another fix may have loaded it while this one waited its turn.
-                    synchronized(memory) { memory[key] } ?: fetch(key)?.also { writeDisk(key, it.second) }?.first
-                }
+                val tile = readDisk(key) ?: download(key)
                 if (tile != null) {
                     synchronized(memory) { memory[key] = tile }
                 } else {
@@ -84,6 +83,56 @@ class RoadTileStore(context: Context?) {
             } finally {
                 inFlight.remove(key)
             }
+        }
+    }
+
+    private suspend fun download(key: String): RoadTile? {
+        // The car needs this one now, so whatever the Road Book is downloading can wait.
+        historyCall?.cancel()
+        return fetchLock.withLock {
+            // Another fix may have loaded it while this one waited its turn.
+            synchronized(memory) { memory[key] } ?: fetch(key)?.also { writeDisk(key, it.second) }?.first
+        }
+    }
+
+    @Volatile private var historyCall: Call? = null
+    private val historyLock = Mutex()
+    private var nextHistoryFetchMs = 0L
+
+    /**
+     * A tile for looking up the roads of a saved drive: from memory or disk, or downloaded when
+     * [mayDownload]. Downloads go one at a time with a pause between them, ask only one server,
+     * and give way to the speed limits of the drive going on now.
+     */
+    suspend fun tileForHistory(key: String, mayDownload: Boolean): RoadTile? = withContext(Dispatchers.IO) {
+        synchronized(memory) { memory[key] }?.let { return@withContext it }
+        readDisk(key)?.let { return@withContext it }
+        if (!mayDownload) return@withContext null
+        val (south, west) = tileOrigin(key)
+        val body = historyQuery(tileQuery(south, west)) ?: return@withContext null
+        writeDisk(key, body)
+        RoadTile(key, RoadData.parseOverpassWays(body), System.currentTimeMillis())
+    }
+
+    /** Asks for a whole road by name or number, with the same manners as [tileForHistory]. */
+    suspend fun waysForHistory(query: String): List<RoadWay>? = withContext(Dispatchers.IO) {
+        historyQuery(query)?.let(RoadData::parseOverpassWays)
+    }
+
+    private suspend fun historyQuery(ql: String): String? = historyLock.withLock {
+        delay((nextHistoryFetchMs - System.currentTimeMillis()).coerceIn(0L, HISTORY_GAP_MS))
+        val now = System.currentTimeMillis()
+        val base = MIRRORS.firstOrNull { (mirrorRestUntil[it] ?: 0L) <= now } ?: return@withLock null
+        try {
+            fetchLock.withLock {
+                try {
+                    ask(base, ql) { historyCall = it }
+                } finally {
+                    historyCall = null
+                }
+            }
+        } finally {
+            nextHistoryFetchMs = System.currentTimeMillis() + HISTORY_GAP_MS
         }
     }
 
@@ -129,37 +178,45 @@ class RoadTileStore(context: Context?) {
 
     private fun fetch(key: String): Pair<RoadTile, String>? {
         val (south, west) = tileOrigin(key)
-        val north = south + TILE_DEG
-        val east = west + TILE_DEG
-        val ql = String.format(
-            Locale.US,
-            "[out:json][timeout:25];way[\"highway\"~\"^(%s)$\"](%.5f,%.5f,%.5f,%.5f);out body geom qt;",
-            RoadData.DRIVABLE.joinToString("|"), south, west, north, east
-        )
+        val ql = tileQuery(south, west)
         val now = System.currentTimeMillis()
         // Healthy mirrors first, then any resting ones as a last try.
         val order = MIRRORS.sortedBy { if ((mirrorRestUntil[it] ?: 0L) > now) 1 else 0 }
         for (base in order) {
-            val request = Request.Builder()
-                .url(base)
-                .post(FormBody.Builder().add("data", ql).build())
-                .header("User-Agent", AppIdentity.USER_AGENT)
-                .build()
-            try {
-                client.newCall(request).execute().use { response ->
-                    val body = if (response.isSuccessful) response.body?.string().orEmpty() else ""
-                    if (isUsableAnswer(body)) {
-                        mirrorRestUntil.remove(base)
-                        val ways = RoadData.parseOverpassWays(body)
-                        return RoadTile(key, ways, System.currentTimeMillis()) to body
-                    }
-                    Log.d(TAG, "Overpass mirror $base gave HTTP ${response.code}, no road data")
-                }
-            } catch (e: Exception) {
-                Log.d(TAG, "Overpass mirror $base failed: ${e.message}")
-            }
-            mirrorRestUntil[base] = System.currentTimeMillis() + MIRROR_REST_MS
+            val body = ask(base, ql) ?: continue
+            return RoadTile(key, RoadData.parseOverpassWays(body), System.currentTimeMillis()) to body
         }
+        return null
+    }
+
+    private fun tileQuery(south: Double, west: Double): String = String.format(
+        Locale.US,
+        "[out:json][timeout:25];way[\"highway\"~\"^(%s)$\"](%.5f,%.5f,%.5f,%.5f);out body geom qt;",
+        RoadData.DRIVABLE.joinToString("|"), south, west, south + TILE_DEG, west + TILE_DEG
+    )
+
+    /** One request to one server. Null when it gave no usable answer; it then rests a while. */
+    private fun ask(base: String, ql: String, onCall: (Call) -> Unit = {}): String? {
+        val request = Request.Builder()
+            .url(base)
+            .post(FormBody.Builder().add("data", ql).build())
+            .header("User-Agent", AppIdentity.USER_AGENT)
+            .build()
+        val call = client.newCall(request).also(onCall)
+        try {
+            call.execute().use { response ->
+                val body = if (response.isSuccessful) response.body?.string().orEmpty() else ""
+                if (isUsableAnswer(body)) {
+                    mirrorRestUntil.remove(base)
+                    return body
+                }
+                Log.d(TAG, "Overpass mirror $base gave HTTP ${response.code}, no road data")
+            }
+        } catch (e: Exception) {
+            if (call.isCanceled()) return null
+            Log.d(TAG, "Overpass mirror $base failed: ${e.message}")
+        }
+        mirrorRestUntil[base] = System.currentTimeMillis() + MIRROR_REST_MS
         return null
     }
 
@@ -191,6 +248,8 @@ class RoadTileStore(context: Context?) {
         const val RETRY_MS = 30_000L
         /** A mirror that failed is tried last for this long. */
         const val MIRROR_REST_MS = 5L * 60 * 1000
+        /** Pause between two downloads for the Road Book. */
+        const val HISTORY_GAP_MS = 4_000L
         val MIRRORS = listOf(
             "https://overpass-api.de/api/interpreter",
             "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
@@ -243,7 +302,8 @@ class SpeedLimitEngine(
     context: Context?,
     private val tomTom: TomTomSpeedLimits? = null
 ) {
-    private val store = RoadTileStore(context)
+    /** Shared with the Road Book, so roads just driven need no second download. */
+    val store = RoadTileStore(context)
     private val fixes = SpeedLimitFixStore(context)
     private val tracker = SpeedLimitTracker()
     private val lock = Any()

@@ -263,6 +263,7 @@ fun DriveMapScreen(
     // Saveable so a rotation while the phone listens doesn't lose the sheet the answer goes to.
     var askPassenger by rememberSaveable { mutableStateOf(false) }
     var shareTrip by remember { mutableStateOf<DriveTrip?>(null) }
+    var findsTrip by remember { mutableStateOf<DriveTrip?>(null) }
     var tappedPoi by remember { mutableStateOf<MapPoiItem?>(null) }
     var searchFocused by remember { mutableStateOf(false) }
     var showSavedPlaces by rememberSaveable { mutableStateOf(false) }
@@ -1262,6 +1263,15 @@ fun DriveMapScreen(
                                     )
                                 }
                             }
+                            TripFindsRow(
+                                trip = savedTrip,
+                                useMetric = useMetric,
+                                onOpen = {
+                                    findsTrip = savedTrip
+                                    viewModel.clearLastSavedTripNotice()
+                                },
+                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+                            )
                             // Time left before the card hides itself.
                             Box(
                                 modifier = Modifier
@@ -1749,6 +1759,8 @@ fun DriveMapScreen(
             )
         }
     }
+
+    findsTrip?.let { trip -> TripFindsDialog(trip, useMetric) { findsTrip = null } }
 
     shareTrip?.let { trip ->
         com.kudari.app.ui.components.TripShareDialog(

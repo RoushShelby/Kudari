@@ -162,6 +162,7 @@ enum class GarageCarPart(val label: String) {
 enum class GarageSection(val label: String, val canHide: Boolean = true) {
     OTHER_CARS("Your other cars"),
     ACHIEVEMENTS("Achievements"),
+    ROAD_BOOK("Road Book"),
     MAP_MARKER("Map marker"),
     /** Always there, or a second car could not be added. */
     ADD_CAR("Add a car", canHide = false),

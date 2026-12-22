@@ -146,6 +146,7 @@ class MainActivity : ComponentActivity() {
         val backupPrefsStore = AppContainer.get(this).backupPrefsStore
         // Sideloaded installs: check once a day for a new release and notify.
         UpdateCheckWorker.schedule(applicationContext)
+        AppContainer.get(this).startRoadBook()
         // Opened from "Open with" on an address or map link. Not again after a rotation, which
         // re-delivers the same intent.
         if (savedInstanceState == null) {

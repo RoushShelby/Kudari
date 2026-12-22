@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -110,6 +111,7 @@ import com.kudari.app.data.garage.GeminiHandoff
 import com.kudari.app.data.garage.IncomingCarPicture
 import com.kudari.app.data.garage.MapMarkerMode
 import com.kudari.app.data.garage.placeGarageCar
+import com.kudari.app.data.roads.RoadBookRepository
 import com.kudari.app.ui.components.RankIcon
 import com.kudari.app.ui.theme.GeistFontFamily
 import com.kudari.app.ui.theme.RallyFontFamily
@@ -140,7 +142,7 @@ internal val GarageFont @Composable get() = if (isRallyUi) RallyFontFamily else 
 internal val GarageSlant @Composable get() = if (isRallyUi) FontStyle.Italic else FontStyle.Normal
 internal val GarageLabel: TextStyle
     @Composable get() = if (isRallyUi) RallyLabelStyle else MaterialTheme.typography.labelLarge
-private val GarageNumber: TextStyle
+internal val GarageNumber: TextStyle
     @Composable get() = if (isRallyUi) {
         RallyNumberStyle
     } else {
@@ -261,7 +263,8 @@ private fun rememberGarage(): GarageRepository {
 fun GarageScreen(
     useMetric: Boolean,
     repo: GarageRepository = rememberGarage(),
-    onChanged: () -> Unit = AppContainer.get(LocalContext.current).tripRepository::onGarageChanged
+    onChanged: () -> Unit = AppContainer.get(LocalContext.current).tripRepository::onGarageChanged,
+    roads: RoadBookRepository = AppContainer.get(LocalContext.current).roadBook
 ) {
     val scope = rememberCoroutineScope()
     // Null until they are read, so a full Garage never flashes as empty or level 1.
@@ -356,6 +359,7 @@ fun GarageScreen(
                             }
                         }
                         GarageSection.ACHIEVEMENTS -> if (active != null) AchievementsSection(repo.store.achievements)
+                        GarageSection.ROAD_BOOK -> if (active != null) RoadBookRow(roads, cars, useMetric)
                         GarageSection.MAP_MARKER -> if (active != null) {
                             Text("Map marker", color = GarageMuted, fontWeight = FontWeight.SemiBold)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -607,7 +611,7 @@ private fun CarStats(progress: GarageCarProgress, useMetric: Boolean, layout: Ga
     }
     if (stats.isEmpty()) return
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        stats.forEach { (value, label) -> Stat(value, label, Modifier.weight(1f)) }
+        stats.forEach { (value, label) -> GarageStat(value, label, Modifier.weight(1f)) }
     }
 }
 
@@ -804,7 +808,7 @@ private fun LevelTrack(
 }
 
 @Composable
-private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
+internal fun GarageStat(value: String, label: String, modifier: Modifier = Modifier) {
     Column(
         modifier
             .border(1.dp, GarageLine, kudariShape(10.dp))
@@ -933,7 +937,7 @@ private fun AchievementCard(achievement: GarageAchievement, earnedAtMs: Long?) {
 
 /** The back arrow and title of a full-screen Garage page. */
 @Composable
-private fun GarageTopBar(title: String, onBack: () -> Unit) {
+internal fun GarageTopBar(title: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = GarageText)
@@ -985,18 +989,18 @@ private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int?, onClic
 }
 
 @Composable
-internal fun GarageChip(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+internal fun GarageChip(label: String, selected: Boolean, tag: String, checkMark: Boolean = true, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(kudariShape(10.dp))
             .background(if (selected) GarageAccent else GaragePanel)
             .border(1.dp, if (selected) GarageAccent else GarageLine, kudariShape(10.dp))
-            .clickable(onClick = onClick)
+            .selectable(selected, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag(tag)
     ) {
-        if (selected) {
+        if (selected && checkMark) {
             Icon(Icons.Rounded.Check, contentDescription = null, tint = GarageOnAccent, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
         }
