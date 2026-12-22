@@ -36,11 +36,17 @@ class GarageRepository(context: Context) {
 
     sealed interface AddResult {
         data class Added(val car: GarageCarEntity) : AddResult
-        /** The image has no plain one-color background to cut the car out of. */
-        data object NoPlainBackground : AddResult
-        /** A plain background was found but no car on it. */
-        data object NoCarFound : AddResult
         data object CouldNotRead : AddResult
+    }
+
+    sealed interface CutResult {
+        /** The car on a transparent background, to look at before it is added. */
+        data class Ready(val art: Bitmap) : CutResult
+        /** The image has no plain one-color background to cut the car out of. */
+        data object NoPlainBackground : CutResult
+        /** A plain background was found but no car on it. */
+        data object NoCarFound : CutResult
+        data object CouldNotRead : CutResult
     }
 
     fun observeCars(): Flow<List<GarageCarEntity>> = dao.observeCars()
@@ -68,10 +74,10 @@ class GarageRepository(context: Context) {
 
     fun markerFile(carId: String): File = File(carDir(carId), MARKER_FILE)
 
-    /** Cuts the car out of [uri], saves it as a new Garage car, and makes it the car being driven. */
-    suspend fun addCarFromImage(uri: Uri, name: String, background: GarageBackground = GarageBackground.DEFAULT): AddResult = withContext(Dispatchers.IO) {
+    /** Cuts the car out of [uri]. Nothing is saved until [addOwnCar]. */
+    suspend fun cutOut(uri: Uri): CutResult = withContext(Dispatchers.Default) {
         try {
-            val source = decode(uri) ?: return@withContext AddResult.CouldNotRead
+            val source = decode(uri) ?: return@withContext CutResult.CouldNotRead
             val w = source.width
             val h = source.height
             val pixels = IntArray(w * h)
@@ -80,22 +86,38 @@ class GarageRepository(context: Context) {
             val cut = when (val outcome = ChibiCutout.cut(pixels, w, h)) {
                 is ChibiCutout.Outcome.Cut -> outcome.result
                 is ChibiCutout.Outcome.Failed -> return@withContext when (outcome.reason) {
-                    ChibiCutout.Failure.NO_FLAT_BACKDROP -> AddResult.NoPlainBackground
-                    ChibiCutout.Failure.NO_SUBJECT -> AddResult.NoCarFound
+                    ChibiCutout.Failure.NO_FLAT_BACKDROP -> CutResult.NoPlainBackground
+                    ChibiCutout.Failure.NO_SUBJECT -> CutResult.NoCarFound
                 }
             }
-            val art = Bitmap.createBitmap(cut.pixels, cut.width, cut.height, Bitmap.Config.ARGB_8888)
-            saveCar(art, name, presetKey = "", background = background)
+            CutResult.Ready(Bitmap.createBitmap(cut.pixels, cut.width, cut.height, Bitmap.Config.ARGB_8888))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Could not add a Garage car: ${e.message}")
-            AddResult.CouldNotRead
+            Log.w(TAG, "Could not cut out a car: ${e.message}")
+            CutResult.CouldNotRead
         } catch (e: OutOfMemoryError) {
             Log.w(TAG, "Garage image too large")
-            AddResult.CouldNotRead
+            CutResult.CouldNotRead
         }
     }
+
+    /** Adds a car cut out by [cutOut] and makes it the car being driven. */
+    suspend fun addOwnCar(art: Bitmap, name: String, background: GarageBackground): AddResult =
+        withContext(Dispatchers.IO) {
+            try {
+                // Saving frees the picture it is given, and the screen may still be drawing this one.
+                saveCar(art.copy(Bitmap.Config.ARGB_8888, false), name, presetKey = "", background = background)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not add a Garage car: ${e.message}")
+                AddResult.CouldNotRead
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "Garage image too large")
+                AddResult.CouldNotRead
+            }
+        }
 
     /** Adds a ready-made car from the app's preset pictures and makes it the car being driven. */
     suspend fun addPresetCar(preset: GaragePreset, name: String, background: GarageBackground): AddResult =

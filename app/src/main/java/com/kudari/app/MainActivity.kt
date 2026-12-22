@@ -113,6 +113,7 @@ import com.kudari.app.data.SavedPlacesStore
 import com.kudari.app.data.MapTileCache
 import com.kudari.app.data.ProfileAvatarMode
 import com.kudari.app.data.TrafficAndRoutingService
+import com.kudari.app.data.garage.IncomingCarPicture
 import com.kudari.app.model.DriveRules
 import kotlinx.coroutines.delay
 import com.kudari.app.model.DriveTrip
@@ -149,7 +150,10 @@ class MainActivity : ComponentActivity() {
         UpdateCheckWorker.schedule(applicationContext)
         // Opened from "Open with" on an address or map link. Not again after a rotation, which
         // re-delivers the same intent.
-        if (savedInstanceState == null) IncomingMapLinks.offer(intent)
+        if (savedInstanceState == null) {
+            IncomingMapLinks.offer(intent)
+            IncomingCarPicture.offer(intent)
+        }
 
         setContent {
             val themeSettings by themeStore.settings.collectAsStateWithLifecycle()
@@ -201,6 +205,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         IncomingMapLinks.offer(intent)
+        IncomingCarPicture.offer(intent)
     }
 }
 
@@ -523,6 +528,14 @@ private fun KudariShell(
         activeTab = DriveTab.DRIVE
         selectedTrip = null
         viewModel.openMapLink(link)
+    }
+
+    // A car picture shared from another app: the Garage tab takes it from here.
+    val incomingCarPicture by IncomingCarPicture.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(incomingCarPicture) {
+        if (incomingCarPicture == null) return@LaunchedEffect
+        activeTab = DriveTab.GARAGE
+        selectedTrip = null
     }
 
     // "What's new" after an update, then (sideloaded installs) the new-update pop-up.
