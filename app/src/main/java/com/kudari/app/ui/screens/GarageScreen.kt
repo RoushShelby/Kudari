@@ -739,7 +739,7 @@ private fun RallyLevel(progress: GarageCarProgress) {
         else -> 42.sp
     }
     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(208.dp)) {
-        LevelTrack(progress.levelFraction, corner = null, rest = GarageText, outline = GarageInk)
+        LevelTrack(progress.levelFraction, corner = null)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("XP", style = GarageLabel.copy(fontSize = 18.sp, lineHeight = 20.sp), color = GarageAccent)
             Row {
@@ -782,8 +782,6 @@ private fun MinimalLevel(progress: GarageCarProgress) {
         LevelTrack(
             progress.levelFraction,
             corner = 44.dp,
-            rest = Color.White,
-            outline = if (GarageInk.luminance() > 0.5f) GarageMuted else GarageInk,
             modifier = Modifier.matchParentSize()
         )
         Column(Modifier.padding(start = 40.dp, top = 32.dp, end = 32.dp, bottom = 30.dp)) {
@@ -817,17 +815,13 @@ private fun contrast(a: Color, b: Color): Float {
 private fun LevelTrack(
     fraction: Float,
     corner: Dp?,
-    rest: Color,
-    outline: Color,
     modifier: Modifier = Modifier.fillMaxSize()
 ) {
     val earned = GarageAccent
     val face = GarageLine
     // A pale palette's accent is close to white, so there the part still to earn is a dimmer shade,
     // between the face and the text. The color behind the card would look like a gap.
-    val track = if (contrast(earned, rest) < MIN_TRACK_CONTRAST) lerp(face, GarageText, 0.38f) else rest
-    // Thin edges keep the pale parts visible on a light card. On a dark one they would be gaps too.
-    val edged = GarageInk.luminance() > 0.5f
+    val track = if (contrast(earned, Color.White) < MIN_TRACK_CONTRAST) lerp(face, GarageText, 0.38f) else Color.White
     Canvas(modifier) {
         val band = (if (corner == null) 12.dp else 6.dp).toPx()
         val dot = (if (corner == null) 11.dp else 7.dp).toPx()
@@ -840,7 +834,8 @@ private fun LevelTrack(
         val filled = Path()
         measure.getSegment(0f, earnedLength, filled, true)
         drawPath(path, face)
-        if (corner != null && edged) drawPath(path, outline, style = Stroke(band + line))
+        // One black outline runs along both edges of the track and around the pointer and the dot.
+        drawPath(path, Color.Black, style = Stroke(band + line * 2))
         drawPath(path, track, style = Stroke(band))
         drawPath(filled, earned, style = Stroke(band))
 
@@ -855,11 +850,11 @@ private fun LevelTrack(
             lineTo(start.x, start.y + below)
             close()
         }
-        drawPath(pointer, outline, style = Stroke(line * 2))
+        drawPath(pointer, Color.Black, style = Stroke(line * 2))
         drawPath(pointer, earned)
 
         val at = if (fraction > 0f) measure.getPosition(earnedLength) else start
-        if (corner == null || edged) drawCircle(outline, dot + line, at)
+        drawCircle(Color.Black, dot + line, at)
         drawCircle(earned, dot, at)
     }
 }
