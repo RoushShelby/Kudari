@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -809,7 +810,8 @@ private fun contrast(a: Color, b: Color): Float {
 
 /**
  * The XP track. It lies on the edge of the face, half over it, and fills clockwise from a pointer
- * at the top, with a dot at the current spot. A null [corner] draws a circle.
+ * at the top, with a dot at the current spot. The part still to earn is always drawn, so it is clear
+ * that the line goes all the way around. A null [corner] draws a circle.
  */
 @Composable
 private fun LevelTrack(
@@ -821,9 +823,9 @@ private fun LevelTrack(
 ) {
     val earned = GarageAccent
     val face = GarageLine
-    // A pale palette's accent is close to white, so there the part still to earn is just the face's
-    // edge. A dark track would look like a gap between the face and the line.
-    val track = rest.takeIf { contrast(earned, it) >= MIN_TRACK_CONTRAST }
+    // A pale palette's accent is close to white, so there the part still to earn is a dimmer shade,
+    // between the face and the text. The color behind the card would look like a gap.
+    val track = if (contrast(earned, rest) < MIN_TRACK_CONTRAST) lerp(face, GarageText, 0.38f) else rest
     // Thin edges keep the pale parts visible on a light card. On a dark one they would be gaps too.
     val edged = GarageInk.luminance() > 0.5f
     Canvas(modifier) {
@@ -838,8 +840,8 @@ private fun LevelTrack(
         val filled = Path()
         measure.getSegment(0f, earnedLength, filled, true)
         drawPath(path, face)
-        if (corner != null && edged) drawPath(if (track == null) filled else path, outline, style = Stroke(band + line))
-        if (track != null) drawPath(path, track, style = Stroke(band))
+        if (corner != null && edged) drawPath(path, outline, style = Stroke(band + line))
+        drawPath(path, track, style = Stroke(band))
         drawPath(filled, earned, style = Stroke(band))
 
         val start = measure.getPosition(0f)
