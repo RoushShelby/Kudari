@@ -101,12 +101,32 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/Kudari-Ver.1.0.${{ github.run_number }}.apk"
           cp app/build/outputs/bundle/release/app-release.aab "dist/Kudari-1.0.${{ github.run_number }}-play-upload.aab"
+          # R8 mapping: decodes obfuscated crash stack traces for this exact build.
+          cp app/build/outputs/mapping/release/mapping.txt "dist/Kudari-1.0.${{ github.run_number }}-mapping.txt"
 
       - name: Upload build files
         uses: actions/upload-artifact@v4
         with:
           name: kudari-1.0.${{ github.run_number }}
           path: dist/
+
+      # Pull request builds also go up as a pre-release (tag pr<number>-test) with a fixed file name,
+      # so a tester can install them from a phone with a direct link and no GitHub sign-in:
+      # releases/download/pr<number>-test/kudari-pr<number>-test.apk. Each new build replaces it.
+      # The app's updater and release notes ignore pre-releases and non-v1.0 tags.
+      - name: Publish pull request test APK (direct download)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          tag="pr${PR}-test"
+          cp "dist/Kudari-Ver.1.0.${{ github.run_number }}.apk" "dist/kudari-pr${PR}-test.apk"
+          gh release delete "$tag" --cleanup-tag --yes 2>/dev/null || true
+          gh release create "$tag" "dist/kudari-pr${PR}-test.apk" --prerelease --target "$SHA" \
+            --title "Test build for PR #${PR} (1.0.${{ github.run_number }})" \
+            --notes "Test build of pull request #${PR}, commit ${SHA:0:7}. Not a release."
 
       # "New features" and "Bug fixes" since the last release. The app shows them in its update
       # pop-up, "What's new" and Settings > About > Past updates. Pull requests preview them here.
