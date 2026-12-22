@@ -75,6 +75,14 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+/** A spoken search: a few results to tap, kept apart from the typed search and its keyboard. */
+data class VoiceSearchState(
+    val query: String,
+    val searching: Boolean = true,
+    val results: List<DestinationSuggestion> = emptyList(),
+    val error: String? = null
+)
+
 data class DriveSessionUiState(
     val hasLocationPermission: Boolean = false,
     val gpsStatusLabel: String = "Awaiting GPS Permission",
@@ -175,7 +183,9 @@ data class DriveSessionUiState(
     /** Seconds the running stage has spent more than 3 mph over a posted limit. */
     val stageOverLimitSeconds: Int = 0,
     /** True while the drive was started automatically (auto start and stop). */
-    val autoStartedDrive: Boolean = false
+    val autoStartedDrive: Boolean = false,
+    /** The last place asked for out loud while moving, and what was found. */
+    val voiceSearch: VoiceSearchState? = null
 ) {
     /** A rally stage is set: both a start line and a finish line. */
     val stageMode: Boolean get() = customStart != null && customFinish != null
@@ -271,6 +281,7 @@ class KudariViewModel(
     private var liveIncidentMarkers: List<OsmRoadMarker> = emptyList()
     private var nearbyPoisLookupJob: Job? = null
     private var destinationSearchJob: Job? = null
+    private var voiceSearchJob: Job? = null
 
     private var previousFix: RawGpsFix? = null
     private var hardwareAccelAvailable = false
@@ -327,7 +338,38 @@ class KudariViewModel(
                 _session.update { it.copy(autoStartedDrive = true, statusMessage = "Android Auto connected: drive started") }
             }
         }
+
+        override fun onStartFromCar(message: String): Boolean = startDriveFromCar(message)
+
+        override fun onDriveEndedInBackground() = onAppVisibilityChanged(false)
     }
+
+    // After a start from the car, the first fix can be where the phone was hours ago.
+    private var checkFirstFixAge = false
+
+    /**
+     * S8: starts a drive because the car's Bluetooth connected or driving was sensed. Returns true
+     * when a drive is recording afterwards, whether it started now or was already running.
+     */
+    fun startDriveFromCar(message: String): Boolean {
+        if (_session.value.recordingState == RecordingState.IDLE) {
+            val lastFixAt = _session.value.currentLocation?.timestampMs
+            if (lastFixAt != null && isOldFix(lastFixAt)) {
+                previousFix = null
+                _session.update { it.copy(currentLocation = null, currentSpeedMph = 0.0) }
+            }
+            checkFirstFixAge = true
+            resumeSensorsIfPaused()
+            startDrive()
+            // An earlier drive still waiting to be saved is retried by startDrive instead.
+            if (_session.value.recordingState != RecordingState.IDLE) {
+                _session.update { it.copy(autoStartedDrive = true, statusMessage = message) }
+            }
+        }
+        return _session.value.recordingState != RecordingState.IDLE
+    }
+
+    private fun isOldFix(timestampMs: Long): Boolean = System.currentTimeMillis() - timestampMs > OLD_FIX_MS
 
     init {
         DriveAutoBridge.attachPhoneHandler(autoCommandHandler)
@@ -862,6 +904,10 @@ class KudariViewModel(
     }
 
     private fun handleNewGpsFix(fix: RawGpsFix) {
+        if (checkFirstFixAge) {
+            checkFirstFixAge = false
+            if (isOldFix(fix.point.timestampMs)) return
+        }
         val prev = previousFix
         var computedSpeedMph = fix.point.speedMph
         var computedBearing = fix.point.bearing
@@ -2004,6 +2050,52 @@ class KudariViewModel(
         }
     }
 
+    /** S11: looks up a spoken place near the car and keeps the best few, so they can be large. */
+    fun searchByVoice(spoken: String) {
+        val query = spoken.trim()
+        voiceSearchJob?.cancel()
+        if (query.length < 2) return
+        _session.update { it.copy(voiceSearch = VoiceSearchState(query)) }
+        voiceSearchJob = viewModelScope.launch {
+            val state = _session.value
+            val loc = state.currentLocation
+            var best = SavedPlacesStore.withSaved(query, state.homePlace, state.favoritePlaces, emptyList())
+            var failed = false
+            try {
+                trafficService.searchDestinationsProgressive(
+                    query = query,
+                    nearLat = loc?.lat,
+                    nearLng = loc?.lng,
+                    fullSearch = true,
+                    userLat = loc?.lat,
+                    userLng = loc?.lng
+                ).collect { found ->
+                    best = SavedPlacesStore.withSaved(query, state.homePlace, state.favoritePlaces, found)
+                    _session.update { it.copy(voiceSearch = VoiceSearchState(query, results = best.take(VOICE_RESULTS))) }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Voice search failed: ${e.message}")
+                failed = true
+            }
+            val error = when {
+                best.isNotEmpty() -> null
+                !trafficService.isOnline() -> "You're offline. Saved places still work."
+                failed -> "Search failed. Try again."
+                else -> "Nothing found nearby."
+            }
+            _session.update {
+                it.copy(voiceSearch = VoiceSearchState(query, searching = false, results = best.take(VOICE_RESULTS), error = error))
+            }
+        }
+    }
+
+    fun clearVoiceSearch() {
+        voiceSearchJob?.cancel()
+        _session.update { it.copy(voiceSearch = null) }
+    }
+
     fun dismissDestinationSuggestions() {
         _session.update { it.copy(destinationSuggestions = emptyList(), searchingDestinations = false, searchCorrection = null) }
     }
@@ -2507,6 +2599,10 @@ class KudariViewModel(
         /** Faster than this, "no road nearby" is GPS drift rather than a parking lot. */
         const val OFF_ROAD_MAX_MPH = 30.0
         const val STAGE_OVER_MPH = 3.0
+        /** Few enough to read and tap at a glance. */
+        const val VOICE_RESULTS = 4
+        /** A position older than this isn't where a drive starts. */
+        const val OLD_FIX_MS = 30_000L
         const val STAGE_WARN_SECONDS = 10
     }
 }

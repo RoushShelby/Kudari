@@ -52,6 +52,15 @@ interface AutoDriveCommandHandler {
 
     /** Android Auto opened while the phone app is attached: the phone must keep feeding GPS. */
     fun onCarSessionStarted() {}
+
+    /**
+     * The car's Bluetooth connected or driving was sensed, maybe with the app in the background.
+     * Returns true when a drive is recording afterwards.
+     */
+    fun onStartFromCar(message: String): Boolean = false
+
+    /** A drive ended while the app wasn't showing: GPS and motion sensors can stop. */
+    fun onDriveEndedInBackground() {}
 }
 
 /**
@@ -70,6 +79,24 @@ object DriveAutoBridge {
     private val standaloneDriveActive = AtomicBoolean(false)
 
     fun hasPhoneSession(): Boolean = activeCommandHandler.get() != null
+
+    /**
+     * True while the phone or the car records a drive. A view model that went away mid-drive can
+     * leave its last snapshot behind, so the snapshot alone doesn't say.
+     */
+    fun isDriveRunning(): Boolean =
+        (hasPhoneSession() || standaloneDriveActive.get()) && _snapshot.value.recordingState != RecordingState.IDLE
+
+    fun startFromCar(message: String): Boolean = activeCommandHandler.get()?.onStartFromCar(message) == true
+
+    /** Ends and saves the phone's drive, for the notification button and the no-GPS cut-off. */
+    fun stopPhoneDrive() {
+        activeCommandHandler.get()?.onAutoStopAndSaveDrive()
+    }
+
+    fun pauseSensorsAfterDrive() {
+        activeCommandHandler.get()?.onDriveEndedInBackground()
+    }
 
     // Open Android Auto sessions. While one is open the phone app keeps its GPS running even in the
     // background, because the car screen may be showing the phone's drive.

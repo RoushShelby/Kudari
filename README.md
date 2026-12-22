@@ -44,10 +44,10 @@ Kudari is designed by me, with ideas from family and friends. The code is writte
 - **Rally pace notes** that turn your route into stage-style callouts for the corners ahead.
 - **Speed limits** from OpenStreetMap, matched to the road you're on by position, heading and continuity. Untagged pieces of a road take its posted limit; anything else is marked EST as a guess from the road type. Can be turned off in Settings.
 - **Rally stages**: long-press a start and a finish, save the stage, and every corner is called like real pace notes. Callouts can come Very early, Early, Normal or Late. Each run is timed against a ghost of your best, and going 3 mph over a posted limit for 20 seconds ends the run.
-- **Auto start and stop**: a drive starts once you're clearly driving and saves after five minutes parked.
+- **Auto start and stop**: a drive starts once you're clearly driving and saves after five minutes parked. Turn on **Start when my car's Bluetooth connects** or **Start when driving is sensed** in Settings > Driving and it works with Kudari closed too (both are off by default).
 - **Imperial or metric** units (mph or km/h).
 - **G meter** showing lateral and longitudinal g-force in real time.
-- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. Typos are forgiven ("McDonnalds" finds McDonald's).
+- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. Typos are forgiven ("McDonnalds" finds McDonald's). While moving, say a place or tap a saved or recent one; typing is only for a passenger.
 - **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute.
 - **Background recording** that keeps tracking with the screen off.
 

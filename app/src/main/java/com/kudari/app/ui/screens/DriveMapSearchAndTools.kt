@@ -79,6 +79,7 @@ import androidx.compose.material.icons.rounded.Hotel
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocalHospital
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NearMe
@@ -181,7 +182,8 @@ internal fun ShadcnSearchBar(
     onSearchAction: () -> Unit,
     onClear: () -> Unit,
     onFocusChange: (Boolean) -> Unit = {},
-    onOpenDirections: (() -> Unit)? = null
+    onOpenDirections: (() -> Unit)? = null,
+    onSpeak: (() -> Unit)? = null
 ) {
     Surface(
         shape = kudariShape(10.dp),
@@ -258,6 +260,21 @@ internal fun ShadcnSearchBar(
                     strokeWidth = 2.dp,
                     color = MaterialTheme.colorScheme.primary
                 )
+            }
+            if (onSpeak != null && query.isEmpty() && !hasSelectedDestination) {
+                IconButton(
+                    onClick = onSpeak,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("voice_search_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "Search by voice",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
             if (onOpenDirections != null) {
                 IconButton(

@@ -101,7 +101,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
@@ -261,7 +260,8 @@ fun DriveMapScreen(
     // passenger is typing; saved and recent places can be picked any time.
     var driveSearchRequested by remember { mutableStateOf(false) }
     var passengerMode by remember { mutableStateOf(false) }
-    var askPassenger by remember { mutableStateOf(false) }
+    // Saveable so a rotation while the phone listens doesn't lose the sheet the answer goes to.
+    var askPassenger by rememberSaveable { mutableStateOf(false) }
     var shareTrip by remember { mutableStateOf<DriveTrip?>(null) }
     var tappedPoi by remember { mutableStateOf<MapPoiItem?>(null) }
     var searchFocused by remember { mutableStateOf(false) }
@@ -355,6 +355,27 @@ fun DriveMapScreen(
                 break
             }
         }
+    }
+
+    // Spoken search. Moving, the results are a few large rows; otherwise they fill the search bar.
+    val speakPlace = com.kudari.app.ui.components.rememberVoicePlaceSearch(
+        onSpoken = { spoken ->
+            if (askPassenger) {
+                viewModel.searchByVoice(spoken)
+            } else {
+                viewModel.onDestinationQueryChanged(spoken)
+                viewModel.searchDestinations(
+                    fallbackLat = cameraState.centerLat,
+                    fallbackLng = cameraState.centerLng,
+                    viewRadiusMeters = searchViewRadius()
+                )
+            }
+        },
+        onUnavailable = { viewModel.showMessage("This phone has no voice input app") }
+    )
+    val closeQuickSearch: () -> Unit = {
+        askPassenger = false
+        viewModel.clearVoiceSearch()
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -583,7 +604,8 @@ fun DriveMapScreen(
                             keyboardController?.hide()
                         },
                         onFocusChange = { searchFocused = it },
-                        onOpenDirections = { }
+                        onOpenDirections = { },
+                        onSpeak = speakPlace
                     )
                     if (session.destinationSuggestions.isEmpty() &&
                         (session.favoritePlaces.isNotEmpty() || session.homePlace != null)
@@ -911,6 +933,7 @@ fun DriveMapScreen(
                                     keyboardController?.hide()
                                 },
                                 onFocusChange = { searchFocused = it },
+                                onSpeak = speakPlace,
                                 onOpenDirections = {
                                     viewModel.openRoutePlanner(
                                         if (session.selectedDestination != null) PlannerField.START else PlannerField.DESTINATION
@@ -1602,26 +1625,22 @@ fun DriveMapScreen(
         )
     }
 
+    // New directions while moving: say a place or tap a saved or recent one. Typing is for a passenger.
     if (askPassenger) {
-        AlertDialog(
-            onDismissRequest = { askPassenger = false },
-            title = { Text("Typing while moving") },
-            text = {
-                Text("Search opens while moving only for a passenger. The driver can pick a saved or recent place, or search once stopped.")
+        com.kudari.app.ui.components.DriveQuickSearchSheet(
+            session = session,
+            useMetric = useMetric,
+            onSpeak = speakPlace,
+            onSelect = { place ->
+                closeQuickSearch()
+                viewModel.selectPlace(place)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    passengerMode = true
-                    driveSearchRequested = true
-                    askPassenger = false
-                }) { Text("I'm a passenger") }
+            onPassengerTyping = {
+                closeQuickSearch()
+                passengerMode = true
+                driveSearchRequested = true
             },
-            dismissButton = {
-                TextButton(onClick = {
-                    askPassenger = false
-                    showSavedPlaces = true
-                }) { Text("Saved places") }
-            }
+            onDismiss = closeQuickSearch
         )
     }
 

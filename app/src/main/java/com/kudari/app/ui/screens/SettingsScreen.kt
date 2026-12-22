@@ -623,6 +623,9 @@ private fun DrivingTelemetryCard(
                 testTag = "settings_auto_drive_switch"
             )
 
+            // Starting with the app closed relies on auto stop to end the drive once parked.
+            if (driveSettings.autoDriveDetection) com.kudari.app.ui.components.CarStartSettingsSection()
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             SettingsToggleRow(

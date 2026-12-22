@@ -1,6 +1,6 @@
 # Kudari Privacy Policy
 
-_Last updated: December 17, 2026_
+_Last updated: December 22, 2026_
 
 ## Summary
 
@@ -13,6 +13,14 @@ Kudari saves the drives you record (route, speed, acceleration, g-force, speed-l
 ## Location
 
 Kudari uses your device's location while you drive to show your position, record your route, look up speed limits and give directions. Location is processed on your device.
+
+If you turn on starting drives with Kudari closed (Settings → Driving, off by default) and set location to "Allow all the time", Kudari also uses your location in the background, but only while a drive is being recorded. A notification shows the whole time, with a button to stop.
+
+## Car Bluetooth, sensed driving and voice search (optional)
+
+"Start when my car's Bluetooth connects" lets Kudari see your paired devices so you can pick your car. The devices you pick are stored only on your phone and left out of Android's cloud backup. "Start when driving is sensed" uses Google Play services on your phone to tell when you are in a vehicle. Both are off until you turn them on.
+
+Voice search opens your phone's own speech app (usually Google's), which handles the recording under its own privacy policy. Kudari receives only the words, and searches for them like typed text.
 
 ## Map, search and routing services
 
