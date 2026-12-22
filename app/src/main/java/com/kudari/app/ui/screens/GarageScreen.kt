@@ -197,7 +197,7 @@ internal fun rememberPresetArt(preset: GaragePreset): CarArt? {
 internal fun rememberCarArt(file: File, revision: Long): CarArt? {
     val art by produceState<CarArt?>(null, file.path, revision) {
         value = withContext(Dispatchers.Default) {
-            runCatching { BitmapFactory.decodeFile(file.path)?.toCarArt() }.getOrNull()
+            runCatching { file.takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.path) }?.toCarArt() }.getOrNull()
         }
     }
     return art

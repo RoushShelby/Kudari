@@ -341,6 +341,9 @@ class GarageRepository(
 
     private fun loadPhoto(carId: String): Bitmap? = photoFile(carId)?.let { BitmapFactory.decodeFile(it.path) }
 
+    /** A car added from a real photo may not have a chibi picture yet. */
+    private fun loadArt(carId: String): Bitmap? = artFile(carId).takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.path) }
+
     /** Every picture has its own folder, so the Drive backup can tell a new one from the last. */
     private fun keepOwnScene(id: String, bytes: ByteArray) {
         val before = store.ownSceneId
@@ -437,7 +440,7 @@ class GarageRepository(
      */
     suspend fun sharePicture(car: GarageCarEntity): ByteArray? = withContext(Dispatchers.Default) {
         if (car.presetKey.isNotEmpty() || sendsPhoto(car)) return@withContext null
-        val art = BitmapFactory.decodeFile(artFile(car.id).path) ?: return@withContext null
+        val art = loadArt(car.id) ?: return@withContext null
         shrink(art, SHARE_SIZES_PX, SHARE_TARGET_BYTES)
     }
 
@@ -488,7 +491,7 @@ class GarageRepository(
         val level = (observeProgress().first()[car.id] ?: GarageXp.EMPTY).level
         val photo = if (car.photoFirst) loadPhoto(car.id) else null
         val art = photo?.let { roundedPhoto(it, SCENE_WIDTH_PX, SCENE_HEIGHT_PX, corner = 48f, border = 0f) }
-            ?: BitmapFactory.decodeFile(artFile(car.id).path)
+            ?: loadArt(car.id)
         DriveCardCar(car.name, level, art, isPhoto = photo != null)
     }
 
