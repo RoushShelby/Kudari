@@ -111,4 +111,43 @@ class ChibiCutoutTest {
         val opaqueE = e or (0xFF shl 24)
         assertTrue(ChibiCutout.distance(opaqueE, carBlack) < ChibiCutout.distance(blend, carBlack))
     }
+
+    /**
+     * An overhead spotlight: the backdrop is dim at the edges and brighter in a pool on the floor
+     * around the car, with a contact shadow inside the pool. None of it may stay as a halo.
+     */
+    @Test
+    fun `spotlight pool of light is removed without a halo`() {
+        val w = 240
+        val h = 160
+        val carGray = argb(255, 128, 130, 134)
+        val rnd = Random(11)
+        val px = IntArray(w * h)
+        for (y in 0 until h) for (x in 0 until w) {
+            val dx = (x - 120) / 110.0
+            val dy = (y - 110) / 70.0
+            // 0.7 at the edges up to 1.25 in the middle of the pool.
+            val light = 0.7 + 0.55 * kotlin.math.exp(-(dx * dx + dy * dy) * 2.2)
+            fun ch(c: Int) = (c * light + rnd.nextInt(-4, 5)).toInt().coerceIn(0, 255)
+            val base = argb(255, 210, 60, 70)
+            var c = argb(255, ch(red(base)), ch(green(base)), ch(blue(base)))
+            if (y in 108..118 && x in 55..185) c = argb(255, red(c) * 6 / 10, green(c) * 6 / 10, blue(c) * 6 / 10)
+            if (y in 50..110 && x in 65..175) c = carGray
+            px[y * w + x] = c
+        }
+        val r = (ChibiCutout.cut(px, w, h) as ChibiCutout.Outcome.Cut).result
+        // Cropped to the car and its shadow, not the pool of light.
+        assertTrue("width ${r.width}", r.width in 130..150)
+        assertTrue("height ${r.height}", r.height in 68..80)
+        var colored = 0
+        for (p in r.pixels) {
+            if (alpha(p) == 0) continue
+            // Anything left is either the gray car or see-through black shadow: no red-pink halo.
+            if (red(p) - green(p) > 30) colored++
+        }
+        assertEquals(0, colored)
+        val mid = r.pixels[(r.height / 3) * r.width + r.width / 2]
+        assertEquals(255, alpha(mid))
+        assertEquals(red(carGray), red(mid))
+    }
 }

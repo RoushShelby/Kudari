@@ -15,6 +15,12 @@ import kotlin.math.sqrt
  * happens to match the backdrop is kept as long as the car's outline encloses it. The soft
  * contact shadow under the car is kept as a see-through dark shadow instead of a colored smear.
  *
+ * The backdrop doesn't have to be evenly lit. An overhead spotlight that leaves a brighter pool of
+ * light on the floor is followed step by step: each pixel is compared with its backdrop
+ * neighbour, not with one studio color, as long as it keeps the backdrop's hue. Shadows and the
+ * car's outline are then measured against the local backdrop color, so no halo is left where
+ * the light was brighter.
+ *
  * Pixels are ARGB ints, row by row, as `Bitmap.getPixels` gives them.
  */
 object ChibiCutout {
@@ -27,6 +33,9 @@ object ChibiCutout {
 
     /** At least this share of the edge samples must match the backdrop for it to count as flat. */
     internal const val MIN_FLAT_EDGE_SHARE = 0.6
+
+    /** A backdrop pixel may differ this much from its backdrop neighbour (light falloff, noise). */
+    internal const val LOCAL_STEP = 24.0
 
     /** Pixels this close to the removed backdrop get its tint taken out. */
     internal const val SPILL_BAND = 3
@@ -92,51 +101,69 @@ object ChibiCutout {
         // 0 = keep, 1 = backdrop, 2 = shadow. Filled in from the edges through backdrop or shadow pixels.
         val kind = ByteArray(n)
         val shadowAlpha = FloatArray(n)
+        // The lit backdrop color at each removed pixel: the pixel itself, or for shadow the color around it.
+        val ref = IntArray(n)
         val queue = IntArray(n)
         var head = 0
         var tail = 0
 
-        fun visit(i: Int) {
+        fun visit(i: Int, local: Int, seed: Boolean) {
             if (kind[i] != 0.toByte()) return
             val p = pixels[i]
-            if (distance(p, bg) < HARD_DISTANCE) {
-                kind[i] = 1
+            val isBackdrop = if (seed) {
+                distance(p, bg) < HARD_DISTANCE
             } else {
-                val a = shadowOpacity(p, bg) ?: return
+                // Only brighter than the edges: a spotlight lights the middle, so a darker patch of
+                // the backdrop's hue is shadow, or a reflection on the paint, never plain backdrop.
+                distance(p, local) < LOCAL_STEP &&
+                    (distance(p, bg) < HARD_DISTANCE || (sameHue(p, bg) && brightnessRatio(p, bg) in 1.0..2.5))
+            }
+            if (isBackdrop) {
+                kind[i] = 1
+                ref[i] = p or OPAQUE
+            } else {
+                val a = shadowOpacity(p, local) ?: return
                 kind[i] = 2
                 shadowAlpha[i] = a
+                ref[i] = local
             }
             queue[tail++] = i
         }
 
         for (x in 0 until width) {
-            visit(x)
-            visit((height - 1) * width + x)
+            visit(x, bg, true)
+            visit((height - 1) * width + x, bg, true)
         }
         for (y in 0 until height) {
-            visit(y * width)
-            visit(y * width + width - 1)
+            visit(y * width, bg, true)
+            visit(y * width + width - 1, bg, true)
         }
         while (head < tail) {
             val i = queue[head++]
             val x = i % width
             val y = i / width
-            if (x > 0) visit(i - 1)
-            if (x < width - 1) visit(i + 1)
-            if (y > 0) visit(i - width)
-            if (y < height - 1) visit(i + width)
+            val local = ref[i]
+            if (x > 0) visit(i - 1, local, false)
+            if (x < width - 1) visit(i + 1, local, false)
+            if (y > 0) visit(i - width, local, false)
+            if (y < height - 1) visit(i + width, local, false)
         }
 
         val removed = tail
         if (removed < n * 0.15 || removed > n * 0.98) return Outcome.Failed(Failure.NO_SUBJECT)
 
         // How many steps each kept pixel is from the removed backdrop, up to SPILL_BAND.
+        // The local backdrop color each of those pixels is measured against.
         val near = ByteArray(n)
+        val nearRef = IntArray(n)
         var frontier = IntArray(0)
         run {
             val first = ArrayList<Int>()
-            for (i in 0 until n) if (kind[i] == 0.toByte() && touchesBackdrop(kind, i, width, height)) {
+            for (i in 0 until n) if (kind[i] == 0.toByte()) {
+                val j = backdropNeighbour(kind, i, width, height)
+                if (j < 0) continue
                 near[i] = 1
+                nearRef[i] = ref[j]
                 first += i
             }
             frontier = first.toIntArray()
@@ -149,6 +176,7 @@ object ChibiCutout {
                 for (j in intArrayOf(if (x > 0) i - 1 else -1, if (x < width - 1) i + 1 else -1, if (y > 0) i - width else -1, if (y < height - 1) i + width else -1)) {
                     if (j >= 0 && kind[j] == 0.toByte() && near[j] == 0.toByte()) {
                         near[j] = step.toByte()
+                        nearRef[j] = nearRef[i]
                         next += j
                     }
                 }
@@ -165,8 +193,8 @@ object ChibiCutout {
                     val p = pixels[i]
                     val step = near[i].toInt()
                     when {
-                        step == 1 -> despill(edgePixel(p, bg), bg, 1.0)
-                        step > 1 -> despill(p or OPAQUE, bg, 1.0 - (step - 1).toDouble() / SPILL_BAND)
+                        step == 1 -> despill(edgePixel(p, nearRef[i]), nearRef[i], 1.0)
+                        step > 1 -> despill(p or OPAQUE, nearRef[i], 1.0 - (step - 1).toDouble() / SPILL_BAND)
                         else -> p or OPAQUE
                     }
                 }
@@ -203,14 +231,47 @@ object ChibiCutout {
         return ((1.0 - s) * 0.9).coerceIn(0.0, 0.75).toFloat()
     }
 
-    private fun touchesBackdrop(kind: ByteArray, i: Int, width: Int, height: Int): Boolean {
+    /** A plain-backdrop pixel next to [i], or -1 when there is none. */
+    private fun backdropNeighbour(kind: ByteArray, i: Int, width: Int, height: Int): Int {
         val x = i % width
         val y = i / width
-        return (x > 0 && kind[i - 1] == ONE) ||
-            (x < width - 1 && kind[i + 1] == ONE) ||
-            (y > 0 && kind[i - width] == ONE) ||
-            (y < height - 1 && kind[i + width] == ONE)
+        return when {
+            x > 0 && kind[i - 1] == ONE -> i - 1
+            x < width - 1 && kind[i + 1] == ONE -> i + 1
+            y > 0 && kind[i - width] == ONE -> i - width
+            y < height - 1 && kind[i + width] == ONE -> i + width
+            else -> -1
+        }
     }
+
+    /**
+     * Whether [p] is the backdrop's color under brighter or dimmer light. On a colored backdrop
+     * the tint must point the same way and stay clearly colored; on a gray or white backdrop the
+     * pixel must stay nearly gray.
+     */
+    internal fun sameHue(p: Int, bg: Int): Boolean {
+        val bgChroma = chroma(bg)
+        if (bgChroma < NEUTRAL_CHROMA) return chroma(p) < NEUTRAL_CHROMA
+        if (chroma(p) < bgChroma * 0.35) return false
+        val bm = (red(bg) + green(bg) + blue(bg)) / 3.0
+        val pm = (red(p) + green(p) + blue(p)) / 3.0
+        val ur = red(bg) - bm
+        val ug = green(bg) - bm
+        val ub = blue(bg) - bm
+        val vr = red(p) - pm
+        val vg = green(p) - pm
+        val vb = blue(p) - pm
+        val dot = ur * vr + ug * vg + ub * vb
+        val len = sqrt((ur * ur + ug * ug + ub * ub) * (vr * vr + vg * vg + vb * vb))
+        return len > 0 && dot / len >= 0.94
+    }
+
+    private fun brightnessRatio(p: Int, bg: Int): Double =
+        (red(p) + green(p) + blue(p) + 1.0) / (red(bg) + green(bg) + blue(bg) + 1.0)
+
+    private fun chroma(c: Int) = max(red(c), max(green(c), blue(c))) - min(red(c), min(green(c), blue(c)))
+
+    private const val NEUTRAL_CHROMA = 24
 
     /**
      * An outline pixel is a blend of the car and the backdrop. Its opacity follows how far it is
