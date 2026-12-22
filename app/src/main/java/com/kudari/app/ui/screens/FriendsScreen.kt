@@ -181,7 +181,7 @@ internal fun FriendsSection(
 }
 
 @Composable
-private fun FullScreen(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun FullScreen(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -401,7 +401,8 @@ private fun MyCode(
                 progress = progress[car.id] ?: GarageXp.EMPTY,
                 driver = driver,
                 betaTester = repo.store.betaTester,
-                picture = picture?.let { CardPicture(FriendCardCode.checksum(it), it.size) }
+                picture = picture?.let { CardPicture(FriendCardCode.checksum(it), it.size) },
+                style = repo.store.carCardStyle
             )
             qrCodes(listOf(FriendCardCode.encodeCard(card)) + picture?.let(FriendCardCode::encodePicture).orEmpty())
         }

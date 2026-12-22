@@ -2,6 +2,8 @@ package com.kudari.app.data.garage
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONException
+import org.json.JSONObject
 
 /** What the map draws at the driver's position. */
 enum class MapMarkerMode {
@@ -47,6 +49,46 @@ class GarageStore(context: Context) {
             prefs.edit().putString(KEY_DRIVER_NAME, FriendCard.cleanDriver(value)).apply()
         }
 
+    /** What the Garage tab shows. */
+    var layout: GarageLayout
+        get() = look(KEY_LAYOUT)?.let(GarageLayout::fromJson) ?: GarageLayout()
+        set(value) = saveLook(KEY_LAYOUT, value.toJson())
+
+    /** How this driver's Garage cards look. */
+    var carCardStyle: CarCardStyle
+        get() = look(KEY_CAR_CARD)?.let(CarCardStyle::fromJson) ?: CarCardStyle()
+        set(value) = saveLook(KEY_CAR_CARD, value.toJson())
+
+    /** How the drive cards this driver shares look. */
+    var driveCardLook: DriveCardLook
+        get() = look(KEY_DRIVE_CARD)?.let(DriveCardLook::fromJson) ?: DriveCardLook()
+        set(value) = saveLook(KEY_DRIVE_CARD, value.toJson())
+
+    /** The looks the driver has changed, for the Drive backup. */
+    fun looksJson(): JSONObject = JSONObject().also { all ->
+        LOOK_KEYS.forEach { key -> look(key)?.let { all.put(key, it) } }
+    }
+
+    /** Brings back looks from a backup, except those already changed on this phone. */
+    fun restoreLooks(json: JSONObject?) {
+        LOOK_KEYS.forEach { key ->
+            val saved = json?.optJSONObject(key)
+            if (saved != null && look(key) == null) saveLook(key, saved)
+        }
+    }
+
+    private fun look(key: String): JSONObject? = prefs.getString(key, null)?.let {
+        try {
+            JSONObject(it)
+        } catch (_: JSONException) {
+            null
+        }
+    }
+
+    private fun saveLook(key: String, value: JSONObject) {
+        prefs.edit().putString(key, value.toString()).apply()
+    }
+
     /** Own pictures already in the Drive backup, as "folder id/car id", so each is sent once. */
     var backedUpArt: Set<String>
         get() = prefs.getStringSet(KEY_BACKED_UP_ART, null)?.toSet().orEmpty()
@@ -57,6 +99,10 @@ class GarageStore(context: Context) {
     companion object {
         const val PREFS_NAME = "kudari_garage"
         private const val KEY_DRIVER_NAME = "driver_name"
+        private const val KEY_LAYOUT = "garage_layout"
+        private const val KEY_CAR_CARD = "car_card"
+        private const val KEY_DRIVE_CARD = "drive_card"
+        private val LOOK_KEYS = listOf(KEY_LAYOUT, KEY_CAR_CARD, KEY_DRIVE_CARD)
         private const val KEY_ACTIVE_CAR = "active_car_id"
         private const val KEY_MARKER_MODE = "map_marker_mode"
         private const val KEY_BETA_TESTER = "beta_tester"

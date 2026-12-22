@@ -96,7 +96,8 @@ data class FriendCard(
             progress: GarageCarProgress,
             driver: String,
             betaTester: Boolean,
-            picture: CardPicture?
+            picture: CardPicture?,
+            style: CarCardStyle = CarCardStyle()
         ): FriendCard = FriendCard(
             id = car.id,
             driver = cleanDriver(driver),
@@ -104,13 +105,20 @@ data class FriendCard(
             presetKey = car.presetKey,
             backgroundKey = car.backgroundKey,
             xp = progress.xp,
-            stats = listOf(
-                CardStatValue(CardStat.DISTANCE, (progress.miles * METERS_PER_MILE).toLong()),
-                CardStatValue(CardStat.DRIVES, progress.drives.toLong()),
-                CardStatValue(CardStat.NEW_ROAD, (progress.newRoadMiles * METERS_PER_MILE).toLong())
-            ),
+            stats = style.stats.map { stat ->
+                CardStatValue(
+                    stat,
+                    when (stat) {
+                        CardStat.DISTANCE -> (progress.miles * METERS_PER_MILE).toLong()
+                        CardStat.DRIVES -> progress.drives.toLong()
+                        CardStat.NEW_ROAD -> (progress.newRoadMiles * METERS_PER_MILE).toLong()
+                    }
+                )
+            },
             betaTester = betaTester,
-            picture = picture
+            picture = picture,
+            finishKey = style.finish?.key.orEmpty(),
+            accentRgb = style.scheme?.let { (it.onDark and 0xFFFFFF).toInt() }
         )
 
         const val METERS_PER_MILE = 1609.344

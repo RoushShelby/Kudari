@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -25,6 +26,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** The car on a shared drive card. Its [level] decides which finishes the card can have. */
+class DriveCardCar(val name: String, val level: Int, val art: Bitmap?)
 
 /**
  * The driver's Garage: their cars, each with a cut-out picture, and which one is being driven.
@@ -199,12 +203,26 @@ class GarageRepository(context: Context) {
         null
     }
 
+    /**
+     * The car a drive was driven in, for its shared card: the one it is logged to, or the car being
+     * driven when it has none. Null with an empty Garage.
+     */
+    suspend fun carForDrive(vehicleId: String): DriveCardCar? = withContext(Dispatchers.Default) {
+        val cars = dao.getCars()
+        val car = cars.firstOrNull { it.id == vehicleId }
+            ?: cars.firstOrNull { it.id == store.activeCarId }
+            ?: return@withContext null
+        val level = (observeProgress().first()[car.id] ?: GarageXp.EMPTY).level
+        DriveCardCar(car.name, level, BitmapFactory.decodeFile(artFile(car.id).path))
+    }
+
     // --- Google Drive backup ---
 
     /** The Garage part of the backup file. XP is not in it: it comes from the drives. */
     suspend fun backupJson(): JSONObject =
         GarageBackup(dao.getCars(), store.activeCarId, store.betaTester).toJson()
             .put("driverName", store.driverName)
+            .put("looks", store.looksJson())
             .put("friends", binder.backupJson())
 
     /** Cars whose own picture has to be backed up. Preset cars come with the app. */
@@ -233,6 +251,7 @@ class GarageRepository(context: Context) {
             }
             if (backup.betaTester) store.betaTester = true
             if (store.driverName.isEmpty()) store.driverName = json.optString("driverName")
+            store.restoreLooks(json.optJSONObject("looks"))
             binder.restore(json.optJSONArray("friends"))
             val cars = dao.getCars()
             if (cars.none { it.id == store.activeCarId }) {
