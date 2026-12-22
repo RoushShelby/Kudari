@@ -24,6 +24,8 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+          # Keeps Gradle's downloads between runs, so a plugin site being down doesn't fail the build.
+          cache: 'gradle'
 
       # Google sign-in / Drive access is tied to the signing certificate's SHA-1, and Android only
       # installs an update signed with the same key. The key lives base64-encoded in the
