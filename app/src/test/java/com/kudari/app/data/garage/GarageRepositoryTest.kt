@@ -40,6 +40,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** The Garage from adding a car to bringing it back from a backup, with real pictures and a real database. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -188,14 +189,16 @@ class GarageRepositoryTest {
         assertNull(garage.photoFile(car.id))
     }
 
+    // Android's own drawing code, or the pictures wouldn't really be scaled and compressed.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun aBusyBackgroundStaysUnderItsLimits() = runTest {
         val random = java.util.Random(4)
         val busy = Bitmap.createBitmap(1600, 900, Bitmap.Config.ARGB_8888)
         val colors = IntArray(1600 * 900) { Color.rgb(random.nextInt(256), random.nextInt(256), random.nextInt(256)) }
         busy.setPixels(colors, 0, 1600, 0, 0, 1600, 900)
         assertTrue(garage.saveOwnScene(busy, SceneCrop()))
-        // Pure noise is the worst there is, so the lowest quality is allowed to go over the limit a bit.
-        assertTrue(garage.ownSceneFile()!!.length() < 700_000)
+        // Pure noise is the hardest picture there is to compress.
+        assertTrue(garage.ownSceneFile()!!.length() <= 300_000)
 
         assertTrue(garage.saveOwnScene(garage.loadScenePicture(picture(withCar = true))!!, SceneCrop()))
         assertTrue(garage.ownSceneFile()!!.length() < 300_000)
