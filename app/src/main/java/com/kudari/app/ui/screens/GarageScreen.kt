@@ -1156,7 +1156,7 @@ private fun MakeMyOwnSteps(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("garage_own_style")
-        ) { Text("Get the Kudari style", color = GarageText) }
+        ) { Text("Get the Chibi Car Studio style", color = GarageText) }
     }
     MakeMyOwnStep(2, "Say what car it is, then pick a photo. Kudari copies the instructions and opens Gemini with your photo.") {
         OutlinedTextField(
@@ -1182,7 +1182,7 @@ private fun MakeMyOwnSteps(
             Text("Pick a photo and open Gemini", modifier = Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
         }
     }
-    MakeMyOwnStep(3, "In Gemini, paste the instructions if they aren't there already. Type @, pick the Kudari style and send.")
+    MakeMyOwnStep(3, "In Gemini, paste the instructions if they aren't there already. Type @, pick Chibi Car Studio and send.")
     MakeMyOwnStep(4, "Share the finished picture and choose Add to Kudari Garage. Or save it and pick it here.") {
         OutlinedButton(
             onClick = onFinished,
