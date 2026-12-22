@@ -68,8 +68,17 @@ jobs:
             app/lint-baseline.xml
           if-no-files-found: ignore
 
+      # A pull request labelled "checks only" is compiled, tested, linted and shrunk, but no APK is
+      # built or published. Take the label off to get a test APK from the next push.
+      - name: Compile and shrink the release code (no APK)
+        if: contains(github.event.pull_request.labels.*.name, 'checks only')
+        env:
+          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
+        run: ./gradlew minifyReleaseWithR8
+
       # A release build is not debuggable. The AAB is the file Google Play takes; the APK is what testers sideload.
       - name: Build release APK and AAB
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'checks only') }}
         env:
           TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
           KEYSTORE_PATH: ${{ github.workspace }}/debug.keystore
@@ -99,6 +108,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Name release files
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'checks only') }}
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/Kudari-Ver.1.0.${{ github.run_number }}.apk"
@@ -107,6 +117,7 @@ jobs:
           cp app/build/outputs/mapping/release/mapping.txt "dist/Kudari-1.0.${{ github.run_number }}-mapping.txt"
 
       - name: Upload build files
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'checks only') }}
         uses: actions/upload-artifact@v4
         with:
           name: kudari-1.0.${{ github.run_number }}
@@ -117,7 +128,7 @@ jobs:
       # releases/download/pr<number>-test/kudari-pr<number>-test.apk. Each new build replaces it.
       # The app's updater and release notes ignore pre-releases and non-v1.0 tags.
       - name: Publish pull request test APK (direct download)
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'checks only')
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
