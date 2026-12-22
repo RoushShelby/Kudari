@@ -38,8 +38,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -47,6 +50,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,6 +63,7 @@ import com.kudari.app.ui.components.rememberReduceMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /** Whether the photo has been read yet, and the photo if the car has one. */
 internal class CarPhoto(val image: ImageBitmap?)
@@ -81,12 +87,38 @@ internal fun CarPicture(repo: GarageRepository, car: GarageCarEntity, art: CarAr
         return
     }
     val photo = rememberCarPhoto(repo, car.id)?.image
+    val soft = rememberSoftCopy(photo)
     Canvas(
         modifier
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
             .background(GaragePanel)
-    ) { photo?.let { drawFitted(it) } }
+    ) { photo?.let { drawWhole(it, soft) } }
+}
+
+private val ImageBitmap.isTall: Boolean get() = height > width
+
+/** A tiny copy of a tall photo. Stretched out it is a soft blur, for the space beside the photo. Null for a wide one. */
+@Composable
+internal fun rememberSoftCopy(photo: ImageBitmap?): ImageBitmap? = remember(photo) {
+    photo?.takeIf { it.isTall }?.let { Bitmap.createScaledBitmap(it.asAndroidBitmap(), 9, 16, true).asImageBitmap() }
+}
+
+/** Fills the canvas with a wide [photo]. A tall one is shown whole, with its [soft] copy at the sides. */
+internal fun DrawScope.drawWhole(photo: ImageBitmap, soft: ImageBitmap?) {
+    if (soft == null) {
+        drawFitted(photo)
+        return
+    }
+    drawFitted(soft)
+    drawRect(Color.Black, alpha = 0.35f)
+    val width = size.height * photo.width / photo.height
+    drawImage(
+        image = photo,
+        dstOffset = IntOffset(((size.width - width) / 2).roundToInt(), 0),
+        dstSize = IntSize(width.roundToInt(), size.height.roundToInt()),
+        filterQuality = FilterQuality.Medium
+    )
 }
 
 /** Picks and positions a photo of the real car. Returns what opens the pictures. */
@@ -95,9 +127,10 @@ internal fun rememberCarPhotoPicker(repo: GarageRepository, onSave: suspend (Bit
     rememberPicturePicker(
         repo = repo,
         title = "Your real car",
-        note = "Leave a little room on both sides of the car, because trading cards cut off the edges. The photo is kept on this " +
-            "phone and in your own Drive backup, without its location. Friends don't get it unless you turn that on.",
+        note = "Trading cards cut off the sides of a wide photo, so leave a little room there. A tall photo is shown whole. It's " +
+            "kept on this phone and in your own Drive backup, without its location. Friends don't get it unless you turn that on.",
         art = null,
+        canBeTall = true,
         onSave = onSave
     )
 
@@ -163,21 +196,22 @@ internal fun FlipCard(
 
 @Composable
 private fun PhotoSide(photo: CarPhoto?, onPick: () -> Unit, onRemove: (() -> Unit)?) {
+    val image = photo?.image
+    val soft = rememberSoftCopy(image)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 9f)
+            .aspectRatio(if (image?.isTall == true) TALL_SIDE else 16f / 9f)
             .background(GaragePanel)
     ) {
-        val image = photo?.image
         if (image != null) {
             Canvas(
                 Modifier
                     .matchParentSize()
                     .semantics { contentDescription = "Photo of the real car" }
                     .testTag("garage_photo")
-            ) { drawFitted(image) }
+            ) { drawWhole(image, soft) }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -265,4 +299,7 @@ private fun CornerIcon(icon: ImageVector, modifier: Modifier) {
 }
 
 private const val FLIP_MS = 450
+
+/** Tall enough to show a 9:16 photo big, and short enough to keep the level in view. */
+private const val TALL_SIDE = 4f / 5f
 private val OnPhoto = Color(0x99000000)

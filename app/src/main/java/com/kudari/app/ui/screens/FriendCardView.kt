@@ -183,7 +183,8 @@ private fun CardPictureBox(card: FriendCard, art: CarArt?, scene: ImageBitmap?, 
         // The scene is wider than the card, so its sides are cut off and the car in the middle is bigger.
         val size = Modifier.requiredSize(height * 16 / 9, height)
         if (scene != null) {
-            GarageStage(art, size) { drawMiddle(scene) }
+            val soft = rememberSoftCopy(scene)
+            GarageStage(art, size) { if (soft != null) drawWhole(scene, soft) else drawMiddle(scene) }
         } else {
             GarageScene(GarageBackground.shared(card.backgroundKey), art, size)
         }

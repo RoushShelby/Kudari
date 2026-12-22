@@ -267,6 +267,17 @@ class GarageRepositoryTest {
         assertEquals("friends see its own chibi car", FriendLook(preset.key), garage.friendLook(both))
     }
 
+    @Test fun aPhotoIsWideOrTall() = runTest {
+        val square = Bitmap.createBitmap(900, 900, Bitmap.Config.ARGB_8888)
+        val car = (garage.addPhotoCar(square, SceneCrop(tall = true), "Mine") as GarageRepository.AddResult.Added).car
+        fun size() = BitmapFactory.decodeFile(garage.photoFile(car.id)!!.path).let { it.width to it.height }
+        assertEquals(720 to 1280, size())
+        val card = garage.carForDrive("")!!.art!!
+        assertEquals("the drive card shows it whole", 720 to 1280, card.width to card.height)
+        assertTrue(garage.savePhoto(car.id, square, SceneCrop()))
+        assertEquals(1280 to 720, size())
+    }
+
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aPhotoCarComesBackFromTheBackup() = runTest {

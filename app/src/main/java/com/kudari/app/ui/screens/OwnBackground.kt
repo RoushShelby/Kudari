@@ -6,12 +6,16 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.FilterQuality
@@ -106,6 +111,7 @@ internal fun rememberPicturePicker(
     title: String,
     note: String,
     art: CarArt?,
+    canBeTall: Boolean = false,
     onSave: suspend (Bitmap, SceneCrop) -> Boolean
 ): () -> Unit {
     val context = LocalContext.current
@@ -119,7 +125,7 @@ internal fun rememberPicturePicker(
     }
     picture?.let { chosen ->
         FullScreen(title = title, onDismiss = { picture = null }) {
-            PositionPicture(chosen, art, note) { crop ->
+            PositionPicture(chosen, art, note, canBeTall) { crop ->
                 if (onSave(chosen, crop)) {
                     picture = null
                 } else {
@@ -143,12 +149,30 @@ internal fun DrawScope.drawCrop(image: ImageBitmap, crop: SceneCrop) {
     )
 }
 
-/** Move and zoom [picture] in its frame. With [art], the car stands in front of it as in every scene. */
+/** The [crop] of [image], wide or tall. */
 @Composable
-internal fun PositionPicture(picture: Bitmap, art: CarArt?, note: String, onSave: suspend (SceneCrop) -> Unit) {
+internal fun CropFrame(image: ImageBitmap, crop: SceneCrop, modifier: Modifier = Modifier) {
+    val frame = if (crop.tall) Modifier.height(TALL_FRAME) else Modifier.fillMaxWidth()
+    Canvas(frame.aspectRatio(crop.ratio).then(modifier)) { drawCrop(image, crop) }
+}
+
+private val TALL_FRAME = 420.dp
+
+/**
+ * Move and zoom [picture] in its frame. With [art], the car stands in front of it as in every scene.
+ * The frame is wide (16:9). With [canBeTall] the driver can also pick a tall one (9:16).
+ */
+@Composable
+internal fun PositionPicture(
+    picture: Bitmap,
+    art: CarArt?,
+    note: String,
+    canBeTall: Boolean = false,
+    onSave: suspend (SceneCrop) -> Unit
+) {
     val scope = rememberCoroutineScope()
     val image = remember(picture) { picture.asImageBitmap() }
-    var crop by remember(picture) { mutableStateOf(SceneCrop()) }
+    var crop by remember(picture) { mutableStateOf(SceneCrop(tall = canBeTall && picture.height > picture.width)) }
     var saving by remember { mutableStateOf(false) }
     Column(
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -156,19 +180,25 @@ internal fun PositionPicture(picture: Bitmap, art: CarArt?, note: String, onSave
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     ) {
-        GarageStage(
-            art,
-            Modifier
-                .clip(kudariShape(16.dp))
-                .pointerInput(picture) {
-                    detectTransformGestures { _, pan, zoomBy, _ ->
-                        crop = crop.moved(pan.x / size.width, pan.y / size.height, zoomBy, picture.width, picture.height)
-                    }
+        if (canBeTall) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GarageChip("Wide 16:9", !crop.tall, "photo_wide") { crop = SceneCrop() }
+                GarageChip("Tall 9:16", crop.tall, "photo_tall") { crop = SceneCrop(tall = true) }
+            }
+        }
+        val frame = Modifier
+            .clip(kudariShape(16.dp))
+            .pointerInput(picture) {
+                detectTransformGestures { _, pan, zoomBy, _ ->
+                    crop = crop.moved(pan.x / size.width, pan.y / size.height, zoomBy, picture.width, picture.height)
                 }
-                .semantics { contentDescription = if (art == null) "Your picture" else "Your picture behind the car" }
-                .testTag("own_bg_frame")
-        ) {
-            drawCrop(image, crop)
+            }
+            .semantics { contentDescription = if (art == null) "Your picture" else "Your picture behind the car" }
+            .testTag("own_bg_frame")
+        if (art == null) {
+            CropFrame(image, crop, Modifier.align(Alignment.CenterHorizontally).then(frame))
+        } else {
+            GarageStage(art, frame) { drawCrop(image, crop) }
         }
         Text("Drag the picture to move it. Pinch or use the slider to zoom.", color = GarageMuted)
         Slider(

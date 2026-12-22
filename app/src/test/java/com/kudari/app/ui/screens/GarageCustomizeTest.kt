@@ -151,6 +151,20 @@ class GarageCustomizeTest {
         assertTrue("shows a higher part of the picture", saved!!.y < 0.5f)
     }
 
+    @Test fun aRealPhotoCanBeWideOrTall() {
+        val picture = Bitmap.createBitmap(900, 1600, Bitmap.Config.ARGB_8888)
+        var saved: SceneCrop? = null
+        compose.setContent { PositionPicture(picture, art = null, note = "", canBeTall = true) { saved = it } }
+        compose.onNodeWithTag("own_bg_save").performScrollTo().performClick()
+        compose.waitUntil(5_000) { saved != null }
+        assertTrue("a tall picture starts tall", saved!!.tall)
+        saved = null
+        compose.onNodeWithTag("photo_wide").performScrollTo().performClick()
+        compose.onNodeWithTag("own_bg_save").performScrollTo().performClick()
+        compose.waitUntil(5_000) { saved != null }
+        assertFalse(saved!!.tall)
+    }
+
     @Test fun aTapTurnsTheCarOverToItsPhoto() {
         addCar()
         val id = garage.store.activeCarId!!

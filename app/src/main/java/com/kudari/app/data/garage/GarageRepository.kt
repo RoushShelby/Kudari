@@ -258,7 +258,11 @@ class GarageRepository(
     private suspend fun keepCrop(picture: Bitmap, crop: SceneCrop, keep: (ByteArray) -> Unit): Boolean = withContext(Dispatchers.IO) {
         try {
             val part = crop.window(picture.width, picture.height)
-            val scene = Bitmap.createBitmap(SCENE_WIDTH_PX, SCENE_HEIGHT_PX, Bitmap.Config.ARGB_8888)
+            val scene = Bitmap.createBitmap(
+                if (crop.tall) SCENE_HEIGHT_PX else SCENE_WIDTH_PX,
+                if (crop.tall) SCENE_WIDTH_PX else SCENE_HEIGHT_PX,
+                Bitmap.Config.ARGB_8888
+            )
             Canvas(scene).apply {
                 // A see-through picture gets black behind it, as a JPEG would give it.
                 drawColor(Color.BLACK)
@@ -490,7 +494,7 @@ class GarageRepository(
             ?: return@withContext null
         val level = (observeProgress().first()[car.id] ?: GarageXp.EMPTY).level
         val photo = if (car.photoFirst) loadPhoto(car.id) else null
-        val art = photo?.let { roundedPhoto(it, SCENE_WIDTH_PX, SCENE_HEIGHT_PX, corner = 48f, border = 0f) }
+        val art = photo?.let { roundedPhoto(it, it.width, it.height, corner = 48f, border = 0f) }
             ?: loadArt(car.id)
         DriveCardCar(car.name, level, art, isPhoto = photo != null)
     }
@@ -699,10 +703,14 @@ class GarageRepository(
             return out
         }
 
-        /** A small framed photo for the map, in the same square as [squareMarker]. */
-        private fun photoMarker(photo: Bitmap): Bitmap = squareMarker(
-            roundedPhoto(photo, MARKER_PX, MARKER_PX * 3 / 4, corner = 28f, border = 7f), MARKER_PX
-        )
+        /** A small framed photo for the map, wide or tall, in the same square as [squareMarker]. */
+        private fun photoMarker(photo: Bitmap): Bitmap {
+            val short = MARKER_PX * 3 / 4
+            val tall = photo.height > photo.width
+            return squareMarker(
+                roundedPhoto(photo, if (tall) short else MARKER_PX, if (tall) MARKER_PX else short, corner = 28f, border = 7f), MARKER_PX
+            )
+        }
 
         /** The middle of [photo] with round corners and a white [border]. */
         private fun roundedPhoto(photo: Bitmap, width: Int, height: Int, corner: Float, border: Float): Bitmap {

@@ -1187,13 +1187,14 @@ private fun AddCarForm(
             CarSource.OWN -> cutOut != null
         }
         if (source == CarSource.PHOTO && realPhoto != null) {
-            Canvas(
+            CropFrame(
+                realPhoto.image,
+                realPhoto.crop,
                 Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .align(Alignment.CenterHorizontally)
                     .clip(kudariShape(16.dp))
                     .semantics { contentDescription = "Your car" }
-            ) { drawCrop(realPhoto.image, realPhoto.crop) }
+            )
         } else if (showForm) {
             GarageScene(background, if (ownCar) ownArt else presetArt, Modifier.clip(kudariShape(16.dp)))
         }

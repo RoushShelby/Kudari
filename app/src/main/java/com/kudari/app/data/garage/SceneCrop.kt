@@ -1,17 +1,20 @@
 package com.kudari.app.data.garage
 
 /**
- * The 16:9 part of a picture that becomes a Garage background. [x] and [y] are its middle as a share
+ * The part of a picture that becomes a Garage background or the photo of a car. [x] and [y] are its middle as a share
  * of the picture, and [zoom] 1 is the biggest part that fits.
  */
-data class SceneCrop(val x: Float = 0.5f, val y: Float = 0.5f, val zoom: Float = 1f) {
+data class SceneCrop(val x: Float = 0.5f, val y: Float = 0.5f, val zoom: Float = 1f, val tall: Boolean = false) {
+    /** Width over height: 16:9, or 9:16 for a [tall] photo of the real car. Backgrounds are always wide. */
+    val ratio: Float get() = if (tall) 1 / RATIO else RATIO
+
     /** In pixels of the picture. */
     data class Window(val left: Float, val top: Float, val width: Float, val height: Float)
 
     /** The part of a [pictureWidth] by [pictureHeight] picture. It never goes over the edges. */
     fun window(pictureWidth: Int, pictureHeight: Int): Window {
-        val width = minOf(pictureWidth.toFloat(), pictureHeight * RATIO) / zoom.coerceIn(1f, MAX_ZOOM)
-        val height = width / RATIO
+        val width = minOf(pictureWidth.toFloat(), pictureHeight * ratio) / zoom.coerceIn(1f, MAX_ZOOM)
+        val height = width / ratio
         return Window(
             left = (x * pictureWidth - width / 2).coerceIn(0f, pictureWidth - width),
             top = (y * pictureHeight - height / 2).coerceIn(0f, (pictureHeight - height).coerceAtLeast(0f)),
