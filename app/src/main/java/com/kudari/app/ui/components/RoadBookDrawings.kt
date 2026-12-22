@@ -293,7 +293,7 @@ internal fun tightestCorners(corners: List<RoadCorner>, most: Int = 6): List<Roa
     return picked
 }
 
-/** A drive's route in gray, with the roads it found lit up in their colors. */
+/** A drive's route in gray, with the roads it found in their colors. */
 @Composable
 fun DriveFindsPicture(finds: DriveFinds, route: RoadLine, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
@@ -303,11 +303,10 @@ fun DriveFindsPicture(finds: DriveFinds, route: RoadLine, modifier: Modifier = M
         drawPath(fit.path(listOf(route)), scheme.outline, style = round(4.dp.toPx()))
         // Only what this drive covered: later drives may have added more of the same road.
         for (find in finds.roads.asReversed()) {
-            val lit = fit.path(find.driven)
+            val found = fit.path(find.driven)
             val color = find.entry.tier.color
-            drawPath(lit, color.copy(alpha = 0.18f), style = round(20.dp.toPx()))
-            drawPath(lit, color.copy(alpha = 0.3f), style = round(11.dp.toPx()))
-            drawPath(lit, color, style = round(5.dp.toPx()))
+            drawPath(found, Color.Black.copy(alpha = 0.55f), style = round(8.dp.toPx()))
+            drawPath(found, color, style = round(5.dp.toPx()))
         }
         fun end(i: Int, color: Color) {
             val at = fit.at(route.lats[i], route.lngs[i])

@@ -285,7 +285,7 @@ private fun RoadBookMap(book: RoadBook, useMetric: Boolean, onRoad: (RoadEntry) 
     // Twisty roads last, so they end up on top.
     val lines = remember(book) {
         book.roads.sortedBy { it.tier }.flatMap { road ->
-            road.driven.map { MapRoad(it.lats, it.lngs, road.tier.color, glows = road.tier == RoadTier.TOUGE) }
+            road.driven.map { MapRoad(it.lats, it.lngs, road.tier.color) }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxHeight()) {
