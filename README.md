@@ -55,7 +55,8 @@ Kudari is designed by me, with ideas from family and friends. The code is writte
 - **Trip stats**: distance, elapsed time, max and average speed, and speeding graphs.
 - **Replays** that redraw a trip on the map, with a scrubber you can drag to any point.
 - **Rename and delete** any trip.
-- **Share card**: save or share a picture of a trip in four styles, light or dark.
+- **Share card**: save or share a picture of a trip in four styles, light or dark. Pick its stats, background and colors, and show your Garage car on it. Foil and holofoil finishes unlock as the car levels up.
+- **Customize the Garage**: choose what it shows and in which order, and style the card your friends get.
 - **GPX export and import** for trips and rally stages.
 - Drives under 10 seconds or 50 m aren't saved.
 

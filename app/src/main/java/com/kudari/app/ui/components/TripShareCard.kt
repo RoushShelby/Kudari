@@ -640,9 +640,9 @@ fun TripShareDialog(
         onDismiss()
     }
 
-    // On a phone held sideways everything scrolls. Otherwise the card and the buttons stay in place.
+    // On a small phone, or one held sideways, everything scrolls. Otherwise the card and the buttons stay in place.
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
-    val short = screenHeight < 480.dp
+    val short = screenHeight < 700.dp
 
     Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
@@ -663,7 +663,7 @@ fun TripShareDialog(
                 // The card stays in view while it is being changed.
                 Box(
                     modifier = Modifier
-                        .heightIn(max = if (short) 420.dp else if (customizing) minOf(260.dp, screenHeight * 0.32f) else minOf(420.dp, screenHeight * 0.48f))
+                        .heightIn(max = if (customizing) 260.dp else minOf(420.dp, maxOf(screenHeight, 700.dp) * 0.48f))
                         .aspectRatio(TripCardRenderer.WIDTH / TripCardRenderer.HEIGHT.toFloat())
                         .align(Alignment.CenterHorizontally)
                 ) {
