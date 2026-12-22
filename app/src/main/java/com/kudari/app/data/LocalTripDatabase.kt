@@ -1,6 +1,8 @@
 package com.kudari.app.data
 
 import android.content.Context
+import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -10,6 +12,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import com.kudari.app.data.garage.GarageCarDao
+import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.RoutePointSample
 import com.kudari.app.model.SpeedSample
@@ -43,7 +47,10 @@ data class LocalTripEntity(
     val routePointsJson: String,
     val createdAtMs: Long,
     val updatedAtMs: Long,
-    val syncedToCloud: Boolean
+    val syncedToCloud: Boolean,
+    /** The Garage car this drive was driven in, or empty when none was picked. */
+    @ColumnInfo(defaultValue = "")
+    val vehicleId: String = ""
 )
 
 @Dao
@@ -82,9 +89,16 @@ interface LocalTripDao {
     suspend fun deleteTripById(tripId: String)
 }
 
-@Database(entities = [LocalTripEntity::class], version = 1, exportSchema = true)
+@Database(
+    entities = [LocalTripEntity::class, GarageCarEntity::class],
+    version = 2,
+    exportSchema = true,
+    // 1 -> 2: the Garage (garage_cars table) and local_trips.vehicleId. Existing drives keep an empty vehicleId.
+    autoMigrations = [AutoMigration(from = 1, to = 2)]
+)
 abstract class KudariDatabase : RoomDatabase() {
     abstract fun localTripDao(): LocalTripDao
+    abstract fun garageCarDao(): GarageCarDao
 
     companion object {
         @Volatile
@@ -157,7 +171,8 @@ fun LocalTripEntity.toDriveTrip(): DriveTrip {
         speedSamples = speedMaps,
         routePoints = routeMaps,
         createdAt = Timestamp(Date(createdAtMs)),
-        updatedAt = Timestamp(Date(updatedAtMs))
+        updatedAt = Timestamp(Date(updatedAtMs)),
+        vehicleId = vehicleId
     )
 }
 
@@ -189,7 +204,8 @@ fun DriveTrip.toLocalEntity(
         routePointsJson = encodeRoutePointsJson(parsedRoutePoints()),
         createdAtMs = createdMs,
         updatedAtMs = updatedMs,
-        syncedToCloud = syncedToCloud
+        syncedToCloud = syncedToCloud,
+        vehicleId = vehicleId
     )
 }
 

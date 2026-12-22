@@ -84,6 +84,8 @@ jobs:
         run: |
           if [ -n "$(git status --porcelain app/schemas)" ]; then
             git status --porcelain app/schemas
+            # Print the new schema too, for anyone who can read the log but not download artifacts.
+            git ls-files --others --modified app/schemas | while read -r f; do echo "----- $f"; cat "$f"; done
             echo "::error::Room schema changed. Download the room-schema artifact and commit app/schemas."
             exit 1
           fi

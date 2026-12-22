@@ -506,7 +506,9 @@ data class DriveTrip(
     val speedSamples: List<Map<String, Any>> = emptyList(),
     val routePoints: List<Map<String, Any>> = emptyList(),
     val createdAt: Timestamp? = null,
-    val updatedAt: Timestamp? = null
+    val updatedAt: Timestamp? = null,
+    /** The Garage car this drive was driven in, or empty when none was picked. */
+    val vehicleId: String = ""
 ) {
     fun parsedSpeedSamples(): List<SpeedSample> =
         speedSamples.map { SpeedSample.fromMap(it) }

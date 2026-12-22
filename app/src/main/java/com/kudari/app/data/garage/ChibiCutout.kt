@@ -1,0 +1,296 @@
+package com.kudari.app.data.garage
+
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * Cuts a car out of an image that sits on one flat studio backdrop, such as the chibi renders
+ * the Gemini app makes from the Chibi Car Studio prompt. Runs on the phone with plain pixel math:
+ * no network, no model download.
+ *
+ * The backdrop color is not fixed. It is read from the image's edges, so a yellow, blue or gray
+ * studio all work. The backdrop is flood-filled in from the edges, so a part of the car that
+ * happens to match the backdrop is kept as long as the car's outline encloses it. The soft
+ * contact shadow under the car is kept as a see-through dark shadow instead of a colored smear.
+ *
+ * Pixels are ARGB ints, row by row, as `Bitmap.getPixels` gives them.
+ */
+object ChibiCutout {
+
+    /** Within this RGB distance of the backdrop, a pixel is backdrop. */
+    internal const val HARD_DISTANCE = 44.0
+
+    /** Between HARD and this distance, an edge pixel is partly see-through (anti-aliasing). */
+    internal const val SOFT_DISTANCE = 120.0
+
+    /** At least this share of the edge samples must match the backdrop for it to count as flat. */
+    internal const val MIN_FLAT_EDGE_SHARE = 0.6
+
+    /** Pixels this close to the removed backdrop get its tint taken out. */
+    internal const val SPILL_BAND = 3
+
+    class Result(
+        val width: Int,
+        val height: Int,
+        /** ARGB pixels of the car on a transparent background, cropped to the car plus a margin. */
+        val pixels: IntArray,
+        /** The backdrop color that was removed, opaque ARGB. */
+        val backdrop: Int
+    )
+
+    enum class Failure {
+        /** The image's edges are not one flat color, so there is no studio backdrop to remove. */
+        NO_FLAT_BACKDROP,
+        /** Almost nothing, or almost everything, matched the backdrop. */
+        NO_SUBJECT
+    }
+
+    sealed interface Outcome {
+        data class Cut(val result: Result) : Outcome
+        data class Failed(val reason: Failure) : Outcome
+    }
+
+    /**
+     * The backdrop color, read from a ring of pixels along the image's edges, or null when the
+     * edges are not one flat color.
+     */
+    fun detectBackdrop(pixels: IntArray, width: Int, height: Int): Int? {
+        require(pixels.size == width * height) { "pixels must be width x height" }
+        if (width < 8 || height < 8) return null
+        val samples = ArrayList<Int>()
+        val ring = max(1, min(width, height) / 100)
+        val stepX = max(1, width / 160)
+        val stepY = max(1, height / 160)
+        for (r in 0 until ring) {
+            var x = 0
+            while (x < width) {
+                samples += pixels[r * width + x]
+                samples += pixels[(height - 1 - r) * width + x]
+                x += stepX
+            }
+            var y = 0
+            while (y < height) {
+                samples += pixels[y * width + r]
+                samples += pixels[y * width + (width - 1 - r)]
+                y += stepY
+            }
+        }
+        val reds = samples.map { red(it) }.sorted()
+        val greens = samples.map { green(it) }.sorted()
+        val blues = samples.map { blue(it) }.sorted()
+        val mid = samples.size / 2
+        val bg = argb(255, reds[mid], greens[mid], blues[mid])
+        val flat = samples.count { distance(it, bg) < HARD_DISTANCE }
+        return if (flat >= samples.size * MIN_FLAT_EDGE_SHARE) bg else null
+    }
+
+    fun cut(pixels: IntArray, width: Int, height: Int): Outcome {
+        val bg = detectBackdrop(pixels, width, height) ?: return Outcome.Failed(Failure.NO_FLAT_BACKDROP)
+        val n = width * height
+        // 0 = keep, 1 = backdrop, 2 = shadow. Filled in from the edges through backdrop or shadow pixels.
+        val kind = ByteArray(n)
+        val shadowAlpha = FloatArray(n)
+        val queue = IntArray(n)
+        var head = 0
+        var tail = 0
+
+        fun visit(i: Int) {
+            if (kind[i] != 0.toByte()) return
+            val p = pixels[i]
+            if (distance(p, bg) < HARD_DISTANCE) {
+                kind[i] = 1
+            } else {
+                val a = shadowOpacity(p, bg) ?: return
+                kind[i] = 2
+                shadowAlpha[i] = a
+            }
+            queue[tail++] = i
+        }
+
+        for (x in 0 until width) {
+            visit(x)
+            visit((height - 1) * width + x)
+        }
+        for (y in 0 until height) {
+            visit(y * width)
+            visit(y * width + width - 1)
+        }
+        while (head < tail) {
+            val i = queue[head++]
+            val x = i % width
+            val y = i / width
+            if (x > 0) visit(i - 1)
+            if (x < width - 1) visit(i + 1)
+            if (y > 0) visit(i - width)
+            if (y < height - 1) visit(i + width)
+        }
+
+        val removed = tail
+        if (removed < n * 0.15 || removed > n * 0.98) return Outcome.Failed(Failure.NO_SUBJECT)
+
+        // How many steps each kept pixel is from the removed backdrop, up to SPILL_BAND.
+        val near = ByteArray(n)
+        var frontier = IntArray(0)
+        run {
+            val first = ArrayList<Int>()
+            for (i in 0 until n) if (kind[i] == 0.toByte() && touchesBackdrop(kind, i, width, height)) {
+                near[i] = 1
+                first += i
+            }
+            frontier = first.toIntArray()
+        }
+        for (step in 2..SPILL_BAND) {
+            val next = ArrayList<Int>()
+            for (i in frontier) {
+                val x = i % width
+                val y = i / width
+                for (j in intArrayOf(if (x > 0) i - 1 else -1, if (x < width - 1) i + 1 else -1, if (y > 0) i - width else -1, if (y < height - 1) i + width else -1)) {
+                    if (j >= 0 && kind[j] == 0.toByte() && near[j] == 0.toByte()) {
+                        near[j] = step.toByte()
+                        next += j
+                    }
+                }
+            }
+            frontier = next.toIntArray()
+        }
+
+        val out = IntArray(n)
+        for (i in 0 until n) {
+            out[i] = when (kind[i].toInt()) {
+                1 -> 0
+                2 -> argb((shadowAlpha[i] * 255).roundToInt(), 0, 0, 0)
+                else -> {
+                    val p = pixels[i]
+                    val step = near[i].toInt()
+                    when {
+                        step == 1 -> despill(edgePixel(p, bg), bg, 1.0)
+                        step > 1 -> despill(p or OPAQUE, bg, 1.0 - (step - 1).toDouble() / SPILL_BAND)
+                        else -> p or OPAQUE
+                    }
+                }
+            }
+        }
+        return Outcome.Cut(crop(out, width, height, bg))
+    }
+
+    /**
+     * How dark a shadow this pixel is (0..1 opacity), when it is the backdrop color darkened, or
+     * null when it is something else. Very dark pixels are left alone: they are more likely tires
+     * or dark paint than shadow.
+     */
+    internal fun shadowOpacity(p: Int, bg: Int): Float? {
+        val br = red(bg).toDouble()
+        val bgG = green(bg).toDouble()
+        val bb = blue(bg).toDouble()
+        val bgLen2 = br * br + bgG * bgG + bb * bb
+        if (bgLen2 < 1.0) return null
+        val pr = red(p).toDouble()
+        val pg = green(p).toDouble()
+        val pb = blue(p).toDouble()
+        val pLen2 = pr * pr + pg * pg + pb * pb
+        if (pLen2 < 1.0) return null
+        val dot = pr * br + pg * bgG + pb * bb
+        val s = dot / bgLen2
+        if (s < 0.04 || s > 1.0) return null
+        // Same hue as the backdrop, only darker. Neutral dark pixels (tires, black paint) are not.
+        val cos = dot / sqrt(pLen2 * bgLen2)
+        if (cos < 0.985) return null
+        // In deep shadow the hue gets unreliable; there it must still show some of the backdrop's color.
+        val chroma = max(red(p), max(green(p), blue(p))) - min(red(p), min(green(p), blue(p)))
+        if (s < 0.2 && chroma < 14) return null
+        return ((1.0 - s) * 0.9).coerceIn(0.0, 0.75).toFloat()
+    }
+
+    private fun touchesBackdrop(kind: ByteArray, i: Int, width: Int, height: Int): Boolean {
+        val x = i % width
+        val y = i / width
+        return (x > 0 && kind[i - 1] == ONE) ||
+            (x < width - 1 && kind[i + 1] == ONE) ||
+            (y > 0 && kind[i - width] == ONE) ||
+            (y < height - 1 && kind[i + width] == ONE)
+    }
+
+    /**
+     * An outline pixel is a blend of the car and the backdrop. Its opacity follows how far it is
+     * from the backdrop color, and the backdrop's share is taken back out of its color so the car
+     * keeps no colored fringe.
+     */
+    internal fun edgePixel(p: Int, bg: Int): Int {
+        val d = distance(p, bg)
+        if (d >= SOFT_DISTANCE) return p or OPAQUE
+        val a = ((d - HARD_DISTANCE) / (SOFT_DISTANCE - HARD_DISTANCE)).coerceIn(0.15, 1.0)
+        fun unmix(c: Int, b: Int) = ((c - (1 - a) * b) / a).roundToInt().coerceIn(0, 255)
+        return argb(
+            (a * 255).roundToInt(),
+            unmix(red(p), red(bg)),
+            unmix(green(p), green(bg)),
+            unmix(blue(p), blue(bg))
+        )
+    }
+
+    /**
+     * Takes the backdrop's tint back out of a pixel near the outline, where the studio color
+     * bleeds onto the car. Only the part of the color that leans toward the backdrop's hue is
+     * removed, and only by [strength], so deliberate colors on the car survive.
+     */
+    internal fun despill(p: Int, bg: Int, strength: Double): Int {
+        val bgMean = (red(bg) + green(bg) + blue(bg)) / 3.0
+        val ur = red(bg) - bgMean
+        val ug = green(bg) - bgMean
+        val ub = blue(bg) - bgMean
+        val uLen = sqrt(ur * ur + ug * ug + ub * ub)
+        if (uLen < 1.0) return p
+        val mean = (red(p) + green(p) + blue(p)) / 3.0
+        val cr = red(p) - mean
+        val cg = green(p) - mean
+        val cb = blue(p) - mean
+        val along = (cr * ur + cg * ug + cb * ub) / uLen
+        if (along <= 0.0) return p
+        val k = along * strength / uLen
+        fun ch(c: Int, u: Double) = (c - k * u).roundToInt().coerceIn(0, 255)
+        return argb(alpha(p), ch(red(p), ur), ch(green(p), ug), ch(blue(p), ub))
+    }
+
+    private fun crop(px: IntArray, width: Int, height: Int, bg: Int): Result {
+        var minX = width
+        var minY = height
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until height) for (x in 0 until width) {
+            if (alpha(px[y * width + x]) > 24) {
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+            }
+        }
+        val margin = (max(maxX - minX, maxY - minY) * 0.03).roundToInt()
+        val x0 = max(0, minX - margin)
+        val y0 = max(0, minY - margin)
+        val x1 = min(width - 1, maxX + margin)
+        val y1 = min(height - 1, maxY + margin)
+        val w = x1 - x0 + 1
+        val h = y1 - y0 + 1
+        val out = IntArray(w * h)
+        for (y in 0 until h) System.arraycopy(px, (y0 + y) * width + x0, out, y * w, w)
+        return Result(w, h, out, bg)
+    }
+
+    private const val OPAQUE = 0xFF000000.toInt()
+    private const val ONE: Byte = 1
+
+    internal fun alpha(c: Int) = (c ushr 24) and 0xFF
+    internal fun red(c: Int) = (c shr 16) and 0xFF
+    internal fun green(c: Int) = (c shr 8) and 0xFF
+    internal fun blue(c: Int) = c and 0xFF
+    internal fun argb(a: Int, r: Int, g: Int, b: Int) = (a shl 24) or (r shl 16) or (g shl 8) or b
+
+    internal fun distance(a: Int, b: Int): Double {
+        val dr = (red(a) - red(b)).toDouble()
+        val dg = (green(a) - green(b)).toDouble()
+        val db = (blue(a) - blue(b)).toDouble()
+        return sqrt(dr * dr + dg * dg + db * db)
+    }
+}

@@ -19,6 +19,9 @@ class BackupRulesTest {
     "sharedpref:kudari_google_account.xml",
     "sharedpref:kudari_known_speed_limits.xml",
     "sharedpref:kudari_last_location.xml",
+    // Garage car pictures and settings.
+    "file:garage/",
+    "sharedpref:kudari_garage.xml",
   )
 
   private fun excludes(file: String, parentTag: String): Set<String> {

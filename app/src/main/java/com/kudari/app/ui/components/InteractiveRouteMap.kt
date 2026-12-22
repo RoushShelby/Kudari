@@ -64,6 +64,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.painter.Painter
@@ -85,6 +86,8 @@ import androidx.compose.ui.unit.dp
 import com.kudari.app.data.GpsTelemetryManager
 import com.kudari.app.data.LiveMotionSmoother
 import com.kudari.app.data.MapTileCache
+import com.kudari.app.data.garage.markerFacesRight
+import com.kudari.app.data.garage.rememberGarageMarker
 import com.kudari.app.model.CongestionLevel
 import com.kudari.app.model.DestinationSuggestion
 import com.kudari.app.model.GeoPointData
@@ -1330,6 +1333,9 @@ private fun LiveMapOverlayCanvas(
     val dashPhaseState = remember { mutableFloatStateOf(0f) }
     // "Remove animations" in Android settings: the pulse and dashes stay still.
     val reduceMotion = rememberReduceMotion()
+    // The Garage car picked as the map marker, or null for the classic dot.
+    val garageMarkerState = rememberGarageMarker()
+    val markerFacing = remember { booleanArrayOf(false) }
     // Parked with no route on screen, nothing needs to move: the loop idles without touching
     // state, so the overlay stops redrawing until the car moves or a route appears.
     val hasRouteState = rememberUpdatedState(routeOptions.isNotEmpty())
@@ -1674,16 +1680,49 @@ private fun LiveMapOverlayCanvas(
             reusableConePath.close()
             drawPath(path = reusableConePath, color = ElectricCyan.copy(alpha = 0.28f))
 
-            drawCircle(
-                color = InkPrimary.copy(alpha = 0.2f),
-                radius = 12.dp.toPx(),
-                center = Offset(gpsOff.x, gpsOff.y + 1.5.dp.toPx())
-            )
-            drawCircle(color = Color.White, radius = 10.dp.toPx(), center = gpsOff)
-            drawCircle(color = ElectricCyan, radius = 6.5.dp.toPx(), center = gpsOff)
+            val garageMarker = garageMarkerState.value
+            if (garageMarker != null) {
+                drawGarageMarker(garageMarker, gpsOff, heading - mapBearing, markerFacing)
+            } else {
+                drawCircle(
+                    color = InkPrimary.copy(alpha = 0.2f),
+                    radius = 12.dp.toPx(),
+                    center = Offset(gpsOff.x, gpsOff.y + 1.5.dp.toPx())
+                )
+                drawCircle(color = Color.White, radius = 10.dp.toPx(), center = gpsOff)
+                drawCircle(color = ElectricCyan, radius = 6.5.dp.toPx(), center = gpsOff)
+            }
         }
     }
 }
+
+/**
+ * The Garage car drawn upright at the driver's position, mirrored to face the way it is moving
+ * on screen. The heading cone under it still shows the exact direction.
+ */
+private fun DrawScope.drawGarageMarker(
+    image: androidx.compose.ui.graphics.ImageBitmap,
+    center: Offset,
+    screenHeadingDeg: Double,
+    facing: BooleanArray
+) {
+    facing[0] = markerFacesRight(screenHeadingDeg, facing[0])
+    val side = GARAGE_MARKER_DP.dp.toPx()
+    val half = side / 2f
+    val dstOffset = androidx.compose.ui.unit.IntOffset((center.x - half).roundToInt(), (center.y - half).roundToInt())
+    val dstSize = androidx.compose.ui.unit.IntSize(side.roundToInt(), side.roundToInt())
+    scale(scaleX = if (facing[0]) -1f else 1f, scaleY = 1f, pivot = center) {
+        drawImage(
+            image = image,
+            dstOffset = dstOffset,
+            dstSize = dstSize,
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
+        )
+    }
+}
+
+/** Width of the Garage car marker on the map. */
+private const val GARAGE_MARKER_DP = 52f
 
 private fun DrawScope.drawPoiOverlayPass(
     nc: android.graphics.Canvas,

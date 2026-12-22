@@ -1,0 +1,47 @@
+package com.kudari.app.data.garage
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** What the map draws at the driver's position. */
+enum class MapMarkerMode {
+    /** The Garage car being driven, falling back to the dot when there is none. */
+    CAR,
+    /** Kudari's classic cyan dot. */
+    DOT;
+
+    companion object {
+        fun fromKey(key: String?): MapMarkerMode = entries.firstOrNull { it.name == key } ?: CAR
+    }
+}
+
+/** Small Garage settings: which car is being driven and what the map marker shows. */
+class GarageStore(context: Context) {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** The car new drives are logged to and the map marker shows, or null for none. */
+    var activeCarId: String?
+        get() = prefs.getString(KEY_ACTIVE_CAR, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit().putString(KEY_ACTIVE_CAR, value).apply()
+        }
+
+    var markerMode: MapMarkerMode
+        get() = MapMarkerMode.fromKey(prefs.getString(KEY_MARKER_MODE, null))
+        set(value) {
+            prefs.edit().putString(KEY_MARKER_MODE, value.name).apply()
+        }
+
+    companion object {
+        const val PREFS_NAME = "kudari_garage"
+        private const val KEY_ACTIVE_CAR = "active_car_id"
+        private const val KEY_MARKER_MODE = "map_marker_mode"
+
+        /**
+         * A newly added car becomes the car being driven, and the map marker switches to it, so
+         * it shows up on the map straight away. The classic dot stays one tap away.
+         */
+        const val NEW_CAR_BECOMES_MARKER = true
+    }
+}

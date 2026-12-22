@@ -2,6 +2,7 @@ package com.kudari.app.data
 
 import android.content.Context
 import android.util.Log
+import com.kudari.app.data.garage.GarageStore
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.DriverPreferences
 import com.kudari.app.model.MapStyle
@@ -123,7 +124,9 @@ class TripRepository(
                 speedSamples = downsample(speedSamples, MAX_SAVED_SPEED_SAMPLES).map { it.toFirestoreMap() },
                 routePoints = downsample(routePoints, MAX_SAVED_ROUTE_POINTS).map { it.toFirestoreMap() },
                 createdAt = nowTs,
-                updatedAt = nowTs
+                updatedAt = nowTs,
+                // Logged to the Garage car picked as the one being driven, if any.
+                vehicleId = GarageStore(appContext).activeCarId.orEmpty()
             )
             localTripDao.upsertTrip(trip.toLocalEntity(syncedToCloud = false, nowMs = nowMs))
 
@@ -461,6 +464,7 @@ class TripRepository(
             .put("routePoints", runCatching { JSONArray(routePointsJson) }.getOrElse { JSONArray() })
             .put("createdAtMs", createdAtMs)
             .put("updatedAtMs", updatedAtMs)
+            .put("vehicleId", vehicleId)
 
         fun JSONObject.toLocalTripEntity(): LocalTripEntity {
             val id = getString("id")
@@ -487,7 +491,8 @@ class TripRepository(
                 routePointsJson = optJSONArray("routePoints")?.toString() ?: "[]",
                 createdAtMs = optLong("createdAtMs", System.currentTimeMillis()),
                 updatedAtMs = optLong("updatedAtMs", System.currentTimeMillis()),
-                syncedToCloud = true
+                syncedToCloud = true,
+                vehicleId = sanitizePlainText(optString("vehicleId"), 64).trim()
             )
         }
 

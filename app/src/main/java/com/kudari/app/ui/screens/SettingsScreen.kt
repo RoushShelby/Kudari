@@ -1,6 +1,7 @@
 package com.kudari.app.ui.screens
 
 import com.kudari.app.ui.components.AppUpdateCard
+import com.kudari.app.ui.components.GarageSettingsCard
 import com.kudari.app.ui.components.PastUpdatesCard
 import com.kudari.app.ui.theme.kudariShape
 import android.net.Uri
@@ -405,6 +406,7 @@ fun SettingsScreen(
                         item { PastUpdatesCard() }
                     }
                     SettingsPage.FUN -> {
+                        item { GarageSettingsCard() }
                         item {
                             RouteLineSettingsCard(
                                 driverPreferences = driverPreferences,
@@ -1893,7 +1895,7 @@ internal enum class SettingsPage(val title: String, val blurb: String, val icon:
     APPEARANCE("Appearance", "Light or dark, map style, UI style and colors", Icons.Rounded.Palette, "settings_menu_appearance"),
     BACKUP("Backup & Account", "Google sign-in and Drive backup", Icons.Rounded.CloudDone, "settings_menu_backup"),
     ABOUT("About & Updates", "Safety, privacy, map credits and version", Icons.Rounded.Info, "settings_menu_about"),
-    FUN("Fun Settings", "Route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
+    FUN("Fun Settings", "Garage, route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
 }
 
 @Composable
