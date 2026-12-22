@@ -20,7 +20,6 @@ import android.provider.MediaStore
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,23 +31,21 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -615,7 +612,9 @@ fun TripShareDialog(
     val repo = remember { GarageRepository(context) }
     val saved = remember { repo.store.driveCardLook }
     var look by remember { mutableStateOf(saved) }
+    // The card with its buttons first. Customizing it is a screen of its own, one set of choices at a time.
     var customizing by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(CardTab.LAYOUT) }
     val dark = look.dark ?: initialDark
     val handle = remember { repo.store.social?.let { "${it.platform.label} ${it.text}" } }
     // Null until it is read. The card is drawn right away, and again with the car if it needs it.
@@ -644,7 +643,7 @@ fun TripShareDialog(
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val short = screenHeight < 700.dp
 
-    Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { if (customizing) customizing = false else close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = kudariShape(16.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -659,11 +658,19 @@ fun TripShareDialog(
                     .then(if (short) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Trip card", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (customizing) "Customize" else "Trip card",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = ::close) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
+                }
                 // The card stays in view while it is being changed.
                 Box(
                     modifier = Modifier
-                        .heightIn(max = if (customizing) 260.dp else minOf(420.dp, maxOf(screenHeight, 700.dp) * 0.48f))
+                        .heightIn(max = minOf(400.dp, maxOf(screenHeight, 700.dp) * 0.45f))
                         .aspectRatio(TripCardRenderer.WIDTH / TripCardRenderer.HEIGHT.toFloat())
                         .align(Alignment.CenterHorizontally)
                 ) {
@@ -675,156 +682,118 @@ fun TripShareDialog(
                         )
                     }
                 }
-                Column(
-                    modifier = if (short) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ChipRow {
-                        ShareCardStyle.entries.forEach { s ->
-                            FilterChip(selected = s == look.style, onClick = { update(look.copy(style = s)) }, label = { Text(s.label) })
-                        }
+                if (customizing) {
+                    Column(
+                        modifier = if (short) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                    ) {
+                        DriveCardOptions(tab, { tab = it }, look, dark, car, handle, onLook = ::update)
                     }
-                    ChipRow {
-                        FilterChip(
-                            selected = !dark,
-                            onClick = { update(look.copy(dark = false)) },
-                            label = { Text("Light") },
-                            leadingIcon = { Icon(Icons.Rounded.LightMode, null, modifier = Modifier.size(16.dp)) }
-                        )
-                        FilterChip(
-                            selected = dark,
-                            onClick = { update(look.copy(dark = true)) },
-                            label = { Text("Dark") },
-                            leadingIcon = { Icon(Icons.Rounded.DarkMode, null, modifier = Modifier.size(16.dp)) }
-                        )
-                        FilterChip(
-                            selected = customizing,
-                            onClick = { customizing = !customizing },
-                            label = { Text("Customize") },
-                            leadingIcon = { Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(16.dp)) },
-                            modifier = Modifier.testTag("drive_card_customize")
-                        )
-                    }
-                    if (customizing) DriveCardOptions(look, dark, car, handle, onLook = ::update)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    CardSteps(CardTab.entries, tab, { tab = it }, onDone = { customizing = false })
+                } else {
                     OutlinedButton(
                         onClick = {
-                            val picture = bitmap ?: return@OutlinedButton
-                            val done = runCatching { ShareFiles.saveToGallery(context, picture, fileName) }.getOrDefault(false)
-                            if (done) onMessage("Trip card saved to Pictures/Kudari")
+                            tab = CardTab.LAYOUT
+                            customizing = true
                         },
-                        enabled = bitmap != null,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("drive_card_customize")
                     ) {
-                        Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
-                        Text("  Save")
+                        Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(18.dp))
+                        Text("  Customize")
                     }
-                    Button(
-                        onClick = { bitmap?.let { runCatching { ShareFiles.shareImage(context, it, fileName) } } },
-                        enabled = bitmap != null,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
-                        Text("  Share")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = {
+                                val picture = bitmap ?: return@OutlinedButton
+                                val done = runCatching { ShareFiles.saveToGallery(context, picture, fileName) }.getOrDefault(false)
+                                if (done) onMessage("Trip card saved to Pictures/Kudari")
+                            },
+                            enabled = bitmap != null,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                            Text("  Save")
+                        }
+                        Button(
+                            onClick = { bitmap?.let { runCatching { ShareFiles.shareImage(context, it, fileName) } } },
+                            enabled = bitmap != null,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
+                            Text("  Share")
+                        }
                     }
-                }
-                TextButton(onClick = ::close, modifier = Modifier.align(Alignment.End)) {
-                    Text("Close")
                 }
             }
         }
     }
 }
 
-/** What the drive card shows and how it looks. */
+/** What the drive card shows and how it looks, one tab at a time. */
 @Composable
-internal fun DriveCardOptions(look: DriveCardLook, dark: Boolean, car: DriveCardCar?, handle: String?, onLook: (DriveCardLook) -> Unit) {
-    val firstIsBig = look.style == ShareCardStyle.RALLY || look.style == ShareCardStyle.MINIMAL
-    OptionTitle(if (firstIsBig) "Stats, in the order you pick them. The first one is big." else "Stats, in the order you pick them")
-    ChipRow {
-        DriveStat.entries.forEach { stat ->
-            FilterChip(
-                selected = stat in look.shownStats,
-                onClick = { onLook(look.toggled(stat)) },
-                label = { Text(stat.label) },
-                modifier = Modifier.testTag("drive_card_stat_${stat.name.lowercase()}")
-            )
-        }
-    }
-    OptionTitle("Also show")
-    ChipRow {
-        // The Route layout is nothing without it.
-        if (look.style != ShareCardStyle.ROUTE) {
-            FilterChip(selected = look.showRoute, onClick = { onLook(look.copy(showRoute = !look.showRoute)) }, label = { Text("Route") })
-        }
-        FilterChip(selected = look.showDate, onClick = { onLook(look.copy(showDate = !look.showDate)) }, label = { Text("Date") })
-        if (car != null) {
-            FilterChip(selected = look.showCar, onClick = { onLook(look.copy(showCar = !look.showCar)) }, label = { Text("My car") })
-        }
-        if (handle != null) {
-            FilterChip(selected = look.showHandle, onClick = { onLook(look.copy(showHandle = !look.showHandle)) }, label = { Text(handle) })
-        }
-    }
-    OptionTitle("Background")
-    ChipRow {
-        DriveCardBackground.entries.forEach { bg ->
-            FilterChip(
-                selected = bg == look.background,
-                onClick = { onLook(look.copy(background = bg)) },
-                label = { Text(bg.label) },
-                modifier = Modifier.testTag("drive_card_bg_${bg.key}")
-            )
-        }
-    }
-    OptionTitle("Color")
-    ChipRow {
-        CardScheme.entries.forEach { scheme ->
-            FilterChip(
-                selected = scheme == look.scheme,
-                onClick = { onLook(look.copy(scheme = scheme)) },
-                label = { Text(scheme.label) },
-                leadingIcon = { Box(Modifier.size(16.dp).background(Color(if (dark) scheme.onDark else scheme.onLight), CircleShape)) },
-                modifier = Modifier.testTag("drive_card_color_${scheme.key}")
-            )
-        }
-    }
-    OptionTitle("Finish")
+internal fun DriveCardOptions(
+    tab: CardTab,
+    onTab: (CardTab) -> Unit,
+    look: DriveCardLook,
+    dark: Boolean,
+    car: DriveCardCar?,
+    handle: String?,
+    onLook: (DriveCardLook) -> Unit
+) {
     val level = car?.level ?: 1
-    ChipRow {
-        CardFinish.entries.forEach { finish ->
-            val unlocked = level >= finish.fromLevel
-            FilterChip(
-                selected = finish == look.finishAt(level),
-                onClick = { onLook(look.copy(finish = finish)) },
-                enabled = unlocked,
-                label = { Text(if (unlocked) finish.label else "${finish.label}, level ${finish.fromLevel}") },
-                leadingIcon = if (unlocked) null else {
-                    { Icon(Icons.Rounded.Lock, "Locked", modifier = Modifier.size(16.dp)) }
-                },
-                modifier = Modifier.testTag("drive_card_finish_${finish.key}")
-            )
+    CardTabs(CardTab.entries, tab, onTab) {
+        when (tab) {
+            CardTab.LAYOUT -> ShareCardStyle.entries.forEach { s ->
+                Choice(s.label, s == look.style, "drive_card_layout_${s.name.lowercase()}") { onLook(look.copy(style = s)) }
+            }
+            CardTab.SHOW -> {
+                DriveStat.entries.forEach { stat ->
+                    Choice(stat.label, stat in look.shownStats, "drive_card_stat_${stat.name.lowercase()}") { onLook(look.toggled(stat)) }
+                }
+                // The Route layout is nothing without it.
+                if (look.style != ShareCardStyle.ROUTE) {
+                    Choice("Route", look.showRoute, "drive_card_route") { onLook(look.copy(showRoute = !look.showRoute)) }
+                }
+                Choice("Date", look.showDate, "drive_card_date") { onLook(look.copy(showDate = !look.showDate)) }
+                if (car != null) Choice("My car", look.showCar, "drive_card_car") { onLook(look.copy(showCar = !look.showCar)) }
+                if (handle != null) Choice(handle, look.showHandle, "drive_card_handle") { onLook(look.copy(showHandle = !look.showHandle)) }
+            }
+            CardTab.BACKGROUND -> DriveCardBackground.entries.forEach { bg ->
+                Choice(bg.label, bg == look.background, "drive_card_bg_${bg.key}") { onLook(look.copy(background = bg)) }
+            }
+            CardTab.COLOR -> {
+                CardScheme.entries.forEach { scheme ->
+                    ColorChoice(Color(if (dark) scheme.onDark else scheme.onLight), scheme.label, scheme == look.scheme, "drive_card_color_${scheme.key}") {
+                        onLook(look.copy(scheme = scheme))
+                    }
+                }
+                Choice("Light", !dark, "drive_card_light") { onLook(look.copy(dark = false)) }
+                Choice("Dark", dark, "drive_card_dark") { onLook(look.copy(dark = true)) }
+            }
+            CardTab.FINISH -> CardFinish.entries.forEach { finish ->
+                val unlocked = level >= finish.fromLevel
+                Choice(
+                    if (unlocked) finish.label else "${finish.label}, level ${finish.fromLevel}",
+                    finish == look.finishAt(level),
+                    "drive_card_finish_${finish.key}",
+                    unlocked
+                ) { onLook(look.copy(finish = finish)) }
+            }
         }
     }
-    if (level < CardFinish.entries.last().fromLevel) {
-        Text(
-            if (car == null) "Add a car to your Garage and level it up to unlock foil and holofoil."
-            else "${car.name} is level $level. Drive it to unlock shinier cards.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
 }
 
 @Composable
-private fun OptionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-private fun ChipRow(content: @Composable () -> Unit) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.horizontalScroll(rememberScrollState())
-    ) { content() }
+private fun Choice(label: String, picked: Boolean, tag: String, unlocked: Boolean = true, onClick: () -> Unit) {
+    FilterChip(
+        selected = picked,
+        onClick = onClick,
+        enabled = unlocked,
+        label = { Text(label) },
+        leadingIcon = if (unlocked) null else {
+            { Icon(Icons.Rounded.Lock, "Locked", modifier = Modifier.size(16.dp)) }
+        },
+        modifier = Modifier.testTag(tag)
+    )
 }

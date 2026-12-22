@@ -736,6 +736,15 @@ private fun MinimalLevel(progress: GarageCarProgress) {
     }
 }
 
+private const val MIN_TRACK_CONTRAST = 1.8f
+
+/** How far apart two colors are in brightness, from 1 (the same) to 21 (black on white). */
+private fun contrast(a: Color, b: Color): Float {
+    val x = a.luminance()
+    val y = b.luminance()
+    return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
+}
+
 /**
  * The XP track. It fills clockwise from a pointer at the top, with a dot at the current spot.
  * A null [corner] draws a circle.
@@ -750,21 +759,23 @@ private fun LevelTrack(
 ) {
     val earned = GarageAccent
     val face = GarageLine
+    // A pale palette's accent is close to white, so there the part still to earn goes dark.
+    val track = if (contrast(earned, rest) < MIN_TRACK_CONTRAST) GarageInk else rest
     Canvas(modifier) {
         val band = (if (corner == null) 12.dp else 6.dp).toPx()
         val dot = (if (corner == null) 11.dp else 7.dp).toPx()
         val line = 2.dp.toPx()
         // Leaves room for the dot and the pointer, which stick out of the track.
         val bounds = Rect(Offset.Zero, size).deflate(dot + line)
-        val track = levelTrack(bounds, corner?.toPx() ?: (bounds.minDimension / 2))
-        val measure = PathMeasure().apply { setPath(track, false) }
+        val path = levelTrack(bounds, corner?.toPx() ?: (bounds.minDimension / 2))
+        val measure = PathMeasure().apply { setPath(path, false) }
         val earnedLength = measure.length * fraction
         val filled = Path()
         measure.getSegment(0f, earnedLength, filled, true)
-        drawPath(track, face)
+        drawPath(path, face)
         // The thin edge keeps the white part visible on a white card.
-        if (corner != null) drawPath(track, outline, style = Stroke(band + line))
-        drawPath(track, rest, style = Stroke(band))
+        if (corner != null) drawPath(path, outline, style = Stroke(band + line))
+        drawPath(path, track, style = Stroke(band))
         drawPath(filled, earned, style = Stroke(band))
 
         val start = measure.getPosition(0f)

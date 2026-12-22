@@ -3,10 +3,7 @@ package com.kudari.app.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,10 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lock
@@ -36,16 +31,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -53,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kudari.app.data.garage.CarCardStyle
 import com.kudari.app.data.garage.CardFinish
-import com.kudari.app.data.garage.CardRarity
 import com.kudari.app.data.garage.CardScheme
 import com.kudari.app.data.garage.CardStat
 import com.kudari.app.data.garage.FriendCard
@@ -63,7 +55,9 @@ import com.kudari.app.data.garage.GarageCarPart
 import com.kudari.app.data.garage.GarageCarProgress
 import com.kudari.app.data.garage.GarageLayout
 import com.kudari.app.data.garage.GarageRepository
-import com.kudari.app.data.garage.GarageSection
+import com.kudari.app.ui.components.CardTab
+import com.kudari.app.ui.components.CardTabs
+import com.kudari.app.ui.components.ColorChoice
 import com.kudari.app.ui.theme.kudariShape
 import kotlinx.coroutines.launch
 
@@ -195,44 +189,35 @@ internal fun CarCardOptions(
         modifier = Modifier.fillMaxWidth()
     )
 
-    OptionTitle("Finish")
-    ChipRow {
-        val level = card.level
-        CardFinish.entries.forEach { finish ->
-            if (level >= finish.fromLevel) {
-                GarageChip(finish.label, card.finish == finish, "card_finish_${finish.key}") { onStyle(style.copy(finish = finish)) }
-            } else {
-                LockedChip("${finish.label}, level ${finish.fromLevel}", "card_finish_${finish.key}")
+    var tab by rememberSaveable { mutableStateOf(CardTab.SHOW) }
+    CardTabs(CardTab.entries - CardTab.LAYOUT, tab, { tab = it }) {
+        when (tab) {
+            CardTab.LAYOUT -> Unit
+            CardTab.SHOW -> CardStat.entries.forEach { stat ->
+                val on = stat in style.stats
+                GarageChip(cardStatLabel(stat), on, "card_stat_${stat.name.lowercase()}") {
+                    onStyle(style.copy(stats = if (on) style.stats - stat else style.stats + stat))
+                }
             }
-        }
-    }
-
-    OptionTitle("Color")
-    ChipRow {
-        Swatch(Color(card.rarity.color), "${card.rarity.label} color", style.scheme == null, "card_color_rarity") {
-            onStyle(style.copy(scheme = null))
-        }
-        CardScheme.entries.forEach { s ->
-            Swatch(Color(s.onDark), s.label, s == style.scheme, "card_color_${s.key}") { onStyle(style.copy(scheme = s)) }
-        }
-    }
-    if (style.scheme == null) {
-        Text("The first color follows the card's rarity: ${CardRarity.entries.joinToString { it.label }}.", color = GarageMuted, fontSize = 13.sp)
-    }
-
-    OptionTitle("Background")
-    ChipRow {
-        GarageBackground.entries.forEach { bg ->
-            GarageChip(bg.label, bg == background, "card_bg_${bg.key}") { onBackground(bg) }
-        }
-    }
-
-    OptionTitle("Stats, in the order you pick them")
-    ChipRow {
-        CardStat.entries.forEach { stat ->
-            val on = stat in style.stats
-            GarageChip(cardStatLabel(stat), on, "card_stat_${stat.name.lowercase()}") {
-                onStyle(style.copy(stats = if (on) style.stats - stat else style.stats + stat))
+            CardTab.BACKGROUND -> GarageBackground.entries.forEach { bg ->
+                GarageChip(bg.label, bg == background, "card_bg_${bg.key}") { onBackground(bg) }
+            }
+            CardTab.COLOR -> {
+                // The first one changes as the car levels up.
+                ColorChoice(Color(card.rarity.color), "Rarity color", style.scheme == null, "card_color_rarity") {
+                    onStyle(style.copy(scheme = null))
+                }
+                CardScheme.entries.forEach { s ->
+                    ColorChoice(Color(s.onDark), s.label, s == style.scheme, "card_color_${s.key}") { onStyle(style.copy(scheme = s)) }
+                }
+                if (style.scheme == null) Text("This color goes with the card's rarity.", color = GarageMuted, fontSize = 13.sp)
+            }
+            CardTab.FINISH -> CardFinish.entries.forEach { finish ->
+                if (card.level >= finish.fromLevel) {
+                    GarageChip(finish.label, card.finish == finish, "card_finish_${finish.key}") { onStyle(style.copy(finish = finish)) }
+                } else {
+                    LockedChip("${finish.label}, level ${finish.fromLevel}", "card_finish_${finish.key}")
+                }
             }
         }
     }
@@ -270,15 +255,6 @@ private fun OptionRow(label: String, controls: @Composable () -> Unit) {
     }
 }
 
-@Composable
-private fun ChipRow(content: @Composable () -> Unit) {
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) { content() }
-}
-
 /** A finish the car has yet to unlock. */
 @Composable
 private fun LockedChip(label: String, tag: String) {
@@ -292,27 +268,5 @@ private fun LockedChip(label: String, tag: String) {
     ) {
         Icon(Icons.Rounded.Lock, contentDescription = "Locked", tint = GarageMuted, modifier = Modifier.size(16.dp))
         Text(label, color = GarageMuted)
-    }
-}
-
-@Composable
-private fun Swatch(color: Color, label: String, picked: Boolean, tag: String, onClick: () -> Unit) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(color)
-            .border(3.dp, if (picked) GarageText else Color.Transparent, CircleShape)
-            .clickable(onClick = onClick)
-            .semantics {
-                contentDescription = label
-                selected = picked
-            }
-            .testTag(tag)
-    ) {
-        if (picked) {
-            Icon(Icons.Rounded.Check, contentDescription = null, tint = if (color.luminance() > 0.4f) Color.Black else Color.White)
-        }
     }
 }

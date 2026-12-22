@@ -30,6 +30,9 @@ import com.kudari.app.data.garage.GarageCarPart
 import com.kudari.app.data.garage.GaragePreset
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageSection
+import com.kudari.app.data.garage.ShareCardStyle
+import com.kudari.app.ui.components.CardSteps
+import com.kudari.app.ui.components.CardTab
 import com.kudari.app.ui.components.DriveCardOptions
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -92,8 +95,11 @@ class GarageCustomizeTest {
         waitFor("garage_level")
         compose.onNodeWithTag("garage_customize").performClick()
         compose.onNodeWithTag("customize_card").performClick()
+        tap("card_tab_color")
         tap("card_color_purple")
+        tap("card_tab_show")
         tap("card_stat_drives")
+        tap("card_tab_finish")
         // A new car is level 1, so tapping foil does nothing.
         compose.onNodeWithTag("card_finish_foil").performScrollTo().assertIsDisplayed()
         val style = garage.store.carCardStyle
@@ -104,20 +110,44 @@ class GarageCustomizeTest {
 
     @Test fun theDriveCardTakesEveryChoice() {
         var look by mutableStateOf(DriveCardLook())
+        var tab by mutableStateOf(CardTab.LAYOUT)
         compose.setContent {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                DriveCardOptions(look, dark = true, car = DriveCardCar("Hatch", CardFinish.FOIL.fromLevel, null), handle = null) { look = it }
+                DriveCardOptions(tab, { tab = it }, look, dark = true, car = DriveCardCar("Hatch", CardFinish.FOIL.fromLevel, null), handle = null) { look = it }
             }
         }
-        tap("drive_card_stat_alerts")
+        tap("drive_card_layout_minimal")
+        tap("card_tab_show")
+        tap("drive_card_stat_time")
+        tap("card_tab_background")
         tap("drive_card_bg_carbon")
+        tap("card_tab_color")
         tap("drive_card_color_blue")
+        tap("card_tab_finish")
         tap("drive_card_finish_foil")
         compose.onNodeWithTag("drive_card_finish_holo").performScrollTo().assertIsNotEnabled()
-        assertFalse(DriveStat.ALERTS in look.shownStats)
+        assertEquals(ShareCardStyle.MINIMAL, look.style)
+        assertFalse(DriveStat.TIME in look.shownStats)
         assertEquals(DriveCardBackground.CARBON, look.background)
         assertEquals(CardScheme.BLUE, look.scheme)
         assertEquals(CardFinish.FOIL, look.finish)
+    }
+
+    @Test fun nextWalksThroughEverySetOnceThenIsDone() {
+        var tab by mutableStateOf(CardTab.LAYOUT)
+        var done = 0
+        compose.setContent { CardSteps(CardTab.entries, tab, { tab = it }, onDone = { done++ }) }
+        val seen = CardTab.entries.map { _ ->
+            tab.also {
+                compose.onNodeWithTag("card_step_next").performClick()
+                compose.waitForIdle()
+            }
+        }
+        assertEquals(CardTab.entries.toList(), seen)
+        assertEquals(1, done)
+        compose.onNodeWithTag("card_step_back").performClick()
+        compose.waitForIdle()
+        assertEquals(CardTab.COLOR, tab)
     }
 
     @Test fun aDriveWithNoCarUsesTheOneBeingDriven() = runBlocking {
