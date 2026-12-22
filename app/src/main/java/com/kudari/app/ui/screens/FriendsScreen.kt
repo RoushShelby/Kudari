@@ -1,0 +1,582 @@
+package com.kudari.app.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import com.google.zxing.qrcode.encoder.Encoder
+import com.kudari.app.data.garage.BinderCard
+import com.kudari.app.data.garage.CardPicture
+import com.kudari.app.data.garage.FriendBinder
+import com.kudari.app.data.garage.FriendCard
+import com.kudari.app.data.garage.FriendCardCode
+import com.kudari.app.data.garage.FriendCardReceiver
+import com.kudari.app.data.garage.GarageCarEntity
+import com.kudari.app.data.garage.GarageCarProgress
+import com.kudari.app.data.garage.GaragePreset
+import com.kudari.app.data.garage.GarageRepository
+import com.kudari.app.data.garage.GarageXp
+import com.kudari.app.ui.theme.kudariShape
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
+
+/** How long each code of an own picture stays up. Slower phones catch what they miss next round. */
+private const val CODE_MS = 130L
+
+/** The picture on a friend's card: a preset every Kudari has, or the one that came with the card. */
+@Composable
+private fun rememberFriendArt(binder: FriendBinder, entry: BinderCard): CarArt? {
+    val preset = GaragePreset.fromKey(entry.card.presetKey)
+    if (preset != null) return rememberPresetArt(preset)
+    val file = binder.pictureFile(entry.card) ?: return null
+    return rememberCarArt(file, entry.updatedAtMs)
+}
+
+/** The Garage's friends part: swap cards in person, and the latest cards in the binder. */
+@Composable
+internal fun FriendsSection(
+    repo: GarageRepository,
+    cars: List<GarageCarEntity>,
+    activeCar: GarageCarEntity?,
+    progress: Map<String, GarageCarProgress>?,
+    useMetric: Boolean,
+    onChanged: () -> Unit
+) {
+    val binder = repo.binder
+    val cards by binder.cards.collectAsStateWithLifecycle()
+    var swapping by remember { mutableStateOf(false) }
+    var binderOpen by remember { mutableStateOf(false) }
+    var openId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(binder) { binder.load() }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Friends", color = GarageMuted, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (cards.isNotEmpty()) {
+            TextButton(onClick = { binderOpen = true }, modifier = Modifier.testTag("friends_open_binder")) {
+                Text(if (cards.size == 1) "Binder: 1 card" else "Binder: ${cards.size} cards", color = GarageAccent)
+            }
+        }
+    }
+    if (cards.isEmpty()) {
+        Text(
+            "Meet another Kudari driver? Scan each other's code to swap car cards. They stay on your phone, in your binder.",
+            color = GarageMuted
+        )
+    } else {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            cards.take(6).forEach { entry ->
+                FriendCardView(
+                    card = entry.card,
+                    art = rememberFriendArt(binder, entry),
+                    useMetric = useMetric,
+                    modifier = Modifier
+                        .width(150.dp)
+                        .clickable { openId = entry.card.id }
+                )
+            }
+        }
+    }
+    OutlinedButton(
+        onClick = { swapping = true },
+        shape = kudariShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("friends_swap")
+    ) {
+        Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = GarageText)
+        Text("Swap cards", color = GarageText, modifier = Modifier.padding(start = 8.dp))
+    }
+
+    if (binderOpen) {
+        FullScreen(title = "Binder", onDismiss = { binderOpen = false }) {
+            BinderGrid(binder, cards, useMetric, onOpen = { openId = it })
+        }
+    }
+    cards.firstOrNull { it.card.id == openId }?.let { entry ->
+        CardDetail(binder, entry, useMetric, onChanged = onChanged, onDismiss = { openId = null })
+    }
+    if (swapping) {
+        SwapCards(
+            repo = repo,
+            cars = cars,
+            activeCar = activeCar,
+            progress = progress,
+            useMetric = useMetric,
+            onChanged = onChanged,
+            onDismiss = { swapping = false }
+        )
+    }
+}
+
+@Composable
+private fun FullScreen(title: String, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Surface(color = GarageInk, modifier = Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = GarageText)
+                    }
+                    Text(
+                        garageCase(title),
+                        color = GarageText,
+                        fontFamily = GarageFont,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontStyle = GarageSlant,
+                        fontSize = 24.sp
+                    )
+                }
+                content()
+            }
+        }
+    }
+}
+
+private enum class BinderOrder(val label: String) { NEWEST("Newest"), RAREST("Rarest") }
+
+@Composable
+internal fun BinderGrid(binder: FriendBinder, cards: List<BinderCard>, useMetric: Boolean, onOpen: (String) -> Unit) {
+    var order by remember { mutableStateOf(BinderOrder.NEWEST) }
+    val sorted = remember(cards, order) {
+        if (order == BinderOrder.RAREST) cards.sortedByDescending { it.card.xp } else cards
+    }
+    Column {
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BinderOrder.entries.forEach { o ->
+                GarageChip(o.label, o == order, "binder_order_${o.name.lowercase()}") { order = o }
+            }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(150.dp),
+            contentPadding = PaddingValues(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.testTag("friends_binder")
+        ) {
+            items(sorted, key = { it.card.id }) { entry ->
+                FriendCardView(
+                    card = entry.card,
+                    art = rememberFriendArt(binder, entry),
+                    useMetric = useMetric,
+                    modifier = Modifier.clickable { onOpen(entry.card.id) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardDetail(
+    binder: FriendBinder,
+    entry: BinderCard,
+    useMetric: Boolean,
+    onChanged: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val tilt = rememberCardTilt()
+    var removing by remember { mutableStateOf(false) }
+    val days = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
+    FullScreen(title = entry.card.driver.ifEmpty { "Friend's card" }, onDismiss = onDismiss) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp)
+        ) {
+            FriendCardView(
+                card = entry.card,
+                art = rememberFriendArt(binder, entry),
+                useMetric = useMetric,
+                tilt = { tilt.value },
+                modifier = Modifier.widthIn(max = 380.dp)
+            )
+            Text("Card from ${days.format(Date(entry.updatedAtMs))}. First swapped ${days.format(Date(entry.metAtMs))}.", color = GarageMuted)
+            Text("Scan their code again to see how far the car has come.", color = GarageMuted, textAlign = TextAlign.Center)
+            TextButton(onClick = { removing = true }, modifier = Modifier.testTag("friends_remove_card")) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = GarageMuted)
+                Text("Remove from binder", color = GarageMuted, modifier = Modifier.padding(start = 6.dp))
+            }
+        }
+    }
+    if (removing) {
+        AlertDialog(
+            onDismissRequest = { removing = false },
+            shape = kudariShape(12.dp),
+            title = { Text("Remove this card?", fontWeight = FontWeight.SemiBold) },
+            text = { Text("You can get it back by scanning your friend's code again.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    removing = false
+                    scope.launch {
+                        binder.remove(entry.card.id)
+                        onChanged()
+                    }
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun SwapCards(
+    repo: GarageRepository,
+    cars: List<GarageCarEntity>,
+    activeCar: GarageCarEntity?,
+    progress: Map<String, GarageCarProgress>?,
+    useMetric: Boolean,
+    onChanged: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var scanning by remember { mutableStateOf(activeCar == null) }
+    FullScreen(title = "Swap cards", onDismiss = onDismiss) {
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GarageChip("My code", !scanning, "swap_show") { scanning = false }
+            GarageChip("Scan a friend", scanning, "swap_scan") { scanning = true }
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
+        ) {
+            if (scanning) {
+                ScanFriend(repo.binder, cars, useMetric, onChanged, onShowMine = { scanning = false })
+            } else if (activeCar == null) {
+                Text("Add a car to your Garage first, so there's a card to share.", color = GarageMuted)
+            } else {
+                MyCode(repo, cars, activeCar, progress, onChanged)
+            }
+        }
+    }
+}
+
+/** A QR code as its dark squares: [size] squares a side, [dark] row by row. */
+internal class QrCode(val size: Int, val dark: BooleanArray)
+
+/** Draws [texts] as QR codes that all have the same size, so they don't jump when shown in turn. */
+internal fun qrCodes(texts: List<String>): List<QrCode> {
+    val level = ErrorCorrectionLevel.M
+    val version = texts.maxOf { Encoder.encode(it, level).version.versionNumber }
+    return texts.map { text ->
+        val matrix = Encoder.encode(text, level, mapOf(EncodeHintType.QR_VERSION to version)).matrix
+        QrCode(matrix.width, BooleanArray(matrix.width * matrix.height) { matrix.get(it % matrix.width, it / matrix.width).toInt() == 1 })
+    }
+}
+
+/** Always black on white with a clear edge, whatever the theme: cameras need that. */
+@Composable
+internal fun QrCodeView(code: QrCode?, modifier: Modifier = Modifier) {
+    Canvas(
+        modifier
+            .aspectRatio(1f)
+            .clip(kudariShape(12.dp))
+            .background(Color.White)
+            .semantics { contentDescription = "QR code of your card" }
+    ) {
+        if (code == null) return@Canvas
+        // Whole pixels per square keep the edges sharp.
+        val square = (size.minDimension / (code.size + 2 * QUIET_SQUARES)).toInt().coerceAtLeast(1).toFloat()
+        val edge = ((size.minDimension - square * code.size) / 2).toInt().toFloat()
+        for (y in 0 until code.size) {
+            var x = 0
+            while (x < code.size) {
+                if (!code.dark[y * code.size + x]) {
+                    x++
+                    continue
+                }
+                val from = x
+                while (x < code.size && code.dark[y * code.size + x]) x++
+                drawRect(Color.Black, Offset(edge + from * square, edge + y * square), Size((x - from) * square, square))
+            }
+        }
+    }
+}
+
+private const val QUIET_SQUARES = 4
+
+@Composable
+private fun MyCode(
+    repo: GarageRepository,
+    cars: List<GarageCarEntity>,
+    activeCar: GarageCarEntity,
+    progress: Map<String, GarageCarProgress>?,
+    onChanged: () -> Unit
+) {
+    var carId by remember { mutableStateOf(activeCar.id) }
+    val car = cars.firstOrNull { it.id == carId } ?: activeCar
+    var driver by remember { mutableStateOf(repo.store.driverName) }
+    val codes by produceState<List<QrCode>?>(null, car, driver, progress) {
+        if (progress == null) return@produceState
+        delay(250) // Waits for a pause in typing.
+        value = withContext(Dispatchers.Default) {
+            val picture = repo.sharePicture(car)
+            val card = FriendCard.of(
+                car = car,
+                progress = progress[car.id] ?: GarageXp.EMPTY,
+                driver = driver,
+                betaTester = repo.store.betaTester,
+                picture = picture?.let { CardPicture(FriendCardCode.checksum(it), it.size) }
+            )
+            qrCodes(listOf(FriendCardCode.encodeCard(card)) + picture?.let(FriendCardCode::encodePicture).orEmpty())
+        }
+    }
+    var showing by remember { mutableIntStateOf(0) }
+    LaunchedEffect(codes) {
+        showing = 0
+        val pieces = (codes?.size ?: 0) - 1
+        if (pieces < 1) return@LaunchedEffect
+        while (true) {
+            for (i in FriendCardCode.playOrder(pieces)) {
+                showing = i
+                delay(CODE_MS)
+            }
+        }
+    }
+
+    BrightScreen()
+    if (cars.size > 1) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            cars.forEach { c -> GarageChip(c.name, c.id == car.id, "swap_car_${c.id}") { carId = c.id } }
+        }
+    }
+    QrCodeView(
+        codes?.let { it.getOrNull(showing) ?: it.first() },
+        Modifier
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .testTag("swap_qr")
+    )
+    Text(
+        "On your friend's phone: Garage, Swap cards, Scan a friend.",
+        color = GarageText,
+        textAlign = TextAlign.Center
+    )
+    if ((codes?.size ?: 0) > 1) {
+        Text(
+            "The code keeps changing because it's sending your car's picture. Your friend holds their camera on it for a few seconds.",
+            color = GarageMuted,
+            textAlign = TextAlign.Center
+        )
+    }
+    OutlinedTextField(
+        value = driver,
+        onValueChange = {
+            driver = it.take(FriendCard.MAX_DRIVER)
+            repo.store.driverName = driver
+            onChanged()
+        },
+        singleLine = true,
+        label = { Text("Name on your card") },
+        placeholder = { Text("Optional") },
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("swap_driver_name")
+    )
+    Text(
+        "Your card has the car, its level and stats, and this name. It never has your location, routes or account.",
+        color = GarageMuted,
+        fontSize = 13.sp,
+        textAlign = TextAlign.Center
+    )
+}
+
+@Composable
+private fun ScanFriend(
+    binder: FriendBinder,
+    cars: List<GarageCarEntity>,
+    useMetric: Boolean,
+    onChanged: () -> Unit,
+    onShowMine: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val cards by binder.cards.collectAsStateWithLifecycle()
+    var round by remember { mutableIntStateOf(0) }
+    val receiver = remember(round) { FriendCardReceiver(binder::hasPicture) }
+    var state by remember(round) { mutableStateOf<FriendCardReceiver.State?>(null) }
+    var finished by remember(round) { mutableStateOf(false) }
+    var message by remember(round) { mutableStateOf<String?>(null) }
+    val tilt = rememberCardTilt()
+
+    fun onCode(text: String) {
+        if (finished) return
+        val scan = FriendCardCode.decode(text)
+        message = when {
+            scan is FriendCardCode.Scan.NotACard -> "That isn't a Kudari card."
+            scan is FriendCardCode.Scan.NeedsUpdate -> "That card is from a newer Kudari. Update Kudari to scan it."
+            scan is FriendCardCode.Scan.Card && cars.any { it.id == scan.card.id } -> "That's your own card."
+            else -> null
+        }
+        if (message != null) return
+        val before = state?.card
+        val now = receiver.accept(scan) ?: return
+        state = now
+        finished = now.done
+        if (now.done) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        // The card is kept as soon as it is read, even if its picture never finishes.
+        if (now.card != before || now.done) {
+            scope.launch {
+                if (now.card != before) binder.add(text)
+                now.picture?.let { binder.savePicture(now.card, it) }
+                onChanged()
+            }
+        }
+    }
+
+    val entry = cards.firstOrNull { it.card.id == state?.card?.id }
+    if (finished && entry != null) {
+        FriendCardView(
+            card = entry.card,
+            art = rememberFriendArt(binder, entry),
+            useMetric = useMetric,
+            tilt = { tilt.value },
+            modifier = Modifier
+                .widthIn(max = 340.dp)
+                .testTag("swap_new_card")
+        )
+        Text("It's in your binder. Now let your friend scan yours.", color = GarageText, textAlign = TextAlign.Center)
+        Button(
+            onClick = onShowMine,
+            colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
+            shape = kudariShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("swap_show_mine")
+        ) { Text("Show my code", fontWeight = FontWeight.Bold) }
+        OutlinedButton(
+            onClick = { round++ },
+            shape = kudariShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("swap_scan_another")
+        ) { Text("Scan another", color = GarageText) }
+        return
+    }
+
+    Surface(shape = kudariShape(12.dp), color = GaragePanel, border = BorderStroke(1.dp, GarageLine)) {
+        Box(
+            Modifier
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+                .aspectRatio(1f)
+        ) {
+            CardCamera(onCode = ::onCode, modifier = Modifier.fillMaxSize())
+        }
+    }
+    val current = state
+    if (current == null) {
+        Text(
+            message ?: "Point the camera at the code on your friend's phone.",
+            color = GarageText,
+            textAlign = TextAlign.Center
+        )
+    } else {
+        val who = current.card.driver.ifEmpty { "Your friend" }
+        Text(
+            message ?: "$who's ${current.card.carName} is in your binder. Hold still while its picture comes over.",
+            color = GarageText,
+            textAlign = TextAlign.Center
+        )
+        LinearProgressIndicator(
+            progress = { current.have.toFloat() / current.total.coerceAtLeast(1) },
+            color = GarageAccent,
+            trackColor = GarageLine,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("swap_picture_progress")
+        )
+        Text("${current.have} of ${current.total}", color = GarageMuted)
+    }
+    Spacer(Modifier.height(4.dp))
+}

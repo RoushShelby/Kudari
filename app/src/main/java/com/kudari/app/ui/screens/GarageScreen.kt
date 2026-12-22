@@ -119,18 +119,18 @@ import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-private val GarageInk @Composable get() = MaterialTheme.colorScheme.background
-private val GaragePanel @Composable get() = MaterialTheme.colorScheme.surface
-private val GarageLine @Composable get() = MaterialTheme.colorScheme.outlineVariant
-private val GarageMuted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-private val GarageText @Composable get() = MaterialTheme.colorScheme.onSurface
-private val GarageAccent @Composable get() = MaterialTheme.colorScheme.primary
-private val GarageOnAccent @Composable get() = MaterialTheme.colorScheme.onPrimary
+internal val GarageInk @Composable get() = MaterialTheme.colorScheme.background
+internal val GaragePanel @Composable get() = MaterialTheme.colorScheme.surface
+internal val GarageLine @Composable get() = MaterialTheme.colorScheme.outlineVariant
+internal val GarageMuted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+internal val GarageText @Composable get() = MaterialTheme.colorScheme.onSurface
+internal val GarageAccent @Composable get() = MaterialTheme.colorScheme.primary
+internal val GarageOnAccent @Composable get() = MaterialTheme.colorScheme.onPrimary
 
 // Slanted stage lettering in the Rally style, plain Geist in Minimal.
-private val GarageFont @Composable get() = if (isRallyUi) RallyFontFamily else GeistFontFamily
-private val GarageSlant @Composable get() = if (isRallyUi) FontStyle.Italic else FontStyle.Normal
-private val GarageLabel: TextStyle
+internal val GarageFont @Composable get() = if (isRallyUi) RallyFontFamily else GeistFontFamily
+internal val GarageSlant @Composable get() = if (isRallyUi) FontStyle.Italic else FontStyle.Normal
+internal val GarageLabel: TextStyle
     @Composable get() = if (isRallyUi) RallyLabelStyle else MaterialTheme.typography.labelLarge
 private val GarageNumber: TextStyle
     @Composable get() = if (isRallyUi) {
@@ -146,10 +146,10 @@ private val GarageNumber: TextStyle
 
 /** Rally writes its headings in capitals; Minimal leaves them as they are. */
 @Composable
-private fun garageCase(text: String): String = if (isRallyUi) text.uppercase(Locale.getDefault()) else text
+internal fun garageCase(text: String): String = if (isRallyUi) text.uppercase(Locale.getDefault()) else text
 
 /** A car picture ready to draw, with where the car sits inside it. */
-private class CarArt(val image: ImageBitmap, val metrics: GarageCarMetrics)
+internal class CarArt(val image: ImageBitmap, val metrics: GarageCarMetrics)
 
 private fun Bitmap.toCarArt(): CarArt? {
     val px = IntArray(width * height)
@@ -171,7 +171,7 @@ private fun rememberAssetImage(path: String): ImageBitmap? {
 }
 
 @Composable
-private fun rememberPresetArt(preset: GaragePreset): CarArt? {
+internal fun rememberPresetArt(preset: GaragePreset): CarArt? {
     val context = LocalContext.current
     val art by produceState<CarArt?>(null, preset.key) {
         value = withContext(Dispatchers.Default) { loadAssetBitmap(context, preset.assetPath)?.toCarArt() }
@@ -180,7 +180,7 @@ private fun rememberPresetArt(preset: GaragePreset): CarArt? {
 }
 
 @Composable
-private fun rememberCarArt(file: File, revision: Long): CarArt? {
+internal fun rememberCarArt(file: File, revision: Long): CarArt? {
     val art by produceState<CarArt?>(null, file.path, revision) {
         value = withContext(Dispatchers.Default) {
             runCatching { BitmapFactory.decodeFile(file.path)?.toCarArt() }.getOrNull()
@@ -191,7 +191,7 @@ private fun rememberCarArt(file: File, revision: Long): CarArt? {
 
 /** A Garage scene: the chosen background with the car standing in the middle. */
 @Composable
-private fun GarageScene(
+internal fun GarageScene(
     background: GarageBackground,
     art: CarArt?,
     modifier: Modifier = Modifier
@@ -346,6 +346,16 @@ fun GarageScreen(useMetric: Boolean) {
                 Icon(Icons.Rounded.Add, contentDescription = null)
                 Text("Add a car", modifier = Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
             }
+        }
+        if (loadedCars != null) {
+            FriendsSection(
+                repo = repo,
+                cars = cars,
+                activeCar = active,
+                progress = progress,
+                useMetric = useMetric,
+                onChanged = { trips.onGarageChanged() }
+            )
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -542,7 +552,7 @@ private fun CarStats(progress: GarageCarProgress, useMetric: Boolean) {
 }
 
 /** Whole miles or kilometers, rounded down so a goal never looks reached before it is. */
-private fun garageDistance(miles: Double, useMetric: Boolean): String =
+internal fun garageDistance(miles: Double, useMetric: Boolean): String =
     String.format(Locale.US, "%,d", floor(if (useMetric) miles * 1.609344 else miles).toLong())
 
 private val GarageCarProgress.levelFraction: Float
@@ -855,7 +865,7 @@ private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int?, onClic
 }
 
 @Composable
-private fun GarageChip(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+internal fun GarageChip(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
