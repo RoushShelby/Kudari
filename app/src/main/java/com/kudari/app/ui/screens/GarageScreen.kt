@@ -170,7 +170,7 @@ private fun loadAssetBitmap(context: Context, path: String): Bitmap? =
     runCatching { context.assets.open(path).use { BitmapFactory.decodeStream(it) } }.getOrNull()
 
 @Composable
-private fun rememberScene(background: GarageBackground): ImageBitmap? {
+internal fun rememberScene(background: GarageBackground): ImageBitmap? {
     val repo = rememberGarage()
     val ownRevision by GarageRepository.ownSceneRevision.collectAsStateWithLifecycle()
     val image by produceState<ImageBitmap?>(null, background, if (background == GarageBackground.OWN) ownRevision else 0) {

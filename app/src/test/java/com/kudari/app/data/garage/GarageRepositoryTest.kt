@@ -149,12 +149,11 @@ class GarageRepositoryTest {
         assertTrue(garage.saveOwnScene(photo, SceneCrop()))
         val first = garage.ownSceneFile()!!
         val scene = garage.scene(GarageBackground.OWN)!!
-        assertEquals(800, scene.width)
-        assertEquals(450, scene.height)
+        assertEquals("every picture is kept at one size", 1280 to 720, scene.width to scene.height)
 
         assertTrue(garage.saveOwnScene(photo, SceneCrop(zoom = 2f)))
         assertFalse("only the newest is kept", first.exists())
-        assertEquals(400, garage.scene(GarageBackground.OWN)!!.width)
+        assertEquals(1280, garage.scene(GarageBackground.OWN)!!.width)
 
         val id = garage.ownPictures().keys.single()
         val bytes = garage.ownSceneFile()!!.readBytes()
@@ -164,7 +163,28 @@ class GarageRepositoryTest {
         garage.restore(json) { null }
         assertNull("nothing to bring back", garage.store.ownSceneId)
         garage.restore(json) { asked -> bytes.takeIf { asked == id } }
-        assertEquals(400, garage.scene(GarageBackground.OWN)!!.width)
+        assertEquals(1280, garage.scene(GarageBackground.OWN)!!.width)
+    }
+
+    @Test fun aBusyBackgroundStaysUnderItsLimits() = runTest {
+        val random = java.util.Random(4)
+        val busy = Bitmap.createBitmap(1600, 900, Bitmap.Config.ARGB_8888)
+        val colors = IntArray(1600 * 900) { Color.rgb(random.nextInt(256), random.nextInt(256), random.nextInt(256)) }
+        busy.setPixels(colors, 0, 1600, 0, 0, 1600, 900)
+        assertTrue(garage.saveOwnScene(busy, SceneCrop()))
+        // Pure noise is the worst there is, so the lowest quality is allowed to go over the limit a bit.
+        assertTrue(garage.ownSceneFile()!!.length() < 700_000)
+
+        assertTrue(garage.saveOwnScene(garage.loadScenePicture(picture(withCar = true))!!, SceneCrop()))
+        assertTrue(garage.ownSceneFile()!!.length() < 300_000)
+        val car = GarageCarEntity("mine", "Mine", 1, 1, preset.key, GarageBackground.OWN.key)
+        val small = garage.shareScene(car)!!
+        assertTrue(small.size <= FriendCardCode.MAX_SCENE_BYTES)
+        val image = BitmapFactory.decodeByteArray(small, 0, small.size)
+        assertEquals(1.5f, image.width.toFloat() / image.height, 0.02f)
+        assertNull(garage.shareScene(car.copy(backgroundKey = "rally")))
+        garage.store.carCardStyle = CarCardStyle(scene = GarageBackground.RALLY)
+        assertNull(garage.shareScene(car))
     }
 
     @Test fun aSidewaysPhotoIsTurnedAndItsLocationIsNotKept() = runTest {

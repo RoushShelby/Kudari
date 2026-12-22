@@ -1,11 +1,15 @@
 package com.kudari.app.data.garage
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,6 +41,28 @@ class FriendBinderTest {
         val cards = BinderCard.withScanned(BinderCard.withScanned(emptyList(), code("a"), 1), code("b"), 2)
         val json = JSONArray().apply { cards.forEach { put(it.toJson()) } }.put(JSONObject().put("code", "broken"))
         assertEquals(cards, BinderCard.listFromJson(JSONArray(json.toString())))
+    }
+
+    @Test fun aCarPictureAndABackgroundAreKeptSideBySide() = runBlocking {
+        val binder = FriendBinder.get(ApplicationProvider.getApplicationContext())
+        fun image(color: Int) = ByteArrayOutputStream().also {
+            Bitmap.createBitmap(30, 20, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        fun of(bytes: ByteArray) = CardPicture(FriendCardCode.checksum(bytes), bytes.size)
+        val car = image(Color.RED)
+        val scene = image(Color.BLUE)
+        val card = FriendCard("both", "Sam", "Coupe", "", "garage", 700, emptyList(), picture = of(car), scene = of(scene))
+        binder.add(FriendCardCode.encodeCard(card))
+        assertTrue(binder.savePicture(card, car))
+        assertTrue(binder.saveScene(card, scene))
+        assertTrue(binder.hasPicture(card) && binder.hasScene(card))
+
+        val backup = binder.backupJson()
+        binder.remove("both")
+        assertFalse(binder.hasPicture(card) || binder.hasScene(card))
+        binder.restore(backup)
+        assertTrue(binder.hasPicture(card) && binder.hasScene(card))
+        binder.remove("both")
     }
 
     @Test fun theBinderComesBackFromABackupAndKeepsNewerCards() = runBlocking {

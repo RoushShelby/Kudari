@@ -156,8 +156,9 @@ internal fun PositionPicture(picture: Bitmap, art: CarArt?, onSave: suspend (Sce
                 .testTag("own_bg_zoom")
         )
         Text(
-            "All your cars and drive cards share this one picture. It stays on this phone and in your own Drive backup, " +
-                "without the photo's location. Friends who scan your code see a built-in scene.",
+            "Any picture works: Kudari crops and shrinks it for you. All your cars and drive cards share this one. " +
+                "It's kept on this phone and in your own Drive backup, without the photo's location. Friends who scan your " +
+                "car card get a small copy, unless you pick another scene for the card in Customize.",
             color = GarageMuted
         )
         Button(

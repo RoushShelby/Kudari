@@ -89,12 +89,19 @@ class CardLooksTest {
         assertEquals(CardFinish.PLAIN, theirs.finish)
     }
 
-    @Test fun anOwnBackgroundIsNeverOnASharedCard() {
+    @Test fun anOwnBackgroundIsOnlyOnASharedCardWhenItIsSent() {
         val car = GarageCarEntity("car-1", "Coupe", 1, 1, "coupe-blue", GarageBackground.OWN.key)
         fun shared(style: CarCardStyle) = FriendCard.of(car, GarageXp.EMPTY, "Sam", false, null, style).backgroundKey
         assertEquals(GarageBackground.DEFAULT.key, shared(CarCardStyle()))
         assertEquals("rally", shared(CarCardStyle.fromJson(reread(CarCardStyle(scene = GarageBackground.RALLY).toJson()))))
         assertEquals(GarageBackground.DEFAULT, GarageBackground.shared("own"))
+
+        val small = CardPicture(7, 900)
+        fun sent(car: GarageCarEntity, style: CarCardStyle) =
+            FriendCard.of(car, GarageXp.EMPTY, "Sam", false, null, style, scene = small).scene
+        assertEquals(small, sent(car, CarCardStyle()))
+        assertNull(sent(car, CarCardStyle(scene = GarageBackground.RALLY)))
+        assertNull(sent(car.copy(backgroundKey = "rally"), CarCardStyle()))
     }
 
     @Test fun aCropStaysInsideThePicture() {

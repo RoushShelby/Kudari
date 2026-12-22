@@ -26,9 +26,13 @@ data class CarCardStyle(
     val scheme: CardScheme? = null,
     /** Null for the shiniest finish the car has unlocked. */
     val finish: CardFinish? = null,
-    /** What friends see behind a car that stands in front of the driver's own picture. */
-    val scene: GarageBackground = GarageBackground.DEFAULT
+    /** What friends see behind a car that stands in front of the driver's own picture: a small copy of it, or a built-in scene. */
+    val scene: GarageBackground = GarageBackground.OWN
 ) {
+    /** Whether [car]'s card comes with a small copy of the driver's own background. */
+    fun sendsOwnScene(car: GarageCarEntity): Boolean =
+        scene == GarageBackground.OWN && car.backgroundKey == GarageBackground.OWN.key
+
     fun toJson(): JSONObject = JSONObject()
         .put("stats", JSONArray(stats.map { it.name }))
         .put("scheme", scheme?.key.orEmpty())
@@ -44,7 +48,7 @@ data class CarCardStyle(
                 ?: DEFAULT_STATS,
             scheme = CardScheme.fromKey(json.optString("scheme")),
             finish = CardFinish.fromKey(json.optString("finish")),
-            scene = GarageBackground.shared(json.optString("scene"))
+            scene = GarageBackground.entries.firstOrNull { it.key == json.optString("scene") } ?: GarageBackground.OWN
         )
     }
 }

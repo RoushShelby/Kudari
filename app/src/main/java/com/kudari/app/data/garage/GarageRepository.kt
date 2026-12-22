@@ -171,22 +171,22 @@ class GarageRepository(
     }
 
     /**
-     * Keeps the [crop] of [picture] as the driver's own background, in place of the one before. Only
-     * its pixels are saved, so the photo's location and other details are not in it.
+     * Keeps the [crop] of [picture] as the driver's own background, in place of the one before. Any
+     * picture ends up at one size in pixels and under a limit in bytes. Only its pixels are saved, so the photo's location and other details are not in it.
      */
     suspend fun saveOwnScene(picture: Bitmap, crop: SceneCrop): Boolean = withContext(Dispatchers.IO) {
         try {
             val part = crop.window(picture.width, picture.height)
-            val width = part.width.roundToInt().coerceIn(16, SCENE_WIDTH_PX)
-            val scene = Bitmap.createBitmap(width, (width / SceneCrop.RATIO).roundToInt(), Bitmap.Config.ARGB_8888)
+            val scene = Bitmap.createBitmap(SCENE_WIDTH_PX, SCENE_HEIGHT_PX, Bitmap.Config.ARGB_8888)
             Canvas(scene).apply {
                 // A see-through picture gets black behind it, as a JPEG would give it.
                 drawColor(Color.BLACK)
-                scale(width / part.width, scene.height / part.height)
+                scale(scene.width / part.width, scene.height / part.height)
                 translate(-part.left, -part.top)
                 drawBitmap(picture, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
             }
-            val bytes = ByteArrayOutputStream().also { scene.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+            val sizes = SCENE_QUALITIES.asSequence().map { scene.toBytes(Bitmap.CompressFormat.JPEG, it) }
+            val bytes = sizes.firstOrNull { it.size <= SCENE_MAX_BYTES } ?: sizes.last()
             scene.recycle()
             keepOwnScene("scene-" + UUID.randomUUID(), bytes)
             true
@@ -272,17 +272,36 @@ class GarageRepository(
     suspend fun sharePicture(car: GarageCarEntity): ByteArray? = withContext(Dispatchers.Default) {
         if (car.presetKey.isNotEmpty()) return@withContext null
         val art = BitmapFactory.decodeFile(artFile(car.id).path) ?: return@withContext null
-        for (px in SHARE_SIZES_PX) {
-            val small = scaleToFit(art, px)
+        shrink(art, SHARE_SIZES_PX, SHARE_TARGET_BYTES)
+    }
+
+    /**
+     * A small copy of the driver's own background for [car]'s card, or null when the card shows a
+     * built-in scene. It is just the middle, which is all a card has room for.
+     */
+    suspend fun shareScene(car: GarageCarEntity): ByteArray? = withContext(Dispatchers.Default) {
+        if (!store.carCardStyle.sendsOwnScene(car)) return@withContext null
+        val scene = ownSceneFile()?.let { BitmapFactory.decodeFile(it.path) } ?: return@withContext null
+        val width = minOf(scene.width, scene.height * 3 / 2)
+        val middle = Bitmap.createBitmap(scene, (scene.width - width) / 2, 0, width, scene.height)
+        shrink(middle, SHARE_SCENE_SIZES_PX, FriendCardCode.MAX_SCENE_BYTES)
+    }
+
+    /** [picture] at the best of [sizesPx] and quality that fits in [maxBytes], or null when none does. */
+    private fun shrink(picture: Bitmap, sizesPx: IntArray, maxBytes: Int): ByteArray? {
+        for (px in sizesPx) {
+            val small = scaleToFit(picture, px)
             for (quality in SHARE_QUALITIES) {
-                val out = ByteArrayOutputStream()
                 @Suppress("DEPRECATION") // WEBP_LOSSY needs Android 11; below quality 100 this is the same.
-                small.compress(Bitmap.CompressFormat.WEBP, quality, out)
-                if (out.size() in 1..SHARE_TARGET_BYTES) return@withContext out.toByteArray()
+                val bytes = small.toBytes(Bitmap.CompressFormat.WEBP, quality)
+                if (bytes.size in 1..maxBytes) return bytes
             }
         }
-        null
+        return null
     }
+
+    private fun Bitmap.toBytes(format: Bitmap.CompressFormat, quality: Int): ByteArray =
+        ByteArrayOutputStream().also { compress(format, quality, it) }.toByteArray()
 
     /**
      * The car a drive was driven in, for its shared card: the one it is logged to, or the car being
@@ -418,6 +437,9 @@ class GarageRepository(
         const val MARKER_FILE = "marker.png"
         private const val SCENE_FILE = "scene.jpg"
         private const val SCENE_WIDTH_PX = 1280
+        private const val SCENE_HEIGHT_PX = 720
+        private const val SCENE_MAX_BYTES = 300_000
+        private val SCENE_QUALITIES = listOf(85, 75, 60, 45, 30)
         private const val MAX_SOURCE_PX = 1600
         private const val MAX_ART_PX = 1024
         const val MARKER_PX = 192
@@ -425,6 +447,7 @@ class GarageRepository(
         /** Shared pictures get smaller until they fit: about 30 codes, a few seconds to scan. */
         private const val SHARE_TARGET_BYTES = 9_000
         private val SHARE_SIZES_PX = intArrayOf(360, 300, 240, 180)
+        private val SHARE_SCENE_SIZES_PX = intArrayOf(300, 270, 225, 180, 120)
         private val SHARE_QUALITIES = intArrayOf(80, 60, 40)
         private val traces = ConcurrentHashMap<String, RoadTrace>()
 

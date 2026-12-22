@@ -104,6 +104,8 @@ data class FriendCard(
     val stats: List<CardStatValue>,
     val betaTester: Boolean = false,
     val picture: CardPicture? = null,
+    /** A small copy of the owner's own background, shown in place of [backgroundKey] once it is here. */
+    val scene: CardPicture? = null,
     /** The finish the owner picked, or empty for the best one unlocked. */
     val finishKey: String = "",
     /** The accent color the owner picked, as RGB, or null for the rarity's own color. */
@@ -138,14 +140,15 @@ data class FriendCard(
             betaTester: Boolean,
             picture: CardPicture?,
             style: CarCardStyle = CarCardStyle(),
-            social: SocialHandle? = null
+            social: SocialHandle? = null,
+            scene: CardPicture? = null
         ): FriendCard = FriendCard(
             id = car.id,
             driver = cleanDriver(driver),
             carName = GarageRepository.cleanName(car.name),
             presetKey = car.presetKey,
             backgroundKey = GarageBackground.fromKey(car.backgroundKey)
-                .let { if (it == GarageBackground.OWN) style.scene else it }.key,
+                .let { if (it == GarageBackground.OWN) GarageBackground.shared(style.scene.key) else it }.key,
             xp = progress.xp,
             stats = style.stats.map { stat ->
                 CardStatValue(
@@ -159,6 +162,7 @@ data class FriendCard(
             },
             betaTester = betaTester,
             picture = picture,
+            scene = scene.takeIf { style.sendsOwnScene(car) },
             finishKey = style.finish?.key.orEmpty(),
             accentRgb = style.scheme?.let { (it.onDark and 0xFFFFFF).toInt() },
             social = social
