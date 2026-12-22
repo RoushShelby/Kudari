@@ -290,7 +290,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                     if (snap.recordingState == RecordingState.RECORDING) {
                         newDist += deltaMeters
                         if (newPath.isEmpty() || deltaMeters >= 2.0) {
-                            newPath = (newPath + enriched).takeLast(1200)
+                            newPath = (newPath + enriched).takeLast(7_200)
                         }
                         standaloneSpeedSum += speedMph
                         standaloneSpeedCount += 1L
@@ -342,7 +342,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                             )
                         )
                     )
-                    if (standaloneSamples.size > 3600) standaloneSamples.removeAt(0)
+                    if (standaloneSamples.size > 14_400) standaloneSamples.removeAt(0)
                     DriveAutoBridge.updateStandalone { it.copy(elapsedSeconds = nextElapsed) }
                 }
             }
