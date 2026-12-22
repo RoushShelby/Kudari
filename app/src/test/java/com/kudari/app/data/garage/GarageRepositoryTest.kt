@@ -17,8 +17,13 @@ import com.kudari.app.data.TripRepository
 import com.kudari.app.model.MapStyle
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,6 +31,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -34,6 +40,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 /** The Garage from adding a car to bringing it back from a backup, with real pictures and a real database. */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class GarageRepositoryTest {
@@ -44,7 +51,13 @@ class GarageRepositoryTest {
     private val garage = GarageRepository(context, db.garageCarDao())
     private val preset = GaragePreset(GaragePreset.Body.HATCH, GaragePreset.Paint.RED)
 
-    @After fun close() = db.close()
+    // runTest holds the main thread, so anything the Garage does on it runs in place.
+    @Before fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
+
+    @After fun tearDown() {
+        Dispatchers.resetMain()
+        db.close()
+    }
 
     private suspend fun drive(miles: Double) = trips.saveTrip(
         userId = null, cloudBackupEnabled = false, title = "Drive", destinationLabel = "",

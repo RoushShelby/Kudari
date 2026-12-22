@@ -72,7 +72,19 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        // Failures show in the CI log, and a hung test stops the run instead of holding it for hours.
+        it.testLogging {
+          events("failed")
+          exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+        it.timeout.set(java.time.Duration.ofMinutes(15))
+      }
+    }
+  }
   lint {
     baseline = file("lint-baseline.xml")
     abortOnError = true
