@@ -83,18 +83,31 @@ private fun stickerOf(rank: GarageRank): Sticker = when (rank) {
             Shape("M23.6,29 L24.4,29 L24.7,32 L23.3,32 Z M23.1,34 L24.9,34 L25.2,37.5 L22.8,37.5 Z M22.6,39.5 L25.4,39.5 L25.6,43.9 L22.4,43.9 Z", Paper)
         )
     )
-    // A knobbly rally tire digging into gravel.
+    // A rally wheel launching to the right: it digs in and throws dirt off its back.
     GarageRank.GRAVEL_ROOKIE -> Sticker(
         circle(24f, 24f, 20f),
         listOf(
             Shape(circle(24f, 24f, 20f), Color(0xFFFDE68A)),
-            Shape("M6,32.7 L42,32.7 A20,20 0 0 1 6,32.7 Z", Dirt),
-            Shape(circle(24f, 21f, 12f), Ink),
-            Shape(knobs(24f, 21f, 11f, 14.5f, 12), Ink),
-            Shape(circle(24f, 21f, 7.6f), Paper),
-            Shape(spokes(24f, 21f, 2.4f, 6.8f, 8), Steel, 1.8f),
-            Shape(circle(24f, 21f, 2.1f), Red),
-            Shape("M9,32 L13,29.5 L16,32.5 L13,35 Z M31.5,33 L35,30 L39,32.5 L35.5,35.5 Z M18,35.5 L22,34 L24.5,37 L20.5,39 Z M27,37 L30.5,36 L31.5,39 L28,40 Z", Color(0xFFFCD34D))
+            // Dust rolling up behind it, and the dirt it throws out of the dust.
+            Shape(circle(11.4f, 30.4f, 5.4f) + circle(16f, 25.6f, 5f) + circle(18f, 32f, 5.5f) + circle(9.6f, 24.2f, 3f), Color(0xFFD6A36A)),
+            Shape("M6.2,33 L41.8,33 A20,20 0 0 1 6.2,33 Z", Dirt),
+            Shape("M26,36.5 C18,34.5 12.6,29 10.6,19.5 C15,26.5 19,30 26,32.5 Z", Dirt),
+            Shape(
+                "M13.4,30.6 L10.4,29.4 L9.4,32 L12,33 Z M17,24.6 L14.4,22.6 L13.2,24.8 L15.4,26.6 Z " +
+                    "M8.8,26.6 L6.2,26.4 L6.4,29 L8.6,29.2 Z M14.4,18.8 L11.4,16.8 L9.4,19 L11.8,21.2 Z " +
+                    "M8.6,20.6 L6.6,20.4 L6.4,22.4 L8.2,22.8 Z M15.4,12.4 L13.2,11 L11.8,13 L13.8,14.6 Z M9.8,14 L8.4,14.4 L8.8,16 L10.2,15.6 Z",
+                Color(0xFF7C2D12)
+            ),
+            Shape(circle(29f, 22f, 12.9f), Ink),
+            Shape(knobs(29f, 22f, 12.5f, 14.1f, 20, 0.72), Ink),
+            Shape(circle(29f, 22f, 10.4f), Steel, 0.7f),
+            Shape(circle(29f, 22f, 8.8f), Paper),
+            Shape(circle(29f, 22f, 7.2f), Asphalt),
+            Shape(spokes(29f, 22f, 0f, 7.8f, 6), Paper, 2.8f),
+            Shape(circle(29f, 22f, 2.6f), Red),
+            // Gravel banked up around the bottom of the tire.
+            Shape("M17,37.5 L21,34 L25,35.4 L30,34.2 L35,35.2 L38,33.4 L40.6,35 C36,42.5 28,44 22,43 Z", Dirt),
+            Shape("M22,38 L25,37 L26,39.4 L23,40 Z M31,37.4 L34,36.8 L34.4,39 L32,39.6 Z M14,38 L16.6,37.6 L17,39.6 L15,39.8 Z", Color(0xFFFCD34D))
         )
     )
     // A mountain pass, all hairpins.
@@ -196,11 +209,11 @@ private fun stickerOf(rank: GarageRank): Sticker = when (rank) {
     )
 }
 
-/** Tread blocks around a tire. */
-private fun knobs(x: Float, y: Float, from: Float, to: Float, count: Int): String = buildString {
+/** Tread blocks around a tire. [width] is how much of the edge they cover, from 0 to 1. */
+private fun knobs(x: Float, y: Float, from: Float, to: Float, count: Int, width: Double): String = buildString {
     for (i in 0 until count) {
         val a = 2 * Math.PI * i / count
-        val half = Math.PI / count * 0.55
+        val half = Math.PI / count * width
         fun at(r: Float, angle: Double) = "${x + r * Math.cos(angle).toFloat()},${y + r * Math.sin(angle).toFloat()}"
         append("M${at(from, a - half)} L${at(to, a - half * 0.8)} L${at(to, a + half * 0.8)} L${at(from, a + half)} Z ")
     }
