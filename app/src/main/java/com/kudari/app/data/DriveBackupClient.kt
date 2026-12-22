@@ -33,7 +33,7 @@ class DriveApiException(val code: Int, message: String) : IOException(message)
  * Minimal Google Drive v3 REST client. Access tokens come from Google Identity Services'
  * AuthorizationClient, so no Firebase or google-services.json is involved.
  */
-class DriveBackupClient(context: Context) {
+open class DriveBackupClient(context: Context) {
     private val appContext = context.applicationContext
 
     private val http = OkHttpClient.Builder()
@@ -43,7 +43,7 @@ class DriveBackupClient(context: Context) {
         .build()
 
     /** Asks for a Drive token without UI. Throws [DriveConsentRequiredException] if UI is needed. */
-    suspend fun requireAccessToken(): String {
+    open suspend fun requireAccessToken(): String {
         val result = Identity.getAuthorizationClient(appContext).authorize(authorizationRequest()).await()
         if (result.hasResolution()) throw DriveConsentRequiredException(result.pendingIntent)
         return result.accessToken ?: throw DriveConsentRequiredException(null)
@@ -114,19 +114,19 @@ class DriveBackupClient(context: Context) {
         }
     }
 
-    suspend fun findFileId(accessToken: String, folderId: String, fileName: String): String? = withContext(Dispatchers.IO) {
+    open suspend fun findFileId(accessToken: String, folderId: String, fileName: String): String? = withContext(Dispatchers.IO) {
         val q = "'${escape(folderId)}' in parents and name = '${escape(fileName)}' and trashed = false"
         val url = "$API/files?pageSize=1&orderBy=modifiedTime desc&fields=files(id)&q=" + URLEncoder.encode(q, "UTF-8")
         val files = JSONObject(execute(Request.Builder().url(url).bearer(accessToken).build())).optJSONArray("files")
         if (files != null && files.length() > 0) files.getJSONObject(0).getString("id") else null
     }
 
-    suspend fun downloadText(accessToken: String, fileId: String): String = withContext(Dispatchers.IO) {
+    open suspend fun downloadText(accessToken: String, fileId: String): String = withContext(Dispatchers.IO) {
         execute(Request.Builder().url("$API/files/$fileId?alt=media").bearer(accessToken).build())
     }
 
     /** Creates or overwrites [fileName] inside [folderId] with [content]. Returns the file id. */
-    suspend fun uploadJson(
+    open suspend fun uploadJson(
         accessToken: String,
         folderId: String,
         fileName: String,
