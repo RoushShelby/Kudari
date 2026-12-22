@@ -37,6 +37,9 @@ object ChibiCutout {
     /** A backdrop pixel may differ this much from its backdrop neighbour (light falloff, noise). */
     internal const val LOCAL_STEP = 24.0
 
+    /** A shadow pixel may differ this much from the pixel it was reached from: shadows fade in. */
+    internal const val SHADOW_STEP = 36.0
+
     /** Pixels this close to the removed backdrop get its tint taken out. */
     internal const val SPILL_BAND = 3
 
@@ -107,7 +110,7 @@ object ChibiCutout {
         var head = 0
         var tail = 0
 
-        fun visit(i: Int, local: Int, seed: Boolean) {
+        fun visit(i: Int, local: Int, seed: Boolean, from: Int) {
             if (kind[i] != 0.toByte()) return
             val p = pixels[i]
             val isBackdrop = if (seed) {
@@ -122,6 +125,9 @@ object ChibiCutout {
                 kind[i] = 1
                 ref[i] = p or OPAQUE
             } else {
+                // A shadow fades in softly. A hard jump from the backdrop is the car's outline, even
+                // when the paint looks like a darker shade of the backdrop (gray on light blue).
+                if (!seed && distance(p, pixels[from]) >= SHADOW_STEP) return
                 val a = shadowOpacity(p, local) ?: return
                 kind[i] = 2
                 shadowAlpha[i] = a
@@ -131,22 +137,22 @@ object ChibiCutout {
         }
 
         for (x in 0 until width) {
-            visit(x, bg, true)
-            visit((height - 1) * width + x, bg, true)
+            visit(x, bg, true, -1)
+            visit((height - 1) * width + x, bg, true, -1)
         }
         for (y in 0 until height) {
-            visit(y * width, bg, true)
-            visit(y * width + width - 1, bg, true)
+            visit(y * width, bg, true, -1)
+            visit(y * width + width - 1, bg, true, -1)
         }
         while (head < tail) {
             val i = queue[head++]
             val x = i % width
             val y = i / width
             val local = ref[i]
-            if (x > 0) visit(i - 1, local, false)
-            if (x < width - 1) visit(i + 1, local, false)
-            if (y > 0) visit(i - width, local, false)
-            if (y < height - 1) visit(i + width, local, false)
+            if (x > 0) visit(i - 1, local, false, i)
+            if (x < width - 1) visit(i + 1, local, false, i)
+            if (y > 0) visit(i - width, local, false, i)
+            if (y < height - 1) visit(i + width, local, false, i)
         }
 
         val removed = tail
@@ -228,6 +234,12 @@ object ChibiCutout {
         // In deep shadow the hue gets unreliable; there it must still show some of the backdrop's color.
         val chroma = max(red(p), max(green(p), blue(p))) - min(red(p), min(green(p), blue(p)))
         if (s < 0.2 && chroma < 14) return null
+        // A shadow is the backdrop with less light, so it keeps the backdrop's saturation. Gray
+        // paint that merely reflects a pale backdrop is much less saturated, and is kept.
+        val bgChroma = max(red(bg), max(green(bg), blue(bg))) - min(red(bg), min(green(bg), blue(bg)))
+        val bgSat = bgChroma / max(1.0, max(br, max(bgG, bb)))
+        val pSat = chroma / max(1.0, max(pr, max(pg, pb)))
+        if (s >= 0.2 && pSat < bgSat * 0.85) return null
         return ((1.0 - s) * 0.9).coerceIn(0.0, 0.75).toFloat()
     }
 

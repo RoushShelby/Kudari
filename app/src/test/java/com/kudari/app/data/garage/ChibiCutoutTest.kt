@@ -25,8 +25,12 @@ class ChibiCutoutTest {
         for (y in 0 until h) for (x in 0 until w) {
             fun jitter(c: Int) = (c + rnd.nextInt(-noise, noise + 1)).coerceIn(0, 255)
             var c = argb(255, jitter(red(bg)), jitter(green(bg)), jitter(blue(bg)))
-            // Shadow band under the car: the backdrop at 70% brightness.
-            if (y in 86..95 && x in 40..160) c = argb(255, red(c) * 7 / 10, green(c) * 7 / 10, blue(c) * 7 / 10)
+            // Soft shadow under the car: down to 70% brightness, fading in over a few pixels like a real one.
+            if (y in 84..97 && x in 36..164) {
+                val edge = minOf(y - 83, 98 - y, x - 35, 165 - x).coerceAtMost(4)
+                val k = 1.0 - 0.3 * edge / 4
+                c = argb(255, (red(c) * k).toInt(), (green(c) * k).toInt(), (blue(c) * k).toInt())
+            }
             // The car body.
             if (y in 30..88 && x in 50..150) c = car
             px[y * w + x] = c
@@ -131,7 +135,11 @@ class ChibiCutoutTest {
             fun ch(c: Int) = (c * light + rnd.nextInt(-4, 5)).toInt().coerceIn(0, 255)
             val base = argb(255, 210, 60, 70)
             var c = argb(255, ch(red(base)), ch(green(base)), ch(blue(base)))
-            if (y in 108..118 && x in 55..185) c = argb(255, red(c) * 6 / 10, green(c) * 6 / 10, blue(c) * 6 / 10)
+            if (y in 106..120 && x in 51..189) {
+                val edge = minOf(y - 105, 121 - y, x - 50, 190 - x).coerceAtMost(5)
+                val k = 1.0 - 0.4 * edge / 5
+                c = argb(255, (red(c) * k).toInt(), (green(c) * k).toInt(), (blue(c) * k).toInt())
+            }
             if (y in 50..110 && x in 65..175) c = carGray
             px[y * w + x] = c
         }
