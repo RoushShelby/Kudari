@@ -14,16 +14,19 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** The driver's car on the map. A photo is never mirrored: its sign writing would read backward. */
+class MarkerPicture(val image: ImageBitmap, val isPhoto: Boolean)
+
 /**
  * The picture the map draws at the driver's position: the Garage car being driven, or null for
  * the classic dot. Loaded once from `files/garage/<id>/marker.png` and reloaded when the Garage
  * changes, so drawing the map never touches the disk.
  */
 object GarageMarker {
-    private val current = mutableStateOf<ImageBitmap?>(null)
+    private val current = mutableStateOf<MarkerPicture?>(null)
     private val loaded = AtomicBoolean(false)
 
-    val state: State<ImageBitmap?> get() = current
+    val state: State<MarkerPicture?> get() = current
 
     suspend fun ensureLoaded(context: Context) {
         if (loaded.compareAndSet(false, true)) reload(context)
@@ -35,20 +38,26 @@ object GarageMarker {
         current.value = withContext(Dispatchers.IO) { load(context.applicationContext) }
     }
 
-    private fun load(context: Context): ImageBitmap? {
+    private fun load(context: Context): MarkerPicture? {
         val store = GarageStore(context)
         if (store.markerMode != MapMarkerMode.CAR) return null
         val id = store.activeCarId ?: return null
         if (!id.matches(Regex("[A-Za-z0-9-]{1,64}"))) return null
-        val file = File(File(File(context.filesDir, GarageRepository.GARAGE_DIR), id), GarageRepository.MARKER_FILE)
+        val dir = File(File(context.filesDir, GarageRepository.GARAGE_DIR), id)
+        // The photo marker is only there while the car's card shows its real photo.
+        return read(File(dir, GarageRepository.PHOTO_MARKER_FILE), isPhoto = true)
+            ?: read(File(dir, GarageRepository.MARKER_FILE), isPhoto = false)
+    }
+
+    private fun read(file: File, isPhoto: Boolean): MarkerPicture? {
         if (!file.isFile) return null
-        return runCatching { BitmapFactory.decodeFile(file.path)?.asImageBitmap() }.getOrNull()
+        return runCatching { BitmapFactory.decodeFile(file.path)?.let { MarkerPicture(it.asImageBitmap(), isPhoto) } }.getOrNull()
     }
 }
 
 /** The current map marker picture, loading it the first time a map asks. */
 @Composable
-fun rememberGarageMarker(): State<ImageBitmap?> {
+fun rememberGarageMarker(): State<MarkerPicture?> {
     val context = LocalContext.current
     LaunchedEffect(Unit) { GarageMarker.ensureLoaded(context) }
     return GarageMarker.state

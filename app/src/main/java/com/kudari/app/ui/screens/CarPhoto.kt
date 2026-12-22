@@ -1,5 +1,6 @@
 package com.kudari.app.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -17,12 +18,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,76 +50,119 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kudari.app.data.garage.GarageBackground
 import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GarageRepository
+import com.kudari.app.data.garage.SceneCrop
 import com.kudari.app.ui.components.rememberReduceMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Whether the photo has been read yet, and the photo if the car has one. */
-private class CarPhoto(val image: ImageBitmap?)
+internal class CarPhoto(val image: ImageBitmap?)
 
-/** The [car] in its scene. A tap turns it over like a trading card, to a photo of the real car. */
+@Composable
+internal fun rememberCarPhoto(repo: GarageRepository, carId: String): CarPhoto? {
+    val revision by GarageRepository.pictureRevision.collectAsStateWithLifecycle()
+    val photo by produceState<CarPhoto?>(null, carId, revision) {
+        value = withContext(Dispatchers.IO) {
+            CarPhoto(repo.photoFile(carId)?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() })
+        }
+    }
+    return photo
+}
+
+/** What a car's card shows: the photo of the real car, or the chibi car in its scene. */
+@Composable
+internal fun CarPicture(repo: GarageRepository, car: GarageCarEntity, art: CarArt?, modifier: Modifier = Modifier) {
+    if (!car.photoFirst) {
+        GarageScene(GarageBackground.fromKey(car.backgroundKey), art, modifier)
+        return
+    }
+    val photo = rememberCarPhoto(repo, car.id)?.image
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .background(GaragePanel)
+    ) { photo?.let { drawFitted(it) } }
+}
+
+/** Picks and positions a photo of the real car. Returns what opens the pictures. */
+@Composable
+internal fun rememberCarPhotoPicker(repo: GarageRepository, onSave: suspend (Bitmap, SceneCrop) -> Boolean): () -> Unit =
+    rememberPicturePicker(
+        repo = repo,
+        title = "Your real car",
+        note = "Leave a little room on both sides of the car, because trading cards cut off the edges. The photo is kept on this " +
+            "phone and in your own Drive backup, without its location. Friends don't get it unless you turn that on.",
+        art = null,
+        onSave = onSave
+    )
+
+/**
+ * The [car]'s card in the Garage. One side has the chibi car in its scene and the other a photo of
+ * the real car; the driver picks which is the front. A tap turns it over like a trading card.
+ */
 @Composable
 internal fun FlipCard(
     repo: GarageRepository,
     car: GarageCarEntity,
+    art: CarArt?,
     onChanged: () -> Unit,
+    onAddChibi: () -> Unit,
     modifier: Modifier = Modifier,
-    front: @Composable () -> Unit
+    badge: @Composable () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
-    var flipped by rememberSaveable(car.id) { mutableStateOf(false) }
+    var flipped by rememberSaveable(car.id, car.photoFirst) { mutableStateOf(false) }
     val still = rememberReduceMotion()
     val turn by animateFloatAsState(if (flipped) 180f else 0f, if (still) snap() else tween(FLIP_MS), label = "flip")
     val showBack = turn > 90f
+    val showPhoto = showBack != car.photoFirst
     Box(
         modifier
             .graphicsLayer {
                 rotationY = turn
                 cameraDistance = 14f * density
             }
-            .clickable(onClickLabel = if (flipped) "Show the Garage car" else "Show the photo of the real car") { flipped = !flipped }
+            .clickable(onClickLabel = if (flipped == car.photoFirst) "Show the photo of the real car" else "Show the chibi car") { flipped = !flipped }
             .testTag("garage_flip")
     ) {
-        if (!showBack) {
-            front()
-            CornerIcon(Icons.Rounded.Cached, Modifier.align(Alignment.TopEnd))
-        } else {
-            val revision by GarageRepository.pictureRevision.collectAsStateWithLifecycle()
-            val photo by produceState<CarPhoto?>(null, car.id, revision) {
-                value = withContext(Dispatchers.IO) {
-                    CarPhoto(repo.photoFile(car.id)?.let { BitmapFactory.decodeFile(it.path)?.asImageBitmap() })
-                }
-            }
-            val pick = rememberPicturePicker(
-                repo = repo,
-                title = "Your real car",
-                note = "It goes on the back of ${car.name}'s card in your Garage. It's kept on this phone and in your own Drive " +
-                    "backup, without the photo's location. Friends who scan your card don't get it.",
-                art = null,
-                onSave = { picture, crop -> repo.savePhoto(car.id, picture, crop).also { if (it) onChanged() } }
-            )
-            // Turned once more, or the back would be a mirror image.
-            Box(Modifier.graphicsLayer { rotationY = 180f }) {
-                CardBack(
-                    photo = photo,
-                    onPick = pick,
-                    onRemove = {
-                        scope.launch {
-                            repo.removePhoto(car.id)
-                            onChanged()
+        // The back is turned once more, or it would be a mirror image.
+        Box(Modifier.graphicsLayer { rotationY = if (showBack) 180f else 0f }) {
+            if (showPhoto) {
+                PhotoSide(
+                    photo = rememberCarPhoto(repo, car.id),
+                    onPick = rememberCarPhotoPicker(repo) { picture, crop ->
+                        repo.savePhoto(car.id, picture, crop).also { if (it) onChanged() }
+                    },
+                    // The front always has a picture. To take this one off, the driver first picks the chibi car.
+                    onRemove = if (car.photoFirst) null else {
+                        {
+                            scope.launch {
+                                repo.removePhoto(car.id)
+                                onChanged()
+                            }
                         }
                     }
                 )
+            } else {
+                GarageScene(GarageBackground.fromKey(car.backgroundKey), art)
+                val hasChibi = remember(car.id, car.updatedAtMs) { repo.hasChibi(car.id) }
+                if (!hasChibi) {
+                    AddPictureButton(Icons.Rounded.Add, "Add a chibi car", "garage_chibi_add", Modifier.align(Alignment.Center), onAddChibi)
+                }
             }
+            if (!showBack) badge()
+            CornerIcon(Icons.Rounded.Cached, Modifier.align(Alignment.TopEnd))
         }
     }
 }
 
 @Composable
-private fun CardBack(photo: CarPhoto?, onPick: () -> Unit, onRemove: () -> Unit) {
+private fun PhotoSide(photo: CarPhoto?, onPick: () -> Unit, onRemove: (() -> Unit)?) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -139,27 +185,57 @@ private fun CardBack(photo: CarPhoto?, onPick: () -> Unit, onRemove: () -> Unit)
                     .padding(8.dp)
             ) {
                 PhotoButton(Icons.Rounded.Edit, "Change the photo", "garage_photo_change", onPick)
-                PhotoButton(Icons.Rounded.DeleteOutline, "Remove the photo", "garage_photo_remove", onRemove)
+                if (onRemove != null) PhotoButton(Icons.Rounded.DeleteOutline, "Remove the photo", "garage_photo_remove", onRemove)
             }
-            CornerIcon(Icons.Rounded.Cached, Modifier.align(Alignment.TopEnd))
         } else if (photo != null) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("The real one goes here.", color = GarageMuted, fontSize = 14.sp, textAlign = TextAlign.Center)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .background(GarageAccent, CircleShape)
-                        .clickable(onClick = onPick)
-                        .padding(horizontal = 18.dp, vertical = 12.dp)
-                        .testTag("garage_photo_add")
-                ) {
-                    Icon(Icons.Rounded.AddAPhoto, contentDescription = null, tint = GarageOnAccent, modifier = Modifier.size(18.dp))
-                    Text("Add a photo of your car", color = GarageOnAccent, fontWeight = FontWeight.Bold)
-                }
+                AddPictureButton(Icons.Rounded.AddAPhoto, "Add a photo of your car", "garage_photo_add", onClick = onPick)
             }
-            CornerIcon(Icons.Rounded.Cached, Modifier.align(Alignment.TopEnd))
         }
+    }
+}
+
+@Composable
+private fun AddPictureButton(icon: ImageVector, label: String, tag: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .background(GarageAccent, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .testTag(tag)
+    ) {
+        Icon(icon, contentDescription = null, tint = GarageOnAccent, modifier = Modifier.size(18.dp))
+        Text(label, color = GarageOnAccent, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Lets friends have the photo of the real car. Shown for cars with the photo on the front. */
+@Composable
+internal fun SharePhotoSwitch(shared: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Show friends my real photo", color = GarageText, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (shared) "They get a small copy and keep it. Check that you're okay with the license plate and anyone in the photo being seen."
+                else "They see a chibi car instead. Before you turn this on, check the photo for your license plate.",
+                color = GarageMuted,
+                fontSize = 13.sp
+            )
+        }
+        Switch(
+            checked = shared,
+            onCheckedChange = onChange,
+            modifier = Modifier
+                .semantics { contentDescription = "Show friends my real photo" }
+                .testTag("share_photo")
+        )
     }
 }
 

@@ -337,7 +337,7 @@ object TripCardRenderer {
         }
     }
 
-    /** A see-through car picture, as big as fits in [area], standing on its bottom edge. */
+    /** The car's see-through picture or its photo, as big as fits in [area], standing on its bottom edge. */
     private fun drawCar(c: Canvas, art: Bitmap, area: RectF) {
         val scale = min(area.width() / art.width, area.height() / art.height)
         val w = art.width * scale
@@ -684,6 +684,13 @@ fun TripShareDialog(
                         )
                     }
                 }
+                if (look.showCar && car?.isPhoto == true) {
+                    Text(
+                        "This shows your real photo. Check for your license plate before you share it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (customizing) {
                     Column(
                         modifier = if (short) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
@@ -762,7 +769,7 @@ internal fun DriveCardOptions(
                 if (handle != null) Choice(handle, look.showHandle, "drive_card_handle") { onLook(look.copy(showHandle = !look.showHandle)) }
             }
             CardTab.BACKGROUND -> {
-                val art = remember(car) { car?.art?.toCarArt() }
+                val art = remember(car) { car?.takeIf { !it.isPhoto }?.art?.toCarArt() }
                 val own = rememberOwnBackground(art) { onLook(look.copy(background = DriveCardBackground.OWN)) }
                 DriveCardBackground.entries.forEach { bg ->
                     Choice(bg.label, bg == look.background, "drive_card_bg_${bg.key}") {

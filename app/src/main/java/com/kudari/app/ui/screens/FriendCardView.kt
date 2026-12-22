@@ -187,7 +187,9 @@ private fun CardPictureBox(card: FriendCard, art: CarArt?, scene: ImageBitmap?, 
         } else {
             GarageScene(GarageBackground.shared(card.backgroundKey), art, size)
         }
-        if (art == null && card.picture != null) {
+        // Without a preset or a cut-out, the scene is the photo of the real car.
+        val waiting = art == null && (card.picture != null || (card.presetKey.isEmpty() && card.scene != null && scene == null))
+        if (waiting) {
             Text(
                 "Scan again to get the picture",
                 color = CardText,

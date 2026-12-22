@@ -24,8 +24,8 @@ object FriendCardCode {
     /** The largest own picture that is sent. */
     const val MAX_PICTURE_BYTES = 12_000
 
-    /** The largest own background that is sent. It only fills a small part of the card. */
-    const val MAX_SCENE_BYTES = 3_000
+    /** The largest own background, or photo of the real car, that is sent. */
+    const val MAX_SCENE_BYTES = 9_000
 
     /** Picture bytes per QR code. More makes fewer codes, but each one is finer and harder to scan. */
     const val PIECE_BYTES = 300

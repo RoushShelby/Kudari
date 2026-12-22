@@ -28,7 +28,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -129,6 +131,18 @@ internal fun rememberPicturePicker(
     return { pictures.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 }
 
+/** Fills the canvas with the [crop] of [image]. */
+internal fun DrawScope.drawCrop(image: ImageBitmap, crop: SceneCrop) {
+    val part = crop.window(image.width, image.height)
+    drawImage(
+        image = image,
+        srcOffset = IntOffset(part.left.toInt(), part.top.toInt()),
+        srcSize = IntSize(part.width.toInt().coerceAtLeast(1), part.height.toInt().coerceAtLeast(1)),
+        dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+        filterQuality = FilterQuality.Medium
+    )
+}
+
 /** Move and zoom [picture] in its frame. With [art], the car stands in front of it as in every scene. */
 @Composable
 internal fun PositionPicture(picture: Bitmap, art: CarArt?, note: String, onSave: suspend (SceneCrop) -> Unit) {
@@ -154,14 +168,7 @@ internal fun PositionPicture(picture: Bitmap, art: CarArt?, note: String, onSave
                 .semantics { contentDescription = if (art == null) "Your picture" else "Your picture behind the car" }
                 .testTag("own_bg_frame")
         ) {
-            val part = crop.window(image.width, image.height)
-            drawImage(
-                image = image,
-                srcOffset = IntOffset(part.left.toInt(), part.top.toInt()),
-                srcSize = IntSize(part.width.toInt().coerceAtLeast(1), part.height.toInt().coerceAtLeast(1)),
-                dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                filterQuality = FilterQuality.Medium
-            )
+            drawCrop(image, crop)
         }
         Text("Drag the picture to move it. Pinch or use the slider to zoom.", color = GarageMuted)
         Slider(

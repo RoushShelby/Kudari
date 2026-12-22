@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -27,7 +28,9 @@ class DatabaseUpgradeTest {
 
     @Test fun drivesSurviveTheUpgradeFromTheFirstGarageTestBuild() = upgradeFrom(2)
 
-    @Test fun theNewestSchemaIsTheOneCommitted() = upgradeFrom(3)
+    @Test fun drivesSurviveTheUpgradeFromTheEarlierTestBuilds() = upgradeFrom(3)
+
+    @Test fun theNewestSchemaIsTheOneCommitted() = upgradeFrom(4)
 
     private fun upgradeFrom(version: Int) = runTest {
         val name = "upgrade_$version.db"
@@ -40,6 +43,7 @@ class DatabaseUpgradeTest {
             assertEquals("", trip.vehicleId)
             assertEquals("old", db.garageCarDao().observeDrives().first().single().id)
             assertEquals(if (version == 1) 0 else 1, db.garageCarDao().getCars().size)
+            assertTrue("old cars keep their chibi picture", db.garageCarDao().getCars().none { it.photoFirst })
         } finally {
             db.close()
         }

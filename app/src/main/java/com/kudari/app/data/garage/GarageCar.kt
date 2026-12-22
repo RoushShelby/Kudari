@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.Flow
 /**
  * A car in the driver's Garage. Its pictures live in the app's private files, under
  * `garage/<id>/`: `art.png` is the cut-out car shown on its card and `marker.png` is the
- * small square version drawn on the map. Drives point at a car through `local_trips.vehicleId`.
+ * small square version drawn on the map. A photo of the real car is kept beside them. Drives point at a car through `local_trips.vehicleId`.
  */
 @Entity(tableName = "garage_cars")
 data class GarageCarEntity(
@@ -23,7 +23,9 @@ data class GarageCarEntity(
     /** The preset it was made from, such as `hatch-red`, or empty for the driver's own image. */
     @ColumnInfo(defaultValue = "") val presetKey: String = "",
     /** The scene its card shows: a [GarageBackground] key. */
-    @ColumnInfo(defaultValue = "garage") val backgroundKey: String = GarageBackground.DEFAULT.key
+    @ColumnInfo(defaultValue = "garage") val backgroundKey: String = GarageBackground.DEFAULT.key,
+    /** Whether its card shows the photo of the real car, in place of the chibi car in its scene. */
+    @ColumnInfo(defaultValue = "0") val photoFirst: Boolean = false
 )
 
 /** What the Garage needs from a saved drive, without its route. */
@@ -53,6 +55,12 @@ interface GarageCarDao {
 
     @Query("UPDATE garage_cars SET backgroundKey = :backgroundKey, updatedAtMs = :updatedAtMs WHERE id = :id")
     suspend fun setBackground(id: String, backgroundKey: String, updatedAtMs: Long)
+
+    @Query("UPDATE garage_cars SET photoFirst = :photoFirst, updatedAtMs = :updatedAtMs WHERE id = :id")
+    suspend fun setPhotoFirst(id: String, photoFirst: Boolean, updatedAtMs: Long)
+
+    @Query("UPDATE garage_cars SET presetKey = :presetKey, photoFirst = 0, updatedAtMs = :updatedAtMs WHERE id = :id")
+    suspend fun setChibi(id: String, presetKey: String, updatedAtMs: Long)
 
     @Query("DELETE FROM garage_cars WHERE id = :id")
     suspend fun deleteCar(id: String)

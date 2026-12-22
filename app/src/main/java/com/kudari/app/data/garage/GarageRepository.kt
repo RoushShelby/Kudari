@@ -3,11 +3,14 @@ package com.kudari.app.data.garage
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
 import android.media.ExifInterface
 import android.net.Uri
 import android.util.Log
@@ -36,8 +39,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-/** The car on a shared drive card. Its [level] decides which finishes the card can have. */
-class DriveCardCar(val name: String, val level: Int, val art: Bitmap?)
+/** The car on a shared drive card. Its [level] decides which finishes it can have. [isPhoto] is for a real photo. */
+class DriveCardCar(val name: String, val level: Int, val art: Bitmap?, val isPhoto: Boolean = false)
 
 /**
  * The driver's Garage: their cars, each with a cut-out picture, and which one is being driven.
@@ -169,6 +172,61 @@ class GarageRepository(
             }
         }
 
+    /**
+     * Adds a car that shows the [crop] of [picture], a photo of the real car, and makes it the car
+     * being driven. A chibi car can be added to it later with [setChibi].
+     */
+    suspend fun addPhotoCar(picture: Bitmap, crop: SceneCrop, name: String): AddResult {
+        val id = UUID.randomUUID().toString()
+        if (!keepCrop(picture, crop) { keepPhoto(id, newPhotoName(), it) }) return AddResult.CouldNotRead
+        return withContext(Dispatchers.IO) {
+            try {
+                addRow(id, name, presetKey = "", GarageBackground.DEFAULT, photoFirst = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not add a photo car: ${e.message}")
+                carDir(id).deleteRecursively()
+                AddResult.CouldNotRead
+            }
+        }
+    }
+
+    /** Gives a car another chibi picture, a [preset] or an [art] cut out by [cutOut], and shows it on its card. */
+    suspend fun setChibi(carId: String, preset: GaragePreset?, art: Bitmap?): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val picture = if (preset != null) {
+                appContext.assets.open(preset.assetPath).use { BitmapFactory.decodeStream(it) }
+            } else {
+                // Saving frees the picture it is given, and the screen may still be drawing this one.
+                art?.copy(Bitmap.Config.ARGB_8888, false)
+            } ?: return@withContext false
+            writePictures(carId, picture)
+            // The backup knows an own picture by its car, so a new one has to be sent again.
+            store.backedUpArt = store.backedUpArt.filterNotTo(HashSet()) { it.endsWith("/$carId") }
+            dao.setChibi(carId, preset?.key.orEmpty(), System.currentTimeMillis())
+            refreshPhotoMarker(carId)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not change a car's picture: ${e.message}")
+            false
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "Not enough memory for a car picture")
+            false
+        }
+    }
+
+    /** Whether a car has a chibi picture. One added from a real photo may not have one yet. */
+    fun hasChibi(carId: String): Boolean = artFile(carId).isFile
+
+    /** Shows the photo of the real car on the card, or the chibi car in its scene. */
+    suspend fun setPhotoFirst(carId: String, photoFirst: Boolean) = withContext(Dispatchers.IO) {
+        dao.setPhotoFirst(carId, photoFirst, System.currentTimeMillis())
+        refreshPhotoMarker(carId)
+    }
+
     /** A picture to make a background from, turned the right way up. Nothing is saved until [saveOwnScene]. */
     suspend fun loadScenePicture(uri: Uri): Bitmap? = withContext(Dispatchers.IO) {
         try {
@@ -223,19 +281,29 @@ class GarageRepository(
         }
     }
 
-    // --- A photo of the real car, on the back of its card. It is never part of a shared card. ---
+    // --- A photo of the real car, on one side of its card. Friends only get it when the driver says so. ---
 
     fun photoFile(carId: String): File? =
         carDir(carId).listFiles { f -> PHOTO_NAME.matches(f.nameWithoutExtension) && f.extension == "jpg" }?.maxByOrNull { it.name }
 
     /** Keeps the [crop] of [picture] as the photo of a car, in place of the one before. */
-    suspend fun savePhoto(carId: String, picture: Bitmap, crop: SceneCrop): Boolean = keepCrop(picture, crop) { bytes ->
-        keepPhoto(carId, "photo-${System.currentTimeMillis()}", bytes)
+    suspend fun savePhoto(carId: String, picture: Bitmap, crop: SceneCrop): Boolean {
+        val saved = keepCrop(picture, crop) { keepPhoto(carId, newPhotoName(), it) }
+        if (saved) withContext(Dispatchers.IO) {
+            // Sharing was allowed for the photo before. This one may show a plate.
+            store.sharedPhotoCars -= carId
+            refreshPhotoMarker(carId)
+        }
+        return saved
     }
+
+    private fun newPhotoName() = "photo-${System.currentTimeMillis()}"
 
     suspend fun removePhoto(carId: String) = withContext(Dispatchers.IO) {
         photoFile(carId)?.delete()
+        store.sharedPhotoCars -= carId
         pictureChanges.update { it + 1 }
+        refreshPhotoMarker(carId)
     }
 
     /** A new photo gets a new name, so the Drive backup can tell it from the last. */
@@ -250,6 +318,28 @@ class GarageRepository(
         dir.listFiles { f -> f.name.startsWith("photo-") && f != file }?.forEach { it.delete() }
         pictureChanges.update { it + 1 }
     }
+
+    /** The map shows a car's real photo while its card does. */
+    private suspend fun refreshPhotoMarker(carId: String) {
+        writePhotoMarker(carId)
+        GarageMarker.reload(appContext)
+    }
+
+    private suspend fun writePhotoMarker(carId: String) {
+        val file = File(carDir(carId), PHOTO_MARKER_FILE)
+        try {
+            val photo = if (dao.getCar(carId)?.photoFirst == true) loadPhoto(carId) else null
+            if (photo == null) file.delete() else writePng(photoMarker(photo), file)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not make a photo marker: ${e.message}")
+        } catch (e: OutOfMemoryError) {
+            Log.w(TAG, "Not enough memory for a photo marker")
+        }
+    }
+
+    private fun loadPhoto(carId: String): Bitmap? = photoFile(carId)?.let { BitmapFactory.decodeFile(it.path) }
 
     /** Every picture has its own folder, so the Drive backup can tell a new one from the last. */
     private fun keepOwnScene(id: String, bytes: ByteArray) {
@@ -282,6 +372,16 @@ class GarageRepository(
     ): AddResult {
         val id = UUID.randomUUID().toString()
         writePictures(id, art)
+        return addRow(id, name, presetKey, background, photoFirst = false)
+    }
+
+    private suspend fun addRow(
+        id: String,
+        name: String,
+        presetKey: String,
+        background: GarageBackground,
+        photoFirst: Boolean
+    ): AddResult {
         val isFirstCar = dao.getCars().isEmpty()
         val now = System.currentTimeMillis()
         val car = GarageCarEntity(
@@ -290,7 +390,8 @@ class GarageRepository(
             createdAtMs = now,
             updatedAtMs = now,
             presetKey = presetKey,
-            backgroundKey = background.key
+            backgroundKey = background.key,
+            photoFirst = photoFirst
         )
         dao.upsertCar(car)
         // Drives from before the Garage count toward the first car.
@@ -299,7 +400,7 @@ class GarageRepository(
             store.activeCarId = id
             store.markerMode = MapMarkerMode.CAR
         }
-        GarageMarker.reload(appContext)
+        refreshPhotoMarker(id)
         return AddResult.Added(car)
     }
 
@@ -315,26 +416,48 @@ class GarageRepository(
         marker.recycle()
     }
 
+    /** Whether friends get the real photo of [car]: its card shows it, and the driver turned that on. */
+    fun sendsPhoto(car: GarageCarEntity): Boolean =
+        car.photoFirst && car.id in store.sharedPhotoCars && photoFile(car.id) != null
+
+    fun setSendsPhoto(carId: String, on: Boolean) {
+        store.sharedPhotoCars = if (on) store.sharedPhotoCars + carId else store.sharedPhotoCars - carId
+    }
+
+    /** What friends see of [car]. A car with only a real photo gets a stand-in until the photo is shared. */
+    fun friendLook(car: GarageCarEntity): FriendLook = when {
+        sendsPhoto(car) -> FriendLook(presetKey = "", sendsPhoto = true)
+        car.presetKey.isEmpty() && car.photoFirst && !hasChibi(car.id) -> FriendLook(GaragePreset.STAND_IN.key)
+        else -> FriendLook(car.presetKey)
+    }
+
     /**
      * The car's own picture made small enough to send to a friend's phone through QR codes, or
-     * null for a preset car, which every Kudari already has.
+     * null for a preset car, which every Kudari already has, or one that shares its real photo.
      */
     suspend fun sharePicture(car: GarageCarEntity): ByteArray? = withContext(Dispatchers.Default) {
-        if (car.presetKey.isNotEmpty()) return@withContext null
+        if (car.presetKey.isNotEmpty() || sendsPhoto(car)) return@withContext null
         val art = BitmapFactory.decodeFile(artFile(car.id).path) ?: return@withContext null
         shrink(art, SHARE_SIZES_PX, SHARE_TARGET_BYTES)
     }
 
     /**
      * A small copy of the driver's own background for [car]'s card, or null when the card shows a
-     * built-in scene. It is just the middle, which is all a card has room for.
+     * built-in scene. It is just the middle, which is all a card has room for. A car that shares its
+     * real photo sends that in its place.
      */
     suspend fun shareScene(car: GarageCarEntity): ByteArray? = withContext(Dispatchers.Default) {
+        if (sendsPhoto(car)) {
+            return@withContext loadPhoto(car.id)?.let { shrink(middleOf(it), SHARE_PHOTO_SIZES_PX, FriendCardCode.MAX_SCENE_BYTES) }
+        }
         if (!store.carCardStyle.sendsOwnScene(car)) return@withContext null
         val scene = ownSceneFile()?.let { BitmapFactory.decodeFile(it.path) } ?: return@withContext null
+        shrink(middleOf(scene), SHARE_SCENE_SIZES_PX, SHARE_SCENE_BYTES)
+    }
+
+    private fun middleOf(scene: Bitmap): Bitmap {
         val width = minOf(scene.width, scene.height * 3 / 2)
-        val middle = Bitmap.createBitmap(scene, (scene.width - width) / 2, 0, width, scene.height)
-        shrink(middle, SHARE_SCENE_SIZES_PX, FriendCardCode.MAX_SCENE_BYTES)
+        return Bitmap.createBitmap(scene, (scene.width - width) / 2, 0, width, scene.height)
     }
 
     /** [picture] at the best of [sizesPx] and quality that fits in [maxBytes], or null when none does. */
@@ -363,7 +486,10 @@ class GarageRepository(
             ?: cars.firstOrNull { it.id == store.activeCarId }
             ?: return@withContext null
         val level = (observeProgress().first()[car.id] ?: GarageXp.EMPTY).level
-        DriveCardCar(car.name, level, BitmapFactory.decodeFile(artFile(car.id).path))
+        val photo = if (car.photoFirst) loadPhoto(car.id) else null
+        val art = photo?.let { roundedPhoto(it, SCENE_WIDTH_PX, SCENE_HEIGHT_PX, corner = 48f, border = 0f) }
+            ?: BitmapFactory.decodeFile(artFile(car.id).path)
+        DriveCardCar(car.name, level, art, isPhoto = photo != null)
     }
 
     // --- Google Drive backup ---
@@ -416,6 +542,7 @@ class GarageRepository(
                 val name = photos?.optString(car.id).orEmpty()
                 if (!PHOTO_NAME.matches(name) || photoFile(car.id) != null) continue
                 loadPicture(photoId(car.id, name))?.takeIf(::isPicture)?.let { keepPhoto(car.id, name, it) }
+                writePhotoMarker(car.id)
             }
             backup.achievements.forEach { (achievement, atMs) -> store.earn(achievement, atMs) }
             if (store.driverName.isEmpty()) store.driverName = json.optString("driverName")
@@ -452,6 +579,7 @@ class GarageRepository(
         dao.unlinkDrives(id, System.currentTimeMillis())
         dao.deleteCar(id)
         carDir(id).deleteRecursively()
+        store.sharedPhotoCars -= id
         if (store.activeCarId == id) store.activeCarId = dao.getCars().lastOrNull()?.id
         GarageMarker.reload(appContext)
     }
@@ -494,6 +622,7 @@ class GarageRepository(
         const val GARAGE_DIR = "garage"
         const val ART_FILE = "art.png"
         const val MARKER_FILE = "marker.png"
+        const val PHOTO_MARKER_FILE = "marker-photo.png"
         private val PHOTO_NAME = Regex("photo-[0-9]{1,16}")
         private const val SCENE_FILE = "scene.jpg"
         private const val SCENE_WIDTH_PX = 1280
@@ -507,6 +636,8 @@ class GarageRepository(
         /** Shared pictures get smaller until they fit: about 30 codes, a few seconds to scan. */
         private const val SHARE_TARGET_BYTES = 9_000
         private val SHARE_SIZES_PX = intArrayOf(360, 300, 240, 180, 130, 90)
+        private const val SHARE_SCENE_BYTES = 3_000
+        private val SHARE_PHOTO_SIZES_PX = intArrayOf(480, 420, 360, 300, 240, 180, 120)
         private val SHARE_SCENE_SIZES_PX = intArrayOf(300, 270, 225, 180, 120, 90)
         private val SHARE_QUALITIES = intArrayOf(80, 60, 40)
         private val traces = ConcurrentHashMap<String, Pair<Double, RoadTrace>>()
@@ -562,6 +693,33 @@ class GarageRepository(
                 Rect(left, top, left + w, top + h),
                 Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
             )
+            return out
+        }
+
+        /** A small framed photo for the map, in the same square as [squareMarker]. */
+        private fun photoMarker(photo: Bitmap): Bitmap = squareMarker(
+            roundedPhoto(photo, MARKER_PX, MARKER_PX * 3 / 4, corner = 28f, border = 7f), MARKER_PX
+        )
+
+        /** The middle of [photo] with round corners and a white [border]. */
+        private fun roundedPhoto(photo: Bitmap, width: Int, height: Int, corner: Float, border: Float): Bitmap {
+            val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(out)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val frame = RectF(0f, 0f, width.toFloat(), height.toFloat())
+            if (border > 0f) {
+                paint.color = Color.WHITE
+                canvas.drawRoundRect(frame, corner, corner, paint)
+                frame.inset(border, border)
+            }
+            val scale = max(frame.width() / photo.width, frame.height() / photo.height)
+            paint.shader = BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                setLocalMatrix(Matrix().apply {
+                    setScale(scale, scale)
+                    postTranslate(frame.centerX() - photo.width * scale / 2, frame.centerY() - photo.height * scale / 2)
+                })
+            }
+            canvas.drawRoundRect(frame, corner - border, corner - border, paint)
             return out
         }
 

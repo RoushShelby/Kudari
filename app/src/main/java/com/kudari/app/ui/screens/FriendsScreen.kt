@@ -434,7 +434,8 @@ private fun MyCode(
         repo.store.social = SocialHandle.typed(platform, handle)
         onChanged()
     }
-    val codes by produceState<List<QrCode>?>(null, car, driver, social, progress) {
+    var sharesPhoto by remember(car.id) { mutableStateOf(repo.sendsPhoto(car)) }
+    val codes by produceState<List<QrCode>?>(null, car, driver, social, progress, sharesPhoto) {
         if (progress == null) return@produceState
         delay(250) // Waits for a pause in typing.
         value = withContext(Dispatchers.Default) {
@@ -448,7 +449,8 @@ private fun MyCode(
                 picture = picture?.let { CardPicture(FriendCardCode.checksum(it), it.size) },
                 scene = scene?.let { CardPicture(FriendCardCode.checksum(it), it.size) },
                 style = repo.store.carCardStyle,
-                social = social
+                social = social,
+                look = repo.friendLook(car)
             )
             qrCodes(listOf(FriendCardCode.encodeCard(card)) + listOfNotNull(picture, scene).flatMap(FriendCardCode::encodePicture))
         }
@@ -491,10 +493,16 @@ private fun MyCode(
     )
     if ((codes?.size ?: 0) > 1) {
         Text(
-            "The code keeps changing because it's sending your own ${ownPictures(car, repo.store.carCardStyle)}. Your friend holds their camera on it for a few seconds.",
+            "The code keeps changing because it's sending your own ${ownPictures(car, repo.store.carCardStyle, sharesPhoto)}. Your friend holds their camera on it for a few seconds.",
             color = GarageMuted,
             textAlign = TextAlign.Center
         )
+    }
+    if (car.photoFirst) {
+        SharePhotoSwitch(sharesPhoto) {
+            sharesPhoto = it
+            repo.setSendsPhoto(car.id, it)
+        }
     }
     OutlinedTextField(
         value = driver,
@@ -547,7 +555,11 @@ private fun MyCode(
     )
     Text(
         "Your card has the car, its level and stats, and what you type here" +
-            (if (repo.store.carCardStyle.sendsOwnScene(car)) ", with a small copy of your own background. " else ". ") +
+            when {
+                sharesPhoto -> ", with a small copy of your real photo. "
+                repo.store.carCardStyle.sendsOwnScene(car) -> ", with a small copy of your own background. "
+                else -> ". "
+            } +
             "It never has your location, routes or Google account.",
         color = GarageMuted,
         fontSize = 13.sp,
@@ -556,7 +568,8 @@ private fun MyCode(
 }
 
 /** What the changing code sends, in words. */
-private fun ownPictures(car: GarageCarEntity, style: CarCardStyle): String = when {
+private fun ownPictures(car: GarageCarEntity, style: CarCardStyle, sharesPhoto: Boolean): String = when {
+    sharesPhoto -> "car photo"
     !style.sendsOwnScene(car) -> "car picture"
     car.presetKey.isEmpty() -> "car picture and background"
     else -> "background"

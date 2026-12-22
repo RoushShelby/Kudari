@@ -155,7 +155,7 @@ enum class GarageCarPart(val label: String) {
     MILES("Distance"),
     DRIVES("Drives"),
     NEW_ROADS("Distance explored"),
-    BACKGROUNDS("Background buttons")
+    BACKGROUNDS("Picture and background buttons")
 }
 
 /** The parts of the Garage under the car being driven. */

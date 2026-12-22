@@ -56,6 +56,10 @@ data class GaragePreset(val body: Body, val paint: Paint) {
 
     companion object {
         val ALL: List<GaragePreset> = Body.entries.flatMap { b -> Paint.entries.map { GaragePreset(b, it) } }
+
+        /** What friends see for a car that only has a real photo, while the photo isn't shared. */
+        val STAND_IN = GaragePreset(Body.SEDAN, Paint.BLUE)
+
         fun fromKey(key: String?): GaragePreset? = ALL.firstOrNull { it.key == key }
     }
 }

@@ -25,6 +25,7 @@ data class GarageBackup(
                     .put("updatedAtMs", car.updatedAtMs)
                     .put("presetKey", car.presetKey)
                     .put("backgroundKey", car.backgroundKey)
+                    .put("photoFirst", car.photoFirst)
             )
         }
         return JSONObject()
@@ -51,7 +52,8 @@ data class GarageBackup(
                         createdAtMs = created,
                         updatedAtMs = it.optLong("updatedAtMs", created),
                         presetKey = GaragePreset.fromKey(it.optString("presetKey"))?.key.orEmpty(),
-                        backgroundKey = GarageBackground.fromKey(it.optString("backgroundKey")).key
+                        backgroundKey = GarageBackground.fromKey(it.optString("backgroundKey")).key,
+                        photoFirst = it.optBoolean("photoFirst")
                     )
                 }
             val earned = json.optJSONObject("achievements") ?: JSONObject()

@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import com.kudari.app.data.GpsTelemetryManager
 import com.kudari.app.data.LiveMotionSmoother
 import com.kudari.app.data.MapTileCache
+import com.kudari.app.data.garage.MarkerPicture
 import com.kudari.app.data.garage.markerFacesRight
 import com.kudari.app.data.garage.rememberGarageMarker
 import com.kudari.app.model.CongestionLevel
@@ -1762,10 +1763,10 @@ private fun LiveMapOverlayCanvas(
 
 /**
  * The Garage car drawn upright at the driver's position, mirrored to face the way it is moving
- * on screen. The heading cone under it still shows the exact direction.
+ * on screen. A photo is drawn as it is. The heading cone under it still shows the exact direction.
  */
 private fun DrawScope.drawGarageMarker(
-    image: androidx.compose.ui.graphics.ImageBitmap,
+    marker: MarkerPicture,
     center: Offset,
     screenHeadingDeg: Double,
     facing: BooleanArray
@@ -1775,9 +1776,9 @@ private fun DrawScope.drawGarageMarker(
     val half = side / 2f
     val dstOffset = androidx.compose.ui.unit.IntOffset((center.x - half).roundToInt(), (center.y - half).roundToInt())
     val dstSize = androidx.compose.ui.unit.IntSize(side.roundToInt(), side.roundToInt())
-    scale(scaleX = if (facing[0]) -1f else 1f, scaleY = 1f, pivot = center) {
+    scale(scaleX = if (facing[0] && !marker.isPhoto) -1f else 1f, scaleY = 1f, pivot = center) {
         drawImage(
-            image = image,
+            image = marker.image,
             dstOffset = dstOffset,
             dstSize = dstSize,
             filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium

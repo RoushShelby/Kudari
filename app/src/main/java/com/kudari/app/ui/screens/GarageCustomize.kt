@@ -55,6 +55,7 @@ import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GarageCarPart
 import com.kudari.app.data.garage.GarageCarProgress
 import com.kudari.app.data.garage.GarageLayout
+import com.kudari.app.data.garage.GaragePreset
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.ui.components.CardTab
 import com.kudari.app.ui.components.CardTabs
@@ -77,6 +78,7 @@ internal fun CustomizeGarage(
     val scope = rememberCoroutineScope()
     var card by remember { mutableStateOf(false) }
     var style by remember { mutableStateOf(repo.store.carCardStyle) }
+    var sharesPhoto by remember(car.id) { mutableStateOf(repo.sendsPhoto(car)) }
     FullScreen(title = "Customize", onDismiss = onDismiss) {
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GarageChip("Garage", !card, "customize_garage") { card = false }
@@ -92,14 +94,29 @@ internal fun CustomizeGarage(
             if (!card) {
                 GarageLayoutOptions(layout, onLayout)
             } else {
+                val look = remember(car, sharesPhoto) { repo.friendLook(car) }
                 CarCardOptions(
                     card = progress?.let {
-                        FriendCard.of(car, it, repo.store.driverName, repo.store.betaTester, null, style, repo.store.social)
+                        FriendCard.of(car, it, repo.store.driverName, repo.store.betaTester, null, style, repo.store.social, look = look)
                     },
-                    art = art,
+                    // Just what friends see, so not the photo unless they get it.
+                    art = when {
+                        look.sendsPhoto -> null
+                        look.presetKey != car.presetKey -> rememberPresetArt(GaragePreset.STAND_IN)
+                        else -> art
+                    },
                     useMetric = useMetric,
                     style = style,
-                    scene = if (style.sendsOwnScene(car)) rememberScene(GarageBackground.OWN) else null,
+                    scene = when {
+                        look.sendsPhoto -> rememberCarPhoto(repo, car.id)?.image
+                        style.sendsOwnScene(car) -> rememberScene(GarageBackground.OWN)
+                        else -> null
+                    },
+                    sharesPhoto = sharesPhoto.takeIf { car.photoFirst },
+                    onSharePhoto = {
+                        sharesPhoto = it
+                        repo.setSendsPhoto(car.id, it)
+                    },
                     background = GarageBackground.fromKey(car.backgroundKey),
                     onBackground = { bg -> scope.launch { repo.setBackground(car.id, bg) } },
                     onStyle = {
@@ -177,7 +194,10 @@ internal fun CarCardOptions(
     scene: ImageBitmap?,
     background: GarageBackground,
     onBackground: (GarageBackground) -> Unit,
-    onStyle: (CarCardStyle) -> Unit
+    onStyle: (CarCardStyle) -> Unit,
+    /** Null for a car with the chibi picture on the front. */
+    sharesPhoto: Boolean? = null,
+    onSharePhoto: (Boolean) -> Unit = {}
 ) {
     // Its level decides the finishes, so nothing is offered until that is known.
     if (card == null) return
@@ -191,6 +211,7 @@ internal fun CarCardOptions(
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth()
     )
+    if (sharesPhoto != null) SharePhotoSwitch(sharesPhoto, onSharePhoto)
 
     var tab by rememberSaveable { mutableStateOf(CardTab.SHOW) }
     CardTabs(CardTab.entries - CardTab.LAYOUT, tab, { tab = it }) {

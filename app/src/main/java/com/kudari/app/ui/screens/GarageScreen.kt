@@ -16,6 +16,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -110,6 +112,7 @@ import com.kudari.app.data.garage.GarageXp
 import com.kudari.app.data.garage.GeminiHandoff
 import com.kudari.app.data.garage.IncomingCarPicture
 import com.kudari.app.data.garage.MapMarkerMode
+import com.kudari.app.data.garage.SceneCrop
 import com.kudari.app.data.garage.placeGarageCar
 import com.kudari.app.data.roads.RoadBookRepository
 import com.kudari.app.ui.components.RankIcon
@@ -279,6 +282,7 @@ fun GarageScreen(
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<GarageCarEntity?>(null) }
     var renaming by remember { mutableStateOf<GarageCarEntity?>(null) }
+    var chibiFor by remember { mutableStateOf<GarageCarEntity?>(null) }
     var layout by remember { mutableStateOf(repo.store.layout) }
     var customizing by remember { mutableStateOf(false) }
 
@@ -331,6 +335,7 @@ fun GarageScreen(
                 isDriving = active.id == activeId,
                 onBackground = { bg -> scope.launch { repo.setBackground(active.id, bg); onChanged() } },
                 onChanged = onChanged,
+                onChibi = { chibiFor = active },
                 onRename = { renaming = active },
                 onDelete = { deleting = active }
             )
@@ -349,6 +354,7 @@ fun GarageScreen(
                                 ) {
                                     others.forEach { car ->
                                         SmallCarCard(
+                                            repo = repo,
                                             car = car,
                                             art = rememberCarArt(repo.artFile(car.id), car.updatedAtMs),
                                             level = progress?.let { (it[car.id] ?: GarageXp.EMPTY).level },
@@ -415,6 +421,19 @@ fun GarageScreen(
                 adding = false
                 sharedPicture = null
             }
+        )
+    }
+
+    chibiFor?.let { car ->
+        AddCarDialog(
+            repo = repo,
+            sharedPicture = null,
+            chibiFor = car,
+            onDone = {
+                chibiFor = null
+                onChanged()
+            },
+            onDismiss = { chibiFor = null }
         )
     }
 
@@ -514,6 +533,31 @@ private fun EmptyGarage(onAdd: () -> Unit) {
     }
 }
 
+/** Which picture is on the front of the car's card. Tapping the picked one again changes it. */
+@Composable
+private fun PictureChoices(repo: GarageRepository, car: GarageCarEntity, onChibi: () -> Unit, onChanged: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    fun showPhoto(on: Boolean) {
+        scope.launch {
+            repo.setPhotoFirst(car.id, on)
+            onChanged()
+        }
+    }
+    val pickPhoto = rememberCarPhotoPicker(repo) { picture, crop ->
+        repo.savePhoto(car.id, picture, crop).also { if (it) showPhoto(true) }
+    }
+    Text("Picture", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        GarageChip("Chibi car", !car.photoFirst, "garage_show_chibi") {
+            if (car.photoFirst && repo.hasChibi(car.id)) showPhoto(false) else onChibi()
+        }
+        GarageChip("Real photo", car.photoFirst, "garage_show_photo") {
+            if (!car.photoFirst && repo.photoFile(car.id) != null) showPhoto(true) else pickPhoto()
+        }
+    }
+    Text("Tap ${if (car.photoFirst) "Real photo" else "Chibi car"} again to change it.", color = GarageMuted)
+}
+
 /** Sets a card's picture in from the card's edge by a small gap, with rounded corners of its own. */
 @Composable
 private fun Modifier.insetPicture(): Modifier = this
@@ -531,6 +575,7 @@ private fun HeroCard(
     isDriving: Boolean,
     onBackground: (GarageBackground) -> Unit,
     onChanged: () -> Unit,
+    onChibi: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -542,8 +587,7 @@ private fun HeroCard(
         modifier = Modifier.testTag("garage_hero_card")
     ) {
         Column {
-            FlipCard(repo, car, onChanged, Modifier.insetPicture()) {
-                GarageScene(background, art)
+            FlipCard(repo, car, art, onChanged, onChibi, Modifier.insetPicture()) {
                 if (isDriving) {
                     Text(
                         garageCase("Driving"),
@@ -592,8 +636,11 @@ private fun HeroCard(
                     CarStats(progress, useMetric, layout)
                 }
                 if (layout.shows(GarageCarPart.BACKGROUNDS)) {
-                    Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-                    BackgroundChoices(background, art, "garage_bg", onBackground)
+                    PictureChoices(repo, car, onChibi, onChanged)
+                    if (!car.photoFirst) {
+                        Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+                        BackgroundChoices(background, art, "garage_bg", onBackground)
+                    }
                 }
             }
         }
@@ -954,7 +1001,7 @@ internal fun GarageTopBar(title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int?, onClick: () -> Unit) {
+private fun SmallCarCard(repo: GarageRepository, car: GarageCarEntity, art: CarArt?, level: Int?, onClick: () -> Unit) {
     Surface(
         color = GaragePanel,
         shape = kudariShape(12.dp),
@@ -965,7 +1012,7 @@ private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int?, onClic
             .testTag("garage_car_${car.id}")
     ) {
         Column {
-            GarageScene(GarageBackground.fromKey(car.backgroundKey), art, Modifier.insetPicture())
+            CarPicture(repo, car, art, Modifier.insetPicture())
             Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     car.name,
@@ -1008,27 +1055,57 @@ internal fun GarageChip(label: String, selected: Boolean, tag: String, compact: 
     }
 }
 
-/** Pick a ready-made car, or bring one made from the driver's own photo. */
+/** Where the picture of a new car comes from. */
+private enum class CarSource(val label: String, val tag: String) {
+    READY("Ready-made", "garage_add_ready"),
+    PHOTO("Real photo", "garage_add_photo"),
+    OWN("Make my own", "garage_add_mine")
+}
+
+private class PickedPhoto(val picture: Bitmap, val crop: SceneCrop) {
+    val image = picture.asImageBitmap()
+}
+
+/**
+ * Add a car: a ready-made chibi one, a photo of the real car, or a chibi one made from the driver's
+ * own photo. With [chibiFor] it only gives that car another chibi picture.
+ */
 @Composable
-private fun AddCarDialog(repo: GarageRepository, sharedPicture: Uri?, onDone: () -> Unit, onDismiss: () -> Unit) {
+private fun AddCarDialog(
+    repo: GarageRepository,
+    sharedPicture: Uri?,
+    onDone: () -> Unit,
+    onDismiss: () -> Unit,
+    chibiFor: GarageCarEntity? = null
+) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Surface(color = GarageInk, modifier = Modifier.fillMaxSize()) {
-            AddCarForm(repo, sharedPicture, onDone, onDismiss)
+            AddCarForm(repo, sharedPicture, chibiFor, onDone, onDismiss)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -> Unit, onDismiss: () -> Unit) {
+private fun AddCarForm(
+    repo: GarageRepository,
+    sharedPicture: Uri?,
+    chibiFor: GarageCarEntity?,
+    onDone: () -> Unit,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var ownCar by remember { mutableStateOf(false) }
-    var body by remember { mutableStateOf(GaragePreset.Body.HATCH) }
-    var paint by remember { mutableStateOf(GaragePreset.Paint.RED) }
-    var background by remember { mutableStateOf(GarageBackground.DEFAULT) }
+    val current = remember { GaragePreset.fromKey(chibiFor?.presetKey) }
+    var source by remember { mutableStateOf(CarSource.READY) }
+    val ownCar = source == CarSource.OWN
+    var body by remember { mutableStateOf(current?.body ?: GaragePreset.Body.HATCH) }
+    var paint by remember { mutableStateOf(current?.paint ?: GaragePreset.Paint.RED) }
+    var background by remember { mutableStateOf(GarageBackground.fromKey(chibiFor?.backgroundKey)) }
+    var photo by remember { mutableStateOf<PickedPhoto?>(null) }
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var cutOut by remember { mutableStateOf<Bitmap?>(null) }
@@ -1046,7 +1123,7 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
         when (val result = repo.cutOut(picture)) {
             is GarageRepository.CutResult.Ready -> cutOut = result.art
             GarageRepository.CutResult.NoPlainBackground ->
-                message = "That picture doesn't have a plain one-color background to cut the car out of."
+                message = "That picture doesn't have a plain one-color background to cut the car out of. To show the photo as it is, pick Real photo instead."
             GarageRepository.CutResult.DarkBackground ->
                 message = "That background is too dark to tell from the tires. Ask Gemini to make it bright yellow or blue."
             GarageRepository.CutResult.NoCarFound -> message = "Kudari couldn't find a car on that background."
@@ -1057,7 +1134,7 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
 
     LaunchedEffect(sharedPicture) {
         if (sharedPicture != null) {
-            ownCar = true
+            source = CarSource.OWN
             useFinished(sharedPicture)
         }
     }
@@ -1071,6 +1148,10 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
                 working = false
             }
         }
+    }
+    val pickRealPhoto = rememberCarPhotoPicker(repo) { picture, crop ->
+        photo = PickedPhoto(picture, crop)
+        true
     }
     val finishedPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) scope.launch { useFinished(uri) }
@@ -1087,20 +1168,40 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
             .testTag("garage_add_dialog"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        GarageTopBar("Add a car", onDismiss)
+        GarageTopBar(if (chibiFor == null) "Add a car" else "Chibi car", onDismiss)
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GarageChip("Ready-made", !ownCar, "garage_add_ready") { ownCar = false; message = null }
-            GarageChip("Make my own", ownCar, "garage_add_mine") { ownCar = true; message = null }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val sources = if (chibiFor == null) CarSource.entries else CarSource.entries - CarSource.PHOTO
+            sources.forEach { s ->
+                GarageChip(s.label, s == source, s.tag) { source = s; message = null }
+            }
         }
 
-        val showForm = !ownCar || cutOut != null
-        if (showForm) {
+        val realPhoto = photo
+        val showForm = when (source) {
+            CarSource.READY -> true
+            CarSource.PHOTO -> realPhoto != null
+            CarSource.OWN -> cutOut != null
+        }
+        if (source == CarSource.PHOTO && realPhoto != null) {
+            Canvas(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 9f)
+                    .clip(kudariShape(16.dp))
+                    .semantics { contentDescription = "Your car" }
+            ) { drawCrop(realPhoto.image, realPhoto.crop) }
+        } else if (showForm) {
             GarageScene(background, if (ownCar) ownArt else presetArt, Modifier.clip(kudariShape(16.dp)))
         }
 
-        if (!ownCar) {
+        if (source == CarSource.READY) {
             PresetChoices(body, paint, onBody = { body = it }, onPaint = { paint = it })
+        } else if (source == CarSource.PHOTO) {
+            if (realPhoto == null) RealPhotoStep(onPick = pickRealPhoto)
         } else if (cutOut == null) {
             MakeMyOwnSteps(
                 description = description,
@@ -1112,16 +1213,19 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
             )
         }
 
-        if (showForm) {
-            Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-            BackgroundChoices(background, if (ownCar) ownArt else presetArt, "garage_add_bg") { background = it }
+        // A photo is its own background, and a car that is only changed keeps what it has.
+        if (showForm && chibiFor == null) {
+            if (source != CarSource.PHOTO) {
+                Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+                BackgroundChoices(background, if (ownCar) ownArt else presetArt, "garage_add_bg") { background = it }
+            }
 
             OutlinedTextField(
                 value = name,
                 onValueChange = { name = it.take(40) },
                 singleLine = true,
                 label = { Text("Name") },
-                placeholder = { Text(if (ownCar) "My car" else preset.defaultName) },
+                placeholder = { Text(if (source == CarSource.READY) preset.defaultName else "My car") },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("garage_car_name")
@@ -1137,16 +1241,20 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
                     message = null
                     scope.launch {
                         val art = cutOut
-                        val result = if (ownCar && art != null) {
-                            repo.addOwnCar(art, name, background)
+                        val saved = if (chibiFor != null) {
+                            repo.setChibi(chibiFor.id, preset.takeIf { !ownCar }, art)
                         } else {
-                            repo.addPresetCar(preset, name, background)
+                            val result = if (source == CarSource.PHOTO && realPhoto != null) {
+                                repo.addPhotoCar(realPhoto.picture, realPhoto.crop, name)
+                            } else if (ownCar && art != null) {
+                                repo.addOwnCar(art, name, background)
+                            } else {
+                                repo.addPresetCar(preset, name, background)
+                            }
+                            result is GarageRepository.AddResult.Added
                         }
                         working = false
-                        when (result) {
-                            is GarageRepository.AddResult.Added -> onDone()
-                            GarageRepository.AddResult.CouldNotRead -> message = "Kudari couldn't save that car."
-                        }
+                        if (saved) onDone() else message = "Kudari couldn't save that car."
                     }
                 },
                 enabled = !working,
@@ -1159,11 +1267,11 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
                 if (working) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = GarageOnAccent)
                 } else {
-                    Text("Add to Garage", fontWeight = FontWeight.Bold)
+                    Text(if (chibiFor == null) "Add to Garage" else "Use this car", fontWeight = FontWeight.Bold)
                 }
             }
-            if (ownCar) {
-                TextButton(onClick = { cutOut = null }, enabled = !working, modifier = Modifier.fillMaxWidth()) {
+            if (source != CarSource.READY) {
+                TextButton(onClick = { if (ownCar) cutOut = null else pickRealPhoto() }, enabled = !working, modifier = Modifier.fillMaxWidth()) {
                     Text("Use a different picture", color = GarageText)
                 }
             }
@@ -1205,6 +1313,25 @@ private fun PresetChoices(
                 if (p == paint) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White)
             }
         }
+    }
+}
+
+@Composable
+private fun RealPhotoStep(onPick: () -> Unit) {
+    Text(
+        "Use a photo of your real car just as it is. No Gemini needed. It stays private unless you choose to share it.",
+        color = GarageMuted
+    )
+    Button(
+        onClick = onPick,
+        colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
+        shape = kudariShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("garage_real_photo")
+    ) {
+        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null)
+        Text("Pick a photo", modifier = Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
     }
 }
 

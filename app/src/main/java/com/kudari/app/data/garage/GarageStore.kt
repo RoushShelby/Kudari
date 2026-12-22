@@ -117,6 +117,13 @@ class GarageStore(context: Context) {
                 .apply()
         }
 
+    /** The cars whose real photo their owner lets friends have. Never on by itself: a photo can show a license plate. */
+    var sharedPhotoCars: Set<String>
+        get() = prefs.getStringSet(KEY_SHARED_PHOTOS, null)?.toSet().orEmpty()
+        set(value) {
+            prefs.edit().putStringSet(KEY_SHARED_PHOTOS, value).apply()
+        }
+
     /** Own pictures already in the Drive backup, as "folder id/car id", so each is sent once. */
     var backedUpArt: Set<String>
         get() = prefs.getStringSet(KEY_BACKED_UP_ART, null)?.toSet().orEmpty()
@@ -137,6 +144,7 @@ class GarageStore(context: Context) {
         private const val KEY_ACTIVE_CAR = "active_car_id"
         private const val KEY_MARKER_MODE = "map_marker_mode"
         private const val KEY_ACHIEVEMENT = "achievement_"
+        private const val KEY_SHARED_PHOTOS = "shared_photo_cars"
         private const val KEY_BACKED_UP_ART = "backed_up_art"
 
         /**

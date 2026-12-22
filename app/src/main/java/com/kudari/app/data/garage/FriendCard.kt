@@ -86,6 +86,9 @@ data class SocialHandle(val platform: SocialPlatform, val handle: String) {
     }
 }
 
+/** Which picture of a car friends get: the preset, the own cut-out when [presetKey] is empty, or the real photo. */
+data class FriendLook(val presetKey: String, val sendsPhoto: Boolean = false)
+
 /**
  * A car as its owner shares it with a friend, face to face. It holds only what is printed on the
  * card. Where and when the car was driven, its routes and the owner's account are never part of it.
@@ -104,7 +107,10 @@ data class FriendCard(
     val stats: List<CardStatValue>,
     val betaTester: Boolean = false,
     val picture: CardPicture? = null,
-    /** A small copy of the owner's own background, shown in place of [backgroundKey] once it is here. */
+    /**
+     * A small copy of the owner's own background, shown in place of [backgroundKey] once it is here.
+     * With no preset and no [picture] it is a photo of the real car, which has no car in front of it.
+     */
     val scene: CardPicture? = null,
     /** The finish the owner picked, or empty for the best one unlocked. */
     val finishKey: String = "",
@@ -141,12 +147,13 @@ data class FriendCard(
             picture: CardPicture?,
             style: CarCardStyle = CarCardStyle(),
             social: SocialHandle? = null,
-            scene: CardPicture? = null
+            scene: CardPicture? = null,
+            look: FriendLook = FriendLook(car.presetKey)
         ): FriendCard = FriendCard(
             id = car.id,
             driver = cleanDriver(driver),
             carName = GarageRepository.cleanName(car.name),
-            presetKey = car.presetKey,
+            presetKey = look.presetKey,
             backgroundKey = GarageBackground.fromKey(car.backgroundKey)
                 .let { if (it == GarageBackground.OWN) GarageBackground.shared(style.scene.key) else it }.key,
             xp = progress.xp,
@@ -162,7 +169,7 @@ data class FriendCard(
             },
             betaTester = betaTester,
             picture = picture,
-            scene = scene.takeIf { style.sendsOwnScene(car) },
+            scene = scene.takeIf { look.sendsPhoto || style.sendsOwnScene(car) },
             finishKey = style.finish?.key.orEmpty(),
             accentRgb = style.scheme?.let { (it.onDark and 0xFFFFFF).toInt() },
             social = social

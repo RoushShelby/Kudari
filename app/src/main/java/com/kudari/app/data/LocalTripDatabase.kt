@@ -89,11 +89,16 @@ interface LocalTripDao {
 
 @Database(
     entities = [LocalTripEntity::class, GarageCarEntity::class],
-    version = 3,
+    version = 4,
     exportSchema = true,
     // 1 -> 2: the Garage (garage_cars table) and local_trips.vehicleId. Existing drives keep an empty vehicleId.
     // 2 -> 3: garage_cars.presetKey and backgroundKey (version 2 only ever shipped in a PR test build).
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)]
+    // 3 -> 4: garage_cars.photoFirst (version 3 only ever shipped in PR test builds).
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2),
+        AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4)
+    ]
 )
 abstract class KudariDatabase : RoomDatabase() {
     abstract fun localTripDao(): LocalTripDao

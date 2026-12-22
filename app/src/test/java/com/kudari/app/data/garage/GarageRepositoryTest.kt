@@ -229,6 +229,57 @@ class GarageRepositoryTest {
         assertNull(garage.shareScene(car))
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aCarCanShowItsRealPhotoInsteadOfAChibiOne() = runTest {
+        val photo = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(30, 90, 60)) }
+        val added = (garage.addPhotoCar(photo, SceneCrop(), "Mine") as GarageRepository.AddResult.Added).car
+        assertTrue(added.photoFirst)
+        assertEquals(added.id, garage.store.activeCarId)
+        assertNotNull(garage.photoFile(added.id))
+        assertTrue("on the map", GarageMarker.state.value!!.isPhoto)
+        assertTrue("on drive cards", garage.carForDrive("")!!.isPhoto)
+
+        // Friends don't get the photo until the driver turns that on.
+        assertEquals(FriendLook(GaragePreset.STAND_IN.key), garage.friendLook(added))
+        assertNull(garage.sharePicture(added))
+        assertNull(garage.shareScene(added))
+        garage.setSendsPhoto(added.id, true)
+        assertEquals(FriendLook("", sendsPhoto = true), garage.friendLook(added))
+        assertTrue(garage.shareScene(added)!!.size in 1..FriendCardCode.MAX_SCENE_BYTES)
+        assertNull(garage.sharePicture(added))
+        assertTrue(garage.savePhoto(added.id, photo, SceneCrop()))
+        assertFalse("a new photo asks again", garage.sendsPhoto(added))
+
+        // It can get a chibi picture later, and go back and forth.
+        assertFalse(garage.hasChibi(added.id))
+        assertTrue(garage.setChibi(added.id, preset, null))
+        val chibi = garage.observeCars().first().single()
+        assertFalse(chibi.photoFirst)
+        assertEquals(preset.key, chibi.presetKey)
+        assertFalse(GarageMarker.state.value!!.isPhoto)
+        garage.setPhotoFirst(added.id, true)
+        assertTrue(GarageMarker.state.value!!.isPhoto)
+        val both = garage.observeCars().first().single()
+        assertEquals("friends see its own chibi car", FriendLook(preset.key), garage.friendLook(both))
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aPhotoCarComesBackFromTheBackup() = runTest {
+        val photo = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(30, 90, 60)) }
+        val car = (garage.addPhotoCar(photo, SceneCrop(), "Mine") as GarageRepository.AddResult.Added).car
+        val json = garage.backupJson()
+        val pictures = garage.ownPictures().mapValues { it.value.readBytes() }
+        assertEquals(1, pictures.size)
+        garage.deleteCar(car.id)
+        garage.restore(json) { pictures[it] }
+        assertTrue(garage.observeCars().first().single().photoFirst)
+        assertNotNull(garage.photoFile(car.id))
+        assertTrue(GarageMarker.state.value!!.isPhoto)
+        assertFalse("sharing stays off", garage.sendsPhoto(car))
+    }
+
     @Test fun aSidewaysPhotoIsTurnedAndItsLocationIsNotKept() = runTest {
         val file = File(context.cacheDir, "sideways.jpg")
         file.outputStream().use {

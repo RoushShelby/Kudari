@@ -43,6 +43,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -166,6 +167,38 @@ class GarageCustomizeTest {
         compose.onNodeWithTag("garage_flip").performTouchInput { click(percentOffset(0.1f, 0.5f)) }
         compose.waitForIdle()
         compose.onNodeWithTag("garage_photo_add").assertDoesNotExist()
+    }
+
+    @Test fun theFrontSwitchesBetweenChibiAndPhoto() {
+        addCar()
+        val id = garage.store.activeCarId!!
+        runBlocking { assertTrue(garage.savePhoto(id, Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888), SceneCrop())) }
+        compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
+        waitFor("garage_level")
+        tap("garage_show_photo")
+        waitFor("garage_photo_change")
+        compose.onNodeWithTag("garage_photo_remove").assertDoesNotExist()
+        compose.onNodeWithTag("garage_bg_rally").assertDoesNotExist()
+
+        compose.onNodeWithTag("garage_customize").performScrollTo().performClick()
+        compose.onNodeWithTag("customize_card").performClick()
+        compose.onNodeWithTag("share_photo").performScrollTo().performClick()
+        compose.waitForIdle()
+        assertTrue(id in garage.store.sharedPhotoCars)
+    }
+
+    @Test fun aPhotoCarCanGetAChibiCarToo() {
+        val photo = Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888)
+        runBlocking { garage.addPhotoCar(photo, SceneCrop(), "Mine") }
+        val id = garage.store.activeCarId!!
+        compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
+        waitFor("garage_photo_change")
+        tap("garage_show_chibi")
+        compose.onNodeWithTag("garage_add_photo").assertDoesNotExist()
+        compose.onNodeWithTag("garage_add_save").performScrollTo().performClick()
+        waitFor("garage_bg_rally")
+        assertTrue(garage.hasChibi(id))
+        assertNotNull("the photo stays on the back", garage.photoFile(id))
     }
 
     @Test fun nextWalksThroughEverySetOnceThenIsDone() {

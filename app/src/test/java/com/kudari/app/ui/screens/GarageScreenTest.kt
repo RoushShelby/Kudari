@@ -62,6 +62,8 @@ class GarageScreenTest {
 
         compose.onNodeWithTag("garage_add_mine").performClick()
         compose.onNodeWithTag("garage_own_photo").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("garage_add_photo").performScrollTo().performClick()
+        compose.onNodeWithTag("garage_real_photo").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("garage_add_ready").performScrollTo().performClick()
         compose.onNodeWithTag("garage_add_save").performScrollTo().performClick()
 
