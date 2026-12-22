@@ -26,7 +26,8 @@ fun kudariViewModelFactory(context: Context, currentUserId: String?): ViewModelP
                 voiceAnnouncer = container.voiceSpeaker,
                 speedLimitEngine = container.speedLimitEngine,
                 stageStore = container.stageStore,
-                placeIndexFile = container.placeIndexFile
+                placeIndexFile = container.placeIndexFile,
+                routeControlsService = container.routeControlsService
             )
         }
     }

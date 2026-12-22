@@ -122,6 +122,8 @@ data class DriveSessionUiState(
     val selectedDestination: DestinationSuggestion? = null,
     val routeOptions: List<RouteOption> = emptyList(),
     val selectedRouteIndex: Int = 0,
+    /** Traffic lights and stop signs on the selected route, in driving order. */
+    val routeControls: List<com.kudari.app.navigation.RouteControl> = emptyList(),
     val trafficLoading: Boolean = false,
     val trafficError: String? = null,
     val lastTrafficRefreshLabel: String = "Not fetched yet",
@@ -190,6 +192,10 @@ data class DriveSessionUiState(
     /** A rally stage is set: both a start line and a finish line. */
     val stageMode: Boolean get() = customStart != null && customFinish != null
 
+    /** A destination is picked and its route has arrived, so directions can start. */
+    val routeReady: Boolean
+        get() = selectedDestination != null && (routeOptions.getOrNull(selectedRouteIndex)?.points?.size ?: 0) >= 2
+
     /** The sign shows a real limit (not the default, an off-road "--" or an EST. guess). */
     fun hasKnownSpeedLimit(): Boolean = com.kudari.app.model.SpeedLimits.isKnown(
         fromRoadTag = speedLimitFromRoadTag,
@@ -218,7 +224,9 @@ class KudariViewModel(
     // Saved rally stages and best runs; null in tests.
     private val stageStore: com.kudari.app.data.StageStore? = null,
     // Where places seen on the map are kept between launches.
-    private val placeIndexFile: java.io.File? = null
+    private val placeIndexFile: java.io.File? = null,
+    // Looks up the traffic lights and stop signs on a route; null in tests.
+    private val routeControlsService: com.kudari.app.data.RouteControlsService? = null
 ) : ViewModel() {
 
     private val autoDrive = com.kudari.app.model.AutoDriveDetector()
@@ -302,6 +310,9 @@ class KudariViewModel(
     private var offRouteTicks = 0
     private var lastRerouteMs = 0L
     private var rerouteJob: Job? = null
+    private var routeControlsJob: Job? = null
+    /** The route session.routeControls was worked out for. */
+    private var routeControlsRoute: RouteOption? = null
     private var userPickedAlternate = false
 
     // Speed limit timing: a short grace after the limit drops before speeding is flagged.
@@ -1062,11 +1073,14 @@ class KudariViewModel(
                 movedMeters = deltaMeters,
                 recording = rs == RecordingState.RECORDING,
                 paused = rs == RecordingState.PAUSED,
-                nowMs = fix.point.timestampMs
+                nowMs = fix.point.timestampMs,
+                routeReady = _session.value.routeReady
             )) {
                 com.kudari.app.model.AutoDriveDetector.Action.START -> {
+                    val goingTo = _session.value.selectedDestination?.title?.takeIf { _session.value.routeReady }
                     startDrive()
-                    _session.update { it.copy(autoStartedDrive = true, statusMessage = "Driving detected: drive started") }
+                    val started = goingTo?.let { "On the way to $it: drive started" } ?: "Driving detected: drive started"
+                    _session.update { it.copy(autoStartedDrive = true, statusMessage = started) }
                 }
                 com.kudari.app.model.AutoDriveDetector.Action.STOP -> {
                     stopAndSaveDrive(auto = true)
@@ -1242,6 +1256,7 @@ class KudariViewModel(
             // A rally stage calls every corner in the road, like real pace notes.
             routeTracker = RouteProgressTracker(activeRoute.points, activeRoute.maneuvers, stageCorners = state.stageMode)
             trackedRoute = activeRoute
+            if (activeRoute === routeControlsRoute) routeTracker?.controls = state.routeControls
             offRouteTicks = 0
         }
         val tracker = routeTracker ?: return
@@ -2199,6 +2214,7 @@ class KudariViewModel(
         }
         _session.update {
             userPickedAlternate = false
+            val idle = it.recordingState == RecordingState.IDLE
             it.copy(
                 selectedDestination = destination,
                 customFinish = if (destination.category == "Custom stage") it.customFinish else null,
@@ -2206,7 +2222,11 @@ class KudariViewModel(
                 destinationSuggestions = emptyList(),
                 searchingDestinations = false,
                 secondsUntilNextUpdate = 60,
-                trafficError = null
+                trafficError = null,
+                // Before a drive, the last place's route goes at once: setting off must never start it.
+                routeOptions = if (idle) emptyList() else it.routeOptions,
+                routeControls = if (idle) emptyList() else it.routeControls,
+                selectedRouteIndex = if (idle) 0 else it.selectedRouteIndex
             )
         }
         viewModelScope.launch {
@@ -2263,6 +2283,27 @@ class KudariViewModel(
             userPickedAlternate = safeIdx != 0
             state.copy(selectedRouteIndex = safeIdx)
         }
+        loadRouteControls()
+    }
+
+    /** Looks up the lights and stop signs on the selected route, for the map and the spoken turns. */
+    private fun loadRouteControls() {
+        val service = routeControlsService ?: return
+        routeControlsJob?.cancel()
+        val route = _session.value.let { it.routeOptions.getOrNull(it.selectedRouteIndex) }
+        if (route == null) {
+            routeControlsRoute = null
+            _session.update { it.copy(routeControls = emptyList()) }
+            return
+        }
+        routeControlsJob = viewModelScope.launch {
+            val found = service.along(route.points).orEmpty()
+            val now = _session.value
+            if (now.routeOptions.getOrNull(now.selectedRouteIndex) !== route) return@launch
+            routeControlsRoute = route
+            _session.update { it.copy(routeControls = found) }
+            if (trackedRoute === route) routeTracker?.controls = found
+        }
     }
 
     fun clearDestinationRoute() {
@@ -2279,6 +2320,7 @@ class KudariViewModel(
                 trafficError = null
             )
         }
+        loadRouteControls()
     }
 
     fun refreshTrafficNow() {
@@ -2379,6 +2421,7 @@ class KudariViewModel(
                         lastTrafficRefreshLabel = refreshedAt
                     )
                 }
+                loadRouteControls()
                 // Avoid tolls is on but every route found uses one: say so instead of
                 // quietly sending the driver through a toll. Only once per route search.
                 val tollWarning = stateNow.preferences.avoidTolls &&

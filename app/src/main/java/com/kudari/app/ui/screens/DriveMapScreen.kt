@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -55,6 +56,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import com.kudari.app.ui.components.ChamferedShape
+import com.kudari.app.ui.components.MapInsets
+import com.kudari.app.ui.components.routePreviewCamera
+import com.kudari.app.ui.components.shortestBearingDelta
 import com.kudari.app.ui.components.RallyLiveryStripes
 import com.kudari.app.ui.components.RallyPrimaryButton
 import com.kudari.app.ui.theme.RallyLabelStyle
@@ -242,10 +246,6 @@ fun DriveMapScreen(
         showPlaces = show
         mapViewPrefs.edit().putBoolean("show_poi", show).apply()
     }
-    val toggleMap3d: () -> Unit = {
-        map3d = !map3d
-        mapViewPrefs.edit().putBoolean("three_d", map3d).apply()
-    }
     var recenterNonce by remember { mutableIntStateOf(0) }
     var showLayersPanel by rememberSaveable { mutableStateOf(false) }
     // Portrait layout guard: the right-edge map buttons slide up so they never sit under the
@@ -292,6 +292,40 @@ fun DriveMapScreen(
         )
     }
     val behindCar = isDriving || carMoving
+
+    // Looking over a route before setting off: the whole of it, flat and from above, whatever view
+    // the driver normally uses. Driving off goes back behind the car in their own 2D or 3D view.
+    val routePreview = !behindCar && session.routeReady
+    // Lasts until the driver asks for 3D during the preview; the next destination starts flat again.
+    var previewFlat by remember(session.selectedDestination) { mutableStateOf(true) }
+    // The driver moved the map during the preview: leave it where they put it.
+    var previewMoved by remember(session.selectedDestination) { mutableStateOf(false) }
+    val destinationPicked = session.selectedDestination != null
+    val shown3d = map3d && !(destinationPicked && !behindCar && previewFlat)
+    val toggleMap3d: () -> Unit = {
+        map3d = !shown3d
+        previewFlat = false
+        mapViewPrefs.edit().putBoolean("three_d", map3d).apply()
+    }
+    var inPreview by remember { mutableStateOf(false) }
+    LaunchedEffect(routePreview, behindCar, destinationPicked) {
+        if (routePreview) {
+            if (followGps || !cameraState.followZoom.isFinite()) {
+                cameraState.followZoom = cameraState.zoomLevel.takeIf { it >= 10.0 } ?: 16.6
+            }
+            followGps = false
+            inPreview = true
+        } else if (inPreview && behindCar) {
+            // Setting off: the effect below puts the map back behind the car.
+            inPreview = false
+        } else if (inPreview && !destinationPicked) {
+            // Route closed without driving: back to the car. While another place's route is still
+            // loading the map stays where it is.
+            inPreview = false
+            followGps = true
+            recenterNonce += 1
+        }
+    }
 
     // Follow behind the car (heading-up). When that ends, turn the map back to north and pick the
     // car back up.
@@ -404,6 +438,46 @@ fun DriveMapScreen(
         var paceBannerHeightPx by remember { mutableIntStateOf(0) }
         val paceBannerHeight = with(layoutDensity) { paceBannerHeightPx.toDp() }
 
+        // Route preview: fit every route on offer between the search bar, the map buttons and the
+        // Start Drive card. Runs again when the card changes height as the routes come in.
+        val statusBarPx = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(layoutDensity)
+        val previewInsets = with(layoutDensity) {
+            val searchBottom = statusBarPx + (if (session.routePlannerOpen) 150.dp else 72.dp).toPx()
+            if (isLandscape) {
+                MapInsets(left = 322.dp.toPx(), top = searchBottom, right = 24.dp.toPx(), bottom = 24.dp.toPx())
+            } else {
+                val cardTop = dockTopPx.takeIf { it < constraints.maxHeight } ?: (constraints.maxHeight * 0.6f)
+                MapInsets(
+                    left = 8.dp.toPx(),
+                    top = searchBottom,
+                    right = 64.dp.toPx(),
+                    bottom = constraints.maxHeight - cardTop
+                )
+            }
+        }
+        val previewRoutes = session.routeOptions
+        LaunchedEffect(routePreview, previewRoutes, previewInsets, constraints, cameraState.pixelScale) {
+            if (!routePreview || previewMoved) return@LaunchedEffect
+            val target = routePreviewCamera(
+                points = previewRoutes.flatMap { it.points },
+                widthPx = constraints.maxWidth.toFloat(),
+                heightPx = constraints.maxHeight.toFloat(),
+                insets = previewInsets,
+                pixelScale = cameraState.pixelScale
+            ) ?: return@LaunchedEffect
+            val lat = cameraState.centerLat
+            val lng = cameraState.centerLng
+            val zoom = cameraState.zoomLevel
+            val bearing = cameraState.bearingDeg
+            val turn = shortestBearingDelta(bearing, 0.0)
+            Animatable(0f).animateTo(1f, tween(durationMillis = 700)) {
+                if (previewMoved) return@animateTo
+                cameraState.snapTo(lat + (target.lat - lat) * value, lng + (target.lng - lng) * value)
+                cameraState.zoomLevel = zoom + (target.zoom - zoom) * value
+                cameraState.bearingDeg = ((bearing + turn * value) % 360.0 + 360.0) % 360.0
+            }
+        }
+
         // 1. Full-bleed Interactive Map Canvas
         InteractiveRouteMap(
             cameraState = cameraState,
@@ -420,6 +494,7 @@ fun DriveMapScreen(
             selectedDestination = session.selectedDestination,
             roadReports = session.roadReports,
             osmMarkers = session.osmMarkers,
+            routeControls = session.routeControls,
             nearbyPois = session.nearbyPois,
             showPois = showPlaces,
             hiddenPoiCategories = hiddenPoiCategories,
@@ -429,6 +504,7 @@ fun DriveMapScreen(
             onUserPan = {
                 mapTouch.lastTouchMs = SystemClock.uptimeMillis()
                 followGps = false
+                if (routePreview) previewMoved = true
             },
             onMapTouch = { down -> mapTouch.onTouch(down, SystemClock.uptimeMillis()) },
             onPoiTapped = { poi ->
@@ -446,7 +522,7 @@ fun DriveMapScreen(
                 focusManager.clearFocus()
                 keyboardController?.hide()
             },
-            threeD = map3d,
+            threeD = shown3d,
             headingUpFollow = behindCar,
             modifier = Modifier.fillMaxSize()
         )
@@ -680,7 +756,7 @@ fun DriveMapScreen(
                         recenterNonce += 1
                     }
                 )
-                MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
+                MapViewModeButton(is3d = shown3d, size = 44.dp, onClick = toggleMap3d)
                 // Road alerts are reported while driving, so the button only shows then.
                 ShadcnMapIconButton(
                     icon = Icons.Rounded.AddAlert,
@@ -1204,7 +1280,7 @@ fun DriveMapScreen(
                         testTag = "customize_map_line_button",
                         onClick = { showLayersPanel = !showLayersPanel }
                     )
-                    MapViewModeButton(is3d = map3d, size = 42.dp, onClick = toggleMap3d)
+                    MapViewModeButton(is3d = shown3d, size = 42.dp, onClick = toggleMap3d)
                     MapLocateButton(
                         cameraState = cameraState,
                         following = followGps,
@@ -1213,6 +1289,7 @@ fun DriveMapScreen(
                         onRecenter = {
                             followGps = true
                             recenterNonce += 1
+                            if (routePreview) previewMoved = true
                         }
                     )
                     ShadcnMapIconButton(
@@ -1262,7 +1339,7 @@ fun DriveMapScreen(
                         testTag = "customize_map_line_button",
                         onClick = { showLayersPanel = !showLayersPanel }
                     )
-                    MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
+                    MapViewModeButton(is3d = shown3d, size = 44.dp, onClick = toggleMap3d)
                     MapLocateButton(
                         cameraState = cameraState,
                         following = followGps,
@@ -1271,6 +1348,7 @@ fun DriveMapScreen(
                         onRecenter = {
                             followGps = true
                             recenterNonce += 1
+                            if (routePreview) previewMoved = true
                         }
                     )
                     ShadcnMapIconButton(
@@ -1583,11 +1661,11 @@ fun DriveMapScreen(
             MapLayersPanel(
                 selectedMap = mapStyle,
                 lineColor = lineColor,
-                is3d = map3d,
+                is3d = shown3d,
                 onSelectMapStyle = { style ->
                     viewModel.updatePreferences { it.copy(mapStyle = style.name) }
                 },
-                onSet3d = { want -> if (want != map3d) toggleMap3d() },
+                onSet3d = { want -> if (want != shown3d) toggleMap3d() },
                 onDismiss = { showLayersPanel = false },
                 isDarkTheme = isDarkThemeActive,
                 hiddenPoiCategories = hiddenPoiCategories,

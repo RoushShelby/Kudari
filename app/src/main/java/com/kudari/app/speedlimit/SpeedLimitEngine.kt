@@ -41,9 +41,9 @@ class RoadTileStore(context: Context?) {
     private val failedUntil = ConcurrentHashMap<String, Long>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val trimLock = Mutex()
-    // One Overpass request at a time: the public servers allow only a couple of parallel requests
-    // per phone and answer the rest with "too many requests", which used to fail every tile.
-    private val fetchLock = Mutex()
+    // One Overpass request at a time, shared with the route's lights and stop signs: parallel ones
+    // are refused by the public servers, which used to fail every tile.
+    private val fetchLock = com.kudari.app.data.OverpassGate.lock
     /** Mirror -> time it may be used again after failing. */
     private val mirrorRestUntil = ConcurrentHashMap<String, Long>()
 

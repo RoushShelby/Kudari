@@ -32,8 +32,9 @@ class VoicePromptPlannerTest {
         assertNull(at(2_000.0))
         assertEquals("In half a mile, turn left onto Main Street.", at(800.0))
         assertNull(at(400.0))
-        // 60 mph x 7 s is about 190 m: the turn call itself.
-        assertEquals("Turn left onto Main Street.", at(185.0))
+        // 60 mph x 10 s is about 270 m: the turn call itself.
+        assertNull(at(280.0))
+        assertEquals("Turn left onto Main Street.", at(265.0))
         assertNull(at(60.0))
         assertNull(at(10.0))
     }
@@ -45,7 +46,42 @@ class VoicePromptPlannerTest {
         assertNull(at(600.0))
         assertEquals("In a quarter mile, turn right onto Main Street.", at(400.0))
         assertNull(at(200.0))
-        assertEquals("Turn right onto Main Street.", at(90.0))
+        assertEquals("Turn right onto Main Street.", at(130.0))
+    }
+
+    @Test
+    fun `braking for the corner does not hold the turn call back`() {
+        val p = VoicePromptPlanner()
+        var now = 1_000L
+        fun at(d: Double, mph: Double): String? {
+            now += 1_000L
+            return p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, d), mph, false, rally = false, nowMs = now)
+        }
+        assertEquals("In half a mile, turn right onto Main Street.", at(700.0, 45.0))
+        assertNull(at(230.0, 40.0))
+        // 45 mph x 10 s, less a little for the slower approach. At 25 mph alone it would be 112 m.
+        assertEquals("Turn right onto Main Street.", at(180.0, 25.0))
+    }
+
+    @Test
+    fun `the destination is announced earlier than a turn`() {
+        val p = VoicePromptPlanner()
+        fun at(d: Double) = p.next(guidance(PaceNoteGrade.FINISH, PaceDirection.STRAIGHT, d), 30.0, false, rally = false)
+        assertEquals("In a quarter mile, you will arrive at your destination.", at(400.0))
+        assertNull(at(210.0))
+        assertEquals("Your destination is ahead.", at(195.0))
+    }
+
+    @Test
+    fun `turns at a light or stop sign say so`() {
+        val light = guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, 400.0).copy(control = RoadControlType.TRAFFIC_LIGHT)
+        assertEquals("In a quarter mile, at the light, turn left onto Main Street.", VoicePromptPlanner.modernCall(light, 400.0, false))
+        assertEquals("At the light, turn left onto Main Street.", VoicePromptPlanner.modernCall(light, null, false))
+        val stop = light.copy(control = RoadControlType.STOP_SIGN)
+        assertEquals("At the stop sign, turn left onto Main Street.", VoicePromptPlanner.modernCall(stop, null, false))
+        assertEquals("500 feet, square left at the stop sign.", VoicePromptPlanner.rallyCall(stop, 150.0, false))
+        // Another light comes first: "at the light" would send the driver down the wrong street.
+        assertEquals("Turn left onto Main Street.", VoicePromptPlanner.modernCall(light.copy(controlIsNext = false), null, false))
     }
 
     @Test

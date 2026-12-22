@@ -615,7 +615,7 @@ private fun DrivingTelemetryCard(
             SettingsToggleRow(
                 icon = Icons.Rounded.AutoMode,
                 title = "Auto start and stop drives",
-                description = "Start recording once you're clearly driving, and save after 5 minutes parked",
+                description = "Start recording once you're clearly driving, or as soon as you set off with a destination picked, and save after 5 minutes parked",
                 checked = driveSettings.autoDriveDetection,
                 onCheckedChange = { drivePrefs.setAutoDriveDetection(it) },
                 testTag = "settings_auto_drive_switch"
