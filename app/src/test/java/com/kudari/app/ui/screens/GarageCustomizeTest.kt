@@ -180,6 +180,11 @@ class GarageCustomizeTest {
         compose.waitForIdle()
     }
 
+    /** The whole card is one button, so the back is only a node of its own in the unmerged tree. */
+    private fun waitForBack() = compose.waitUntil(20_000) {
+        compose.onAllNodesWithTag("garage_card_back", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
     private fun hasClickLabel(label: String) =
         SemanticsMatcher("click label is $label") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label }
 
@@ -190,11 +195,11 @@ class GarageCustomizeTest {
         compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
         waitFor("garage_level")
         turnOver()
-        waitFor("garage_card_back")
+        waitForBack()
         val since = SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(Date())
         compose.onNodeWithContentDescription("Back of the card. Sam. @sam. 0 miles \u00B7 driving since $since").assertExists()
         turnOver()
-        compose.onNodeWithTag("garage_card_back").assertDoesNotExist()
+        compose.onNodeWithTag("garage_card_back", useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithTag("garage_photo_change").assertDoesNotExist()
     }
 
@@ -205,7 +210,7 @@ class GarageCustomizeTest {
         compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
         waitFor("garage_level")
         turnOver()
-        waitFor("garage_card_back")
+        waitForBack()
         // The photo is read in the background.
         compose.waitUntil(20_000) {
             compose.onAllNodes(hasClickLabel("Show the photo of the real car")).fetchSemanticsNodes().isNotEmpty()
@@ -217,7 +222,7 @@ class GarageCustomizeTest {
         compose.waitUntil(20_000) { compose.onAllNodesWithTag("garage_photo_change").fetchSemanticsNodes().isEmpty() }
         compose.waitForIdle()
         turnOver()
-        waitFor("garage_card_back")
+        waitForBack()
     }
 
     @Test fun emptyLinesAreLeftOffTheBackOfTheCard() {
