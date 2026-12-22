@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -36,6 +37,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -67,6 +69,8 @@ class RoadBookRepositoryTest {
     /** Old Mill Road runs north for 4 km in two pieces; Fern Lane leaves it halfway, to the east. */
     private class MadeUpMap : RoadSource {
         @Volatile var works = true
+        @Volatile var tooBig = false
+        @Volatile var asked = 0
 
         private fun road(id: Long, name: String, nodes: LongArray, lats: DoubleArray, lngs: DoubleArray) =
             RoadWay(id, "tertiary", name, null, 0, null, null, nodes, lats, lngs)
@@ -77,8 +81,11 @@ class RoadBookRepositoryTest {
             road(3, "Fern Lane", longArrayOf(2, 4), doubleArrayOf(30.019, 30.019), doubleArrayOf(-97.51, -97.49))
         )
 
-        override suspend fun tile(key: String, mayDownload: Boolean) =
-            if (works && mayDownload) RoadTile(key, all, 0L) else null
+        override suspend fun tile(key: String, mayDownload: Boolean): RoadTile? {
+            asked++
+            if (tooBig) throw OutOfMemoryError("made up")
+            return if (works && mayDownload) RoadTile(key, all, 0L) else null
+        }
 
         override suspend fun ways(query: String) = if (works) all else null
     }
@@ -137,6 +144,34 @@ class RoadBookRepositoryTest {
         assertTrue(roads.book.value!!.roads.isEmpty())
         recording.value = false
         assertEquals(1, book { it.waiting == 0 }.roads.size)
+    }
+
+    @Test fun theBookRestsWhileADriveIsBeingSaved() = runBlocking {
+        driveNorth("one")
+        start()
+        val before = book { it.waiting == 0 && it.roads.isNotEmpty() }
+        recording.value = true
+        // The drive in progress is saved over and over, a little longer each time.
+        for (north in listOf(30.008, 30.012, 30.016)) {
+            driveNorth("two", to = north)
+            Thread.sleep(300)
+            assertSame(before, roads.book.value)
+        }
+        recording.value = false
+        val after = book { it.waiting == 0 && it.roads.single().drives == 2 }
+        assertTrue("two" in after.finds)
+    }
+
+    @Test fun runningOutOfMemoryIsNotACrash() = runBlocking {
+        map.tooBig = true
+        driveNorth("one")
+        start()
+        book { it.waiting == 1 }
+        withTimeout(20_000) { while (map.asked == 0) delay(20) }
+        map.tooBig = false
+        // The next saved drive starts a new round, so the updates must still be running.
+        driveNorth("two")
+        assertEquals(2, book { it.waiting == 0 && it.roads.isNotEmpty() }.roads.single().drives)
     }
 
     @Test fun aDriveWaitsWhileTheMapServerIsDown() = runBlocking {

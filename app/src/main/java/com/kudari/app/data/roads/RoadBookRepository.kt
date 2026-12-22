@@ -77,14 +77,18 @@ class RoadBookRepository(
         combine(garage.observeDrives(), recording.distinctUntilChanged()) { rows, busy -> rows to busy }
             .flowOn(Dispatchers.Default)
             .collectLatest { (rows, busy) ->
+                // A drive in progress is saved every few seconds. The book catches up once it is over.
+                if (busy && _book.value != null) return@collectLatest
                 withContext(Dispatchers.Default) {
                     try {
                         filesLock.withLock { files.keepOnly(rows.mapTo(HashSet()) { it.id }) }
                         rebuild(rows)
-                        // A drive in progress is saved every few seconds; it is read once it is over.
                         if (!busy) lookUpAll(rows)
                     } catch (e: java.io.IOException) {
                         Log.w(TAG, "Road Book not saved: ${e.message}")
+                    } catch (e: OutOfMemoryError) {
+                        // This runs at every start of the app, so it mustn't crash.
+                        Log.w(TAG, "Road Book ran out of memory")
                     }
                 }
             }
@@ -98,7 +102,15 @@ class RoadBookRepository(
             var changed = false
             serverBusy = false
             for (row in rows.sortedByDescending { it.createdAtMs }) {
-                if (!lookUp(row)) continue
+                val found = try {
+                    lookUp(row)
+                } catch (e: OutOfMemoryError) {
+                    // A crowded map tile on a small phone. That drive waits, the others go on.
+                    tiles.clear()
+                    Log.w(TAG, "Out of memory looking up a drive")
+                    false
+                }
+                if (!found) continue
                 changed = true
                 if (System.currentTimeMillis() - lastBuilt < REBUILD_EVERY_MS) continue
                 rebuild(rows)
@@ -155,7 +167,17 @@ class RoadBookRepository(
      * Looks up the full length of [road] once, so its page can show how much is left. False when
      * that didn't work this time.
      */
-    suspend fun lookUpWhole(road: RoadEntry): Boolean = withContext(Dispatchers.Default) {
+    suspend fun lookUpWhole(road: RoadEntry): Boolean = try {
+        findWhole(road)
+    } catch (e: java.io.IOException) {
+        Log.w(TAG, "Whole road not saved: ${e.message}")
+        false
+    } catch (e: OutOfMemoryError) {
+        Log.w(TAG, "Whole road ran out of memory")
+        false
+    }
+
+    private suspend fun findWhole(road: RoadEntry): Boolean = withContext(Dispatchers.Default) {
         wholeLock.withLock {
             val current = _book.value?.roads?.firstOrNull { it.id == road.id } ?: return@withLock false
             if (!current.canLookUpWhole) return@withLock true
