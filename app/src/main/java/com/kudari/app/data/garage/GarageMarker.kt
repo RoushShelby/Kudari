@@ -31,8 +31,8 @@ object GarageMarker {
 
     suspend fun reload(context: Context) {
         loaded.set(true)
-        val image = withContext(Dispatchers.IO) { load(context.applicationContext) }
-        withContext(Dispatchers.Main) { current.value = image }
+        // Compose state can be set from any thread, so this never waits for the main one.
+        current.value = withContext(Dispatchers.IO) { load(context.applicationContext) }
     }
 
     private fun load(context: Context): ImageBitmap? {
