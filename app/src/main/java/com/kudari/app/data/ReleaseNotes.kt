@@ -104,7 +104,7 @@ object ReleaseHistory {
             val code = AppUpdater.versionCodeFromTag(tag) ?: continue
             val body = if (release.isNull("body")) null else release.optString("body")
             val published = if (release.isNull("published_at")) "" else release.optString("published_at")
-            entries += ReleaseEntry(code, tag.removePrefix("v"), published, ReleaseNotes.parse(body))
+            entries += ReleaseEntry(code, AppUpdater.versionNameOf(release), published, ReleaseNotes.parse(body))
         }
         return entries.sortedByDescending { it.versionCode }
     }

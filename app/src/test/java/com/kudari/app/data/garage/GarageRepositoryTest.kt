@@ -37,6 +37,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /** The Garage from adding a car to bringing it back from a backup, with real pictures and a real database. */
@@ -100,6 +101,7 @@ class GarageRepositoryTest {
         assertEquals("", db.localTripDao().getAllTrips().single().vehicleId)
     }
 
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun anOwnPictureIsCutOutAndThenAdded() = runTest {
         val cut = garage.cutOut(picture(withCar = true)) as GarageRepository.CutResult.Ready
         assertEquals(0, Color.alpha(cut.art.getPixel(0, 0)))
