@@ -4,7 +4,6 @@ import com.kudari.app.data.TripRepository
 import com.kudari.app.model.DriverPreferences
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,7 +19,7 @@ class GarageBackupTest {
             GarageCarEntity("car-2", "Hatch", 3_000L, 3_000L, presetKey = "hatch-red")
         ),
         activeCarId = "car-2",
-        betaTester = true
+        achievements = mapOf(GarageAchievement.BETA_TESTER to 4_000L)
     )
 
     @Test fun theGarageComesBackFromTheDriveBackup() {
@@ -37,6 +36,6 @@ class GarageBackupTest {
     @Test fun anEmptyBackupGivesNoAchievement() {
         val empty = GarageBackup.fromJson(JSONObject())
         assertTrue(empty.cars.isEmpty())
-        assertFalse(empty.betaTester)
+        assertTrue(empty.achievements.isEmpty())
     }
 }

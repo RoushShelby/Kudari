@@ -5,13 +5,14 @@ import org.json.JSONObject
 
 /**
  * The Garage as it is kept in the driver's Google Drive backup: the cars, which one is being
- * driven, and the Beta Tester achievement. Levels and XP come back with the drives. Own car
+ * driven, and the driver's achievements. Levels and XP come back with the drives. Own car
  * pictures are kept next to the backup, in one file each.
  */
 data class GarageBackup(
     val cars: List<GarageCarEntity>,
     val activeCarId: String?,
-    val betaTester: Boolean
+    /** When each achievement was earned, in ms. */
+    val achievements: Map<GarageAchievement, Long>
 ) {
     fun toJson(): JSONObject {
         val array = JSONArray()
@@ -29,7 +30,7 @@ data class GarageBackup(
         return JSONObject()
             .put("cars", array)
             .put("activeCarId", activeCarId.orEmpty())
-            .put("betaTester", betaTester)
+            .put("achievements", JSONObject(achievements.mapKeys { it.key.key }))
     }
 
     companion object {
@@ -53,10 +54,12 @@ data class GarageBackup(
                         backgroundKey = GarageBackground.fromKey(it.optString("backgroundKey")).key
                     )
                 }
+            val earned = json.optJSONObject("achievements") ?: JSONObject()
             return GarageBackup(
                 cars = cars,
                 activeCarId = json.optString("activeCarId").takeIf(::isCarId),
-                betaTester = json.optBoolean("betaTester", false)
+                achievements = GarageAchievement.entries.filter { earned.has(it.key) }
+                    .associateWith { earned.optLong(it.key) }
             )
         }
     }

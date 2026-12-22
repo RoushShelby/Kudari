@@ -71,7 +71,6 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -93,6 +92,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kudari.app.AppContainer
+import com.kudari.app.data.garage.GarageAchievement
 import com.kudari.app.data.garage.GarageBackground
 import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GarageCarMetrics
@@ -105,12 +105,15 @@ import com.kudari.app.data.garage.GeminiHandoff
 import com.kudari.app.data.garage.IncomingCarPicture
 import com.kudari.app.data.garage.MapMarkerMode
 import com.kudari.app.data.garage.placeGarageCar
+import com.kudari.app.ui.components.RankIcon
 import com.kudari.app.ui.theme.GeistFontFamily
 import com.kudari.app.ui.theme.RallyFontFamily
 import com.kudari.app.ui.theme.RallyLabelStyle
 import com.kudari.app.ui.theme.RallyNumberStyle
 import com.kudari.app.ui.theme.isRallyUi
 import com.kudari.app.ui.theme.kudariShape
+import java.text.DateFormat
+import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -235,16 +238,23 @@ private fun DrawScope.drawFitted(image: ImageBitmap) {
     )
 }
 
+@Composable
+private fun rememberGarage(): GarageRepository {
+    val context = LocalContext.current
+    return remember { GarageRepository(context) }
+}
+
 /** The Garage tab: the car being driven with its level, and the driver's other cars. */
 @Composable
-fun GarageScreen(useMetric: Boolean) {
-    val context = LocalContext.current
-    val repo = remember { GarageRepository(context) }
+fun GarageScreen(
+    useMetric: Boolean,
+    repo: GarageRepository = rememberGarage(),
+    onChanged: () -> Unit = AppContainer.get(LocalContext.current).tripRepository::onGarageChanged
+) {
     val scope = rememberCoroutineScope()
     // Null until they are read, so a full Garage never flashes as empty or level 1.
     val loadedCars by remember(repo) { repo.observeCars() }.collectAsStateWithLifecycle(initialValue = null)
     val cars = loadedCars.orEmpty()
-    val trips = remember { AppContainer.get(context).tripRepository }
     val progress by remember(repo) { repo.observeProgress() }.collectAsStateWithLifecycle(initialValue = null)
     val incoming by IncomingCarPicture.pending.collectAsStateWithLifecycle()
     var sharedPicture by remember { mutableStateOf<Uri?>(null) }
@@ -297,7 +307,7 @@ fun GarageScreen(useMetric: Boolean) {
                 progress = progress?.let { it[active.id] ?: GarageXp.EMPTY },
                 useMetric = useMetric,
                 isDriving = active.id == activeId,
-                onBackground = { bg -> scope.launch { repo.setBackground(active.id, bg); trips.onGarageChanged() } },
+                onBackground = { bg -> scope.launch { repo.setBackground(active.id, bg); onChanged() } },
                 onRename = { renaming = active },
                 onDelete = { deleting = active }
             )
@@ -314,16 +324,13 @@ fun GarageScreen(useMetric: Boolean) {
                             car = car,
                             art = rememberCarArt(repo.artFile(car.id), car.updatedAtMs),
                             level = progress?.let { (it[car.id] ?: GarageXp.EMPTY).level },
-                            onClick = { scope.launch { repo.setActiveCar(car.id); revision++; trips.onGarageChanged() } }
+                            onClick = { scope.launch { repo.setActiveCar(car.id); revision++; onChanged() } }
                         )
                     }
                 }
             }
 
-            if (repo.store.betaTester) {
-                Text("Achievements", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-                BetaTesterCard()
-            }
+            AchievementsSection(repo.store.achievements)
 
             Text("Map marker", color = GarageMuted, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -354,7 +361,7 @@ fun GarageScreen(useMetric: Boolean) {
                 activeCar = active,
                 progress = progress,
                 useMetric = useMetric,
-                onChanged = { trips.onGarageChanged() }
+                onChanged = onChanged
             )
         }
         Spacer(Modifier.height(12.dp))
@@ -368,7 +375,7 @@ fun GarageScreen(useMetric: Boolean) {
                 adding = false
                 sharedPicture = null
                 revision++
-                trips.onGarageChanged()
+                onChanged()
             },
             onDismiss = {
                 adding = false
@@ -386,7 +393,7 @@ fun GarageScreen(useMetric: Boolean) {
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
-                    scope.launch { repo.deleteCar(car.id); revision++; trips.onGarageChanged() }
+                    scope.launch { repo.deleteCar(car.id); revision++; onChanged() }
                 }) { Text("Remove") }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }
@@ -410,7 +417,7 @@ fun GarageScreen(useMetric: Boolean) {
             confirmButton = {
                 TextButton(onClick = {
                     renaming = null
-                    scope.launch { repo.renameCar(car.id, name); trips.onGarageChanged() }
+                    scope.launch { repo.renameCar(car.id, name); onChanged() }
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } }
@@ -565,7 +572,7 @@ private val GarageCarProgress.xpText: String
         String.format(Locale.US, "%,d / %,d XP", xpIntoLevel, xpForNextLevel)
     }
 
-/** The rank's name, with the new driver mark while the car is on its first rank. */
+/** The rank's icon and name. */
 @Composable
 private fun RankLine(rank: GarageRank, modifier: Modifier = Modifier) {
     Row(
@@ -573,7 +580,7 @@ private fun RankLine(rank: GarageRank, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier
     ) {
-        if (rank == GarageRank.WAKABA) NewDriverMark(Modifier.size(width = 26.dp, height = 36.dp))
+        RankIcon(rank, Modifier.size(44.dp))
         Text(garageCase(rank.label), style = GarageLabel.copy(fontSize = 18.sp), color = GarageAccent)
     }
 }
@@ -732,37 +739,6 @@ private fun LevelTrack(
     }
 }
 
-/** Japan's new driver mark (the wakaba): a two-tone leaf, yellow on the left and green on the right. */
-@Composable
-private fun NewDriverMark(modifier: Modifier = Modifier) {
-    val outline = GarageMuted
-    Canvas(modifier.semantics { contentDescription = "New driver mark" }) {
-        val edge = size.width * 0.11f
-        val w = size.width - edge * 2
-        val h = size.height - edge * 2
-        val dip = h * 0.27f
-
-        fun half(outerX: Float) = Path().apply {
-            moveTo(edge + w / 2, edge + dip)
-            lineTo(outerX, edge)
-            lineTo(outerX, edge + h - dip)
-            lineTo(edge + w / 2, edge + h)
-            close()
-        }
-        val left = half(edge)
-        val right = half(edge + w)
-        // A thin gray line keeps the white rim visible on a white card.
-        val line = Stroke(edge * 2, join = StrokeJoin.Round)
-        val rim = Stroke(edge * 1.4f, join = StrokeJoin.Round)
-        drawPath(left, outline, style = line)
-        drawPath(right, outline, style = line)
-        drawPath(left, Color.White, style = rim)
-        drawPath(right, Color.White, style = rim)
-        drawPath(left, Color(0xFFFFD400))
-        drawPath(right, Color(0xFF009A44))
-    }
-}
-
 @Composable
 private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
     Column(
@@ -785,8 +761,7 @@ private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
 
 /** The hexagon badge of an earned achievement. */
 @Composable
-private fun Badge() {
-    val color = GarageAccent
+private fun Badge(color: Color) {
     Canvas(Modifier.size(28.dp)) {
         val hexagon = Path().apply {
             moveTo(size.width / 2, 0f)
@@ -801,31 +776,112 @@ private fun Badge() {
     }
 }
 
-/** Belongs to the driver, not a car. Only shown to those who have it: it can't be earned after launch. */
+/** The driver's latest achievements, and the way to all of them. */
 @Composable
-private fun BetaTesterCard() {
+private fun AchievementsSection(earned: Map<GarageAchievement, Long>) {
+    var showAll by remember { mutableStateOf(false) }
+    Text("Achievements", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+    if (earned.isEmpty()) {
+        Text("None yet. They show up here as you earn them.", color = GarageMuted)
+    } else {
+        GarageAchievement.newestFirst(earned).take(GarageAchievement.RECENT).forEach { AchievementCard(it, earned[it]) }
+    }
+    OutlinedButton(
+        onClick = { showAll = true },
+        shape = kudariShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("garage_all_achievements")
+    ) { Text("All achievements", color = GarageText) }
+
+    if (showAll) {
+        Dialog(
+            onDismissRequest = { showAll = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+        ) {
+            Surface(color = GarageInk, modifier = Modifier.fillMaxSize()) {
+                AllAchievements(earned, onBack = { showAll = false })
+            }
+        }
+    }
+}
+
+/** Every achievement: the earned ones newest first, then what is left to earn. */
+@Composable
+private fun AllAchievements(earned: Map<GarageAchievement, Long>, onBack: () -> Unit) {
+    val leftToEarn = GarageAchievement.leftToEarn(earned)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("garage_achievements"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        GarageTopBar("Achievements", onBack)
+        Text("Earned: ${earned.size}", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+        GarageAchievement.newestFirst(earned).forEach { AchievementCard(it, earned[it]) }
+        if (leftToEarn.isNotEmpty()) {
+            Text("Still to earn", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+            leftToEarn.forEach { AchievementCard(it, earnedAtMs = null) }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+/** One achievement, dimmed until it is earned. */
+@Composable
+private fun AchievementCard(achievement: GarageAchievement, earnedAtMs: Long?) {
+    val earned = earnedAtMs != null
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .background(GaragePanel, kudariShape(12.dp))
-            .border(1.dp, GarageAccent, kudariShape(12.dp))
+            .border(1.dp, if (earned) GarageAccent else GarageLine, kudariShape(12.dp))
             .padding(14.dp)
-            .testTag("garage_beta_tester")
+            .testTag("garage_achievement_${achievement.key}")
     ) {
-        Badge()
+        Badge(if (earned) GarageAccent else GarageLine)
         Column {
             Text(
-                "Beta Tester",
-                color = GarageText,
+                achievement.title,
+                color = if (earned) GarageText else GarageMuted,
                 fontFamily = GarageFont,
                 fontWeight = FontWeight.Bold,
                 fontStyle = GarageSlant,
                 fontSize = 18.sp
             )
-            Text("Drove with Kudari before its Play Store release", color = GarageMuted, fontSize = 13.sp)
+            Text(achievement.description, color = GarageMuted, fontSize = 13.sp)
+            if (earnedAtMs != null) {
+                Text(
+                    "Earned ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(earnedAtMs))}",
+                    color = GarageMuted,
+                    fontSize = 13.sp
+                )
+            }
         }
+    }
+}
+
+/** The back arrow and title of a full-screen Garage page. */
+@Composable
+private fun GarageTopBar(title: String, onBack: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = GarageText)
+        }
+        Text(
+            garageCase(title),
+            color = GarageText,
+            fontFamily = GarageFont,
+            fontWeight = FontWeight.ExtraBold,
+            fontStyle = GarageSlant,
+            fontSize = 24.sp
+        )
     }
 }
 
@@ -961,19 +1017,7 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
             .testTag("garage_add_dialog"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onDismiss) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = GarageText)
-            }
-            Text(
-                garageCase("Add a car"),
-                color = GarageText,
-                fontFamily = GarageFont,
-                fontWeight = FontWeight.ExtraBold,
-                fontStyle = GarageSlant,
-                fontSize = 24.sp
-            )
-        }
+        GarageTopBar("Add a car", onDismiss)
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GarageChip("Ready-made", !ownCar, "garage_add_ready") { ownCar = false; message = null }
@@ -992,6 +1036,7 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
                 description = description,
                 onDescription = { description = it.take(80) },
                 enabled = !working,
+                onStyle = { if (!GeminiHandoff.openStyle(context)) message = "Kudari couldn't open the style link." },
                 onPhoto = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 onFinished = { finishedPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
             )
@@ -1106,6 +1151,7 @@ private fun MakeMyOwnSteps(
     description: String,
     onDescription: (String) -> Unit,
     enabled: Boolean,
+    onStyle: () -> Unit,
     onPhoto: () -> Unit,
     onFinished: () -> Unit
 ) {
@@ -1113,7 +1159,16 @@ private fun MakeMyOwnSteps(
         "Turn a photo of your real car into a Garage car with your own Gemini app. It's free, and Kudari never uploads the photo itself.",
         color = GarageMuted
     )
-    MakeMyOwnStep(1, "Say what car it is, then pick a photo. Kudari copies the instructions and opens Gemini with your photo.") {
+    MakeMyOwnStep(1, "First time only: open the Kudari car style and tap Add to Library, so your car matches the others.") {
+        OutlinedButton(
+            onClick = onStyle,
+            shape = kudariShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("garage_own_style")
+        ) { Text("Get the Kudari style", color = GarageText) }
+    }
+    MakeMyOwnStep(2, "Say what car it is, then pick a photo. Kudari copies the instructions and opens Gemini with your photo.") {
         OutlinedTextField(
             value = description,
             onValueChange = onDescription,
@@ -1137,8 +1192,8 @@ private fun MakeMyOwnSteps(
             Text("Pick a photo and open Gemini", modifier = Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
         }
     }
-    MakeMyOwnStep(2, "In Gemini, paste the instructions if they aren't there already, and send.")
-    MakeMyOwnStep(3, "Share the finished picture and choose Add to Kudari Garage. Or save it and pick it here.") {
+    MakeMyOwnStep(3, "In Gemini, paste the instructions if they aren't there already. Type @, pick the Kudari style and send.")
+    MakeMyOwnStep(4, "Share the finished picture and choose Add to Kudari Garage. Or save it and pick it here.") {
         OutlinedButton(
             onClick = onFinished,
             enabled = enabled,

@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -17,7 +19,8 @@ android {
     // CI numbers every build with its run number so each release installs over the last one.
     val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
     versionCode = runNumber ?: 6
-    versionName = if (runNumber != null) "1.0.$runNumber" else "6.0"
+    val appVersion = providers.gradleProperty("kudari.version").get()
+    versionName = if (runNumber != null) "$appVersion.$runNumber" else "$appVersion-dev"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -71,7 +74,19 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        // Failures show in the CI log, and a hung test stops the run instead of holding it for hours.
+        it.testLogging {
+          events("failed")
+          exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+        it.timeout.set(Duration.ofMinutes(15))
+      }
+    }
+  }
   lint {
     baseline = file("lint-baseline.xml")
     abortOnError = true
