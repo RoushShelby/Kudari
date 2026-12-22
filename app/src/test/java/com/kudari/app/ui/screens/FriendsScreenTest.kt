@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -21,14 +23,20 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.kudari.app.data.KudariDatabase
 import com.kudari.app.data.garage.CardPicture
+import com.kudari.app.data.garage.CodeSwap
+import com.kudari.app.data.garage.FakeAir
 import com.kudari.app.data.garage.FriendCard
 import com.kudari.app.data.garage.FriendCardCode
 import com.kudari.app.data.garage.GarageBackground
 import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GaragePreset
 import com.kudari.app.data.garage.GarageRepository
+import com.kudari.app.data.garage.NearbySwapLink
 import com.kudari.app.data.garage.SocialHandle
 import com.kudari.app.data.garage.SocialPlatform
+import com.kudari.app.data.garage.SwapCode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -140,6 +148,78 @@ class FriendsScreenTest {
         compose.onNodeWithTag("swap_social_handle").performScrollTo().performTextInput("@daily.dee")
         compose.waitForIdle()
         assertEquals(SocialHandle(SocialPlatform.INSTAGRAM, "daily.dee"), garage.store.social)
+    }
+
+    // Robolectric's clock stands still, so messages between these phones take no time.
+    private val nearby = FakeAir(CoroutineScope(Dispatchers.Main), messageMs = 0)
+    private var received: FriendCard? = null
+    private val friend by lazy {
+        CodeSwap(nearby.link(), CoroutineScope(Dispatchers.Main), keep = { codes ->
+            (FriendCardCode.decode(codes.first()) as? FriendCardCode.Scan.Card)?.card.also { received = it }
+        })
+    }
+
+    private fun friendCode(cars: List<GarageCarEntity>) = compose.setContent {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            FriendCode(
+                garage, cars, cars.firstOrNull(), emptyMap(), useMetric = false, onChanged = {},
+                newLink = { nearby.link() }, permissions = emptyList()
+            )
+        }
+    }
+
+    @Test fun aFriendNearbyIsAddedWithTheCodeOnScreen() {
+        friendCode(listOf(GarageCarEntity("mine", "WRX", 1, 1, presetKey = "sedan-red")))
+        compose.onNodeWithTag("friend_code_get").performScrollTo().performClick()
+        waitFor("friend_code_shown")
+        val shown = compose.onNodeWithTag("friend_code_shown").fetchSemanticsNode()
+            .config[SemanticsProperties.Text].joinToString("")
+        compose.runOnIdle { friend.join(SwapCode.typed(shown)!!) { listOf(FriendCardCode.encodeCard(card("friend-4"))) } }
+        waitFor("friend_code_new_card")
+        assertEquals(listOf("friend-4"), garage.binder.cards.value.map { it.card.id })
+        compose.waitUntil(20_000) { received?.id == "mine" }
+    }
+
+    @Test fun aFriendNearbyIsAddedByTypingTheirCode() {
+        friendCode(emptyList())
+        compose.onNodeWithTag("friend_code_get").assertIsNotEnabled()
+        compose.onNodeWithTag("friend_code_add").assertIsNotEnabled()
+        compose.runOnIdle { friend.host { listOf(FriendCardCode.encodeCard(card("friend-5"))) } }
+        compose.waitUntil(20_000) { friend.state.value is CodeSwap.State.Showing }
+        val code = SwapCode.show((friend.state.value as CodeSwap.State.Showing).code)
+        compose.onNodeWithTag("friend_code_field").performScrollTo().performTextInput(code.lowercase())
+        compose.onNodeWithTag("friend_code_add").performScrollTo().performClick()
+        waitFor("friend_code_new_card")
+        assertEquals(listOf("friend-5"), garage.binder.cards.value.map { it.card.id })
+        compose.waitUntil(20_000) { friend.state.value == CodeSwap.State.Done(null) }
+    }
+
+    @Test fun aPhoneThatCannotLookNearbySaysWhy() {
+        nearby.available = false
+        friendCode(listOf(GarageCarEntity("mine", "WRX", 1, 1, presetKey = "sedan-red")))
+        compose.onNodeWithTag("friend_code_get").performScrollTo().performClick()
+        waitFor("friend_code_problem")
+        compose.onNodeWithTag("friend_code_get").assertExists()
+    }
+
+    @Test fun onlyWhatEachAndroidNeedsIsAskedFor() {
+        assertEquals(2, NearbySwapLink.permissions(sdk = 28).size)
+        assertEquals(5, NearbySwapLink.permissions(sdk = 32).size)
+        assertTrue(NearbySwapLink.permissions(sdk = 36).none { "LOCATION" in it })
+    }
+
+    @Test fun aWholeCardIsKeptOnlyWithAllItsPictureAndNeverYourOwn() = runBlocking {
+        val picture = ByteArrayOutputStream().also {
+            val image = Bitmap.createBitmap(60, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+            image.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val sent = card("friend-6", picture)
+        val codes = listOf(FriendCardCode.encodeCard(sent)) + FriendCardCode.encodePicture(picture)
+        assertEquals(null, garage.binder.addWhole(codes.dropLast(1)))
+        assertEquals(null, garage.binder.addWhole(codes, mine = setOf("friend-6")))
+        assertTrue(garage.binder.cards.value.isEmpty())
+        assertEquals(sent, garage.binder.addWhole(codes))
+        assertTrue(garage.binder.hasPicture(sent))
     }
 
     // Robolectric's simple pictures save WebP as PNG, so this one uses Android's own drawing code.

@@ -499,6 +499,24 @@ class GarageRepository(
         DriveCardCar(car.name, level, art, isPhoto = photo != null)
     }
 
+    /** The car's card as this driver shares it: the card's own code, then the pieces of its pictures. */
+    suspend fun cardCodes(car: GarageCarEntity, progress: GarageCarProgress): List<String> = withContext(Dispatchers.Default) {
+        val picture = sharePicture(car)
+        val scene = shareScene(car)
+        val card = FriendCard.of(
+            car = car,
+            progress = progress,
+            driver = store.driverName,
+            betaTester = store.betaTester,
+            picture = picture?.let { CardPicture(FriendCardCode.checksum(it), it.size) },
+            scene = scene?.let { CardPicture(FriendCardCode.checksum(it), it.size) },
+            style = store.carCardStyle,
+            social = store.social,
+            look = friendLook(car)
+        )
+        listOf(FriendCardCode.encodeCard(card)) + listOfNotNull(picture, scene).flatMap(FriendCardCode::encodePicture)
+    }
+
     // --- Google Drive backup ---
 
     /** The Garage part of the backup file. XP is not in it: it comes from the drives. */

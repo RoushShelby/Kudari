@@ -46,7 +46,11 @@ A picture you pick as your own Garage background is cropped, shrunk and saved on
 
 ## Swapping cards with friends (optional)
 
-Your card holds one car's name, picture, level, XP and stats (miles, drives and miles on new roads), your Beta Tester badge if you have it, and, only if you type them in, a name and a social media handle. If your car stands in front of your own background picture, the card also holds a small copy of that, unless you pick another scene for the card. It never holds your location, your routes or your Google account. It goes straight from your screen to your friend's camera as QR codes, without using the internet, and anyone who scans the code gets the card and everything on it. Kudari uses your camera only while you are scanning. Camera images are read on your phone and are never saved or sent. Cards you scan stay on your phone until you remove them, apart from the optional Google Drive backup below.
+Your card holds one car's name, picture, level, XP and stats (miles, drives and miles on new roads), your Beta Tester badge if you have it, and, only if you type them in, a name and a social media handle. If your car stands in front of your own background picture, the card also holds a small copy of that, unless you pick another scene for the card. It never holds your location, your routes or your Google account. It goes straight from your screen to your friend's camera as QR codes, without using the internet, and anyone who scans the code gets the card and everything on it. Kudari uses your camera only while you are scanning. Camera images are read on your phone and are never saved or sent.
+
+A friend code is another way to swap cards with someone next to you. The code is random, works once and stops working after 10 minutes. While it is on your screen, or while you look for a friend's, Google Play services on your phone uses Bluetooth and Wi-Fi to find the other phone and connect straight to it. Other phones nearby can see that a Kudari phone is there, under a random name, but not who you are. Both cards are sent over that encrypted connection only after both phones prove they have the same code. The cards don't go through the internet or a server. Android asks for the nearby devices permission, or location on Android 12 and older, the first time you use a code. Kudari does not use it to work out where you are.
+
+Friends' cards stay on your phone until you remove them, apart from the optional Google Drive backup below.
 
 ## Google sign-in and Google Drive backup (optional)
 

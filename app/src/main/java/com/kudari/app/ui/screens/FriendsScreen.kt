@@ -78,7 +78,6 @@ import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.encoder.Encoder
 import com.kudari.app.data.garage.BinderCard
 import com.kudari.app.data.garage.CarCardStyle
-import com.kudari.app.data.garage.CardPicture
 import com.kudari.app.data.garage.FriendBinder
 import com.kudari.app.data.garage.FriendCard
 import com.kudari.app.data.garage.FriendCardCode
@@ -103,7 +102,7 @@ private const val CODE_MS = 130L
 
 /** The picture on a friend's card: a preset every Kudari has, or the one that came with the card. */
 @Composable
-private fun rememberFriendArt(binder: FriendBinder, entry: BinderCard): CarArt? {
+internal fun rememberFriendArt(binder: FriendBinder, entry: BinderCard): CarArt? {
     val preset = GaragePreset.fromKey(entry.card.presetKey)
     if (preset != null) return rememberPresetArt(preset)
     val file = binder.pictureFile(entry.card) ?: return null
@@ -112,7 +111,7 @@ private fun rememberFriendArt(binder: FriendBinder, entry: BinderCard): CarArt? 
 
 /** The friend's own background, or null when the card has a built-in scene. */
 @Composable
-private fun rememberFriendScene(binder: FriendBinder, entry: BinderCard): ImageBitmap? {
+internal fun rememberFriendScene(binder: FriendBinder, entry: BinderCard): ImageBitmap? {
     val file = binder.sceneFile(entry.card)
     val scene by produceState<ImageBitmap?>(null, file?.path, entry.updatedAtMs) {
         value = file?.let { withContext(Dispatchers.IO) { BitmapFactory.decodeFile(it.path)?.asImageBitmap() } }
@@ -147,7 +146,7 @@ internal fun FriendsSection(
     }
     if (cards.isEmpty()) {
         Text(
-            "Meet another Kudari driver? Scan each other's code to swap car cards. They stay on your phone, in your binder.",
+            "Meet another Kudari driver? Swap car cards with a QR code, or a friend code that runs out after 10 minutes. They stay on your phone, in your binder.",
             color = GarageMuted
         )
     } else {
@@ -347,11 +346,15 @@ private fun SwapCards(
     onChanged: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var scanning by remember { mutableStateOf(activeCar == null) }
+    var way by remember { mutableStateOf(if (activeCar == null) SwapWay.SCAN else SwapWay.SHOW) }
     FullScreen(title = "Swap cards", onDismiss = onDismiss) {
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GarageChip("My code", !scanning, "swap_show") { scanning = false }
-            GarageChip("Scan a friend", scanning, "swap_scan") { scanning = true }
+        Row(
+            Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SwapWay.entries.forEach { w -> GarageChip(w.label, w == way, w.tag) { way = w } }
         }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -361,15 +364,20 @@ private fun SwapCards(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            if (scanning) {
-                ScanFriend(repo.binder, cars, useMetric, onChanged, onShowMine = { scanning = false })
-            } else if (activeCar == null) {
-                Text("Add a car to your Garage first, so there's a card to share.", color = GarageMuted)
-            } else {
-                MyCode(repo, cars, activeCar, progress, onChanged)
+            when {
+                way == SwapWay.SCAN -> ScanFriend(repo.binder, cars, useMetric, onChanged, onShowMine = { way = SwapWay.SHOW })
+                way == SwapWay.CODE -> FriendCode(repo, cars, activeCar, progress, useMetric, onChanged)
+                activeCar == null -> Text("Add a car to your Garage first, so there's a card to share.", color = GarageMuted)
+                else -> MyCode(repo, cars, activeCar, progress, onChanged)
             }
         }
     }
+}
+
+private enum class SwapWay(val label: String, val tag: String) {
+    SHOW("My QR", "swap_show"),
+    SCAN("Scan a friend", "swap_scan"),
+    CODE("Friend code", "swap_code")
 }
 
 /** A QR code as its dark squares: [size] squares a side, [dark] row by row. */
@@ -439,20 +447,7 @@ private fun MyCode(
         if (progress == null) return@produceState
         delay(250) // Waits for a pause in typing.
         value = withContext(Dispatchers.Default) {
-            val picture = repo.sharePicture(car)
-            val scene = repo.shareScene(car)
-            val card = FriendCard.of(
-                car = car,
-                progress = progress[car.id] ?: GarageXp.EMPTY,
-                driver = driver,
-                betaTester = repo.store.betaTester,
-                picture = picture?.let { CardPicture(FriendCardCode.checksum(it), it.size) },
-                scene = scene?.let { CardPicture(FriendCardCode.checksum(it), it.size) },
-                style = repo.store.carCardStyle,
-                social = social,
-                look = repo.friendLook(car)
-            )
-            qrCodes(listOf(FriendCardCode.encodeCard(card)) + listOfNotNull(picture, scene).flatMap(FriendCardCode::encodePicture))
+            qrCodes(repo.cardCodes(car, progress[car.id] ?: GarageXp.EMPTY))
         }
     }
     var showing by remember { mutableIntStateOf(0) }
@@ -641,7 +636,7 @@ internal fun ScanFriend(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("swap_show_mine")
-        ) { Text("Show my code", fontWeight = FontWeight.Bold) }
+        ) { Text("Show my QR code", fontWeight = FontWeight.Bold) }
         OutlinedButton(
             onClick = { round++ },
             shape = kudariShape(12.dp),

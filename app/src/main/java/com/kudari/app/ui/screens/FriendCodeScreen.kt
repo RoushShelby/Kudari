@@ -1,0 +1,277 @@
+package com.kudari.app.ui.screens
+
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.SystemClock
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kudari.app.data.garage.CodeSwap
+import com.kudari.app.data.garage.GarageCarEntity
+import com.kudari.app.data.garage.GarageCarProgress
+import com.kudari.app.data.garage.GarageRepository
+import com.kudari.app.data.garage.GarageXp
+import com.kudari.app.data.garage.NearbySwapLink
+import com.kudari.app.data.garage.SwapCode
+import com.kudari.app.data.garage.SwapLink
+import com.kudari.app.ui.theme.kudariShape
+import kotlinx.coroutines.delay
+import java.util.Locale
+
+/** Adding a friend next to you by reading out a code. It works for as long as this is open. */
+@Composable
+internal fun FriendCode(
+    repo: GarageRepository,
+    cars: List<GarageCarEntity>,
+    activeCar: GarageCarEntity?,
+    progress: Map<String, GarageCarProgress>?,
+    useMetric: Boolean,
+    onChanged: () -> Unit,
+    newLink: (() -> SwapLink)? = null,
+    permissions: List<String> = remember { NearbySwapLink.permissions() }
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val latestOnChanged by rememberUpdatedState(onChanged)
+    val latestCars by rememberUpdatedState(cars)
+    val swap = remember {
+        CodeSwap(
+            link = newLink?.invoke() ?: NearbySwapLink(context),
+            scope = scope,
+            keep = { codes -> repo.binder.addWhole(codes, latestCars.mapTo(HashSet()) { it.id })?.also { latestOnChanged() } }
+        )
+    }
+    val state by swap.state.collectAsStateWithLifecycle()
+    var typed by remember { mutableStateOf("") }
+    var refused by remember { mutableStateOf(false) }
+    var afterAllowed by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun missing() = permissions.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refused = missing().isNotEmpty()
+        if (!refused) afterAllowed?.invoke()
+        afterAllowed = null
+    }
+    fun whenAllowed(action: () -> Unit) {
+        val missing = missing()
+        if (missing.isEmpty()) {
+            refused = false
+            action()
+        } else {
+            afterAllowed = action
+            ask.launch(missing.toTypedArray())
+        }
+    }
+    // A card made before the drives are counted would say level 1.
+    val ready = activeCar == null || progress != null
+    suspend fun myCard(): List<String> =
+        activeCar?.let { repo.cardCodes(it, progress?.get(it.id) ?: GarageXp.EMPTY) }.orEmpty()
+
+    DisposableEffect(swap) { onDispose { swap.stop() } }
+    KeepScreenOn()
+
+    when (val now = state) {
+        CodeSwap.State.Preparing -> Busy("Making a code")
+        CodeSwap.State.Looking -> Busy("Looking for your friend's phone")
+        CodeSwap.State.Swapping -> Busy("Swapping cards")
+        is CodeSwap.State.Showing -> ShownCode(now.code)
+        is CodeSwap.State.Done -> SwapDone(repo, now, useMetric)
+        CodeSwap.State.Idle, is CodeSwap.State.Stopped -> {
+            if (refused) {
+                Text(
+                    "Android didn't allow finding nearby phones, so a code can't work. You can allow it in Kudari's settings, under Permissions, or swap with QR codes instead.",
+                    color = GarageText,
+                    textAlign = TextAlign.Center
+                )
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                        )
+                    },
+                    shape = kudariShape(12.dp)
+                ) { Text("Open settings", color = GarageText) }
+            } else if (now is CodeSwap.State.Stopped) {
+                Text(why(now.why), color = GarageText, textAlign = TextAlign.Center, modifier = Modifier.testTag("friend_code_problem"))
+            }
+        }
+    }
+
+    when (state) {
+        CodeSwap.State.Preparing, CodeSwap.State.Looking, CodeSwap.State.Swapping, is CodeSwap.State.Showing ->
+            OutlinedButton(
+                onClick = swap::stop,
+                shape = kudariShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("friend_code_cancel")
+            ) { Text("Cancel", color = GarageText) }
+        CodeSwap.State.Idle, is CodeSwap.State.Done, is CodeSwap.State.Stopped -> {
+            Text(
+                "Next to a friend? One of you gets a code and the other types it in. Your cards are swapped straight between the phones, the same ones your QR codes show.",
+                color = GarageMuted,
+                textAlign = TextAlign.Center
+            )
+            Button(
+                onClick = { whenAllowed { swap.host(::myCard) } },
+                enabled = activeCar != null && ready,
+                colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
+                shape = kudariShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("friend_code_get")
+            ) { Text("Get a code", fontWeight = FontWeight.Bold) }
+            if (activeCar == null) {
+                Text("Add a car to your Garage to get a code of your own.", color = GarageMuted, textAlign = TextAlign.Center)
+            }
+            OutlinedTextField(
+                value = typed,
+                onValueChange = { typed = it.uppercase(Locale.US).take(SwapCode.LENGTH + 2) },
+                singleLine = true,
+                label = { Text("Your friend's code") },
+                placeholder = { Text("ABC-DEF") },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("friend_code_field")
+            )
+            val code = SwapCode.typed(typed)
+            OutlinedButton(
+                onClick = {
+                    if (code != null) whenAllowed {
+                        typed = ""
+                        swap.join(code, ::myCard)
+                    }
+                },
+                enabled = code != null && ready,
+                shape = kudariShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("friend_code_add")
+            ) { Text("Add friend", color = if (code != null) GarageText else GarageMuted) }
+            Text(
+                "Uses Bluetooth and Wi-Fi between the two phones, not the internet. Turn both on, and Location too on older phones.",
+                color = GarageMuted,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShownCode(code: String) {
+    val left by produceState(SwapCode.LIFETIME_MS, code) {
+        val end = SystemClock.elapsedRealtime() + SwapCode.LIFETIME_MS
+        while (value > 0) {
+            delay(500)
+            value = (end - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+        }
+    }
+    Text(
+        SwapCode.show(code),
+        style = GarageNumber.copy(fontSize = 56.sp, lineHeight = 64.sp),
+        color = GarageText,
+        maxLines = 1,
+        modifier = Modifier.testTag("friend_code_shown")
+    )
+    val seconds = (left + 999) / 1000
+    Text(
+        String.format(Locale.US, "Works once, for %d:%02d more", seconds / 60, seconds % 60),
+        color = GarageAccent,
+        fontWeight = FontWeight.SemiBold
+    )
+    Text(
+        "Your friend types it in under Garage, Swap cards, Friend code. Keep this open and stay close.",
+        color = GarageMuted,
+        textAlign = TextAlign.Center
+    )
+}
+
+@Composable
+private fun SwapDone(repo: GarageRepository, done: CodeSwap.State.Done, useMetric: Boolean) {
+    val cards by repo.binder.cards.collectAsStateWithLifecycle()
+    val entry = cards.firstOrNull { it.card.id == done.card?.id }
+    if (entry == null) {
+        Text("Your card is in your friend's binder. They don't have a car to share yet.", color = GarageText, textAlign = TextAlign.Center)
+        return
+    }
+    val tilt = rememberCardTilt()
+    FriendCardView(
+        card = entry.card,
+        art = rememberFriendArt(repo.binder, entry),
+        scene = rememberFriendScene(repo.binder, entry),
+        useMetric = useMetric,
+        tilt = { tilt.value },
+        modifier = Modifier
+            .widthIn(max = 340.dp)
+            .testTag("friend_code_new_card")
+    )
+    Text("It's in your binder.", color = GarageText, textAlign = TextAlign.Center)
+}
+
+@Composable
+private fun Busy(text: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.padding(vertical = 24.dp)
+    ) {
+        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = GarageAccent)
+        Text(text, color = GarageText, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+private fun why(why: CodeSwap.Why): String = when (why) {
+    CodeSwap.Why.EXPIRED -> "That code has expired. Get a new one."
+    CodeSwap.Why.NOT_FOUND ->
+        "Kudari couldn't find a phone nearby with that code. Check the code, and that your friend still has it on their screen."
+    CodeSwap.Why.TOO_MANY_WRONG -> "Too many wrong codes were tried, so that code was turned off. Get a new one."
+    CodeSwap.Why.UNAVAILABLE ->
+        "This phone couldn't look for others nearby. Turn on Bluetooth, Wi-Fi and Location, then try again. QR codes work without them."
+    CodeSwap.Why.FAILED -> "Your friend's card didn't arrive whole. Try again with a new code."
+}
+
+@Composable
+private fun KeepScreenOn() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+}
