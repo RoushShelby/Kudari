@@ -1,0 +1,176 @@
+package com.kudari.app.data.garage
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.util.Base64
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** A friend's card in the binder. [code] is the card as it was scanned. */
+data class BinderCard(val card: FriendCard, val code: String, val metAtMs: Long, val updatedAtMs: Long) {
+    fun toJson(): JSONObject = JSONObject().put("code", code).put("metAtMs", metAtMs).put("updatedAtMs", updatedAtMs)
+
+    companion object {
+        /**
+         * The scanned text is what is kept, so a later Kudari also reads the fields this one
+         * doesn't know yet.
+         */
+        fun of(code: String, metAtMs: Long, updatedAtMs: Long): BinderCard? =
+            (FriendCardCode.decode(code) as? FriendCardCode.Scan.Card)?.let { BinderCard(it.card, code, metAtMs, updatedAtMs) }
+
+        fun fromJson(json: JSONObject): BinderCard? {
+            val met = json.optLong("metAtMs")
+            return of(json.optString("code"), met, json.optLong("updatedAtMs", met))
+        }
+
+        fun listFromJson(array: JSONArray?): List<BinderCard> =
+            (0 until (array?.length() ?: 0)).mapNotNull { array?.optJSONObject(it)?.let(::fromJson) }.distinctBy { it.card.id }
+
+        /**
+         * [cards] after scanning [code]: a car already in the binder gets its new card and keeps the
+         * day it was first met. The newest card comes first.
+         */
+        fun withScanned(cards: List<BinderCard>, code: String, nowMs: Long): List<BinderCard> {
+            val scanned = of(code, nowMs, nowMs) ?: return cards
+            val old = cards.firstOrNull { it.card.id == scanned.card.id }
+            return listOf(scanned.copy(metAtMs = old?.metAtMs ?: nowMs)) + cards.filter { it !== old }
+        }
+    }
+}
+
+/**
+ * Friends' cards, kept on this phone in `files/garage/friends/`: `binder.json`, and one small
+ * picture for each friend who uses their own. One copy is shared by the whole app.
+ */
+class FriendBinder private constructor(context: Context) {
+    // Inside the Garage folder, which is already left out of Android's automatic backup.
+    private val dir = File(File(context.filesDir, GarageRepository.GARAGE_DIR), "friends")
+    private val file = File(dir, "binder.json")
+    private val mutex = Mutex()
+    private var loaded = false
+    private val state = MutableStateFlow<List<BinderCard>>(emptyList())
+
+    /** The binder, newest card first. Empty until [load] has run. */
+    val cards: StateFlow<List<BinderCard>> = state.asStateFlow()
+
+    suspend fun load() = change { it }
+
+    /** Adds a scanned card, or updates the one for the same car. */
+    suspend fun add(code: String) = change { BinderCard.withScanned(it, code, System.currentTimeMillis()) }
+
+    suspend fun remove(id: String) = change { cards ->
+        if (GarageBackup.isCarId(id)) dir.listFiles { f -> f.name.startsWith("$id.") }?.forEach { it.delete() }
+        cards.filter { it.card.id != id }
+    }
+
+    /** The friend's own picture, named by its checksum so a new picture never shows the old one. */
+    fun pictureFile(card: FriendCard): File? =
+        card.picture?.let { File(dir, "${card.id}.${it.checksum.toString(16)}.webp") }
+
+    fun hasPicture(card: FriendCard): Boolean = pictureFile(card)?.isFile == true
+
+    /** Saves the picture that came with [card]. False when it isn't a usable image. */
+    suspend fun savePicture(card: FriendCard, bytes: ByteArray): Boolean = withContext(Dispatchers.IO) {
+        val target = pictureFile(card) ?: return@withContext false
+        // It comes from someone else's phone, so its size is checked before it is ever drawn.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth !in 1..MAX_PICTURE_PX || bounds.outHeight !in 1..MAX_PICTURE_PX) return@withContext false
+        mutex.withLock {
+            runCatching {
+                dir.mkdirs()
+                dir.listFiles { f -> f.name.startsWith("${card.id}.") }?.forEach { it.delete() }
+                writeSafely(target, bytes)
+                // Lets the screens know that the picture is here.
+                state.value = state.value.map { if (it.card.id == card.id) it.copy(updatedAtMs = System.currentTimeMillis()) else it }
+            }.onFailure { Log.w(TAG, "Could not save a friend's picture: ${it.message}") }.isSuccess
+        }
+    }
+
+    /** The binder for the Drive backup, with the small pictures inside it. */
+    suspend fun backupJson(): JSONArray {
+        load()
+        return withContext(Dispatchers.IO) {
+            JSONArray().apply {
+                for (entry in state.value) {
+                    val json = entry.toJson()
+                    pictureFile(entry.card)?.takeIf { it.isFile }?.let {
+                        json.put("picture", Base64.encodeToString(it.readBytes(), Base64.NO_WRAP))
+                    }
+                    put(json)
+                }
+            }
+        }
+    }
+
+    /** Brings back cards from a backup, keeping the ones that are already here. */
+    suspend fun restore(array: JSONArray?) {
+        val backedUp = BinderCard.listFromJson(array)
+        if (backedUp.isEmpty()) return
+        val pictures = HashMap<String, String>()
+        for (i in 0 until array!!.length()) {
+            val json = array.optJSONObject(i) ?: continue
+            json.optString("picture").takeIf { it.isNotEmpty() }?.let { pictures[json.optString("code")] = it }
+        }
+        change { here ->
+            val ids = here.mapTo(HashSet()) { it.card.id }
+            (here + backedUp.filter { it.card.id !in ids }).sortedByDescending { it.updatedAtMs }
+        }
+        for (entry in backedUp) {
+            val picture = pictures[entry.code] ?: continue
+            if (state.value.any { it.code == entry.code } && !hasPicture(entry.card)) {
+                runCatching { Base64.decode(picture, Base64.DEFAULT) }.getOrNull()?.let { savePicture(entry.card, it) }
+            }
+        }
+    }
+
+    private suspend fun change(edit: (List<BinderCard>) -> List<BinderCard>) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (!loaded) {
+                state.value = runCatching {
+                    if (file.isFile) BinderCard.listFromJson(JSONArray(file.readText())) else emptyList()
+                }.getOrElse {
+                    // Kept aside instead of being written over by the next card.
+                    file.renameTo(File(dir, "binder-unreadable.json"))
+                    emptyList()
+                }
+                loaded = true
+            }
+            val next = edit(state.value)
+            if (next != state.value) {
+                dir.mkdirs()
+                writeSafely(file, JSONArray().apply { next.forEach { put(it.toJson()) } }.toString().toByteArray())
+                state.value = next
+            }
+        }
+    }
+
+    private fun writeSafely(target: File, bytes: ByteArray) {
+        val tmp = File(dir, target.name + ".tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(target)) {
+            tmp.delete()
+            error("could not save ${target.name}")
+        }
+    }
+
+    companion object {
+        private const val TAG = "FriendBinder"
+        private const val MAX_PICTURE_PX = 1024
+
+        @Volatile private var instance: FriendBinder? = null
+
+        fun get(context: Context): FriendBinder = instance ?: synchronized(this) {
+            instance ?: FriendBinder(context.applicationContext).also { instance = it }
+        }
+    }
+}

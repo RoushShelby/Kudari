@@ -40,6 +40,13 @@ class GarageStore(context: Context) {
             prefs.edit().putBoolean(KEY_BETA_TESTER, value).apply()
         }
 
+    /** The name on the cards this driver shares, or empty. Never filled in from their account. */
+    var driverName: String
+        get() = prefs.getString(KEY_DRIVER_NAME, null).orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_DRIVER_NAME, FriendCard.cleanDriver(value)).apply()
+        }
+
     /** Own pictures already in the Drive backup, as "folder id/car id", so each is sent once. */
     var backedUpArt: Set<String>
         get() = prefs.getStringSet(KEY_BACKED_UP_ART, null)?.toSet().orEmpty()
@@ -49,6 +56,7 @@ class GarageStore(context: Context) {
 
     companion object {
         const val PREFS_NAME = "kudari_garage"
+        private const val KEY_DRIVER_NAME = "driver_name"
         private const val KEY_ACTIVE_CAR = "active_car_id"
         private const val KEY_MARKER_MODE = "map_marker_mode"
         private const val KEY_BETA_TESTER = "beta_tester"

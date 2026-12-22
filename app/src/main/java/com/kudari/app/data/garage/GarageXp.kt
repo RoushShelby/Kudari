@@ -77,6 +77,20 @@ object GarageXp {
     fun xpToNextLevel(level: Int): Int =
         (FIRST_LEVEL_XP + LEVEL_STEP_XP * (level - 1)).coerceAtMost(MAX_LEVEL_XP)
 
+    /** The level a car with [xp] in total is on. */
+    fun levelFor(xp: Int): Int = levelAndRest(xp).first
+
+    /** The level for [xp], and the XP earned since reaching it. */
+    private fun levelAndRest(xp: Int): Pair<Int, Int> {
+        var level = 1
+        var into = xp
+        while (level < MAX_LEVEL && into >= xpToNextLevel(level)) {
+            into -= xpToNextLevel(level)
+            level++
+        }
+        return level to into
+    }
+
     fun rankFor(level: Int): GarageRank = GarageRank.entries.last { level >= it.fromLevel }
 
     /**
@@ -103,12 +117,7 @@ object GarageXp {
         val newMiles = own.sumOf { it.second }
         val finished = own.map { it.first }.filter { it.distanceMeters / METERS_PER_MILE >= MIN_FINISHED_DRIVE_MILES }
         val xp = (miles * XP_PER_MILE + newMiles * XP_PER_NEW_ROAD_MILE + finished.size * XP_PER_DRIVE + 1e-6).toInt()
-        var level = 1
-        var into = xp
-        while (level < MAX_LEVEL && into >= xpToNextLevel(level)) {
-            into -= xpToNextLevel(level)
-            level++
-        }
+        val (level, into) = levelAndRest(xp)
         return GarageCarProgress(
             drives = own.size,
             miles = miles,

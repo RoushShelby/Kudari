@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
@@ -33,6 +34,9 @@ class GarageRepository(context: Context) {
     private val appContext = context.applicationContext
     private val dao = KudariDatabase.getInstance(appContext).garageCarDao()
     val store = GarageStore(appContext)
+
+    /** Cards swapped with friends. */
+    val binder = FriendBinder.get(appContext)
 
     sealed interface AddResult {
         data class Added(val car: GarageCarEntity) : AddResult
@@ -154,11 +158,32 @@ class GarageRepository(context: Context) {
         marker.recycle()
     }
 
+    /**
+     * The car's own picture made small enough to send to a friend's phone through QR codes, or
+     * null for a preset car, which every Kudari already has.
+     */
+    suspend fun sharePicture(car: GarageCarEntity): ByteArray? = withContext(Dispatchers.Default) {
+        if (car.presetKey.isNotEmpty()) return@withContext null
+        val art = BitmapFactory.decodeFile(artFile(car.id).path) ?: return@withContext null
+        for (px in SHARE_SIZES_PX) {
+            val small = scaleToFit(art, px)
+            for (quality in SHARE_QUALITIES) {
+                val out = ByteArrayOutputStream()
+                @Suppress("DEPRECATION") // WEBP_LOSSY needs Android 11; below quality 100 this is the same.
+                small.compress(Bitmap.CompressFormat.WEBP, quality, out)
+                if (out.size() in 1..SHARE_TARGET_BYTES) return@withContext out.toByteArray()
+            }
+        }
+        null
+    }
+
     // --- Google Drive backup ---
 
     /** The Garage part of the backup file. XP is not in it: it comes from the drives. */
     suspend fun backupJson(): JSONObject =
         GarageBackup(dao.getCars(), store.activeCarId, store.betaTester).toJson()
+            .put("driverName", store.driverName)
+            .put("friends", binder.backupJson())
 
     /** Cars whose own picture has to be backed up. Preset cars come with the app. */
     suspend fun carsWithOwnPicture(): List<String> =
@@ -185,6 +210,8 @@ class GarageRepository(context: Context) {
                 dao.upsertCar(car)
             }
             if (backup.betaTester) store.betaTester = true
+            if (store.driverName.isEmpty()) store.driverName = json.optString("driverName")
+            binder.restore(json.optJSONArray("friends"))
             val cars = dao.getCars()
             if (cars.none { it.id == store.activeCarId }) {
                 store.activeCarId = (cars.firstOrNull { it.id == backup.activeCarId } ?: cars.lastOrNull())?.id
@@ -252,6 +279,11 @@ class GarageRepository(context: Context) {
         private const val MAX_SOURCE_PX = 1600
         private const val MAX_ART_PX = 1024
         const val MARKER_PX = 192
+
+        /** Shared pictures get smaller until they fit: about 30 codes, a few seconds to scan. */
+        private const val SHARE_TARGET_BYTES = 9_000
+        private val SHARE_SIZES_PX = intArrayOf(360, 300, 240, 180)
+        private val SHARE_QUALITIES = intArrayOf(80, 60, 40)
         private val traces = ConcurrentHashMap<String, RoadTrace>()
 
         fun cleanName(raw: String): String =
