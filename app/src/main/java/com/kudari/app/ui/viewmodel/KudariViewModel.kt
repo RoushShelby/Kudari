@@ -1841,10 +1841,8 @@ class KudariViewModel(
         result.fold(
             onSuccess = { saved ->
                 pendingSave = null
-                val savedWhere = if (backupActive && tripRepository.isTripBackedUp(saved.id)) {
-                    "Trip saved & backed up to Google Drive!"
-                } else if (backupActive) {
-                    "Trip saved on this device. Google Drive backup will retry later."
+                val savedWhere = if (backupActive) {
+                    "Trip saved. Google Drive backup runs in the background."
                 } else {
                     "Trip saved locally on this device!"
                 }
