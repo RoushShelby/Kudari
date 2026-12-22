@@ -98,9 +98,10 @@ private fun stickerOf(rank: GarageRank): Sticker = when (rank) {
                     "M8.6,20.6 L6.6,20.4 L6.4,22.4 L8.2,22.8 Z M15.4,12.4 L13.2,11 L11.8,13 L13.8,14.6 Z M9.8,14 L8.4,14.4 L8.8,16 L10.2,15.6 Z",
                 Color(0xFF7C2D12)
             ),
-            Shape(circle(29f, 22f, 12.9f), Ink),
-            Shape(knobs(29f, 22f, 12.5f, 14.1f, 20, 0.72), Ink),
-            Shape(circle(29f, 22f, 10.4f), Steel, 0.7f),
+            // A round tire, with its tread as grooves around the edge.
+            Shape(circle(29f, 22f, 14f), Ink),
+            Shape(spokes(29f, 22f, 11.6f, 13.3f, 26), Color(0xFF71717A), 0.9f),
+            Shape(circle(29f, 22f, 10.4f), Color(0xFF71717A), 0.6f),
             Shape(circle(29f, 22f, 8.8f), Paper),
             Shape(circle(29f, 22f, 7.2f), Asphalt),
             Shape(spokes(29f, 22f, 0f, 7.8f, 6), Paper, 2.8f),
@@ -209,16 +210,7 @@ private fun stickerOf(rank: GarageRank): Sticker = when (rank) {
     )
 }
 
-/** Tread blocks around a tire. [width] is how much of the edge they cover, from 0 to 1. */
-private fun knobs(x: Float, y: Float, from: Float, to: Float, count: Int, width: Double): String = buildString {
-    for (i in 0 until count) {
-        val a = 2 * Math.PI * i / count
-        val half = Math.PI / count * width
-        fun at(r: Float, angle: Double) = "${x + r * Math.cos(angle).toFloat()},${y + r * Math.sin(angle).toFloat()}"
-        append("M${at(from, a - half)} L${at(to, a - half * 0.8)} L${at(to, a + half * 0.8)} L${at(from, a + half)} Z ")
-    }
-}
-
+/** Lines pointing out from the middle: a wheel's spokes, or the grooves in a tire's tread. */
 private fun spokes(x: Float, y: Float, from: Float, to: Float, count: Int): String = buildString {
     for (i in 0 until count) {
         val a = 2 * Math.PI * i / count
