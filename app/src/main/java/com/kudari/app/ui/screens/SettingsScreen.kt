@@ -301,8 +301,6 @@ fun SettingsScreen(
                         onOpen = { openPage = it }
                     )
                 }
-                // Up front on the main Settings page, not tucked away: how the app is made.
-                item { HowKudariIsMadeCard() }
                 item {
                     Text(
                         text = "MORE",
@@ -397,12 +395,12 @@ fun SettingsScreen(
                                     .testTag("replay_quick_tour_button")
                             ) { Text("Replay quick tour") }
                         }
-                        item { HowKudariIsMadeCard() }
                         item { SafetyPrivacyCreditsCard() }
                         item { DeleteAllDataCard() }
                         item { AppVersionCard() }
                         item { AppUpdateCard() }
                         item { PastUpdatesCard() }
+                        item { HowKudariIsMadeCard() }
                     }
                     SettingsPage.FUN -> {
                         item {
