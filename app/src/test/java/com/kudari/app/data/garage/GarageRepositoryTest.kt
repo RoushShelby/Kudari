@@ -18,6 +18,7 @@ import com.kudari.app.data.TripRepository
 import com.kudari.app.model.MapStyle
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -26,6 +27,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -38,7 +40,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.io.File
 
 /** The Garage from adding a car to bringing it back from a backup, with real pictures and a real database. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -164,6 +165,27 @@ class GarageRepositoryTest {
         assertNull("nothing to bring back", garage.store.ownSceneId)
         garage.restore(json) { asked -> bytes.takeIf { asked == id } }
         assertEquals(1280, garage.scene(GarageBackground.OWN)!!.width)
+    }
+
+    @Test fun aPhotoOfTheRealCarIsKeptWithItsCar() = runTest {
+        val car = addPreset("Hatch")
+        val photo = garage.loadScenePicture(picture(withCar = true))!!
+        assertTrue(garage.savePhoto(car.id, photo, SceneCrop()))
+        val first = garage.photoFile(car.id)!!
+        Thread.sleep(5)
+        assertTrue(garage.savePhoto(car.id, photo, SceneCrop(zoom = 2f)))
+        assertFalse("only the newest is kept", first.exists())
+
+        val bytes = garage.photoFile(car.id)!!.readBytes()
+        val id = garage.ownPictures().keys.single()
+        assertTrue("fits the backup's file names", GarageBackup.isCarId(id))
+        val json = garage.backupJson()
+        garage.deleteCar(car.id)
+        assertNull("goes with its car", garage.photoFile(car.id))
+        garage.restore(json) { asked -> bytes.takeIf { asked == id } }
+        assertArrayEquals(bytes, garage.photoFile(car.id)!!.readBytes())
+        garage.removePhoto(car.id)
+        assertNull(garage.photoFile(car.id))
     }
 
     @Test fun aBusyBackgroundStaysUnderItsLimits() = runTest {

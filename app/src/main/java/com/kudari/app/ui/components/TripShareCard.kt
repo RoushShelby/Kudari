@@ -621,7 +621,7 @@ fun TripShareDialog(
     val handle = remember { repo.store.social?.let { "${it.platform.label} ${it.text}" } }
     // Null until it is read. The card is drawn right away, and again with the car if it needs it.
     val car by produceState<DriveCardCar?>(null, trip.vehicleId) { value = repo.carForDrive(trip.vehicleId) }
-    val ownScene by GarageRepository.ownSceneRevision.collectAsStateWithLifecycle()
+    val ownScene by GarageRepository.pictureRevision.collectAsStateWithLifecycle()
     val firstOwnScene = remember { ownScene }
     val bitmap by produceState<Bitmap?>(null, trip.id, look, dark, useMetric, car, ownScene) {
         value = withContext(Dispatchers.Default) {

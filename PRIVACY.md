@@ -30,7 +30,7 @@ Your recorded drives, saved places, your last map position and Google account de
 
 The cars in your Garage and their pictures stay on your phone, apart from the optional Google Drive backup below. If you choose "Make my own", Kudari opens your own Gemini app, or Android's share sheet, with a copy of the photo you picked. The copy leaves out the photo's location. Nothing is sent unless you send it there, and Google's privacy policy covers what happens to it in Gemini.
 
-A picture you pick as your own Garage background is cropped, shrunk and saved on your phone without its location. It is on the drive cards you share only if you choose it there.
+A picture you pick as your own Garage background is cropped, shrunk and saved on your phone without its location. It is on the drive cards you share only if you choose it there. A photo you add of your real car is saved the same way and is never on a card you share.
 
 ## Swapping cards with friends (optional)
 
@@ -40,7 +40,7 @@ Your card holds one car's name, picture, level, XP and stats (miles, drives and 
 
 You can use Kudari without signing in. If you sign in with Google, Kudari asks for the `drive.file` permission, which only lets the app see and edit files and folders it creates. It cannot see the rest of your Google Drive.
 
-With backup turned on, Kudari writes `kudari_backup.json`, containing your drives, settings, Garage cars and friends' cards, into the Drive folder you choose. Each car picture you added yourself, and your own Garage background, is saved next to it in a `kudari_car_….json` file. It reads your Google account name, email address and profile photo to show who is signed in. This information goes only between your phone and Google. The developer never receives it.
+With backup turned on, Kudari writes `kudari_backup.json`, containing your drives, settings, Garage cars and friends' cards, into the Drive folder you choose. Each car picture you added yourself, your own Garage background and photos of your real cars, is saved next to it in a `kudari_car_….json` file. It reads your Google account name, email address and profile photo to show who is signed in. This information goes only between your phone and Google. The developer never receives it.
 
 Kudari's use of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
 

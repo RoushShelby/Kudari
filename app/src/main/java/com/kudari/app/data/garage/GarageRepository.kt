@@ -170,11 +170,17 @@ class GarageRepository(
         }
     }
 
+    /** Keeps the [crop] of [picture] as the driver's own background, in place of the one before. */
+    suspend fun saveOwnScene(picture: Bitmap, crop: SceneCrop): Boolean = keepCrop(picture, crop) { bytes ->
+        keepOwnScene("scene-" + UUID.randomUUID(), bytes)
+    }
+
     /**
-     * Keeps the [crop] of [picture] as the driver's own background, in place of the one before. Any
-     * picture ends up at one size in pixels and under a limit in bytes. Only its pixels are saved, so the photo's location and other details are not in it.
+     * Hands the [crop] of [picture] to [keep] as a JPEG. Any picture ends up at one size in pixels
+     * and under a limit in bytes. Only its pixels are in it, so the photo's location and other
+     * details are not.
      */
-    suspend fun saveOwnScene(picture: Bitmap, crop: SceneCrop): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun keepCrop(picture: Bitmap, crop: SceneCrop, keep: (ByteArray) -> Unit): Boolean = withContext(Dispatchers.IO) {
         try {
             val part = crop.window(picture.width, picture.height)
             val scene = Bitmap.createBitmap(SCENE_WIDTH_PX, SCENE_HEIGHT_PX, Bitmap.Config.ARGB_8888)
@@ -186,19 +192,46 @@ class GarageRepository(
                 drawBitmap(picture, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG))
             }
             val sizes = SCENE_QUALITIES.asSequence().map { scene.toBytes(Bitmap.CompressFormat.JPEG, it) }
-            val bytes = sizes.firstOrNull { it.size <= SCENE_MAX_BYTES } ?: sizes.last()
+            keep(sizes.firstOrNull { it.size <= SCENE_MAX_BYTES } ?: sizes.last())
             scene.recycle()
-            keepOwnScene("scene-" + UUID.randomUUID(), bytes)
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Could not save a background picture: ${e.message}")
+            Log.w(TAG, "Could not save a picture: ${e.message}")
             false
         } catch (e: OutOfMemoryError) {
-            Log.w(TAG, "Background picture too large")
+            Log.w(TAG, "Picture too large")
             false
         }
+    }
+
+    // --- A photo of the real car, on the back of its card. It is never part of a shared card. ---
+
+    fun photoFile(carId: String): File? =
+        carDir(carId).listFiles { f -> PHOTO_NAME.matches(f.nameWithoutExtension) && f.extension == "jpg" }?.maxByOrNull { it.name }
+
+    /** Keeps the [crop] of [picture] as the photo of a car, in place of the one before. */
+    suspend fun savePhoto(carId: String, picture: Bitmap, crop: SceneCrop): Boolean = keepCrop(picture, crop) { bytes ->
+        keepPhoto(carId, "photo-${System.currentTimeMillis()}", bytes)
+    }
+
+    suspend fun removePhoto(carId: String) = withContext(Dispatchers.IO) {
+        photoFile(carId)?.delete()
+        pictureChanges.update { it + 1 }
+    }
+
+    /** A new photo gets a new name, so the Drive backup can tell it from the last. */
+    private fun keepPhoto(carId: String, name: String, bytes: ByteArray) {
+        val dir = carDir(carId).apply { mkdirs() }
+        val file = File(dir, "$name.jpg")
+        val tmp = File(dir, "$name.tmp").apply { writeBytes(bytes) }
+        if (!tmp.renameTo(file)) {
+            tmp.delete()
+            error("could not save ${file.name}")
+        }
+        dir.listFiles { f -> f.name.startsWith("photo-") && f != file }?.forEach { it.delete() }
+        pictureChanges.update { it + 1 }
     }
 
     /** Every picture has its own folder, so the Drive backup can tell a new one from the last. */
@@ -208,7 +241,7 @@ class GarageRepository(
         file.writeBytes(bytes)
         store.ownSceneId = id
         if (before != null && before != id) carDir(before).deleteRecursively()
-        ownSceneChanges.update { it + 1 }
+        pictureChanges.update { it + 1 }
     }
 
     fun ownSceneFile(): File? = store.ownSceneId?.let { File(carDir(it), SCENE_FILE) }?.takeIf { it.isFile }
@@ -323,17 +356,21 @@ class GarageRepository(
         GarageBackup(dao.getCars(), store.activeCarId, store.achievements).toJson()
             .put("driverName", store.driverName)
             .put("ownScene", store.ownSceneId.orEmpty())
+            .put("photos", JSONObject(dao.getCars().mapNotNull { car -> photoFile(car.id)?.let { car.id to it.nameWithoutExtension } }.toMap()))
             .put("looks", store.looksJson())
             .put("socialPlatform", store.social?.platform?.name.orEmpty())
             .put("socialHandle", store.social?.handle.orEmpty())
             .put("friends", binder.backupJson())
 
     /**
-     * The pictures that have to be backed up, by the id they are kept under: own cars and the own
-     * background. Preset cars come with the app.
+     * The pictures that have to be backed up, by the id they are kept under: own cars, photos of real cars
+     * and the own background. Preset cars come with the app.
      */
     suspend fun ownPictures(): Map<String, File> = buildMap {
-        dao.getCars().filter { it.presetKey.isEmpty() }.forEach { put(it.id, artFile(it.id)) }
+        dao.getCars().forEach { car ->
+            if (car.presetKey.isEmpty()) put(car.id, artFile(car.id))
+            photoFile(car.id)?.let { put(photoId(car.id, it.nameWithoutExtension), it) }
+        }
         store.ownSceneId?.let { id -> ownSceneFile()?.let { put(id, it) } }
     }.filterValues { it.isFile }
 
@@ -357,13 +394,17 @@ class GarageRepository(
                 if (art != null) writePictures(car.id, art)
                 dao.upsertCar(car)
             }
+            val photos = json.optJSONObject("photos")
+            for (car in backup.cars) {
+                val name = photos?.optString(car.id).orEmpty()
+                if (!PHOTO_NAME.matches(name) || photoFile(car.id) != null) continue
+                loadPicture(photoId(car.id, name))?.takeIf(::isPicture)?.let { keepPhoto(car.id, name, it) }
+            }
             backup.achievements.forEach { (achievement, atMs) -> store.earn(achievement, atMs) }
             if (store.driverName.isEmpty()) store.driverName = json.optString("driverName")
             val sceneId = json.optString("ownScene")
             if (store.ownSceneId == null && GarageBackup.isCarId(sceneId)) {
-                loadPicture(sceneId)
-                    ?.takeIf { BitmapFactory.decodeByteArray(it, 0, it.size) != null }
-                    ?.let { keepOwnScene(sceneId, it) }
+                loadPicture(sceneId)?.takeIf(::isPicture)?.let { keepOwnScene(sceneId, it) }
             }
             store.restoreLooks(json.optJSONObject("looks"))
             if (store.social == null) {
@@ -435,6 +476,7 @@ class GarageRepository(
         const val GARAGE_DIR = "garage"
         const val ART_FILE = "art.png"
         const val MARKER_FILE = "marker.png"
+        private val PHOTO_NAME = Regex("photo-[0-9]{1,16}")
         private const val SCENE_FILE = "scene.jpg"
         private const val SCENE_WIDTH_PX = 1280
         private const val SCENE_HEIGHT_PX = 720
@@ -451,9 +493,9 @@ class GarageRepository(
         private val SHARE_QUALITIES = intArrayOf(80, 60, 40)
         private val traces = ConcurrentHashMap<String, RoadTrace>()
 
-        /** Goes up each time the driver's own background changes, so screens showing it read it again. */
-        private val ownSceneChanges = MutableStateFlow(0)
-        val ownSceneRevision: StateFlow<Int> = ownSceneChanges.asStateFlow()
+        /** Goes up each time the driver's own background or a photo of a car changes, so screens showing it read it again. */
+        private val pictureChanges = MutableStateFlow(0)
+        val pictureRevision: StateFlow<Int> = pictureChanges.asStateFlow()
 
         /** How to turn a photo upright. Phones save it as the sensor saw it, with a note of the turn. */
         private fun turnOf(photo: InputStream): Matrix = Matrix().apply {
@@ -467,6 +509,11 @@ class GarageRepository(
                 ExifInterface.ORIENTATION_ROTATE_270 -> setRotate(270f)
             }
         }
+
+        /** What a car's photo is kept under in the Drive backup. */
+        private fun photoId(carId: String, name: String): String = "$carId-$name"
+
+        private fun isPicture(bytes: ByteArray): Boolean = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) != null
 
         fun cleanName(raw: String): String =
             raw.replace(Regex("[<>\\p{Cntrl}]"), " ").trim().take(40).ifBlank { "My car" }
