@@ -14,8 +14,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.kudari.app.data.KudariDatabase
 import com.kudari.app.data.garage.GarageAchievement
 import com.kudari.app.data.garage.GarageRepository
+import com.kudari.app.data.roads.RoadBookRepository
+import com.kudari.app.data.roads.RoadSource
+import com.kudari.app.speedlimit.RoadWay
 import com.kudari.app.ui.theme.AppUiStyle
 import com.kudari.app.ui.theme.LocalUiStyle
+import kotlinx.coroutines.flow.flowOf
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -34,6 +38,11 @@ class GarageScreenTest {
     private val db = Room.inMemoryDatabaseBuilder(context, KudariDatabase::class.java)
         .allowMainThreadQueries().build()
     private val garage = GarageRepository(context, db.garageCarDao())
+    private val offline = object : RoadSource {
+        override suspend fun tile(key: String, mayDownload: Boolean) = null
+        override suspend fun ways(query: String): List<RoadWay>? = null
+    }
+    private val roads = RoadBookRepository(context, offline, flowOf(false), garage)
     private var changes = 0
 
     @After fun close() = db.close()
@@ -46,7 +55,7 @@ class GarageScreenTest {
         garage.store.earn(GarageAchievement.BETA_TESTER)
         compose.setContent {
             CompositionLocalProvider(LocalUiStyle provides style) {
-                GarageScreen(useMetric = false, repo = garage, onChanged = { changes++ })
+                GarageScreen(useMetric = false, repo = garage, onChanged = { changes++ }, roads = roads)
             }
         }
         waitFor("garage_add_first_car")

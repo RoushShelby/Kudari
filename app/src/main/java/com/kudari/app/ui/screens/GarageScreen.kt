@@ -105,6 +105,7 @@ import com.kudari.app.data.garage.GeminiHandoff
 import com.kudari.app.data.garage.IncomingCarPicture
 import com.kudari.app.data.garage.MapMarkerMode
 import com.kudari.app.data.garage.placeGarageCar
+import com.kudari.app.data.roads.RoadBookRepository
 import com.kudari.app.ui.components.RankIcon
 import com.kudari.app.ui.theme.GeistFontFamily
 import com.kudari.app.ui.theme.RallyFontFamily
@@ -122,20 +123,20 @@ import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-private val GarageInk @Composable get() = MaterialTheme.colorScheme.background
-private val GaragePanel @Composable get() = MaterialTheme.colorScheme.surface
-private val GarageLine @Composable get() = MaterialTheme.colorScheme.outlineVariant
-private val GarageMuted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
-private val GarageText @Composable get() = MaterialTheme.colorScheme.onSurface
-private val GarageAccent @Composable get() = MaterialTheme.colorScheme.primary
-private val GarageOnAccent @Composable get() = MaterialTheme.colorScheme.onPrimary
+internal val GarageInk @Composable get() = MaterialTheme.colorScheme.background
+internal val GaragePanel @Composable get() = MaterialTheme.colorScheme.surface
+internal val GarageLine @Composable get() = MaterialTheme.colorScheme.outlineVariant
+internal val GarageMuted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+internal val GarageText @Composable get() = MaterialTheme.colorScheme.onSurface
+internal val GarageAccent @Composable get() = MaterialTheme.colorScheme.primary
+internal val GarageOnAccent @Composable get() = MaterialTheme.colorScheme.onPrimary
 
 // Slanted stage lettering in the Rally style, plain Geist in Minimal.
-private val GarageFont @Composable get() = if (isRallyUi) RallyFontFamily else GeistFontFamily
-private val GarageSlant @Composable get() = if (isRallyUi) FontStyle.Italic else FontStyle.Normal
-private val GarageLabel: TextStyle
+internal val GarageFont @Composable get() = if (isRallyUi) RallyFontFamily else GeistFontFamily
+internal val GarageSlant @Composable get() = if (isRallyUi) FontStyle.Italic else FontStyle.Normal
+internal val GarageLabel: TextStyle
     @Composable get() = if (isRallyUi) RallyLabelStyle else MaterialTheme.typography.labelLarge
-private val GarageNumber: TextStyle
+internal val GarageNumber: TextStyle
     @Composable get() = if (isRallyUi) {
         RallyNumberStyle
     } else {
@@ -149,7 +150,7 @@ private val GarageNumber: TextStyle
 
 /** Rally writes its headings in capitals; Minimal leaves them as they are. */
 @Composable
-private fun garageCase(text: String): String = if (isRallyUi) text.uppercase(Locale.getDefault()) else text
+internal fun garageCase(text: String): String = if (isRallyUi) text.uppercase(Locale.getDefault()) else text
 
 /** A car picture ready to draw, with where the car sits inside it. */
 private class CarArt(val image: ImageBitmap, val metrics: GarageCarMetrics)
@@ -249,7 +250,8 @@ private fun rememberGarage(): GarageRepository {
 fun GarageScreen(
     useMetric: Boolean,
     repo: GarageRepository = rememberGarage(),
-    onChanged: () -> Unit = AppContainer.get(LocalContext.current).tripRepository::onGarageChanged
+    onChanged: () -> Unit = AppContainer.get(LocalContext.current).tripRepository::onGarageChanged,
+    roads: RoadBookRepository = AppContainer.get(LocalContext.current).roadBook
 ) {
     val scope = rememberCoroutineScope()
     // Null until they are read, so a full Garage never flashes as empty or level 1.
@@ -331,6 +333,8 @@ fun GarageScreen(
             }
 
             AchievementsSection(repo.store.achievements)
+
+            RoadBookRow(roads, cars, useMetric)
 
             Text("Map marker", color = GarageMuted, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -542,9 +546,9 @@ private fun HeroCard(
 private fun CarStats(progress: GarageCarProgress, useMetric: Boolean) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val unit = if (useMetric) "Km" else "Miles"
-        Stat(garageDistance(progress.miles, useMetric), unit, Modifier.weight(1f))
-        Stat(String.format(Locale.US, "%,d", progress.drives), "Drives", Modifier.weight(1f))
-        Stat(garageDistance(progress.newRoadMiles, useMetric), if (useMetric) "New road km" else "New road mi", Modifier.weight(1f))
+        GarageStat(garageDistance(progress.miles, useMetric), unit, Modifier.weight(1f))
+        GarageStat(String.format(Locale.US, "%,d", progress.drives), "Drives", Modifier.weight(1f))
+        GarageStat(garageDistance(progress.newRoadMiles, useMetric), if (useMetric) "New road km" else "New road mi", Modifier.weight(1f))
     }
 }
 
@@ -730,7 +734,7 @@ private fun LevelTrack(
 }
 
 @Composable
-private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
+internal fun GarageStat(value: String, label: String, modifier: Modifier = Modifier) {
     Column(
         modifier
             .border(1.dp, GarageLine, kudariShape(10.dp))
@@ -859,7 +863,7 @@ private fun AchievementCard(achievement: GarageAchievement, earnedAtMs: Long?) {
 
 /** The back arrow and title of a full-screen Garage page. */
 @Composable
-private fun GarageTopBar(title: String, onBack: () -> Unit) {
+internal fun GarageTopBar(title: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = GarageText)
@@ -911,7 +915,7 @@ private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int?, onClic
 }
 
 @Composable
-private fun GarageChip(label: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+internal fun GarageChip(label: String, selected: Boolean, tag: String, checkMark: Boolean = true, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -922,7 +926,7 @@ private fun GarageChip(label: String, selected: Boolean, tag: String, onClick: (
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag(tag)
     ) {
-        if (selected) {
+        if (selected && checkMark) {
             Icon(Icons.Rounded.Check, contentDescription = null, tint = GarageOnAccent, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
         }

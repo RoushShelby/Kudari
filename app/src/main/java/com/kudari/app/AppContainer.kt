@@ -11,6 +11,7 @@ import com.kudari.app.model.EnforcementAlerts
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -43,6 +44,23 @@ class AppContainer private constructor(context: Context) {
         context,
         com.kudari.app.speedlimit.TomTomSpeedLimits(com.kudari.app.BuildConfig.TOMTOM_API_KEY)
     )
+
+    /** The roads the driver has collected. It follows the saved drives once [startRoadBook] is called. */
+    val roadBook by lazy {
+        com.kudari.app.data.roads.RoadBookRepository(
+            context = context,
+            source = object : com.kudari.app.data.roads.RoadSource {
+                override suspend fun tile(key: String, mayDownload: Boolean) =
+                    speedLimitEngine.store.tileForHistory(key, mayDownload)
+
+                override suspend fun ways(query: String) = speedLimitEngine.store.waysForHistory(query)
+            },
+            recording = com.kudari.app.auto.DriveAutoBridge.snapshot
+                .map { it.recordingState != com.kudari.app.model.RecordingState.IDLE }
+        )
+    }
+
+    fun startRoadBook() = roadBook.start(appScope)
 
     /** Saved rally stages and their best runs. */
     val stageStore = com.kudari.app.data.StageStore(context)

@@ -39,6 +39,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -198,6 +199,14 @@ private fun computeFitRouteCamera(points: List<RoutePointSample>): FitCameraPara
     return FitCameraParams(centerLat, centerLng, zoom)
 }
 
+/** A road drawn on the map, in one color. */
+class MapRoad(val lats: DoubleArray, val lngs: DoubleArray, val color: Color, val glows: Boolean = false) {
+    val north = lats.maxOrNull() ?: 0.0
+    val south = lats.minOrNull() ?: 0.0
+    val east = lngs.maxOrNull() ?: 0.0
+    val west = lngs.minOrNull() ?: 0.0
+}
+
 /**
  * Renders the saved drive's recorded route directly on real OpenFreeMap vector tiles (or Satellite
  * imagery) with pinch-to-zoom, panning, continuous Speed Heatmap gradient support, and synchronized
@@ -215,20 +224,30 @@ fun RecordedTripMapCanvas(
     progressFraction: Float,
     isReplaying: Boolean,
     mapHeight: Dp? = 270.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Roads drawn under the route, or on their own when there is no route. */
+    roads: List<MapRoad> = emptyList(),
+    /** A tap on the map, with how many meters a finger's width is there. */
+    onTap: ((lat: Double, lng: Double, reachMeters: Double) -> Unit)? = null
 ) {
-    val fitCamera = remember(routePoints) { computeFitRouteCamera(routePoints) }
-    var centerLat by remember(routePoints) { mutableDoubleStateOf(fitCamera.centerLat) }
-    var centerLng by remember(routePoints) { mutableDoubleStateOf(fitCamera.centerLng) }
-    var zoomLevel by remember(routePoints) { mutableDoubleStateOf(fitCamera.zoom) }
+    val fitPoints = remember(routePoints, roads) {
+        routePoints.ifEmpty {
+            roads.flatMap { road -> road.lats.indices.map { RoutePointSample(road.lats[it], road.lngs[it], 0.0) } }
+        }
+    }
+    val fitCamera = remember(fitPoints) { computeFitRouteCamera(fitPoints) }
+    var centerLat by remember(fitPoints) { mutableDoubleStateOf(fitCamera.centerLat) }
+    var centerLng by remember(fitPoints) { mutableDoubleStateOf(fitCamera.centerLng) }
+    var zoomLevel by remember(fitPoints) { mutableDoubleStateOf(fitCamera.zoom) }
+    val currentOnTap by rememberUpdatedState(onTap)
     var followCar by remember { mutableStateOf(false) }
     // Fit the route to the real size of the map once it is measured (and again after rotation).
     var boxSizePx by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val rightInsetPx = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
     fun fitToBox(): Boolean {
         val fit = fitRouteCameraForSize(
-            routePoints.map { it.lat },
-            routePoints.map { it.lng },
+            fitPoints.map { it.lat },
+            fitPoints.map { it.lng },
             boxSizePx.width.toFloat(),
             boxSizePx.height.toFloat(),
             rightInsetPx
@@ -238,7 +257,7 @@ fun RecordedTripMapCanvas(
         zoomLevel = fit.third
         return true
     }
-    LaunchedEffect(routePoints, boxSizePx) {
+    LaunchedEffect(fitPoints, boxSizePx) {
         if (!followCar) fitToBox()
     }
     var useSatellite by remember(initialMapStyle) { mutableStateOf(initialMapStyle == MapStyle.SATELLITE) }
@@ -301,12 +320,16 @@ fun RecordedTripMapCanvas(
                 .fillMaxSize()
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var wandered = 0f
+                        var lifted = down.uptimeMillis
                         do {
                             val event = awaitPointerEvent()
                             val zoomChange = event.calculateZoom()
                             val pan = event.calculatePan()
                             val centroid = event.calculateCentroid(useCurrent = true)
+                            wandered += pan.getDistance() + if (event.changes.size > 1) viewConfiguration.touchSlop else 0f
+                            lifted = event.changes.maxOf { it.uptimeMillis }
                             if (pan != Offset.Zero || zoomChange != 1f) {
                                 followCar = false
                                 val oldZoom = zoomLevel
@@ -332,6 +355,20 @@ fun RecordedTripMapCanvas(
                                 event.changes.forEach { it.consume() }
                             }
                         } while (event.changes.any { it.pressed })
+                        val tapped = currentOnTap
+                        if (tapped != null && wandered < viewConfiguration.touchSlop &&
+                            lifted - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis
+                        ) {
+                            val world = REPLAY_TILE_PX * 2.0.pow(zoomLevel)
+                            val x = replayLngToWorldX(centerLng, world) + down.position.x - size.width / 2.0
+                            val y = replayLatToWorldY(centerLat, world) + down.position.y - size.height / 2.0
+                            val metersPerPx = 40_075_017.0 * cos(Math.toRadians(centerLat)) / world
+                            tapped(
+                                replayWorldYToLat(y, world),
+                                replayWorldXToLng(x, world),
+                                metersPerPx * 24.dp.toPx()
+                            )
+                        }
                     }
                 }
         ) {
@@ -492,6 +529,23 @@ fun RecordedTripMapCanvas(
                 return Offset((wx - topLeftWorldX).toFloat(), (wy - topLeftWorldY).toFloat())
             }
 
+            for (road in roads) {
+                if (road.lats.isEmpty()) continue
+                val corner = toScreen(road.north, road.west)
+                val opposite = toScreen(road.south, road.east)
+                if (opposite.x < 0 || opposite.y < 0 || corner.x > size.width || corner.y > size.height) continue
+                val line = Path()
+                for (i in road.lats.indices) {
+                    val at = toScreen(road.lats[i], road.lngs[i])
+                    if (i == 0) line.moveTo(at.x, at.y) else line.lineTo(at.x, at.y)
+                }
+                if (road.glows) {
+                    drawPath(line, road.color.copy(alpha = 0.3f), style = Stroke(13.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                }
+                drawPath(line, Color.Black.copy(alpha = 0.7f), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                drawPath(line, road.color, style = Stroke(3.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+
             // 2. Recorded Route Polyline Directly on the Real Map
             if (routePoints.size >= 2) {
                 val allScreenPts = routePoints.map { pt -> toScreen(pt.lat, pt.lng) to pt.speedMph }
@@ -606,7 +660,7 @@ fun RecordedTripMapCanvas(
                     }
                 }
             )
-            MiniMapActionButton(
+            if (routePoints.isNotEmpty()) MiniMapActionButton(
                 icon = Icons.Rounded.MyLocation,
                 contentDescription = "Follow car during replay",
                 active = followCar,
@@ -640,7 +694,7 @@ fun RecordedTripMapCanvas(
         }
 
         // Bottom-right Start / Finish / Replay legend pill
-        Surface(
+        if (routePoints.isNotEmpty()) Surface(
             shape = kudariShape(6.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),

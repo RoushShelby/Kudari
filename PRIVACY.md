@@ -26,6 +26,10 @@ Kudari checks GitHub (api.github.com) for a newer Kudari release, and downloads 
 
 Your recorded drives, saved places, your last map position and Google account details are excluded from Android's automatic cloud backup to Google. Your app settings may be included in it if you have device backup turned on. A cable or phone-to-phone transfer that you start yourself copies everything, as it does for any app.
 
+## Road Book
+
+The Road Book lists the named roads you have driven. To find their names and shapes, Kudari asks the Overpass API for the public road map of the areas your saved drives went through, and, when you open a road's page, for the rest of that road. Your drives themselves, their times and your speeds are not sent. The finished Road Book stays on your phone. It is not part of the Google Drive backup, and deleting a drive also removes what was looked up for it.
+
 ## Garage car pictures
 
 The cars in your Garage and their pictures stay on your phone, apart from the optional Google Drive backup below. If you choose "Make my own", Kudari opens your own Gemini app, or Android's share sheet, with a copy of the photo you picked. The copy leaves out the photo's location. Nothing is sent unless you send it there, and Google's privacy policy covers what happens to it in Gemini.

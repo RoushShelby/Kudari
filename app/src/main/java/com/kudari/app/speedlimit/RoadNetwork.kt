@@ -198,15 +198,18 @@ object RoadData {
     data class Projection(val segIndex: Int, val t: Double, val distanceMeters: Double, val segBearingDeg: Double)
 
     /** Nearest point of [way] to [lat],[lng]. */
-    fun project(way: RoadWay, lat: Double, lng: Double): Projection {
+    fun project(way: RoadWay, lat: Double, lng: Double): Projection = project(way.lats, way.lngs, lat, lng)
+
+    /** Nearest point of the line through [lats],[lngs] to [lat],[lng]. */
+    fun project(lats: DoubleArray, lngs: DoubleArray, lat: Double, lng: Double): Projection {
         val mPerLat = 111_320.0
         val mPerLng = (111_320.0 * cos(Math.toRadians(lat))).coerceAtLeast(1.0)
         var best = Projection(0, 0.0, Double.MAX_VALUE, 0.0)
-        for (i in 0 until way.lats.size - 1) {
-            val ax = (way.lngs[i] - lng) * mPerLng
-            val ay = (way.lats[i] - lat) * mPerLat
-            val bx = (way.lngs[i + 1] - lng) * mPerLng
-            val by = (way.lats[i + 1] - lat) * mPerLat
+        for (i in 0 until lats.size - 1) {
+            val ax = (lngs[i] - lng) * mPerLng
+            val ay = (lats[i] - lat) * mPerLat
+            val bx = (lngs[i + 1] - lng) * mPerLng
+            val by = (lats[i + 1] - lat) * mPerLat
             val dx = bx - ax
             val dy = by - ay
             val lenSq = dx * dx + dy * dy

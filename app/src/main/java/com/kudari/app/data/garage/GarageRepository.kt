@@ -10,10 +10,12 @@ import android.net.Uri
 import android.util.Log
 import com.kudari.app.data.KudariDatabase
 import com.kudari.app.data.parseRoutePointsJson
+import com.kudari.app.model.RoutePointSample
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -56,20 +58,30 @@ class GarageRepository(
     /** Level, XP and stats for every car with drives, worked out from the saved drives. */
     fun observeProgress(): Flow<Map<String, GarageCarProgress>> =
         dao.observeDrives().distinctUntilChanged().map { rows ->
-            GarageXp.progressByCar(
-                rows.map { row ->
-                    GarageDrive(row.vehicleId, row.createdAtMs, row.distanceMeters, traceOf(row.id))
-                }
-            )
+            GarageXp.progressByCar(rows.map { driveOf(it) })
         }.flowOn(Dispatchers.Default)
 
-    /** The roads of a saved drive. A drive's route never changes, so each is read once. */
-    private suspend fun traceOf(tripId: String): RoadTrace = traces[tripId] ?: run {
-        val points = parseRoutePointsJson(dao.getRouteJson(tripId).orEmpty())
-        RoadTrace.of(
-            DoubleArray(points.size) { points[it].lat },
-            DoubleArray(points.size) { points[it].lng }
-        ).also { traces[tripId] = it }
+    fun observeDrives(): Flow<List<GarageDriveRow>> = dao.observeDrives().distinctUntilChanged()
+
+    suspend fun currentDrives(): List<GarageDriveRow> = dao.observeDrives().first()
+
+    suspend fun routeOf(tripId: String): List<RoutePointSample> =
+        parseRoutePointsJson(dao.getRouteJson(tripId).orEmpty())
+
+    /**
+     * A saved drive with its roads. Each route is read once, and again only if the drive got
+     * longer: a drive being recorded is saved over and over under the same id.
+     */
+    suspend fun driveOf(row: GarageDriveRow): GarageDrive {
+        val known = traces[row.id]?.takeIf { it.first == row.distanceMeters }?.second
+        val trace = known ?: run {
+            val points = routeOf(row.id)
+            RoadTrace.of(
+                DoubleArray(points.size) { points[it].lat },
+                DoubleArray(points.size) { points[it].lng }
+            ).also { traces[row.id] = row.distanceMeters to it }
+        }
+        return GarageDrive(row.vehicleId, row.createdAtMs, row.distanceMeters, trace, row.id)
     }
 
     fun artFile(carId: String): File = File(carDir(carId), ART_FILE)
@@ -276,7 +288,7 @@ class GarageRepository(
         private const val MAX_SOURCE_PX = 1600
         private const val MAX_ART_PX = 1024
         const val MARKER_PX = 192
-        private val traces = ConcurrentHashMap<String, RoadTrace>()
+        private val traces = ConcurrentHashMap<String, Pair<Double, RoadTrace>>()
 
         fun cleanName(raw: String): String =
             raw.replace(Regex("[<>\\p{Cntrl}]"), " ").trim().take(40).ifBlank { "My car" }
