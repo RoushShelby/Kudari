@@ -651,8 +651,8 @@ private fun LevelTrack(
     val earned = GarageAccent
     val face = GarageLine
     Canvas(modifier) {
-        val band = 12.dp.toPx()
-        val dot = 11.dp.toPx()
+        val band = (if (corner == null) 12.dp else 6.dp).toPx()
+        val dot = (if (corner == null) 11.dp else 7.dp).toPx()
         val line = 2.dp.toPx()
         // Leaves room for the dot and the pointer, which stick out of the track.
         val bounds = Rect(Offset.Zero, size).deflate(dot + line)
@@ -678,8 +678,8 @@ private fun LevelTrack(
             drawPath(pointer, outline, style = Stroke(line * 2))
             drawPath(pointer, earned)
         } else {
-            val reach = Offset(0f, band / 2 + 4.dp.toPx())
-            drawLine(earned, start - reach, start + reach, 5.dp.toPx())
+            val reach = Offset(0f, band / 2 + 3.dp.toPx())
+            drawLine(earned, start - reach, start + reach, 4.dp.toPx())
         }
 
         val at = if (fraction > 0f) measure.getPosition(earnedLength) else start
