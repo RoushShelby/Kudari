@@ -36,13 +36,14 @@ class FriendCardCodeTest {
             picture = CardPicture(0xFFFFFFFFL, 9_000),
             finishKey = "foil",
             accentRgb = 0xF97316,
+            social = SocialHandle(SocialPlatform.TIKTOK, "tall_e.92"),
             stats = listOf(CardStatValue(CardStat.NEW_ROAD, 0))
         )
         assertEquals(styled, read(FriendCardCode.encodeCard(styled)))
     }
 
     @Test fun aCardFitsAnEasyToScanCode() {
-        val longest = card.copy(driver = "W".repeat(24), carName = "W".repeat(40), picture = CardPicture(0xFFFFFFFFL, 12_000), accentRgb = 0xFFFFFF)
+        val longest = card.copy(driver = "W".repeat(24), carName = "W".repeat(40), picture = CardPicture(0xFFFFFFFFL, 12_000), accentRgb = 0xFFFFFF, social = SocialHandle(SocialPlatform.TWITCH, "w".repeat(32)))
         // Version 13 at medium error correction holds 483 of these characters.
         assertTrue(FriendCardCode.encodeCard(longest).length <= 483)
         assertTrue(FriendCardCode.encodePicture(ByteArray(12_000)).all { it.length <= 483 })
@@ -122,6 +123,24 @@ class FriendCardCodeTest {
         val state = receiver.accept(FriendCardCode.Scan.Piece(5, 0, 1, ByteArray(4)))
         assertFalse(state!!.done)
         assertEquals(0, state.have)
+    }
+
+    @Test fun handlesFromAnotherPhoneAreOnlyPlainNames() {
+        val bad = listOf("", "https://evil.example/x", "a b", "sam\n", "s\u202Em", "javascript:alert", "x".repeat(33))
+        for (handle in bad) {
+            val sent = card.copy(social = SocialHandle(SocialPlatform.X, handle))
+            assertEquals(handle, card, read(FriendCardCode.encodeCard(sent)))
+        }
+        // A platform from a later version: the card still reads, without the handle.
+        assertNull(read(withExtra(FriendCardCode.encodeCard(card), 12, 3, 99, 65, 66)).social)
+    }
+
+    @Test fun aTypedHandleCanBeALinkOrStartWithAt() {
+        for (typed in listOf("sam.b", "@sam.b", " https://www.instagram.com/sam.b/?hl=en ")) {
+            assertEquals("sam.b", SocialHandle.typed(SocialPlatform.INSTAGRAM, typed)?.handle)
+        }
+        assertNull(SocialHandle.typed(SocialPlatform.INSTAGRAM, "  "))
+        assertNull(SocialHandle.typed(SocialPlatform.INSTAGRAM, "sam b"))
     }
 
     @Test fun everyRoundShowsEveryCode() {

@@ -42,6 +42,7 @@ object FriendCardCode {
     private const val TAG_PICTURE = 9
     private const val TAG_FINISH = 10
     private const val TAG_ACCENT = 11
+    private const val TAG_SOCIAL = 12
 
     sealed interface Scan {
         data class Card(val card: FriendCard) : Scan
@@ -76,6 +77,12 @@ object FriendCardCode {
         }
         out.text(TAG_FINISH, card.finishKey)
         card.accentRgb?.let { out.field(TAG_ACCENT) { number((it and 0xFFFFFF).toLong()) } }
+        card.social?.let {
+            out.field(TAG_SOCIAL) {
+                write(it.platform.code)
+                write(it.handle.toByteArray(Charsets.UTF_8))
+            }
+        }
         return PREFIX + Base45.encode(out.bytes.toByteArray())
     }
 
@@ -146,6 +153,7 @@ object FriendCardCode {
         var picture: CardPicture? = null
         var finish = ""
         var accent: Int? = null
+        var social: SocialHandle? = null
         while (!reader.atEnd) {
             val tag = reader.byte()
             val value = reader.slice(reader.number())
@@ -173,6 +181,7 @@ object FriendCardCode {
                     if (size in 1..MAX_PICTURE_BYTES) picture = CardPicture(sum, size.toInt())
                 }
                 TAG_FINISH -> finish = value.text().take(MAX_KEY)
+                TAG_SOCIAL -> social = SocialPlatform.fromCode(value.byte())?.let { SocialHandle.read(it, value.text()) }
                 TAG_ACCENT -> accent = (value.number() and 0xFFFFFF).toInt()
             }
         }
@@ -190,7 +199,8 @@ object FriendCardCode {
                 betaTester = beta,
                 picture = picture,
                 finishKey = finish,
-                accentRgb = accent
+                accentRgb = accent,
+                social = social
             )
         )
     }

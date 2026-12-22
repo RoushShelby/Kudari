@@ -32,7 +32,7 @@ The cars in your Garage and their pictures stay on your phone, apart from the op
 
 ## Swapping cards with friends (optional)
 
-Your card holds one car's name, picture, level, XP and stats (miles, drives and miles on new roads), your Beta Tester badge if you have it, and a name you can type in yourself. It never holds your location, your routes or your Google account. It goes straight from your screen to your friend's camera as QR codes, without using the internet, and anyone who scans the code gets the card. Kudari uses your camera only while you are scanning. Camera images are read on your phone and are never saved or sent. Cards you scan stay on your phone until you remove them, apart from the optional Google Drive backup below.
+Your card holds one car's name, picture, level, XP and stats (miles, drives and miles on new roads), your Beta Tester badge if you have it, and, only if you type them in, a name and a social media handle. It never holds your location, your routes or your Google account. It goes straight from your screen to your friend's camera as QR codes, without using the internet, and anyone who scans the code gets the card and everything on it. Kudari uses your camera only while you are scanning. Camera images are read on your phone and are never saved or sent. Cards you scan stay on your phone until you remove them, apart from the optional Google Drive backup below.
 
 ## Google sign-in and Google Drive backup (optional)
 

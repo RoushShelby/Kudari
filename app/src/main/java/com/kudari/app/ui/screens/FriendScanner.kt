@@ -59,6 +59,7 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.kudari.app.ui.components.rememberReduceMotion
 import com.kudari.app.ui.theme.kudariShape
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 
 /**
@@ -161,22 +162,21 @@ private fun CameraPreview(onCode: (String) -> Unit, modifier: Modifier) {
 }
 
 /** Finds a QR code in a camera image. Used from one thread at a time. */
-private class CardCodeReader {
+internal class CardCodeReader {
     private val reader = QRCodeReader()
     private var bytes = ByteArray(0)
 
-    fun read(image: ImageProxy): String? {
-        // The first plane is the brightness, which is all a QR code needs. Its rows may be padded,
-        // and the padding of the last row can be missing.
-        val plane = image.planes[0]
-        val stride = plane.rowStride
-        val needed = stride * image.height
+    /** The first plane is the brightness, which is all a QR code needs. */
+    fun read(image: ImageProxy): String? =
+        image.planes[0].let { read(it.buffer, it.rowStride, image.width, image.height) }
+
+    /** Rows are [stride] bytes apart, and the last one may stop after [width]. */
+    fun read(brightness: ByteBuffer, stride: Int, width: Int, height: Int): String? {
+        val needed = stride * height
         if (bytes.size != needed) bytes = ByteArray(needed)
-        plane.buffer.let {
-            it.rewind()
-            it.get(bytes, 0, minOf(it.remaining(), needed))
-        }
-        val source = PlanarYUVLuminanceSource(bytes, stride, image.height, 0, 0, image.width, image.height, false)
+        brightness.rewind()
+        brightness.get(bytes, 0, minOf(brightness.remaining(), needed))
+        val source = PlanarYUVLuminanceSource(bytes, stride, height, 0, 0, width, height, false)
         return try {
             reader.decode(BinaryBitmap(HybridBinarizer(source))).text
         } catch (_: ReaderException) {

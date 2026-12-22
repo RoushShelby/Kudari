@@ -103,8 +103,9 @@ class FriendBinder private constructor(context: Context) {
             JSONArray().apply {
                 for (entry in state.value) {
                     val json = entry.toJson()
-                    pictureFile(entry.card)?.takeIf { it.isFile }?.let {
-                        json.put("picture", Base64.encodeToString(it.readBytes(), Base64.NO_WRAP))
+                    // A picture that can't be read never holds up the backup of the drives.
+                    runCatching { pictureFile(entry.card)?.takeIf { it.isFile }?.readBytes() }.getOrNull()?.let {
+                        json.put("picture", Base64.encodeToString(it, Base64.NO_WRAP))
                     }
                     put(json)
                 }
@@ -147,9 +148,12 @@ class FriendBinder private constructor(context: Context) {
             }
             val next = edit(state.value)
             if (next != state.value) {
-                dir.mkdirs()
-                writeSafely(file, JSONArray().apply { next.forEach { put(it.toJson()) } }.toString().toByteArray())
                 state.value = next
+                // On a full phone the cards still show until the app closes.
+                runCatching {
+                    dir.mkdirs()
+                    writeSafely(file, JSONArray().apply { next.forEach { put(it.toJson()) } }.toString().toByteArray())
+                }.onFailure { Log.w(TAG, "Could not save the binder: ${it.message}") }
             }
         }
     }

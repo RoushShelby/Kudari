@@ -1,5 +1,7 @@
 package com.kudari.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -56,6 +58,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -81,6 +84,8 @@ import com.kudari.app.data.garage.GarageCarProgress
 import com.kudari.app.data.garage.GaragePreset
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageXp
+import com.kudari.app.data.garage.SocialHandle
+import com.kudari.app.data.garage.SocialPlatform
 import com.kudari.app.ui.theme.kudariShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -274,6 +279,20 @@ private fun CardDetail(
                 modifier = Modifier.widthIn(max = 380.dp)
             )
             Text("Card from ${days.format(Date(entry.updatedAtMs))}. First swapped ${days.format(Date(entry.metAtMs))}.", color = GarageMuted)
+            entry.card.social?.let { social ->
+                val context = LocalContext.current
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${social.platform.label} ${social.text}", color = GarageText, modifier = Modifier.weight(1f, fill = false))
+                    // Copied, never opened: the handle came from someone else's code.
+                    TextButton(
+                        onClick = {
+                            context.getSystemService(ClipboardManager::class.java)
+                                ?.setPrimaryClip(ClipData.newPlainText("Handle", social.handle))
+                        },
+                        modifier = Modifier.testTag("friends_copy_handle")
+                    ) { Text("Copy", color = GarageAccent) }
+                }
+            }
             Text("Scan their code again to see how far the car has come.", color = GarageMuted, textAlign = TextAlign.Center)
             TextButton(onClick = { removing = true }, modifier = Modifier.testTag("friends_remove_card")) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = GarageMuted)
@@ -391,7 +410,14 @@ private fun MyCode(
     var carId by remember { mutableStateOf(activeCar.id) }
     val car = cars.firstOrNull { it.id == carId } ?: activeCar
     var driver by remember { mutableStateOf(repo.store.driverName) }
-    val codes by produceState<List<QrCode>?>(null, car, driver, progress) {
+    var platform by remember { mutableStateOf(repo.store.social?.platform ?: SocialPlatform.INSTAGRAM) }
+    var handle by remember { mutableStateOf(repo.store.social?.handle.orEmpty()) }
+    val social = SocialHandle.typed(platform, handle)
+    fun saveSocial() {
+        repo.store.social = SocialHandle.typed(platform, handle)
+        onChanged()
+    }
+    val codes by produceState<List<QrCode>?>(null, car, driver, social, progress) {
         if (progress == null) return@produceState
         delay(250) // Waits for a pause in typing.
         value = withContext(Dispatchers.Default) {
@@ -401,7 +427,8 @@ private fun MyCode(
                 progress = progress[car.id] ?: GarageXp.EMPTY,
                 driver = driver,
                 betaTester = repo.store.betaTester,
-                picture = picture?.let { CardPicture(FriendCardCode.checksum(it), it.size) }
+                picture = picture?.let { CardPicture(FriendCardCode.checksum(it), it.size) },
+                social = social
             )
             qrCodes(listOf(FriendCardCode.encodeCard(card)) + picture?.let(FriendCardCode::encodePicture).orEmpty())
         }
@@ -463,8 +490,43 @@ private fun MyCode(
             .fillMaxWidth()
             .testTag("swap_driver_name")
     )
+    Text("Social media (optional)", color = GarageMuted, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth())
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        SocialPlatform.entries.forEach { p ->
+            GarageChip(p.label, p == platform, "swap_social_${p.name.lowercase()}") {
+                platform = p
+                saveSocial()
+            }
+        }
+    }
+    val badHandle = handle.isNotBlank() && social == null
+    OutlinedTextField(
+        value = handle,
+        onValueChange = {
+            handle = it.take(120)
+            saveSocial()
+        },
+        singleLine = true,
+        isError = badHandle,
+        label = { Text("${platform.label} handle") },
+        placeholder = { Text("Leave empty to share none") },
+        supportingText = {
+            Text(
+                if (badHandle) "Use letters, numbers, dots, dashes and underscores, up to ${SocialHandle.MAX_HANDLE}."
+                else "Anyone who scans your card can see this."
+            )
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("swap_social_handle")
+    )
     Text(
-        "Your card has the car, its level and stats, and this name. It never has your location, routes or account.",
+        "Your card has the car, its level and stats, and what you type here. It never has your location, routes or Google account.",
         color = GarageMuted,
         fontSize = 13.sp,
         textAlign = TextAlign.Center
