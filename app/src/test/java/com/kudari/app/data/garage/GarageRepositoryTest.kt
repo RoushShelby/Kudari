@@ -254,6 +254,12 @@ class GarageRepositoryTest {
         share("content://other.app/car", "image/png")
         assertEquals(Uri.parse("content://other.app/car"), IncomingCarPicture.take())
         assertNull("used once", IncomingCarPicture.take())
+        IncomingCarPicture.offer(
+            Intent(Intent.ACTION_SEND).setType("image/png")
+                .putExtra(Intent.EXTRA_STREAM, Uri.parse("content://other.app/car"))
+                .addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        )
+        assertNull("an old share from recents", IncomingCarPicture.take())
     }
 
     /** A plain blue studio picture, with a red block for a car or without one. */

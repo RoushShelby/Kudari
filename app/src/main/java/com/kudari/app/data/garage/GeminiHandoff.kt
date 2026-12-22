@@ -155,6 +155,8 @@ object IncomingCarPicture {
 
     fun offer(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("image/") != true) return
+        // Reopening from recents delivers the old share again, and its picture can't be read anymore.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         @Suppress("DEPRECATION")
         val picture = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
         // Only real shared content, never a path into Kudari's own files.
