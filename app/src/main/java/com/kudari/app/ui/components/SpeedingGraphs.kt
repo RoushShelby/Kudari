@@ -181,10 +181,10 @@ fun SpeedProfileGraph(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
+            // Title, then the legend on its own line, so neither gets squeezed into wrapping.
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Column {
                     Text(
@@ -197,7 +197,7 @@ fun SpeedProfileGraph(
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     LegendDot(color = primaryAccent, label = "Speed")
                     LegendDot(color = SignalCrimson, label = "Over")
                     LegendDot(color = SolarAmber, label = "Limit")
@@ -919,7 +919,9 @@ private fun LegendDot(color: Color, label: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

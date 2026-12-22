@@ -117,8 +117,11 @@ class TripRepository(
                 lineStyle = lineStyle.name,
                 lineColorKey = lineColor.name,
                 trafficSummary = sanitizePlainText(trafficSummary, 200),
-                speedSamples = downsample(speedSamples, 240).map { it.toFirestoreMap() },
-                routePoints = downsample(routePoints, 300).map { it.toFirestoreMap() },
+                // Speed is sampled once a second. Keep every sample for drives up to an hour (and one
+                // every 2-3 s for longer ones) so the speed graph and replay move in real time, not in
+                // 8-second steps as when only 240 were kept.
+                speedSamples = downsample(speedSamples, MAX_SAVED_SPEED_SAMPLES).map { it.toFirestoreMap() },
+                routePoints = downsample(routePoints, MAX_SAVED_ROUTE_POINTS).map { it.toFirestoreMap() },
                 createdAt = nowTs,
                 updatedAt = nowTs
             )
@@ -377,6 +380,10 @@ class TripRepository(
     companion object {
         private const val TAG = "TripRepository"
         const val LOCAL_ID_PREFIX = "local_"
+        /** Most speed samples saved with a drive: one a second for an hour. */
+        const val MAX_SAVED_SPEED_SAMPLES = 3_600
+        /** Most route points saved with a drive, for the map trace and replay. */
+        const val MAX_SAVED_ROUTE_POINTS = 1_800
         const val TRIP_ID_PREFIX = "trip_"
 
         fun newTripId(): String = "$TRIP_ID_PREFIX${UUID.randomUUID().toString().replace("-", "").take(16)}"

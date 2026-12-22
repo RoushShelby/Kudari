@@ -711,23 +711,6 @@ fun DriveMapScreen(
                     }
                 )
 
-                // Voice directions mute, only while following a route.
-                if (session.paceNote != null && session.selectedDestination != null) {
-                    val voiceMode = session.voiceMode
-                    ShadcnMapIconButton(
-                        // One tap steps through Directions, Alerts only and Off.
-                        icon = when (voiceMode) {
-                            com.kudari.app.navigation.VoiceMode.DIRECTIONS -> Icons.AutoMirrored.Rounded.VolumeUp
-                            com.kudari.app.navigation.VoiceMode.ALERTS_ONLY -> Icons.Rounded.NotificationsActive
-                            com.kudari.app.navigation.VoiceMode.OFF -> Icons.AutoMirrored.Rounded.VolumeOff
-                        },
-                        contentDescription = "Voice: ${voiceMode.label}. Tap for ${voiceMode.next().label}",
-                        highlighted = false,
-                        size = 44.dp,
-                        testTag = "voice_directions_mute",
-                        onClick = { viewModel.cycleVoiceMode() }
-                    )
-                }
             }
             }
             }
@@ -787,6 +770,18 @@ fun DriveMapScreen(
                             use24Hour = android.text.format.DateFormat.is24HourFormat(context)
                         ),
                         onEndNavigation = { viewModel.clearDestinationRoute() },
+                        // The voice mode button sits in the trip box beside the X, not on its own.
+                        voice = session.voiceMode.let { voiceMode ->
+                            com.kudari.app.ui.components.TripBoxVoice(
+                                icon = when (voiceMode) {
+                                    com.kudari.app.navigation.VoiceMode.DIRECTIONS -> Icons.AutoMirrored.Rounded.VolumeUp
+                                    com.kudari.app.navigation.VoiceMode.ALERTS_ONLY -> Icons.Rounded.NotificationsActive
+                                    com.kudari.app.navigation.VoiceMode.OFF -> Icons.AutoMirrored.Rounded.VolumeOff
+                                },
+                                label = "Voice: ${voiceMode.label}. Tap for ${voiceMode.next().label}",
+                                onClick = { viewModel.cycleVoiceMode() }
+                            )
+                        },
                         // Leave room for the speed and limit signs in the bottom-right corner.
                         modifier = Modifier.widthIn(
                             max = if (isLandscape) 340.dp else (screenWidth - 168.dp).coerceAtLeast(196.dp)
