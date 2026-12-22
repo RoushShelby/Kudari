@@ -18,6 +18,8 @@ import com.kudari.app.model.RoadReport
 import com.kudari.app.model.RoadReportType
 import com.kudari.app.model.RouteOption
 import com.kudari.app.model.RouteTrafficAlert
+import com.kudari.app.navigation.OtherTurn
+import com.kudari.app.navigation.OtherTurns
 import com.kudari.app.navigation.RouteManeuver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -299,7 +301,7 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
     }
 
     /** Flattens OSRM legs/steps into maneuvers placed by distance along the whole route. */
-    private fun parseManeuvers(legs: JSONArray?): List<RouteManeuver> {
+    internal fun parseManeuvers(legs: JSONArray?): List<RouteManeuver> {
         if (legs == null) return emptyList()
         val out = ArrayList<RouteManeuver>()
         var along = 0.0
@@ -307,6 +309,8 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
             val leg = legs.optJSONObject(l) ?: continue
             val steps = leg.optJSONArray("steps") ?: continue
             val isLastLeg = l == legs.length() - 1
+            // Side roads passed on the way to the next turn, found on the step that leads there.
+            var otherTurns = emptyList<OtherTurn>()
             for (s in 0 until steps.length()) {
                 val step = steps.optJSONObject(s) ?: continue
                 val maneuver = step.optJSONObject("maneuver")
@@ -335,10 +339,12 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                             exitNumber = step.optString("exits").takeIf { it.isNotBlank() }
                                 ?.substringBefore(';')?.trim(),
                             destinations = step.optString("destinations").takeIf { it.isNotBlank() }
-                                ?.replace(";", ", ")?.trim()
+                                ?.replace(";", ", ")?.trim(),
+                            otherTurns = otherTurns
                         )
                     )
                 }
+                otherTurns = OtherTurns.beforeEndOf(step)
                 along += step.optDouble("distance", 0.0)
             }
         }

@@ -42,14 +42,14 @@ Kudari is designed by me, with ideas from family and friends. The code is writte
 - **Map looks**: Minimal (clean screens and a neutral grey map), Rally (stage styling with a dirt-road 3D world map) and Modern (a themed map with 3D buildings), plus satellite imagery.
 - **Interchangeable route lines**: Neon Glow, Speed Heat (green to red by speed), Tactical Dash, Pulse Dots and Twin Rail, in your choice of color and thickness.
 - **Rally pace notes** that turn your route into stage-style callouts for the corners ahead.
-- **Speed limits** from OpenStreetMap, matched to the road you're on by position, heading and continuity. Untagged pieces of a road take its posted limit; anything else is marked EST as a guess from the road type. Can be turned off in Settings.
+- **Speed limits** from OpenStreetMap, matched to the road you're on by position, heading and continuity. Untagged pieces of a road take its posted limit; anything else is marked EST as a guess from the road type. Tap the sign to check the limit again, or hold it to pick your own. Can be turned off in Settings.
 - **Rally stages**: long-press a start and a finish, save the stage, and every corner is called like real pace notes. Callouts can come Very early, Early, Normal or Late. Each run is timed against a ghost of your best, and going 3 mph over a posted limit for 20 seconds ends the run.
 - **Auto start and stop**: a drive starts once you're clearly driving, or as soon as you set off with a destination picked, and saves after five minutes parked. Turn on **Start when my car's Bluetooth connects** or **Start when driving is sensed** in Settings > Driving and it works with Kudari closed too (both are off by default).
 - **Imperial or metric** units (mph or km/h).
 - **G meter** showing lateral and longitudinal g-force in real time.
-- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. Typos are forgiven ("McDonnalds" finds McDonald's). While moving, say a place or tap a saved or recent one; typing is only for a passenger.
+- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. Typos are forgiven ("McDonnalds" finds McDonald's). A general search such as "gas station", "food" or "coffee near me" finds the closest places of that type, whatever their name. While moving, say a place or tap a saved or recent one; typing is only for a passenger.
 - **Route preview**: pick a place and the whole route shows from above in 2D. The card counts the alerts on your route, and their icons come back once you drive. Setting off goes back behind the car in your own 2D or 3D view.
-- **Traffic lights and stop signs** from OpenStreetMap along your route, on the map and in the spoken turns ("At the light, turn left").
+- **Traffic lights and stop signs** from OpenStreetMap along your route, on the map and in the spoken turns ("At the light, turn left"). When another road or entrance on the same side comes just before your turn, the call gives the distance and repeats once you are past it.
 - **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute. Zoomed out, bunched-up alerts share one marker with a count.
 - **Background recording** that keeps tracking with the screen off.
 

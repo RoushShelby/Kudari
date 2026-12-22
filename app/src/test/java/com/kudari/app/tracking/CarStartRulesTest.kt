@@ -44,4 +44,27 @@ class CarStartRulesTest {
         assertFalse(CarStartRules.isPickedCar(null, picked))
         assertFalse(CarStartRules.isPickedCar("AA:BB:CC:DD:EE:FF", emptySet()))
     }
+
+    // Device classes as Android reports them.
+    private fun device(name: String, deviceClass: Int?) = PairedDevice(name, name, CarStartRules.deviceKind(deviceClass))
+    private val car = device("car", 0x0420)
+    private val handsFree = device("hands-free", 0x0408)
+    private val watch = device("watch", 0x0704)
+    private val controller = device("controller", 0x0508)
+    private val earbuds = device("earbuds", 0x0418)
+    private val nameless = device("nameless", 0x1F00)
+    private val silent = device("silent", null)
+
+    @Test fun onlyCarsAreOfferedWhenPickingOne() {
+        val all = listOf(car, handsFree, watch, controller, earbuds, nameless, silent)
+        assertEquals(listOf(car, handsFree), CarStartRules.likelyCars(all, emptySet()))
+    }
+
+    @Test fun withNoClearCarTheUnknownDevicesAreOffered() {
+        assertEquals(listOf(nameless, silent), CarStartRules.likelyCars(listOf(watch, controller, nameless, silent), emptySet()))
+        assertTrue(CarStartRules.likelyCars(listOf(watch, controller), emptySet()).isEmpty())
+    }
+
+    @Test fun aPickedDeviceStaysListedSoItCanBeTurnedOff() =
+        assertEquals(listOf(car, watch), CarStartRules.likelyCars(listOf(car, watch, controller), setOf("WATCH")))
 }

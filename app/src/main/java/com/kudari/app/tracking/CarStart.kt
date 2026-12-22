@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
@@ -22,9 +21,6 @@ import com.kudari.app.AppContainer
 import com.kudari.app.MainActivity
 import com.kudari.app.R
 import com.kudari.app.auto.DriveAutoBridge
-
-/** A Bluetooth device paired with the phone, for picking the car in Settings. */
-data class PairedDevice(val address: String, val name: String, val looksLikeCar: Boolean)
 
 /** Starts drives from the car's Bluetooth or from sensed driving, including with the app closed. */
 object CarStart {
@@ -81,15 +77,13 @@ object CarStart {
         return try {
             context.getSystemService(BluetoothManager::class.java)?.adapter?.bondedDevices.orEmpty()
                 .map { device ->
-                    val type = device.bluetoothClass?.deviceClass
                     PairedDevice(
                         address = device.address,
                         name = device.name?.takeIf { it.isNotBlank() } ?: device.address,
-                        looksLikeCar = type == BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO ||
-                            type == BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE
+                        kind = CarStartRules.deviceKind(device.bluetoothClass?.deviceClass)
                     )
                 }
-                .sortedWith(compareByDescending<PairedDevice> { it.looksLikeCar }.thenBy { it.name.lowercase() })
+                .sortedWith(compareBy<PairedDevice> { it.kind }.thenBy { it.name.lowercase() })
         } catch (e: SecurityException) {
             Log.w(TAG, "Paired devices unavailable: ${e.message}")
             emptyList()

@@ -2005,11 +2005,16 @@ class KudariViewModel(
 
     /**
      * The driver tapped the speed limit sign: look the limit up again from scratch (fresh road
-     * data, a new TomTom answer, no saved correction). A manual limit, if picked, stays.
+     * data, a new TomTom answer, no saved correction). A manual limit, if picked, stays, and the
+     * driver is told how to change it.
      */
     fun recheckSpeedLimit() {
         val engine = speedLimitEngine ?: return
         if (!com.kudari.app.model.SpeedLimits.ENABLED) return
+        if (_session.value.manualSpeedLimitOverride != null) {
+            _session.update { it.copy(statusMessage = "Using the limit you picked. Hold the sign to change it.") }
+            return
+        }
         val here = _session.value.currentLocation ?: run {
             _session.update { it.copy(statusMessage = "Waiting for GPS to check the speed limit") }
             return
@@ -2017,7 +2022,7 @@ class KudariViewModel(
         val started = engine.recheck(here.lat, here.lng)
         _session.update {
             it.copy(
-                statusMessage = if (started) "Checking the speed limit again…" else "Speed limit was just checked. Try again in a few seconds."
+                statusMessage = if (started) "Checking the speed limit again… Hold the sign for options." else "Speed limit was just checked. Try again in a few seconds."
             )
         }
     }
@@ -2127,10 +2132,15 @@ class KudariViewModel(
         val favorites = _session.value.favoritePlaces
         val homeFirst = SavedPlacesStore.withSaved(query, home, favorites, emptyList())
         val nearForCorrection = _session.value.currentLocation
-        val correction = com.kudari.app.data.FuzzyPlaceMatcher.correction(
-            query,
-            com.kudari.app.data.LocalPlaceIndex.knownNames(nearForCorrection?.lat ?: fallbackLat, nearForCorrection?.lng ?: fallbackLng)
-        )
+        // "gas station" asks for a type of place, so it is never read as a misspelled name.
+        val correction = if (com.kudari.app.data.GeneralSearch.of(query) != null) {
+            null
+        } else {
+            com.kudari.app.data.FuzzyPlaceMatcher.correction(
+                query,
+                com.kudari.app.data.LocalPlaceIndex.knownNames(nearForCorrection?.lat ?: fallbackLat, nearForCorrection?.lng ?: fallbackLng)
+            )
+        }
         _session.update {
             it.copy(
                 searchCorrection = correction,
@@ -2297,19 +2307,27 @@ class KudariViewModel(
             return
         }
         routeControlsJob = viewModelScope.launch {
+            fun show(controls: List<com.kudari.app.navigation.RouteControl>) {
+                val now = _session.value
+                if (now.routeOptions.getOrNull(now.selectedRouteIndex) !== route) return
+                routeControlsRoute = route
+                _session.update { it.copy(routeControls = controls) }
+                if (trackedRoute === route) routeTracker?.controls = controls
+            }
+            // After a reroute most of the way is often known already: show that at once, then
+            // look up only the new roads.
+            var found = service.knownAlong(route.points)
+            show(found.controls)
+            if (found.complete) return@launch
+            found = service.along(route.points)
+            show(found.controls)
             // The map servers are often busy for a moment, most of all right after the app opens.
-            var found = service.along(route.points)
             for (waitMs in ROUTE_CONTROLS_RETRY_MS) {
-                if (found != null) break
+                if (found.complete) break
                 delay(waitMs)
                 found = service.along(route.points)
+                show(found.controls)
             }
-            val controls = found.orEmpty()
-            val now = _session.value
-            if (now.routeOptions.getOrNull(now.selectedRouteIndex) !== route) return@launch
-            routeControlsRoute = route
-            _session.update { it.copy(routeControls = controls) }
-            if (trackedRoute === route) routeTracker?.controls = controls
         }
     }
 

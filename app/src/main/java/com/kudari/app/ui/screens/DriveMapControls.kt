@@ -25,7 +25,9 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -320,6 +322,7 @@ internal fun SpeedAndLimitCornerCluster(
     isViolating: Boolean,
     useMetric: Boolean,
     onTapSpeedLimit: () -> Unit,
+    onHoldSpeedLimit: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -394,7 +397,8 @@ internal fun SpeedAndLimitCornerCluster(
                 noLimit = noLimit,
                 isViolating = isViolating,
                 useMetric = useMetric,
-                onClick = onTapSpeedLimit
+                onClick = onTapSpeedLimit,
+                onHold = onHoldSpeedLimit
             )
         }
     }
@@ -518,6 +522,7 @@ internal fun liveSpeedSpoken(speedMph: Double, over: Boolean, useMetric: Boolean
     return if (over) "Speed $value, over the limit" else "Speed $value"
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SpeedLimitRoadSign(
     speedLimitMph: Int,
@@ -527,7 +532,10 @@ internal fun SpeedLimitRoadSign(
     noLimit: Boolean = false,
     isViolating: Boolean,
     useMetric: Boolean,
+    /** Looks the limit up again. */
     onClick: () -> Unit,
+    /** Opens the limit options. */
+    onHold: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -539,7 +547,12 @@ internal fun SpeedLimitRoadSign(
         ),
         shadowElevation = kudariShadow(4.dp),
         modifier = modifier
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClickLabel = "check the limit again",
+                onLongClickLabel = "speed limit options",
+                onLongClick = onHold,
+                onClick = onClick
+            )
             .semantics(mergeDescendants = true) {
                 contentDescription = if (noLimit) {
                     "No speed limit here"
