@@ -293,6 +293,42 @@ internal fun tightestCorners(corners: List<RoadCorner>, most: Int = 6): List<Roa
     return picked
 }
 
+/** A road drawn on the map, in one color. */
+class MapRoad(val lats: DoubleArray, val lngs: DoubleArray, val color: Color) {
+    val north = lats.maxOrNull() ?: 0.0
+    val south = lats.minOrNull() ?: 0.0
+    val east = lngs.maxOrNull() ?: 0.0
+    val west = lngs.minOrNull() ?: 0.0
+}
+
+/**
+ * Draws [roads] as smooth lines. A road comes in many short pieces, so every outline goes under
+ * every color: outlined one by one, their ends would show up as dots along the road.
+ */
+fun DrawScope.drawRoads(roads: List<MapRoad>, toScreen: (Double, Double) -> Offset) {
+    val outline = Path()
+    val byColor = LinkedHashMap<Color, Path>()
+    for (road in roads) {
+        if (road.lats.isEmpty()) continue
+        val corner = toScreen(road.north, road.west)
+        val opposite = toScreen(road.south, road.east)
+        if (opposite.x < 0 || opposite.y < 0 || corner.x > size.width || corner.y > size.height) continue
+        val fill = byColor.getOrPut(road.color) { Path() }
+        for (i in road.lats.indices) {
+            val at = toScreen(road.lats[i], road.lngs[i])
+            if (i == 0) {
+                outline.moveTo(at.x, at.y)
+                fill.moveTo(at.x, at.y)
+            } else {
+                outline.lineTo(at.x, at.y)
+                fill.lineTo(at.x, at.y)
+            }
+        }
+    }
+    drawPath(outline, Color.Black.copy(alpha = 0.7f), style = round(6.dp.toPx()))
+    for ((color, fill) in byColor) drawPath(fill, color, style = round(3.6.dp.toPx()))
+}
+
 /** A drive's route in gray, with the roads it found in their colors. */
 @Composable
 fun DriveFindsPicture(finds: DriveFinds, route: RoadLine, modifier: Modifier = Modifier) {
@@ -302,11 +338,9 @@ fun DriveFindsPicture(finds: DriveFinds, route: RoadLine, modifier: Modifier = M
         val fit = LineFit(listOf(route), canvasRect.deflate(24.dp.toPx()))
         drawPath(fit.path(listOf(route)), scheme.outline, style = round(4.dp.toPx()))
         // Only what this drive covered: later drives may have added more of the same road.
+        drawPath(fit.path(finds.roads.flatMap { it.driven }), Color.Black.copy(alpha = 0.55f), style = round(8.dp.toPx()))
         for (find in finds.roads.asReversed()) {
-            val found = fit.path(find.driven)
-            val color = find.entry.tier.color
-            drawPath(found, Color.Black.copy(alpha = 0.55f), style = round(8.dp.toPx()))
-            drawPath(found, color, style = round(5.dp.toPx()))
+            drawPath(fit.path(find.driven), find.entry.tier.color, style = round(5.dp.toPx()))
         }
         fun end(i: Int, color: Color) {
             val at = fit.at(route.lats[i], route.lngs[i])

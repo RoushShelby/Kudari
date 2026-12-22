@@ -196,7 +196,7 @@ internal fun RoadBookPage(
             GarageStat(String.format(Locale.US, "%,d", book.roads.size), "Roads", Modifier.weight(1f))
             GarageStat(
                 wholeDistance(book.newRoadMeters, useMetric),
-                if (useMetric) "New road km" else "New road mi",
+                if (useMetric) "Km explored" else "Mi explored",
                 Modifier.weight(1f)
             )
             GarageStat(book.count(RoadTier.TOUGE).toString(), "Touge roads", Modifier.weight(1f))
@@ -205,9 +205,9 @@ internal fun RoadBookPage(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // No check mark, so all four fit next to each other.
+            // Small ones, so all four fit next to each other.
             RoadBookView.entries.forEach { v ->
-                GarageChip(v.label, v == view, "road_book_${v.name.lowercase(Locale.US)}", checkMark = false) { view = v }
+                GarageChip(v.label, v == view, "road_book_${v.name.lowercase(Locale.US)}", compact = true) { view = v }
             }
         }
         if (book.waiting > 0) {

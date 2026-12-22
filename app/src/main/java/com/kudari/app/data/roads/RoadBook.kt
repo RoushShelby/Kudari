@@ -8,6 +8,7 @@ import com.kudari.app.model.GeoPointData
 import com.kudari.app.navigation.PaceNoteGrade
 import com.kudari.app.navigation.StageCorners
 import com.kudari.app.speedlimit.RoadData
+import kotlin.math.abs
 import kotlin.math.floor
 
 /**
@@ -135,11 +136,19 @@ class RoadBook(
                 val roads = roadsOf(new.drive.id)?.takeIf { it.wayByCell.size == cells.size }
                 if (cells.isNotEmpty() && roads?.complete != true) waiting += d
                 if (roads == null) return@forEachIndexed
+                val meters = new.drive.trace.meters
+                val ways = Array(cells.size) { c -> roads.wayByCell[c].takeIf { it != 0L }?.let(wayOf) }
+                val lastOn = HashMap<String, Int>()
                 for (c in cells.indices) {
-                    val way = roads.wayByCell[c].takeIf { it != 0L }?.let(wayOf) ?: continue
+                    val way = ways[c] ?: continue
                     val key = way.titleKey ?: continue
-                    byTitle.getOrPut(key) { ArrayList() } +=
-                        Piece(way, cells[c], new.drive.trace.meters[c], new.metersByCell[c], d)
+                    val road = byTitle.getOrPut(key) { ArrayList() }
+                    // A junction or a stretch of bad GPS can hide a square or two of the road.
+                    val last = lastOn.put(key, c)
+                    if (last != null && isShortGap(cells, meters, last, c)) {
+                        for (g in last + 1 until c) road += Piece(way, cells[g], meters[g], new.metersByCell[g], d)
+                    }
+                    road += Piece(way, cells[c], meters[c], new.metersByCell[c], d)
                 }
             }
 
@@ -193,6 +202,82 @@ class RoadBook(
             )
         }
 
+        /** Whether a drive left a road at square [from] and was back on it at [to] right after. */
+        private fun isShortGap(cells: LongArray, meters: FloatArray, from: Int, to: Int): Boolean {
+            if (to - from < 2) return false
+            var gap = 0.0
+            for (c in from + 1 until to) {
+                gap += meters[c]
+                if (gap > MAX_GAP_METERS) return false
+            }
+            // Squares are listed by first visit, so the next one in the list can be far away.
+            val (lat1, lng1) = RoadTrace.centerOf(cells[from])
+            val (lat2, lng2) = RoadTrace.centerOf(cells[to])
+            return RoadTrace.metersBetween(lat1, lng1, lat2, lng2) <= 2 * MAX_GAP_METERS
+        }
+
+        /**
+         * Straight pieces for the short bits of a road that are missing between two driven ones. A
+         * piece shorter than a square can lose its only square to its neighbors, and then it was
+         * never saved. Only gaps that lie in driven [cells] are filled.
+         */
+        internal fun bridges(ways: List<BookWay>, cells: Set<Long>): List<BookWay> {
+            class End(val way: BookWay, val atLast: Boolean) {
+                val node = if (atLast) way.lastNode else way.firstNode
+                val lat = if (atLast) way.lats.last() else way.lats.first()
+                val lng = if (atLast) way.lngs.last() else way.lngs.first()
+                /** The way the road points where it ends. */
+                val outward = if (atLast) bearing(way, way.lats.size - 2) else (bearing(way, 0) + 180.0) % 360.0
+                var used = false
+            }
+            val timesUsed = HashMap<Long, Int>()
+            for (w in ways) for (node in listOf(w.firstNode, w.lastNode)) timesUsed[node] = (timesUsed[node] ?: 0) + 1
+            val ends = ways.filter { it.lats.size >= 2 }
+                .flatMap { listOf(End(it, false), End(it, true)) }
+                .filter { timesUsed[it.node] == 1 }
+
+            class Gap(val from: End, val to: End, val meters: Double)
+            val gaps = ArrayList<Gap>()
+            for (from in ends) for (to in ends) {
+                if (from.way.id == to.way.id || from.node == to.node) continue
+                // Traffic on a one-way piece leaves at its last point and enters at its first.
+                if (from.way.oneway && !from.atLast || to.way.oneway && to.atLast) continue
+                if (abs(from.lat - to.lat) * RoadTrace.METERS_PER_DEGREE > MAX_GAP_METERS) continue
+                val meters = RoadTrace.metersBetween(from.lat, from.lng, to.lat, to.lng)
+                if (meters <= 0.0 || meters > MAX_GAP_METERS) continue
+                val lats = doubleArrayOf(from.lat, to.lat)
+                val lngs = doubleArrayOf(from.lng, to.lng)
+                val across = RoadData.project(lats, lngs, from.lat, from.lng).segBearingDeg
+                // Straight on, not over to the other side of a divided road.
+                if (RoadData.angleDiff(across, from.outward) > MAX_BRIDGE_ANGLE) continue
+                if (RoadData.angleDiff((across + 180.0) % 360.0, to.outward) > MAX_BRIDGE_ANGLE) continue
+                var driven = true
+                RoadTrace.forEachStep(lats, lngs) { _, lat, lng, _ ->
+                    driven = driven && RoadTrace.isWithin(lat, lng, cells, GPS_DRIFT_METERS)
+                }
+                if (driven) gaps += Gap(from, to, meters)
+            }
+            val out = ArrayList<BookWay>()
+            for (gap in gaps.sortedBy { it.meters }) {
+                if (gap.from.used || gap.to.used) continue
+                gap.from.used = true
+                gap.to.used = true
+                val way = gap.from.way
+                out += BookWay(
+                    id = -1L - out.size,
+                    highway = way.highway,
+                    oneway = way.oneway && gap.to.way.oneway,
+                    name = way.name,
+                    ref = way.ref,
+                    firstNode = gap.from.node,
+                    lastNode = gap.to.node,
+                    lats = doubleArrayOf(gap.from.lat, gap.to.lat),
+                    lngs = doubleArrayOf(gap.from.lng, gap.to.lng)
+                )
+            }
+            return out
+        }
+
         /**
          * Splits the pieces of one road name into roads: the Main Streets of two towns are two.
          * Pieces in the same or a touching area belong together, as do pieces of one looked-up
@@ -235,7 +320,8 @@ class RoadBook(
             drives: Int
         ): RoadEntry {
             // The looked-up road, plus any driven piece it doesn't have.
-            val known = (whole?.ways.orEmpty() + ways).distinctBy { it.id }
+            val pieces = (whole?.ways.orEmpty() + ways).distinctBy { it.id }
+            val known = pieces + bridges(pieces, cells)
             var driven = 0.0
             var total = 0.0
             val drivenLines = ArrayList<RoadLine>()
@@ -250,7 +336,7 @@ class RoadBook(
                     (if (part.driven) drivenLines else otherLines) += part.line
                 }
             }
-            val chains = chains(ways)
+            val chains = chains(ways + bridges(ways, cells))
             val twist = degreesPerKm(chains)
             val knownChains = chains(known)
             val longest = knownChains.maxBy { lengthOf(it) }
@@ -272,7 +358,7 @@ class RoadBook(
                 notDriven = if (whole != null) otherLines else emptyList(),
                 ends = (longest.first() to longest.last())
                     .takeIf { lengthOf(longest) >= ONE_LINE_SHARE * knownChains.sumOf { lengthOf(it) } },
-                wayIds = known.mapTo(HashSet()) { it.id }
+                wayIds = pieces.mapTo(HashSet()) { it.id }
             )
         }
 
@@ -381,7 +467,8 @@ class RoadBook(
 
         private fun linesOn(pieces: List<Pair<BookWay, Long>>): List<RoadLine> {
             val cells = pieces.mapTo(HashSet()) { it.second }
-            return pieces.map { it.first }.distinctBy { it.id }
+            val ways = pieces.map { it.first }.distinctBy { it.id }
+            return (ways + bridges(ways, cells))
                 .flatMap { split(it, cells, GPS_DRIFT_METERS) }
                 .filter { it.driven }
                 .map { it.line }
@@ -463,5 +550,7 @@ class RoadBook(
         private const val DIVIDED_METERS = 60.0
         private const val ONE_LINE_SHARE = 0.7
         private const val GPS_DRIFT_METERS = 20.0
+        private const val MAX_GAP_METERS = 160.0
+        private const val MAX_BRIDGE_ANGLE = 40.0
     }
 }
