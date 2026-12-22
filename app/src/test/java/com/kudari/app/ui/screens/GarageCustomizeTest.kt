@@ -1,6 +1,7 @@
 package com.kudari.app.ui.screens
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -15,6 +16,8 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.kudari.app.data.KudariDatabase
@@ -30,6 +33,7 @@ import com.kudari.app.data.garage.GarageCarPart
 import com.kudari.app.data.garage.GaragePreset
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageSection
+import com.kudari.app.data.garage.SceneCrop
 import com.kudari.app.data.garage.ShareCardStyle
 import com.kudari.app.ui.components.CardSteps
 import com.kudari.app.ui.components.CardTab
@@ -39,6 +43,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -131,6 +136,16 @@ class GarageCustomizeTest {
         assertEquals(DriveCardBackground.CARBON, look.background)
         assertEquals(CardScheme.BLUE, look.scheme)
         assertEquals(CardFinish.FOIL, look.finish)
+    }
+
+    @Test fun anOwnPictureCanBePositionedBehindTheCar() {
+        val picture = Bitmap.createBitmap(900, 1600, Bitmap.Config.ARGB_8888)
+        var saved: SceneCrop? = null
+        compose.setContent { PositionPicture(picture, art = null) { saved = it } }
+        compose.onNodeWithTag("own_bg_frame").performTouchInput { swipeDown() }
+        compose.onNodeWithTag("own_bg_save").performScrollTo().performClick()
+        compose.waitUntil(5_000) { saved != null }
+        assertTrue("shows a higher part of the picture", saved!!.y < 0.5f)
     }
 
     @Test fun nextWalksThroughEverySetOnceThenIsDone() {

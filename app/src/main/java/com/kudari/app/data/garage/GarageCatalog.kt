@@ -1,20 +1,29 @@
 package com.kudari.app.data.garage
 
 /**
- * The scenes a Garage car can stand in. Each one is a 16:9 picture in `assets/garage/backgrounds/`.
+ * The scenes a Garage car can stand in: 16:9 pictures in `assets/garage/backgrounds/`, and [OWN],
+ * a picture the driver picked from their phone.
  * Every car stands the same way in all of them: [CAR_WIDTH] of the scene's width, centred on
  * [CAR_CENTER_X] so the gaps left and right match, with its wheels at [WHEEL_LINE] of the height.
  */
 enum class GarageBackground(val key: String, val label: String) {
     RALLY("rally", "Rally start"),
     GARAGE("garage", "Garage"),
-    MINIMAL("minimal", "Minimal");
+    MINIMAL("minimal", "Minimal"),
+    OWN("own", "Your own");
 
-    val assetPath: String get() = "garage/backgrounds/$key.webp"
+    /** Null for the driver's own picture, which is in the app's files. */
+    val assetPath: String? get() = if (this == OWN) null else "garage/backgrounds/$key.webp"
 
     companion object {
         val DEFAULT = GARAGE
         fun fromKey(key: String?): GarageBackground = entries.firstOrNull { it.key == key } ?: DEFAULT
+
+        /** The scenes every Kudari has. */
+        val builtIn: List<GarageBackground> = entries - OWN
+
+        /** A scene for a card that is shared. The driver's own picture never leaves their phone with one. */
+        fun shared(key: String?): GarageBackground = fromKey(key).takeIf { it != OWN } ?: DEFAULT
 
         /** Car width as a share of the scene's width. */
         const val CAR_WIDTH = 0.48f

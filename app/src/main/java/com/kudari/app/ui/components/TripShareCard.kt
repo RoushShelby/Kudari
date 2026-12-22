@@ -4,7 +4,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -66,6 +65,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.core.graphics.ColorUtils
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kudari.app.AppContainer
 import com.kudari.app.data.garage.CardFinish
 import com.kudari.app.data.garage.CardScheme
@@ -78,6 +78,8 @@ import com.kudari.app.data.garage.ShareCardStyle
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.Timestamp
 import com.kudari.app.model.UnitFormatter
+import com.kudari.app.ui.screens.rememberOwnBackground
+import com.kudari.app.ui.screens.toCarArt
 import com.kudari.app.ui.theme.kudariShape
 import java.io.File
 import java.text.SimpleDateFormat
@@ -619,11 +621,11 @@ fun TripShareDialog(
     val handle = remember { repo.store.social?.let { "${it.platform.label} ${it.text}" } }
     // Null until it is read. The card is drawn right away, and again with the car if it needs it.
     val car by produceState<DriveCardCar?>(null, trip.vehicleId) { value = repo.carForDrive(trip.vehicleId) }
-    val bitmap by produceState<Bitmap?>(null, trip.id, look, dark, useMetric, car) {
+    val ownScene by GarageRepository.ownSceneRevision.collectAsStateWithLifecycle()
+    val firstOwnScene = remember { ownScene }
+    val bitmap by produceState<Bitmap?>(null, trip.id, look, dark, useMetric, car, ownScene) {
         value = withContext(Dispatchers.Default) {
-            val scene = look.background.scene?.let { bg ->
-                runCatching { context.assets.open(bg.assetPath).use { BitmapFactory.decodeStream(it) } }.getOrNull()
-            }
+            val scene = look.background.scene?.let(repo::scene)
             TripCardRenderer.render(trip, look, dark, useMetric, car, scene, handle)
         }
     }
@@ -635,7 +637,7 @@ fun TripShareDialog(
     }
 
     fun close() {
-        if (look != saved) AppContainer.get(context).tripRepository.onGarageChanged()
+        if (look != saved || ownScene != firstOwnScene) AppContainer.get(context).tripRepository.onGarageChanged()
         onDismiss()
     }
 
@@ -759,8 +761,17 @@ internal fun DriveCardOptions(
                 if (car != null) Choice("My car", look.showCar, "drive_card_car") { onLook(look.copy(showCar = !look.showCar)) }
                 if (handle != null) Choice(handle, look.showHandle, "drive_card_handle") { onLook(look.copy(showHandle = !look.showHandle)) }
             }
-            CardTab.BACKGROUND -> DriveCardBackground.entries.forEach { bg ->
-                Choice(bg.label, bg == look.background, "drive_card_bg_${bg.key}") { onLook(look.copy(background = bg)) }
+            CardTab.BACKGROUND -> {
+                val art = remember(car) { car?.art?.toCarArt() }
+                val own = rememberOwnBackground(art) { onLook(look.copy(background = DriveCardBackground.OWN)) }
+                DriveCardBackground.entries.forEach { bg ->
+                    Choice(bg.label, bg == look.background, "drive_card_bg_${bg.key}") {
+                        if (bg == DriveCardBackground.OWN) own.pick(isPicked = look.background == bg) else onLook(look.copy(background = bg))
+                    }
+                }
+                if (look.background == DriveCardBackground.OWN) {
+                    Text("Tap Your own again to change the picture.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             CardTab.COLOR -> {
                 CardScheme.entries.forEach { scheme ->

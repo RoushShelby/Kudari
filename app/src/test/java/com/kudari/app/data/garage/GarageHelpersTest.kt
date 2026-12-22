@@ -69,8 +69,8 @@ class GarageCatalogTest {
         for (preset in GaragePreset.ALL) {
             assertTrue(preset.assetPath, java.io.File("src/main/assets/${preset.assetPath}").isFile)
         }
-        for (bg in GarageBackground.entries) {
-            assertTrue(bg.assetPath, java.io.File("src/main/assets/${bg.assetPath}").isFile)
+        for (bg in GarageBackground.builtIn) {
+            assertTrue(bg.key, java.io.File("src/main/assets/${bg.assetPath}").isFile)
         }
     }
 }

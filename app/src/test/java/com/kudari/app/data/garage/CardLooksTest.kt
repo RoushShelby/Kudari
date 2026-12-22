@@ -89,6 +89,31 @@ class CardLooksTest {
         assertEquals(CardFinish.PLAIN, theirs.finish)
     }
 
+    @Test fun anOwnBackgroundIsNeverOnASharedCard() {
+        val car = GarageCarEntity("car-1", "Coupe", 1, 1, "coupe-blue", GarageBackground.OWN.key)
+        fun shared(style: CarCardStyle) = FriendCard.of(car, GarageXp.EMPTY, "Sam", false, null, style).backgroundKey
+        assertEquals(GarageBackground.DEFAULT.key, shared(CarCardStyle()))
+        assertEquals("rally", shared(CarCardStyle.fromJson(reread(CarCardStyle(scene = GarageBackground.RALLY).toJson()))))
+        assertEquals(GarageBackground.DEFAULT, GarageBackground.shared("own"))
+    }
+
+    @Test fun aCropStaysInsideThePicture() {
+        val wide = SceneCrop().window(3200, 900)
+        assertEquals(1600f, wide.width, 0.5f)
+        assertEquals(800f, wide.left, 0.5f)
+        val tall = SceneCrop().window(900, 1600)
+        assertEquals(900f, tall.width, 0.5f)
+        assertEquals(506.25f, tall.height, 0.5f)
+
+        // Dragged far down: the top of the picture, and one drag back up moves it straight away.
+        val top = SceneCrop().moved(0f, 9f, 1f, 900, 1600)
+        assertEquals(0f, top.window(900, 1600).top, 0.01f)
+        assertEquals(506.25f / 2, top.moved(0f, -0.5f, 1f, 900, 1600).window(900, 1600).top, 0.5f)
+        val zoomed = SceneCrop().moved(0f, 0f, 99f, 900, 1600)
+        assertEquals(SceneCrop.MAX_ZOOM, zoomed.zoom, 0f)
+        assertEquals(900 / SceneCrop.MAX_ZOOM, zoomed.window(900, 1600).width, 0.5f)
+    }
+
     @Test fun aBackupDoesNotReplaceLooksChangedOnThisPhone() {
         context.getSharedPreferences(GarageStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
         val store = GarageStore(context)

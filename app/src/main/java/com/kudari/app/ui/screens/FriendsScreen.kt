@@ -534,13 +534,15 @@ private fun MyCode(
     )
 }
 
+/** [camera] calls back with the text of every code it sees. */
 @Composable
-private fun ScanFriend(
+internal fun ScanFriend(
     binder: FriendBinder,
     cars: List<GarageCarEntity>,
     useMetric: Boolean,
     onChanged: () -> Unit,
-    onShowMine: () -> Unit
+    onShowMine: () -> Unit,
+    camera: @Composable ((String) -> Unit) -> Unit = { CardCamera(onCode = it, modifier = Modifier.fillMaxSize()) }
 ) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
@@ -614,7 +616,7 @@ private fun ScanFriend(
                 .fillMaxWidth()
                 .aspectRatio(1f)
         ) {
-            CardCamera(onCode = ::onCode, modifier = Modifier.fillMaxSize())
+            camera(::onCode)
         }
     }
     val current = state

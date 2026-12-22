@@ -59,6 +59,13 @@ class GarageStore(context: Context) {
             prefs.edit().putString(KEY_DRIVER_NAME, FriendCard.cleanDriver(value)).apply()
         }
 
+    /** The folder of the driver's own background picture, or null when they haven't picked one. */
+    var ownSceneId: String?
+        get() = prefs.getString(KEY_OWN_SCENE, null)?.takeIf(GarageBackup::isCarId)
+        set(value) {
+            prefs.edit().putString(KEY_OWN_SCENE, value).apply()
+        }
+
     /** What the Garage tab shows. */
     var layout: GarageLayout
         get() = look(KEY_LAYOUT)?.let(GarageLayout::fromJson) ?: GarageLayout()
@@ -120,6 +127,7 @@ class GarageStore(context: Context) {
     companion object {
         const val PREFS_NAME = "kudari_garage"
         private const val KEY_DRIVER_NAME = "driver_name"
+        private const val KEY_OWN_SCENE = "own_scene"
         private const val KEY_LAYOUT = "garage_layout"
         private const val KEY_CAR_CARD = "car_card"
         private const val KEY_DRIVE_CARD = "drive_card"

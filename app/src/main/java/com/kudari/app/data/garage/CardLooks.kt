@@ -25,12 +25,15 @@ data class CarCardStyle(
     /** Null for the color of the car's rarity. */
     val scheme: CardScheme? = null,
     /** Null for the shiniest finish the car has unlocked. */
-    val finish: CardFinish? = null
+    val finish: CardFinish? = null,
+    /** What friends see behind a car that stands in front of the driver's own picture. */
+    val scene: GarageBackground = GarageBackground.DEFAULT
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("stats", JSONArray(stats.map { it.name }))
         .put("scheme", scheme?.key.orEmpty())
         .put("finish", finish?.key.orEmpty())
+        .put("scene", scene.key)
 
     companion object {
         val DEFAULT_STATS = listOf(CardStat.DISTANCE, CardStat.DRIVES, CardStat.NEW_ROAD)
@@ -40,7 +43,8 @@ data class CarCardStyle(
                 ?.mapNotNull { name -> CardStat.entries.firstOrNull { it.name == name } }?.distinct()
                 ?: DEFAULT_STATS,
             scheme = CardScheme.fromKey(json.optString("scheme")),
-            finish = CardFinish.fromKey(json.optString("finish"))
+            finish = CardFinish.fromKey(json.optString("finish")),
+            scene = GarageBackground.shared(json.optString("scene"))
         )
     }
 }
@@ -71,7 +75,8 @@ enum class DriveCardBackground(val key: String, val label: String, val scene: Ga
     CHECKERED("checkered", "Checkered"),
     RALLY("rally", "Rally start", GarageBackground.RALLY),
     GARAGE("garage", "Garage", GarageBackground.GARAGE),
-    MINIMAL("minimal", "Studio", GarageBackground.MINIMAL);
+    MINIMAL("minimal", "Studio", GarageBackground.MINIMAL),
+    OWN("own", "Your own", GarageBackground.OWN);
 
     companion object {
         fun fromKey(key: String?): DriveCardBackground = entries.firstOrNull { it.key == key } ?: PLAIN
