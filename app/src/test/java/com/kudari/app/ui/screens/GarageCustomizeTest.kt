@@ -157,7 +157,7 @@ class GarageCustomizeTest {
         compose.onNodeWithTag("garage_flip").performClick()
         waitFor("garage_photo_add")
         runBlocking { assertTrue(garage.savePhoto(id, Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888), SceneCrop())) }
-        waitFor("garage_photo")
+        waitFor("garage_photo_change")
         compose.onNodeWithTag("garage_photo_remove").performClick()
         waitFor("garage_photo_add")
         assertNull(garage.photoFile(id))
