@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Keep map tiles and other caches within about 200 MB.
         com.kudari.app.data.StorageBudget.apply(this)
-        val themeStore = ThemePreferencesStore(applicationContext)
+        val themeStore = AppContainer.get(this).themeStore
         val backupPrefsStore = AppContainer.get(this).backupPrefsStore
         // Sideloaded installs: check once a day for a new release and notify.
         UpdateCheckWorker.schedule(applicationContext)

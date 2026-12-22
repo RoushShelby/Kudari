@@ -8,9 +8,11 @@ import com.kudari.app.data.KudariDatabase
 import com.kudari.app.data.LocalBackupPreferencesStore
 import com.kudari.app.data.TripRepository
 import com.kudari.app.model.EnforcementAlerts
+import com.kudari.app.ui.theme.ThemePreferencesStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -21,10 +23,13 @@ import kotlinx.coroutines.launch
  */
 class AppContainer private constructor(context: Context) {
     val backupPrefsStore = LocalBackupPreferencesStore(context)
+    /** The look and colors. One copy, so a palette restored from a backup shows right away. */
+    val themeStore = ThemePreferencesStore(context)
     val tripRepository = TripRepository(
         context = context,
         localTripDao = KudariDatabase.getInstance(context).localTripDao(),
-        localPrefsStore = backupPrefsStore
+        localPrefsStore = backupPrefsStore,
+        theme = themeStore
     )
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -74,6 +79,7 @@ class AppContainer private constructor(context: Context) {
             com.kudari.app.data.garage.GarageStore(context)
                 .earn(com.kudari.app.data.garage.GarageAchievement.BETA_TESTER)
         }
+        appScope.launch { themeStore.settings.drop(1).collect { tripRepository.onThemeChanged() } }
         appScope.launch(Dispatchers.IO) { com.kudari.app.data.LocalPlaceIndex.load(placeIndexFile) }
         val tm = context.getSystemService(TelephonyManager::class.java)
         val country = listOfNotNull(tm?.simCountryIso, tm?.networkCountryIso, java.util.Locale.getDefault().country)
