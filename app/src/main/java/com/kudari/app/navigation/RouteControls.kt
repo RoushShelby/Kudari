@@ -5,6 +5,7 @@ import com.kudari.app.model.GeoPointData
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
 
@@ -41,6 +42,11 @@ object RouteControls {
     /** A stop sign this close to one end of its road only, faces drivers heading to that end. */
     private const val NEAR_ROAD_END_METERS = 40.0
     private const val HEADING_TOLERANCE_DEG = 60.0
+    /** On the same road as a line already looked up: its signs were all within reach of that lookup. */
+    private const val COVERED_METERS = 8.0
+    private const val SAMPLE_METERS = 25.0
+    /** New stretches closer together than this many samples are looked up as one. */
+    private const val JOIN_SAMPLES = 8
 
     /** Lights that don't mark a junction where drivers turn. */
     private val IGNORED_SIGNALS = setOf("ramp_meter", "blinker", "emergency")
@@ -155,22 +161,63 @@ object RouteControls {
         }
 
     /**
-     * True when [route] runs along [corridor] for its first [checkMeters], so lights already looked
-     * up for the corridor cover it too.
+     * The stretches in the first [maxMeters] of [route] that none of the [corridors] already looked
+     * up run along. After a reroute that is only the new part, so its answer comes quickly and no
+     * sign on a short detour is skipped.
      */
-    fun covers(corridor: List<GeoPointData>, route: List<GeoPointData>, checkMeters: Double): Boolean {
-        if (corridor.size < 2 || route.isEmpty()) return false
-        var along = 0.0
-        var nextCheck = 0.0
-        for (i in route.indices) {
-            if (i > 0) along += meters(route[i - 1], route[i])
-            if (along > checkMeters) return true
-            if (along < nextCheck) continue
-            nextCheck = along + 150.0
-            val spot = nearest(corridor, route[i].lat, route[i].lng) ?: return false
-            if (spot.offsetMeters > 25.0) return false
+    fun notCovered(corridors: List<List<GeoPointData>>, route: List<GeoPointData>, maxMeters: Double): List<List<GeoPointData>> {
+        if (route.size < 2) return emptyList()
+        val known = corridors.filter { it.size >= 2 }
+        val hints = IntArray(known.size)
+        fun covered(p: GeoPointData): Boolean = known.indices.any { c ->
+            val line = known[c]
+            fun near(i: Int) = segmentOffset(line[i], line[i + 1], p.lat, p.lng).first <= COVERED_METERS
+            // The route usually carries on where the last point was.
+            val hint = (hints[c]..minOf(hints[c] + 3, line.size - 2)).firstOrNull { near(it) }
+                ?: (0..line.size - 2).firstOrNull { near(it) }
+            if (hint != null) hints[c] = hint
+            hint != null
         }
-        return true
+
+        val points = sampled(route, maxMeters, SAMPLE_METERS)
+        val missing = BooleanArray(points.size) { !covered(points[it]) }
+        val out = ArrayList<List<GeoPointData>>()
+        var from = -1
+        var to = -1
+        for (i in points.indices) {
+            if (!missing[i]) continue
+            // A little to each side, so a sign right where the new part begins is included.
+            val start = maxOf(0, i - 2)
+            if (from >= 0 && start > to + JOIN_SAMPLES) {
+                out += points.subList(from, to + 1)
+                from = -1
+            }
+            if (from < 0) from = start
+            to = minOf(points.lastIndex, i + 2)
+        }
+        if (from >= 0 && to > from) out += points.subList(from, to + 1)
+        return out
+    }
+
+    /** The first [maxMeters] of [route] with extra points so none are more than [stepMeters] apart. */
+    private fun sampled(route: List<GeoPointData>, maxMeters: Double, stepMeters: Double): List<GeoPointData> {
+        val out = ArrayList<GeoPointData>()
+        out += route.first()
+        var along = 0.0
+        for (i in 1 until route.size) {
+            val a = route[i - 1]
+            val b = route[i]
+            val length = meters(a, b)
+            if (length < 0.1) continue
+            val steps = ceil(length / stepMeters).toInt()
+            for (k in 1..steps) {
+                val t = k / steps.toDouble()
+                if (along + length * t > maxMeters && out.size >= 2) return out
+                out += if (k == steps) b else GeoPointData(lat = a.lat + (b.lat - a.lat) * t, lng = a.lng + (b.lng - a.lng) * t)
+            }
+            along += length
+        }
+        return out
     }
 
     /**

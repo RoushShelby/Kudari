@@ -91,11 +91,59 @@ class RouteControlsTest {
         assertEquals(listOf(2L), RouteControls.parse(json).map { it.id })
     }
 
+    private fun looksUp(corridors: List<List<GeoPointData>>, route: List<GeoPointData>) =
+        RouteControls.notCovered(corridors, route, 60_000.0)
+
     @Test fun aRefreshedRouteOnTheSameRoadNeedsNoNewLookup() {
         val corridor = RouteControls.simplify(route, 60_000.0)
         assertEquals(3, corridor.size)
-        assertTrue(RouteControls.covers(corridor, route.drop(40), 1_200.0))
-        val otherWay = route.take(101) + (1..100).map { GeoPointData(30.01, -97.0 - it * 0.0001) }
-        assertFalse(RouteControls.covers(corridor, otherWay, 2_000.0))
+        assertTrue(looksUp(listOf(corridor), route.drop(40)).isEmpty())
+        // The first time, all of it is new.
+        assertEquals(RouteControls.length(route), looksUp(emptyList(), route).sumOf { RouteControls.length(it) }, 1.0)
+    }
+
+    @Test fun aRerouteLooksUpOnlyItsNewRoads() {
+        // Misses the turn, goes around one block (about 100 m by 100 m) and rejoins the route.
+        val block = listOf(
+            GeoPointData(30.009, -97.0), GeoPointData(30.011, -97.0), GeoPointData(30.011, -96.999),
+            GeoPointData(30.01, -96.999), GeoPointData(30.01, -96.99)
+        )
+        val new = looksUp(listOf(RouteControls.simplify(route, 60_000.0)), block)
+        assertEquals(1, new.size)
+        // The three new sides of the block, plus a little at each end.
+        assertEquals(318.0, RouteControls.length(new[0]), 110.0)
+        assertTrue(RouteControls.isNear(new[0], 30.011, -96.9995, 2.0))
+        // With both lookups known, a stop sign on the block is found and nothing is left to ask.
+        assertTrue(looksUp(listOf(RouteControls.simplify(route, 60_000.0), RouteControls.simplify(new[0], 60_000.0)), block).isEmpty())
+    }
+
+    @Test fun aChangeNearTheEndOfTheRouteIsNoticed() {
+        val corridor = RouteControls.simplify(route, 60_000.0)
+        val otherEnd = route.take(190) + GeoPointData(30.012, route[189].lng)
+        val new = looksUp(listOf(corridor), otherEnd)
+        assertEquals(1, new.size)
+        assertTrue(RouteControls.isNear(new[0], 30.012, route[189].lng, 2.0))
+    }
+
+    @Test fun sideRoadsBeforeATurnAreFound() {
+        // Driving north to a turn 200 m on: a road on the right 100 m before it, one on the left at
+        // 60 m, a one-way on the right that can't be entered at 40 m, and the turn's own far side.
+        fun crossing(metersIn: Int, bearings: String, entry: String, out: Int) =
+            """{"location":[-97.0,${30.0 + metersIn / 111_195.0}],"bearings":$bearings,"entry":$entry,"in":1,"out":$out}"""
+        val step = org.json.JSONObject(
+            """{"geometry":{"coordinates":[[-97.0,30.0],[-97.0,${30.0 + 100 / 111_195.0}],[-97.0,${30.0 + 140 / 111_195.0}],
+               [-97.0,${30.0 + 160 / 111_195.0}],[-97.0,${30.0 + 190 / 111_195.0}],[-97.0,${30.0 + 200 / 111_195.0}]]},
+               "intersections":[${crossing(0, "[0,180,90]", "[true,false,true]", 0)},
+               ${crossing(100, "[0,180,90]", "[true,false,true]", 0)},
+               ${crossing(140, "[0,180,270]", "[true,false,true]", 0)},
+               ${crossing(160, "[0,180,90]", "[true,false,false]", 0)},
+               ${crossing(190, "[0,180,90]", "[true,false,true]", 0)}]}"""
+        )
+        val found = OtherTurns.beforeEndOf(step)
+        assertEquals(listOf(PaceDirection.RIGHT, PaceDirection.LEFT), found.map { it.direction })
+        assertEquals(100.0, found[0].beforeMeters, 1.0)
+        // Only the ones on the side of the turn matter.
+        val g = RouteProgressTracker(route, listOf(turn.copy(otherTurns = found))).guidanceAt(900.0, offRoute = false)!!
+        assertEquals(1, g.otherTurnsBeforeMeters.size)
     }
 }

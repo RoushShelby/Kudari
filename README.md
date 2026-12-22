@@ -49,7 +49,7 @@ Kudari is designed by me, with ideas from family and friends. The code is writte
 - **G meter** showing lateral and longitudinal g-force in real time.
 - **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. Typos are forgiven ("McDonnalds" finds McDonald's). A general search such as "gas station", "food" or "coffee near me" finds the closest places of that type, whatever their name. While moving, say a place or tap a saved or recent one; typing is only for a passenger.
 - **Route preview**: pick a place and the whole route shows from above in 2D. The card counts the alerts on your route, and their icons come back once you drive. Setting off goes back behind the car in your own 2D or 3D view.
-- **Traffic lights and stop signs** from OpenStreetMap along your route, on the map and in the spoken turns ("At the light, turn left").
+- **Traffic lights and stop signs** from OpenStreetMap along your route, on the map and in the spoken turns ("At the light, turn left"). When another road or entrance on the same side comes just before your turn, the call gives the distance and repeats once you are past it.
 - **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute. Zoomed out, bunched-up alerts share one marker with a count.
 - **Background recording** that keeps tracking with the screen off.
 

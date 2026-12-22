@@ -2307,19 +2307,27 @@ class KudariViewModel(
             return
         }
         routeControlsJob = viewModelScope.launch {
+            fun show(controls: List<com.kudari.app.navigation.RouteControl>) {
+                val now = _session.value
+                if (now.routeOptions.getOrNull(now.selectedRouteIndex) !== route) return
+                routeControlsRoute = route
+                _session.update { it.copy(routeControls = controls) }
+                if (trackedRoute === route) routeTracker?.controls = controls
+            }
+            // After a reroute most of the way is often known already: show that at once, then
+            // look up only the new roads.
+            var found = service.knownAlong(route.points)
+            show(found.controls)
+            if (found.complete) return@launch
+            found = service.along(route.points)
+            show(found.controls)
             // The map servers are often busy for a moment, most of all right after the app opens.
-            var found = service.along(route.points)
             for (waitMs in ROUTE_CONTROLS_RETRY_MS) {
-                if (found != null) break
+                if (found.complete) break
                 delay(waitMs)
                 found = service.along(route.points)
+                show(found.controls)
             }
-            val controls = found.orEmpty()
-            val now = _session.value
-            if (now.routeOptions.getOrNull(now.selectedRouteIndex) !== route) return@launch
-            routeControlsRoute = route
-            _session.update { it.copy(routeControls = controls) }
-            if (trackedRoute === route) routeTracker?.controls = controls
         }
     }
 

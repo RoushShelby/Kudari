@@ -73,6 +73,50 @@ class VoicePromptPlannerTest {
     }
 
     @Test
+    fun `another place to turn first gets a distance, then the turn once it is passed`() {
+        val p = VoicePromptPlanner()
+        var now = 0L
+        fun at(d: Double, other: Double = 70.0): String? {
+            now += 6_000L
+            return p.next(
+                guidance(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, d).copy(otherTurnsBeforeMeters = listOf(other)),
+                30.0, false, rally = false, nowMs = now
+            )
+        }
+        assertEquals("In a quarter mile, turn right onto Main Street.", at(400.0))
+        // 130 m out, heard about 95 m out: the other right is still ahead.
+        assertEquals("In 300 feet, turn right onto Main Street.", at(130.0))
+        assertNull(at(75.0))
+        assertEquals("Turn right onto Main Street.", at(64.0))
+        assertNull(at(20.0))
+    }
+
+    @Test
+    fun `a wrong turn already passed changes nothing`() {
+        val p = VoicePromptPlanner()
+        fun at(d: Double) = p.next(
+            guidance(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, d).copy(otherTurnsBeforeMeters = listOf(180.0)),
+            30.0, false, rally = false
+        )
+        assertEquals("In a quarter mile, turn right onto Main Street.", at(400.0))
+        assertNull(at(170.0))
+        assertEquals("Turn right onto Main Street.", at(130.0))
+        assertNull(at(60.0))
+    }
+
+    @Test
+    fun `no repeat when the wrong turn is right before the corner`() {
+        val p = VoicePromptPlanner()
+        fun at(d: Double) = p.next(
+            guidance(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, d).copy(otherTurnsBeforeMeters = listOf(35.0)),
+            30.0, false, rally = false
+        )
+        assertEquals("In 300 feet, turn right onto Main Street.", at(130.0))
+        assertNull(at(28.0))
+        assertNull(at(10.0))
+    }
+
+    @Test
     fun `turns at a light or stop sign say so`() {
         val light = guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, 400.0).copy(control = RoadControlType.TRAFFIC_LIGHT)
         assertEquals("In a quarter mile, at the light, turn left onto Main Street.", VoicePromptPlanner.modernCall(light, 400.0, false))

@@ -27,7 +27,9 @@ data class RouteManeuver(
     /** Highway exit number from the road signs ("261"), when OSRM has one. */
     val exitNumber: String? = null,
     /** Where the ramp or fork leads, from the road signs ("I 35 North: Georgetown"). */
-    val destinations: String? = null
+    val destinations: String? = null,
+    /** Side roads and entrances passed shortly before this maneuver. */
+    val otherTurns: List<OtherTurn> = emptyList()
 )
 
 enum class PaceDirection { LEFT, RIGHT, STRAIGHT }
@@ -152,7 +154,9 @@ data class PaceNoteGuidance(
     /** The traffic light or stop sign the turn is made at, when the map has one there. */
     val control: RoadControlType? = null,
     /** False while the car still has to pass another light (or stop sign) before that one. */
-    val controlIsNext: Boolean = true
+    val controlIsNext: Boolean = true,
+    /** How far before the corner there are other places to turn the same way, nearest to it first. */
+    val otherTurnsBeforeMeters: List<Double> = emptyList()
 )
 
 object PaceNoteGrader {
@@ -403,7 +407,10 @@ class RouteProgressTracker(
             remainingMeters = (totalMeters - alongMeters).coerceAtLeast(0.0),
             offRoute = offRoute,
             control = turnControl?.first,
-            controlIsNext = controlIsNext
+            controlIsNext = controlIsNext,
+            otherTurnsBeforeMeters = if (note.grade !in TURN_GRADES) emptyList() else {
+                maneuver.otherTurns.filter { it.direction == note.direction }.map { it.beforeMeters }.sorted()
+            }
         )
     }
 
