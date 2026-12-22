@@ -103,6 +103,8 @@ class GarageRepositoryTest {
         assertEquals("", db.localTripDao().getAllTrips().single().vehicleId)
     }
 
+    // Android's own picture code: the simple stand-in opens pictures that a phone wouldn't.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun anOwnPictureIsCutOutAndThenAdded() = runTest {
         val cut = garage.cutOut(picture(withCar = true)) as GarageRepository.CutResult.Ready
         assertEquals(0, Color.alpha(cut.art.getPixel(0, 0)))

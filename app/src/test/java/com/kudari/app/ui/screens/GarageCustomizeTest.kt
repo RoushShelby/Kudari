@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -161,7 +162,8 @@ class GarageCustomizeTest {
         compose.onNodeWithTag("garage_photo_remove").performClick()
         waitFor("garage_photo_add")
         assertNull(garage.photoFile(id))
-        compose.onNodeWithTag("garage_flip").performClick()
+        // Beside the button in the middle.
+        compose.onNodeWithTag("garage_flip").performTouchInput { click(percentOffset(0.1f, 0.5f)) }
         compose.waitForIdle()
         compose.onNodeWithTag("garage_photo_add").assertDoesNotExist()
     }
