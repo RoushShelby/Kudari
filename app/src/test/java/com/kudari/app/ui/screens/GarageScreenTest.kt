@@ -21,7 +21,6 @@ import com.kudari.app.ui.theme.AppUiStyle
 import com.kudari.app.ui.theme.LocalUiStyle
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,7 +66,8 @@ class GarageScreenTest {
         compose.onNodeWithTag("garage_add_save").performScrollTo().performClick()
 
         waitFor("garage_level")
-        assertTrue("the backup is told about it", changes > 0)
+        // The level shows as soon as the car is saved; the backup hears about it once its pictures are too.
+        compose.waitUntil(20_000) { changes > 0 }
         compose.onNodeWithTag("garage_achievement_beta_tester").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("garage_all_achievements").performScrollTo().performClick()
         compose.onNodeWithTag("garage_achievements").assertIsDisplayed()
