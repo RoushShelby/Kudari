@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -51,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -98,6 +101,8 @@ import com.kudari.app.data.garage.GaragePreset
 import com.kudari.app.data.garage.GarageRank
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageXp
+import com.kudari.app.data.garage.GeminiHandoff
+import com.kudari.app.data.garage.IncomingCarPicture
 import com.kudari.app.data.garage.MapMarkerMode
 import com.kudari.app.data.garage.placeGarageCar
 import com.kudari.app.ui.theme.GeistFontFamily
@@ -236,9 +241,13 @@ fun GarageScreen(useMetric: Boolean) {
     val context = LocalContext.current
     val repo = remember { GarageRepository(context) }
     val scope = rememberCoroutineScope()
-    val cars by remember(repo) { repo.observeCars() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    // Null until they are read, so a full Garage never flashes as empty or level 1.
+    val loadedCars by remember(repo) { repo.observeCars() }.collectAsStateWithLifecycle(initialValue = null)
+    val cars = loadedCars.orEmpty()
     val trips = remember { AppContainer.get(context).tripRepository }
-    val progress by remember(repo) { repo.observeProgress() }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val progress by remember(repo) { repo.observeProgress() }.collectAsStateWithLifecycle(initialValue = null)
+    val incoming by IncomingCarPicture.pending.collectAsStateWithLifecycle()
+    var sharedPicture by remember { mutableStateOf<Uri?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     val activeId = remember(revision, cars) { repo.store.activeCarId }
     val markerMode = remember(revision) { repo.store.markerMode }
@@ -247,6 +256,12 @@ fun GarageScreen(useMetric: Boolean) {
     var renaming by remember { mutableStateOf<GarageCarEntity?>(null) }
 
     val active = cars.firstOrNull { it.id == activeId } ?: cars.lastOrNull()
+
+    LaunchedEffect(incoming) {
+        if (incoming == null) return@LaunchedEffect
+        sharedPicture = IncomingCarPicture.take()
+        adding = true
+    }
 
     Column(
         modifier = Modifier
@@ -274,12 +289,12 @@ fun GarageScreen(useMetric: Boolean) {
         }
 
         if (active == null) {
-            EmptyGarage(onAdd = { adding = true })
+            if (loadedCars != null) EmptyGarage(onAdd = { adding = true })
         } else {
             HeroCard(
                 car = active,
                 art = rememberCarArt(repo.artFile(active.id), active.updatedAtMs),
-                progress = progress[active.id] ?: GarageXp.EMPTY,
+                progress = progress?.let { it[active.id] ?: GarageXp.EMPTY },
                 useMetric = useMetric,
                 isDriving = active.id == activeId,
                 onBackground = { bg -> scope.launch { repo.setBackground(active.id, bg); trips.onGarageChanged() } },
@@ -298,7 +313,7 @@ fun GarageScreen(useMetric: Boolean) {
                         SmallCarCard(
                             car = car,
                             art = rememberCarArt(repo.artFile(car.id), car.updatedAtMs),
-                            level = (progress[car.id] ?: GarageXp.EMPTY).level,
+                            level = progress?.let { (it[car.id] ?: GarageXp.EMPTY).level },
                             onClick = { scope.launch { repo.setActiveCar(car.id); revision++; trips.onGarageChanged() } }
                         )
                     }
@@ -338,12 +353,17 @@ fun GarageScreen(useMetric: Boolean) {
     if (adding) {
         AddCarDialog(
             repo = repo,
+            sharedPicture = sharedPicture,
             onDone = {
                 adding = false
+                sharedPicture = null
                 revision++
                 trips.onGarageChanged()
             },
-            onDismiss = { adding = false }
+            onDismiss = {
+                adding = false
+                sharedPicture = null
+            }
         )
     }
 
@@ -434,7 +454,7 @@ private fun Modifier.insetPicture(): Modifier = this
 private fun HeroCard(
     car: GarageCarEntity,
     art: CarArt?,
-    progress: GarageCarProgress,
+    progress: GarageCarProgress?,
     useMetric: Boolean,
     isDriving: Boolean,
     onBackground: (GarageBackground) -> Unit,
@@ -486,12 +506,16 @@ private fun HeroCard(
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove car", tint = GarageMuted)
                     }
                 }
-                LevelBlock(progress)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val unit = if (useMetric) "Km" else "Miles"
-                    Stat(garageDistance(progress.miles, useMetric), unit, Modifier.weight(1f))
-                    Stat(String.format(Locale.US, "%,d", progress.drives), "Drives", Modifier.weight(1f))
-                    Stat(garageDistance(progress.newRoadMiles, useMetric), if (useMetric) "New road km" else "New road mi", Modifier.weight(1f))
+                if (progress == null) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(320.dp)
+                    ) { CircularProgressIndicator(color = GarageAccent) }
+                } else {
+                    LevelBlock(progress)
+                    CarStats(progress, useMetric)
                 }
                 Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
                 Row(
@@ -504,6 +528,16 @@ private fun HeroCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CarStats(progress: GarageCarProgress, useMetric: Boolean) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val unit = if (useMetric) "Km" else "Miles"
+        Stat(garageDistance(progress.miles, useMetric), unit, Modifier.weight(1f))
+        Stat(String.format(Locale.US, "%,d", progress.drives), "Drives", Modifier.weight(1f))
+        Stat(garageDistance(progress.newRoadMiles, useMetric), if (useMetric) "New road km" else "New road mi", Modifier.weight(1f))
     }
 }
 
@@ -786,7 +820,7 @@ private fun BetaTesterCard() {
 }
 
 @Composable
-private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int, onClick: () -> Unit) {
+private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int?, onClick: () -> Unit) {
     Surface(
         color = GaragePanel,
         shape = kudariShape(12.dp),
@@ -807,7 +841,14 @@ private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int, onClick
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Text(if (isRallyUi) "LV $level" else "Lvl. $level", style = GarageLabel, color = GarageAccent, modifier = Modifier.padding(start = 6.dp))
+                if (level != null) {
+                    Text(
+                        if (isRallyUi) "LV $level" else "Lvl. $level",
+                        style = GarageLabel,
+                        color = GarageAccent,
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
+                }
             }
         }
     }
@@ -833,155 +874,287 @@ private fun GarageChip(label: String, selected: Boolean, tag: String, onClick: (
     }
 }
 
-/** Pick a body style, a paint color and a scene, or bring your own picture. */
+/** Pick a ready-made car, or bring one made from the driver's own photo. */
 @Composable
-private fun AddCarDialog(repo: GarageRepository, onDone: () -> Unit, onDismiss: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var body by remember { mutableStateOf(GaragePreset.Body.HATCH) }
-    var paint by remember { mutableStateOf(GaragePreset.Paint.RED) }
-    var background by remember { mutableStateOf(GarageBackground.DEFAULT) }
-    var name by remember { mutableStateOf("") }
-    var working by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    val preset = GaragePreset(body, paint)
-    val art = rememberPresetArt(preset)
-
-    fun finish(result: GarageRepository.AddResult) {
-        working = false
-        message = when (result) {
-            is GarageRepository.AddResult.Added -> null
-            GarageRepository.AddResult.NoPlainBackground ->
-                "That picture doesn't have a plain one-color background to cut the car out of."
-            GarageRepository.AddResult.NoCarFound -> "Kudari couldn't find a car on that background."
-            GarageRepository.AddResult.CouldNotRead -> "Kudari couldn't open that picture."
-        }
-        if (result is GarageRepository.AddResult.Added) onDone()
-    }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
-        if (uri != null) {
-            working = true
-            message = null
-            scope.launch { finish(repo.addCarFromImage(uri, name, background)) }
-        }
-    }
-
+private fun AddCarDialog(repo: GarageRepository, sharedPicture: Uri?, onDone: () -> Unit, onDismiss: () -> Unit) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Surface(color = GarageInk, modifier = Modifier.fillMaxSize()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .testTag("garage_add_dialog"),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+            AddCarForm(repo, sharedPicture, onDone, onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var ownCar by remember { mutableStateOf(false) }
+    var body by remember { mutableStateOf(GaragePreset.Body.HATCH) }
+    var paint by remember { mutableStateOf(GaragePreset.Paint.RED) }
+    var background by remember { mutableStateOf(GarageBackground.DEFAULT) }
+    var name by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var cutOut by remember { mutableStateOf<Bitmap?>(null) }
+    var working by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val preset = GaragePreset(body, paint)
+    val presetArt = rememberPresetArt(preset)
+    val ownArt by produceState<CarArt?>(null, cutOut) {
+        value = withContext(Dispatchers.Default) { cutOut?.toCarArt() }
+    }
+
+    suspend fun useFinished(picture: Uri) {
+        working = true
+        message = null
+        when (val result = repo.cutOut(picture)) {
+            is GarageRepository.CutResult.Ready -> cutOut = result.art
+            GarageRepository.CutResult.NoPlainBackground ->
+                message = "That picture doesn't have a plain one-color background to cut the car out of."
+            GarageRepository.CutResult.NoCarFound -> message = "Kudari couldn't find a car on that background."
+            GarageRepository.CutResult.CouldNotRead -> message = "Kudari couldn't open that picture."
+        }
+        working = false
+    }
+
+    LaunchedEffect(sharedPicture) {
+        if (sharedPicture != null) {
+            ownCar = true
+            useFinished(sharedPicture)
+        }
+    }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) {
+            working = true
+            message = null
+            scope.launch {
+                if (!GeminiHandoff.open(context, uri, description)) message = "Kudari couldn't share that photo."
+                working = false
+            }
+        }
+    }
+    val finishedPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) scope.launch { useFinished(uri) }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .testTag("garage_add_dialog"),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = GarageText)
+            }
+            Text(
+                garageCase("Add a car"),
+                color = GarageText,
+                fontFamily = GarageFont,
+                fontWeight = FontWeight.ExtraBold,
+                fontStyle = GarageSlant,
+                fontSize = 24.sp
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GarageChip("Ready-made", !ownCar, "garage_add_ready") { ownCar = false; message = null }
+            GarageChip("Make my own", ownCar, "garage_add_mine") { ownCar = true; message = null }
+        }
+
+        val showForm = !ownCar || cutOut != null
+        if (showForm) {
+            GarageScene(background, if (ownCar) ownArt else presetArt, Modifier.clip(kudariShape(16.dp)))
+        }
+
+        if (!ownCar) {
+            PresetChoices(body, paint, onBody = { body = it }, onPaint = { paint = it })
+        } else if (cutOut == null) {
+            MakeMyOwnSteps(
+                description = description,
+                onDescription = { description = it.take(80) },
+                enabled = !working,
+                onPhoto = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                onFinished = { finishedPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            )
+        }
+
+        if (showForm) {
+            Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = GarageText)
-                    }
-                    Text(
-                        garageCase("Add a car"),
-                        color = GarageText,
-                        fontFamily = GarageFont,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontStyle = GarageSlant,
-                        fontSize = 24.sp
-                    )
+                GarageBackground.entries.forEach { bg ->
+                    GarageChip(bg.label, bg == background, "garage_add_bg_${bg.key}") { background = bg }
                 }
+            }
 
-                GarageScene(background, art, Modifier.clip(kudariShape(16.dp)))
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(40) },
+                singleLine = true,
+                label = { Text("Name") },
+                placeholder = { Text(if (ownCar) "My car" else preset.defaultName) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("garage_car_name")
+            )
+        }
 
-                Text("Body", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GaragePreset.Body.entries.forEach { b ->
-                        GarageChip(b.label, b == body, "garage_body_${b.key}") { body = b }
-                    }
-                }
+        message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
-                Text("Paint", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    GaragePreset.Paint.entries.forEach { p ->
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color(p.swatch))
-                                .border(3.dp, if (p == paint) GarageText else Color.Transparent, CircleShape)
-                                .clickable { paint = p }
-                                .testTag("garage_paint_${p.key}")
-                        ) {
-                            if (p == paint) Icon(Icons.Rounded.Check, contentDescription = p.label, tint = Color.White)
+        if (showForm) {
+            Button(
+                onClick = {
+                    working = true
+                    message = null
+                    scope.launch {
+                        val art = cutOut
+                        val result = if (ownCar && art != null) {
+                            repo.addOwnCar(art, name, background)
+                        } else {
+                            repo.addPresetCar(preset, name, background)
+                        }
+                        working = false
+                        when (result) {
+                            is GarageRepository.AddResult.Added -> onDone()
+                            GarageRepository.AddResult.CouldNotRead -> message = "Kudari couldn't save that car."
                         }
                     }
+                },
+                enabled = !working,
+                colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
+                shape = kudariShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("garage_add_save")
+            ) {
+                if (working) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = GarageOnAccent)
+                } else {
+                    Text("Add to Garage", fontWeight = FontWeight.Bold)
                 }
-
-                Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    GarageBackground.entries.forEach { bg ->
-                        GarageChip(bg.label, bg == background, "garage_add_bg_${bg.key}") { background = bg }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    singleLine = true,
-                    label = { Text("Name") },
-                    placeholder = { Text(preset.defaultName) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("garage_car_name")
-                )
-
-                message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
-                Button(
-                    onClick = {
-                        working = true
-                        message = null
-                        scope.launch { finish(repo.addPresetCar(preset, name, background)) }
-                    },
-                    enabled = !working,
-                    colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
-                    shape = kudariShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("garage_add_preset")
-                ) {
-                    if (working) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = GarageOnAccent)
-                    } else {
-                        Text("Add to Garage", fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                Text(
-                    "Or use your own picture: a car on a plain one-color background, like the ones the Gemini app makes.",
-                    color = GarageMuted
-                )
-                OutlinedButton(
-                    onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    enabled = !working,
-                    shape = kudariShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("garage_add_own")
-                ) {
-                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = GarageText)
-                    Text("Use my own picture", color = GarageText, modifier = Modifier.padding(start = 8.dp))
-                }
-                Spacer(Modifier.height(12.dp))
             }
+            if (ownCar) {
+                TextButton(onClick = { cutOut = null }, enabled = !working, modifier = Modifier.fillMaxWidth()) {
+                    Text("Use a different picture", color = GarageText)
+                }
+            }
+        } else if (working) {
+            CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally), color = GarageAccent)
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun PresetChoices(
+    body: GaragePreset.Body,
+    paint: GaragePreset.Paint,
+    onBody: (GaragePreset.Body) -> Unit,
+    onPaint: (GaragePreset.Paint) -> Unit
+) {
+    Text("Body", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        GaragePreset.Body.entries.forEach { b ->
+            GarageChip(b.label, b == body, "garage_body_${b.key}") { onBody(b) }
+        }
+    }
+
+    Text("Paint", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        GaragePreset.Paint.entries.forEach { p ->
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(Color(p.swatch))
+                    .border(3.dp, if (p == paint) GarageText else Color.Transparent, CircleShape)
+                    .clickable { onPaint(p) }
+                    .semantics { contentDescription = p.label }
+                    .testTag("garage_paint_${p.key}")
+            ) {
+                if (p == paint) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White)
+            }
+        }
+    }
+}
+
+/** How a photo becomes a Garage car: the driver's own Gemini app draws it, for free. */
+@Composable
+private fun MakeMyOwnSteps(
+    description: String,
+    onDescription: (String) -> Unit,
+    enabled: Boolean,
+    onPhoto: () -> Unit,
+    onFinished: () -> Unit
+) {
+    Text(
+        "Turn a photo of your real car into a Garage car with your own Gemini app. It's free, and Kudari never uploads the photo itself.",
+        color = GarageMuted
+    )
+    MakeMyOwnStep(1, "Say what car it is, then pick a photo. Kudari copies the instructions and opens Gemini with your photo.") {
+        OutlinedTextField(
+            value = description,
+            onValueChange = onDescription,
+            singleLine = true,
+            label = { Text("Your car") },
+            placeholder = { Text("Year, make, model and color") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("garage_own_description")
+        )
+        Button(
+            onClick = onPhoto,
+            enabled = enabled,
+            colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
+            shape = kudariShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("garage_own_photo")
+        ) {
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
+            Text("Pick a photo and open Gemini", modifier = Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
+        }
+    }
+    MakeMyOwnStep(2, "In Gemini, paste the instructions if they aren't there already, and send.")
+    MakeMyOwnStep(3, "Share the finished picture and choose Add to Kudari Garage. Or save it and pick it here.") {
+        OutlinedButton(
+            onClick = onFinished,
+            enabled = enabled,
+            shape = kudariShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("garage_add_own")
+        ) {
+            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = GarageText)
+            Text("Pick the finished picture", color = GarageText, modifier = Modifier.padding(start = 8.dp))
+        }
+    }
+}
+
+@Composable
+private fun MakeMyOwnStep(number: Int, text: String, content: @Composable () -> Unit = {}) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(28.dp)
+                .background(GarageLine, CircleShape)
+        ) { Text(number.toString(), color = GarageText, fontWeight = FontWeight.Bold) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(text, color = GarageText)
+            content()
         }
     }
 }
