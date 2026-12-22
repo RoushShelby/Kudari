@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -922,7 +923,7 @@ internal fun GarageChip(label: String, selected: Boolean, tag: String, checkMark
             .clip(kudariShape(10.dp))
             .background(if (selected) GarageAccent else GaragePanel)
             .border(1.dp, if (selected) GarageAccent else GarageLine, kudariShape(10.dp))
-            .clickable(onClick = onClick)
+            .selectable(selected, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag(tag)
     ) {
