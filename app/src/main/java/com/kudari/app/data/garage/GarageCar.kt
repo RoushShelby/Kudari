@@ -1,5 +1,6 @@
 package com.kudari.app.data.garage
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Insert
@@ -18,7 +19,11 @@ data class GarageCarEntity(
     @PrimaryKey val id: String,
     val name: String,
     val createdAtMs: Long,
-    val updatedAtMs: Long
+    val updatedAtMs: Long,
+    /** The preset it was made from, such as `hatch-red`, or empty for the driver's own image. */
+    @ColumnInfo(defaultValue = "") val presetKey: String = "",
+    /** The scene its card shows: a [GarageBackground] key. */
+    @ColumnInfo(defaultValue = "garage") val backgroundKey: String = GarageBackground.DEFAULT.key
 )
 
 /** Distance and drive count for one car, from the drives linked to it. */
@@ -44,6 +49,9 @@ interface GarageCarDao {
 
     @Query("UPDATE garage_cars SET name = :name, updatedAtMs = :updatedAtMs WHERE id = :id")
     suspend fun renameCar(id: String, name: String, updatedAtMs: Long)
+
+    @Query("UPDATE garage_cars SET backgroundKey = :backgroundKey, updatedAtMs = :updatedAtMs WHERE id = :id")
+    suspend fun setBackground(id: String, backgroundKey: String, updatedAtMs: Long)
 
     @Query("DELETE FROM garage_cars WHERE id = :id")
     suspend fun deleteCar(id: String)

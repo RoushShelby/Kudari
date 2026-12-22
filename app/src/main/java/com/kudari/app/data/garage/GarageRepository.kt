@@ -46,7 +46,7 @@ class GarageRepository(context: Context) {
     fun markerFile(carId: String): File = File(carDir(carId), MARKER_FILE)
 
     /** Cuts the car out of [uri], saves it as a new Garage car, and makes it the car being driven. */
-    suspend fun addCarFromImage(uri: Uri, name: String): AddResult = withContext(Dispatchers.IO) {
+    suspend fun addCarFromImage(uri: Uri, name: String, background: GarageBackground = GarageBackground.DEFAULT): AddResult = withContext(Dispatchers.IO) {
         try {
             val source = decode(uri) ?: return@withContext AddResult.CouldNotRead
             val w = source.width
@@ -62,30 +62,7 @@ class GarageRepository(context: Context) {
                 }
             }
             val art = Bitmap.createBitmap(cut.pixels, cut.width, cut.height, Bitmap.Config.ARGB_8888)
-            val id = UUID.randomUUID().toString()
-            val dir = carDir(id).apply { mkdirs() }
-            val scaledArt = scaleToFit(art, MAX_ART_PX)
-            writePng(scaledArt, File(dir, ART_FILE))
-            val marker = squareMarker(art, MARKER_PX)
-            writePng(marker, File(dir, MARKER_FILE))
-            if (scaledArt !== art) scaledArt.recycle()
-            art.recycle()
-            marker.recycle()
-
-            val now = System.currentTimeMillis()
-            val car = GarageCarEntity(
-                id = id,
-                name = cleanName(name),
-                createdAtMs = now,
-                updatedAtMs = now
-            )
-            dao.upsertCar(car)
-            if (GarageStore.NEW_CAR_BECOMES_MARKER) {
-                store.activeCarId = id
-                store.markerMode = MapMarkerMode.CAR
-            }
-            GarageMarker.reload(appContext)
-            AddResult.Added(car)
+            saveCar(art, name, presetKey = "", background = background)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -95,6 +72,59 @@ class GarageRepository(context: Context) {
             Log.w(TAG, "Garage image too large")
             AddResult.CouldNotRead
         }
+    }
+
+    /** Adds a ready-made car from the app's preset pictures and makes it the car being driven. */
+    suspend fun addPresetCar(preset: GaragePreset, name: String, background: GarageBackground): AddResult =
+        withContext(Dispatchers.IO) {
+            try {
+                val art = appContext.assets.open(preset.assetPath).use { BitmapFactory.decodeStream(it) }
+                    ?: return@withContext AddResult.CouldNotRead
+                saveCar(art, name.ifBlank { preset.defaultName }, preset.key, background)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not add a preset car: ${e.message}")
+                AddResult.CouldNotRead
+            }
+        }
+
+    /** Writes the car's pictures and its row, then makes it the car being driven. */
+    private suspend fun saveCar(
+        art: Bitmap,
+        name: String,
+        presetKey: String,
+        background: GarageBackground
+    ): AddResult {
+        val id = UUID.randomUUID().toString()
+        val dir = carDir(id).apply { mkdirs() }
+        val scaledArt = scaleToFit(art, MAX_ART_PX)
+        writePng(scaledArt, File(dir, ART_FILE))
+        val marker = squareMarker(art, MARKER_PX)
+        writePng(marker, File(dir, MARKER_FILE))
+        if (scaledArt !== art) scaledArt.recycle()
+        art.recycle()
+        marker.recycle()
+        val now = System.currentTimeMillis()
+        val car = GarageCarEntity(
+            id = id,
+            name = cleanName(name),
+            createdAtMs = now,
+            updatedAtMs = now,
+            presetKey = presetKey,
+            backgroundKey = background.key
+        )
+        dao.upsertCar(car)
+        if (GarageStore.NEW_CAR_BECOMES_MARKER) {
+            store.activeCarId = id
+            store.markerMode = MapMarkerMode.CAR
+        }
+        GarageMarker.reload(appContext)
+        return AddResult.Added(car)
+    }
+
+    suspend fun setBackground(id: String, background: GarageBackground) = withContext(Dispatchers.IO) {
+        dao.setBackground(id, background.key, System.currentTimeMillis())
     }
 
     suspend fun renameCar(id: String, name: String) = withContext(Dispatchers.IO) {
