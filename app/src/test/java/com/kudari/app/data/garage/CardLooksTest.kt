@@ -1,0 +1,108 @@
+package com.kudari.app.data.garage
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class CardLooksTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+
+    private fun reread(json: JSONObject) = JSONObject(json.toString())
+
+    @Test fun looksComeBackTheWayTheyWereSaved() {
+        val layout = GarageLayout()
+            .with(GarageCarPart.NEW_ROADS, false)
+            .with(GarageSection.MAP_MARKER, false)
+            .moved(GarageSection.FRIENDS, -1)
+        assertEquals(layout, GarageLayout.fromJson(reread(layout.toJson())))
+
+        val card = CarCardStyle(listOf(CardStat.DRIVES), CardScheme.BLUE, CardFinish.FOIL)
+        assertEquals(card, CarCardStyle.fromJson(reread(card.toJson())))
+        assertEquals(CarCardStyle(), CarCardStyle.fromJson(reread(CarCardStyle().toJson())))
+        val noStats = CarCardStyle(stats = emptyList())
+        assertEquals(noStats, CarCardStyle.fromJson(reread(noStats.toJson())))
+
+        val drive = DriveCardLook(
+            style = ShareCardStyle.RALLY, dark = false, background = DriveCardBackground.CARBON,
+            scheme = CardScheme.GREEN, finish = CardFinish.HOLO, showRoute = false, showDate = false,
+            showCar = true, showHandle = true
+        ).toggled(DriveStat.TIME)
+        assertEquals(drive, DriveCardLook.fromJson(reread(drive.toJson())))
+        assertNull(DriveCardLook.fromJson(reread(DriveCardLook().toJson())).dark)
+    }
+
+    @Test fun namesFromANewerKudariAreSkipped() {
+        val json = JSONObject("""{"order":["FRIENDS","TROPHIES"],"hiddenParts":["PAINT"],"hiddenSections":["ADD_CAR"]}""")
+        val layout = GarageLayout.fromJson(json)
+        assertEquals(GarageSection.FRIENDS, layout.order.first())
+        assertEquals(GarageSection.entries.toSet(), layout.order.toSet())
+        assertEquals(GarageSection.entries.size, layout.order.size)
+        assertTrue(layout.hiddenParts.isEmpty())
+        assertTrue(GarageSection.ADD_CAR in layout.shownSections)
+        assertEquals(DriveCardLook(), DriveCardLook.fromJson(JSONObject("""{"style":"X","finish":"gold leaf","scheme":"plaid"}""")))
+    }
+
+    @Test fun addACarCannotBeHidden() {
+        assertTrue(GarageSection.ADD_CAR in GarageLayout().with(GarageSection.ADD_CAR, false).shownSections)
+        assertFalse(GarageSection.FRIENDS in GarageLayout().with(GarageSection.FRIENDS, false).shownSections)
+    }
+
+    @Test fun sectionsStopAtTheEnds() {
+        val layout = GarageLayout()
+        assertEquals(layout, layout.moved(layout.order.first(), -1))
+        assertEquals(layout, layout.moved(layout.order.last(), 1))
+        assertEquals(layout.order[1], layout.moved(layout.order[0], 1).order[0])
+    }
+
+    @Test fun eachLayoutKeepsItsOwnStats() {
+        val look = DriveCardLook(style = ShareCardStyle.ROUTE).toggled(DriveStat.TIME).toggled(DriveStat.PEAK_G)
+        assertEquals(listOf(DriveStat.DISTANCE, DriveStat.TOP_SPEED, DriveStat.PEAK_G), look.shownStats)
+        assertEquals(ShareCardStyle.STATS.defaultStats, look.copy(style = ShareCardStyle.STATS).shownStats)
+    }
+
+    @Test fun shinyFinishesHaveToBeUnlocked() {
+        val look = DriveCardLook(finish = CardFinish.HOLO)
+        assertEquals(CardFinish.PLAIN, look.finishAt(CardFinish.FOIL.fromLevel - 1))
+        assertEquals(CardFinish.FOIL, look.finishAt(CardFinish.HOLO.fromLevel - 1))
+        assertEquals(CardFinish.HOLO, look.finishAt(CardFinish.HOLO.fromLevel))
+        assertEquals(CardFinish.PLAIN, DriveCardLook().finishAt(GarageXp.MAX_LEVEL))
+    }
+
+    @Test fun aFriendGetsTheCardTheWayItsOwnerStyledIt() {
+        val style = CarCardStyle(listOf(CardStat.NEW_ROAD, CardStat.DRIVES), CardScheme.PURPLE, CardFinish.PLAIN)
+        val car = GarageCarEntity("car-1", "Coupe", 1, 1, "coupe-blue", "rally")
+        val mine = FriendCard.of(car, GarageXp.EMPTY.copy(drives = 7), "Sam", false, null, style)
+        val theirs = (FriendCardCode.decode(FriendCardCode.encodeCard(mine)) as FriendCardCode.Scan.Card).card
+        assertEquals(mine, theirs)
+        assertEquals(listOf(CardStat.NEW_ROAD, CardStat.DRIVES), theirs.stats.map { it.stat })
+        assertEquals(0xC084FC, theirs.accentRgb)
+        assertEquals(CardFinish.PLAIN, theirs.finish)
+    }
+
+    @Test fun aBackupDoesNotReplaceLooksChangedOnThisPhone() {
+        context.getSharedPreferences(GarageStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        val store = GarageStore(context)
+        assertEquals(0, store.looksJson().length())
+        store.carCardStyle = CarCardStyle(scheme = CardScheme.RED)
+        store.driveCardLook = DriveCardLook(scheme = CardScheme.GOLD)
+        val backup = reread(store.looksJson())
+
+        context.getSharedPreferences(GarageStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        store.driveCardLook = DriveCardLook(scheme = CardScheme.BLUE)
+        store.restoreLooks(backup)
+        assertEquals(CardScheme.RED, store.carCardStyle.scheme)
+        assertEquals(CardScheme.BLUE, store.driveCardLook.scheme)
+        store.restoreLooks(null)
+        assertEquals(GarageLayout(), store.layout)
+    }
+}

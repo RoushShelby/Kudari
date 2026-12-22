@@ -4,10 +4,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -16,22 +19,28 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -39,124 +48,349 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
-import com.kudari.app.ui.theme.kudariShape
+import androidx.core.graphics.ColorUtils
+import com.kudari.app.AppContainer
+import com.kudari.app.data.garage.CardFinish
+import com.kudari.app.data.garage.CardScheme
+import com.kudari.app.data.garage.DriveCardBackground
+import com.kudari.app.data.garage.DriveCardCar
+import com.kudari.app.data.garage.DriveCardLook
+import com.kudari.app.data.garage.DriveStat
+import com.kudari.app.data.garage.GarageRepository
+import com.kudari.app.data.garage.ShareCardStyle
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.Timestamp
 import com.kudari.app.model.UnitFormatter
+import com.kudari.app.ui.theme.kudariShape
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-
-/** Looks for the shareable trip card. */
-enum class ShareCardStyle(val label: String) {
-    STATS("Full stats"),
-    ROUTE("Route"),
-    RALLY("Rally timing"),
-    MINIMAL("Minimal")
-}
+import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * Draws a trip card as a 1080 x 1350 image (a portrait post), in light or dark, in one of the
- * [ShareCardStyle] looks. Plain Android canvas drawing, so it renders off screen at full size.
+ * Draws a trip card as a 1080 x 1350 image (a portrait post), the way the driver set it up in their
+ * [DriveCardLook]. Plain Android canvas drawing, so it renders off screen at full size.
  */
 object TripCardRenderer {
     const val WIDTH = 1080
     const val HEIGHT = 1350
 
+    private const val LEFT = 72f
+    private const val RIGHT = WIDTH - 72f
+
     private data class Palette(
         val bg: Int, val bg2: Int, val card: Int, val ink: Int, val muted: Int, val line: Int, val accent: Int
     )
 
-    private fun palette(dark: Boolean) = if (dark) {
-        Palette(0xFF0B0F17.toInt(), 0xFF151B28.toInt(), 0xFF161D2B.toInt(), 0xFFF5F7FA.toInt(), 0xFF97A3B6.toInt(), 0xFF283245.toInt(), 0xFFFF7A3D.toInt())
-    } else {
-        Palette(0xFFF7F7F5.toInt(), 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0xFF111827.toInt(), 0xFF6B7280.toInt(), 0xFFE5E7EB.toInt(), 0xFFE85D1F.toInt())
+    private fun palette(dark: Boolean, scheme: CardScheme): Palette {
+        val base = if (dark) {
+            Palette(0xFF0B0F17.toInt(), 0xFF151B28.toInt(), 0xFF161D2B.toInt(), 0xFFF5F7FA.toInt(), 0xFF97A3B6.toInt(), 0xFF283245.toInt(), 0)
+        } else {
+            Palette(0xFFF7F7F5.toInt(), 0xFFFFFFFF.toInt(), 0xFFFFFFFF.toInt(), 0xFF111827.toInt(), 0xFF6B7280.toInt(), 0xFFE5E7EB.toInt(), 0)
+        }
+        val accent = (if (dark) scheme.onDark else scheme.onLight).toInt()
+        // Orange is Kudari's own look. The other schemes also color the card itself a little.
+        if (scheme == CardScheme.ORANGE) return base.copy(accent = accent)
+        return base.copy(
+            bg = ColorUtils.blendARGB(base.bg, accent, if (dark) 0.05f else 0.04f),
+            bg2 = ColorUtils.blendARGB(base.bg2, accent, if (dark) 0.16f else 0.10f),
+            card = ColorUtils.blendARGB(base.card, accent, if (dark) 0.10f else 0.03f),
+            line = ColorUtils.blendARGB(base.line, accent, 0.25f),
+            accent = accent
+        )
     }
 
-    fun render(trip: DriveTrip, style: ShareCardStyle, dark: Boolean, useMetric: Boolean): Bitmap {
+    /**
+     * [car] is the car the drive was driven in; its level decides whether a foil or holofoil finish
+     * is drawn. [scene] is the picture of the look's background, when it has one. [handle] is the
+     * driver's social media handle, drawn only when the look shows it.
+     */
+    fun render(
+        trip: DriveTrip,
+        look: DriveCardLook,
+        dark: Boolean,
+        useMetric: Boolean,
+        car: DriveCardCar? = null,
+        scene: Bitmap? = null,
+        handle: String? = null
+    ): Bitmap {
         val bmp = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val p = palette(dark)
+        val base = palette(dark, look.scheme)
+        // The small gray words need to stand out more on a pattern, a picture or a holofoil.
+        val busy = look.background != DriveCardBackground.PLAIN || look.finishAt(car?.level ?: 1) == CardFinish.HOLO
+        val p = if (busy) base.copy(muted = ColorUtils.blendARGB(base.muted, base.ink, 0.5f)) else base
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.shader = LinearGradient(0f, 0f, 0f, HEIGHT.toFloat(), p.bg, p.bg2, Shader.TileMode.CLAMP)
-        c.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
-        paint.shader = null
+        drawBackground(c, look.background, scene, p, dark)
 
         val bold = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         val mono = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        val date = (trip.createdAt ?: trip.updatedAt ?: Timestamp.now()).toDate()
-        val dateText = SimpleDateFormat("EEE, MMM d yyyy · h:mm a", Locale.US).format(date)
-        val title = trip.title.ifBlank { "Drive" }
-        val unit = UnitFormatter.speedUnit(useMetric)
+        val hasRoute = look.showRoute || look.style == ShareCardStyle.ROUTE
+        val carArt = car?.art?.takeIf { look.showCar }
 
-        // Header: brand, title and date.
-        text(c, "KUDARI", 72f, 110f, 34f, p.accent, bold, letterSpacing = 0.25f)
-        text(c, ellipsize(title, 30), 72f, 180f, 56f, p.ink, bold)
-        text(c, dateText, 72f, 232f, 30f, p.muted, Typeface.DEFAULT)
+        // Header: brand, title and date, with the car on the right when the route has the big spot.
+        val headerEnd = if (carArt != null && hasRoute) {
+            drawCar(c, carArt, RectF(730f, 50f, RIGHT, 250f))
+            710f
+        } else {
+            RIGHT
+        }
+        text(c, "KUDARI", LEFT, 110f, 34f, p.accent, bold, letterSpacing = 0.25f)
+        text(c, fitted(trip.title.ifBlank { "Drive" }, headerEnd - LEFT, 56f, bold), LEFT, 180f, 56f, p.ink, bold)
+        if (look.showDate) {
+            val date = (trip.createdAt ?: trip.updatedAt ?: Timestamp.now()).toDate()
+            val dateText = SimpleDateFormat("EEE, MMM d yyyy · h:mm a", Locale.US).format(date)
+            text(c, dateText, LEFT, 232f, 30f, p.muted, Typeface.DEFAULT)
+        }
 
-        val distance = UnitFormatter.formatDistance(trip.distanceMeters, useMetric)
-        val duration = UnitFormatter.formatDuration(trip.durationSeconds)
-        val maxSpeed = "${UnitFormatter.formatSpeedInt(trip.maxSpeedMph, useMetric)} $unit"
-        val avgSpeed = "${UnitFormatter.formatSpeedInt(trip.avgSpeedMph, useMetric)} $unit"
-        val maxG = String.format(Locale.US, "%.2f g", UnitFormatter.ms2ToG(trip.maxAccelerationMs2))
+        val stats = look.shownStats
+        val value = { stat: DriveStat -> statValue(stat, trip, useMetric) }
 
-        when (style) {
+        /** The middle of the card: the route, or the car standing there instead. */
+        fun picture(area: RectF, boxed: Boolean) {
+            when {
+                hasRoute -> drawRoute(c, trip, area, p, dark, boxed)
+                carArt != null -> drawCar(c, carArt, area)
+            }
+        }
+        val hasPicture = hasRoute || carArt != null
+
+        when (look.style) {
             ShareCardStyle.STATS -> {
-                drawRoute(c, trip, RectF(72f, 280f, WIDTH - 72f, 760f), p, dark, boxed = true)
-                val stats = listOf(
-                    "DISTANCE" to distance, "TIME" to duration, "TOP SPEED" to maxSpeed,
-                    "AVG SPEED" to avgSpeed, "PEAK G" to maxG,
-                    "ALERTS" to trip.speedLimitViolations.toString()
-                )
-                grid(c, stats, RectF(72f, 800f, WIDTH - 72f, 1220f), 3, p, bold)
+                val rows = (stats.size + 2) / 3
+                if (hasPicture) {
+                    val gridTop = 1220f - rows * 210f
+                    picture(RectF(LEFT, 280f, RIGHT, if (rows > 0) gridTop - 40f else 1220f), boxed = true)
+                    grid(c, stats.map { it.label to value(it) }, RectF(LEFT, gridTop, RIGHT, 1220f), p, bold)
+                } else {
+                    val half = rows * 150f
+                    grid(c, stats.map { it.label to value(it) }, RectF(LEFT, 750f - half, RIGHT, 750f + half), p, bold)
+                }
             }
             ShareCardStyle.ROUTE -> {
-                drawRoute(c, trip, RectF(40f, 270f, WIDTH - 40f, 1100f), p, dark, boxed = false)
-                grid(c, listOf("DISTANCE" to distance, "TIME" to duration, "TOP SPEED" to maxSpeed), RectF(72f, 1110f, WIDTH - 72f, 1250f), 3, p, bold)
+                val gridTop = 1250f - (stats.size + 2) / 3 * 140f
+                picture(RectF(40f, 270f, WIDTH - 40f, gridTop - 10f), boxed = false)
+                grid(c, stats.map { it.label to value(it) }, RectF(LEFT, gridTop, RIGHT, 1250f), p, bold)
             }
             ShareCardStyle.RALLY -> {
-                // Timing board: stage time huge, then splits-like rows.
-                val board = RectF(72f, 290f, WIDTH - 72f, 640f)
-                paint.color = if (dark) 0xFF000000.toInt() else 0xFF111827.toInt()
-                c.drawRoundRect(board, 18f, 18f, paint)
-                paint.color = p.accent
-                c.drawRect(board.left, board.top, board.left + 220f, board.top + 14f, paint)
-                c.drawRect(board.left + 240f, board.top, board.left + 300f, board.top + 14f, paint)
-                text(c, "STAGE TIME", board.left + 40f, board.top + 90f, 32f, 0xFFB8C0CC.toInt(), bold, letterSpacing = 0.2f)
-                text(c, timing(trip.durationSeconds), board.left + 40f, board.top + 260f, 170f, 0xFFFFC21A.toInt(), mono)
-                drawRoute(c, trip, RectF(72f, 680f, WIDTH - 72f, 960f), p, dark, boxed = true)
-                rows(c, listOf("Distance" to distance, "Top speed" to maxSpeed, "Average" to avgSpeed, "Peak g" to maxG), 72f, 1010f, p, bold, mono)
+                // Timing board: the first stat huge, then splits-like rows.
+                var top = 290f
+                stats.firstOrNull()?.let { first ->
+                    val board = RectF(LEFT, 290f, RIGHT, 640f)
+                    paint.color = if (dark) 0xFF000000.toInt() else 0xFF111827.toInt()
+                    c.drawRoundRect(board, 18f, 18f, paint)
+                    paint.color = p.accent
+                    c.drawRect(board.left, board.top, board.left + 220f, board.top + 14f, paint)
+                    c.drawRect(board.left + 240f, board.top, board.left + 300f, board.top + 14f, paint)
+                    val isTime = first == DriveStat.TIME
+                    val label = if (isTime) "STAGE TIME" else first.label.uppercase(Locale.US)
+                    val big = if (isTime) timing(trip.durationSeconds) else value(first)
+                    val bigColor = if (look.scheme == CardScheme.ORANGE) 0xFFFFC21A else look.scheme.onDark
+                    text(c, label, board.left + 40f, board.top + 90f, 32f, 0xFFB8C0CC.toInt(), bold, letterSpacing = 0.2f)
+                    text(c, big, board.left + 40f, board.top + 260f, sizeToFit(big, board.width() - 80f, 170f, mono), bigColor.toInt(), mono)
+                    top = 680f
+                }
+                val rest = stats.drop(1)
+                // With nothing in between, the rows follow right under the board.
+                val rowsTop = if (hasPicture) 1258f - rest.size * 62f else top + 60f
+                picture(RectF(LEFT, top, RIGHT, if (rest.isEmpty()) 1220f else rowsTop - 50f), boxed = true)
+                rows(c, rest.map { it.label to value(it) }, LEFT, rowsTop, p, bold, mono)
             }
             ShareCardStyle.MINIMAL -> {
-                text(c, distance, 72f, 520f, 150f, p.ink, bold)
-                text(c, "in $duration", 72f, 600f, 48f, p.muted, Typeface.DEFAULT)
-                drawRoute(c, trip, RectF(72f, 680f, WIDTH - 72f, 1180f), p, dark, boxed = false)
-                text(c, "Top $maxSpeed  ·  Avg $avgSpeed", 72f, 1250f, 36f, p.muted, Typeface.DEFAULT)
+                val first = stats.firstOrNull()
+                var rest = stats.drop(1)
+                if (first != null) {
+                    if (first != DriveStat.DISTANCE) {
+                        text(c, first.label.uppercase(Locale.US), LEFT, 370f, 32f, p.muted, bold, letterSpacing = 0.12f)
+                    }
+                    text(c, value(first), LEFT, 520f, sizeToFit(value(first), RIGHT - LEFT, 150f, bold), p.ink, bold)
+                    rest.firstOrNull()?.let { second ->
+                        val line = if (first == DriveStat.DISTANCE && second == DriveStat.TIME) "in ${value(second)}" else phrase(second, value(second))
+                        text(c, line, LEFT, 600f, 48f, p.muted, Typeface.DEFAULT)
+                        rest = rest.drop(1)
+                    }
+                }
+                picture(RectF(LEFT, if (first == null) 300f else 680f, RIGHT, 1180f), boxed = false)
+                val line = rest.joinToString("  ·  ") { phrase(it, value(it)) }
+                text(c, line, LEFT, 1250f, sizeToFit(line, RIGHT - LEFT, 36f, Typeface.DEFAULT), p.muted, Typeface.DEFAULT)
             }
         }
 
         // Footer
         paint.color = p.line
-        c.drawRect(72f, HEIGHT - 70f, WIDTH - 72f, HEIGHT - 68f, paint)
-        text(c, "Recorded with Kudari", 72f, HEIGHT - 28f, 26f, p.muted, Typeface.DEFAULT)
+        c.drawRect(LEFT, HEIGHT - 70f, RIGHT, HEIGHT - 68f, paint)
+        val footer = listOfNotNull(
+            handle?.takeIf { look.showHandle },
+            car?.takeIf { look.showCar }?.let { "${it.name} · Lvl ${it.level}" }
+        )
+        // KUDARI is already at the top, so its line makes room when both others are there.
+        val left = if (footer.size == 2) footer[0] else "Recorded with Kudari"
+        val half = (RIGHT - LEFT) / 2 - 12f
+        text(c, fitted(left, half, 26f, Typeface.DEFAULT), LEFT, HEIGHT - 28f, 26f, p.muted, Typeface.DEFAULT)
+        footer.lastOrNull()?.let {
+            text(c, fitted(it, half, 26f, Typeface.DEFAULT), RIGHT, HEIGHT - 28f, 26f, p.muted, Typeface.DEFAULT, align = Paint.Align.RIGHT)
+        }
+        drawFinish(c, look.finishAt(car?.level ?: 1), p, dark)
         return bmp
+    }
+
+    private fun statValue(stat: DriveStat, trip: DriveTrip, useMetric: Boolean): String {
+        val unit = UnitFormatter.speedUnit(useMetric)
+        return when (stat) {
+            DriveStat.DISTANCE -> UnitFormatter.formatDistance(trip.distanceMeters, useMetric)
+            DriveStat.TIME -> UnitFormatter.formatDuration(trip.durationSeconds)
+            DriveStat.TOP_SPEED -> "${UnitFormatter.formatSpeedInt(trip.maxSpeedMph, useMetric)} $unit"
+            DriveStat.AVG_SPEED -> "${UnitFormatter.formatSpeedInt(trip.avgSpeedMph, useMetric)} $unit"
+            DriveStat.PEAK_G -> String.format(Locale.US, "%.2f g", UnitFormatter.ms2ToG(trip.maxAccelerationMs2))
+            DriveStat.ALERTS -> trip.speedLimitViolations.toString()
+        }
+    }
+
+    /** A stat as it reads in a line of text. */
+    private fun phrase(stat: DriveStat, value: String): String = when (stat) {
+        DriveStat.DISTANCE, DriveStat.TIME -> value
+        DriveStat.TOP_SPEED -> "Top $value"
+        DriveStat.AVG_SPEED -> "Avg $value"
+        DriveStat.PEAK_G -> "Peak $value"
+        DriveStat.ALERTS -> if (value == "1") "1 alert" else "$value alerts"
+    }
+
+    private fun drawBackground(c: Canvas, background: DriveCardBackground, scene: Bitmap?, p: Palette, dark: Boolean) {
+        val w = WIDTH.toFloat()
+        val h = HEIGHT.toFloat()
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        paint.shader = LinearGradient(0f, 0f, 0f, h, p.bg, p.bg2, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, w, h, paint)
+        paint.shader = null
+        when (background) {
+            DriveCardBackground.PLAIN -> Unit
+            DriveCardBackground.CARBON -> {
+                // A twill weave: each strand passes over two others, one step further along every row.
+                val cell = 18f
+                for (row in 0..(h / cell).toInt()) for (col in 0..(w / cell).toInt()) {
+                    val over = (row + col) % 4 < 2
+                    paint.color = ColorUtils.setAlphaComponent(p.line, if (over) 150 else 45)
+                    c.drawRect(col * cell + 1f, row * cell + 1f, (col + 1) * cell - 1f, (row + 1) * cell - 1f, paint)
+                }
+            }
+            DriveCardBackground.CONTOURS -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 3f
+                paint.color = p.line
+                for ((cx, cy) in listOf(850f to 230f, 170f to 1130f)) for (ring in 1..13) {
+                    val line = Path()
+                    for (step in 0..120) {
+                        val a = step / 120.0 * 2 * Math.PI
+                        val r = ring * 62f * (1 + 0.16 * sin(a * 3 + ring * 0.22) + 0.08 * sin(a * 5 - ring * 0.35)).toFloat()
+                        val x = cx + r * cos(a).toFloat()
+                        val y = cy + r * sin(a).toFloat() * 0.8f
+                        if (step == 0) line.moveTo(x, y) else line.lineTo(x, y)
+                    }
+                    line.close()
+                    c.drawPath(line, paint)
+                }
+            }
+            DriveCardBackground.CHECKERED -> {
+                // A flag that fades out toward the middle, where the numbers are.
+                val cell = 90f
+                for (row in 0 until (h / cell).toInt()) for (col in 0 until (w / cell).toInt()) {
+                    if ((row + col) % 2 != 0) continue
+                    val edge = abs((row + 0.5f) * cell - h / 2) / (h / 2)
+                    paint.color = ColorUtils.setAlphaComponent(p.line, (30 + 200 * edge * edge).toInt())
+                    c.drawRect(col * cell, row * cell, (col + 1) * cell, (row + 1) * cell, paint)
+                }
+            }
+            else -> if (scene != null) {
+                val scale = max(w / scene.width, h / scene.height)
+                val sw = scene.width * scale
+                val sh = scene.height * scale
+                c.drawBitmap(scene, null, RectF((w - sw) / 2, (h - sh) / 2, (w + sw) / 2, (h + sh) / 2), paint)
+                // Toned down, so the words stay readable on top of it.
+                paint.color = ColorUtils.setAlphaComponent(p.bg, if (dark) 175 else 200)
+                c.drawRect(0f, 0f, w, h, paint)
+            }
+        }
+    }
+
+    /** A see-through car picture, as big as fits in [area], standing on its bottom edge. */
+    private fun drawCar(c: Canvas, art: Bitmap, area: RectF) {
+        val scale = min(area.width() / art.width, area.height() / art.height)
+        val w = art.width * scale
+        val h = art.height * scale
+        val left = area.centerX() - w / 2
+        c.drawBitmap(art, null, RectF(left, area.bottom - h, left + w, area.bottom), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    }
+
+    /** A shiny frame, and light (foil) or a rainbow (holofoil) over the whole card. */
+    private fun drawFinish(c: Canvas, finish: CardFinish, p: Palette, dark: Boolean) {
+        if (finish == CardFinish.PLAIN) return
+        val w = WIDTH.toFloat()
+        val h = HEIGHT.toFloat()
+        val rainbow = intArrayOf(
+            0xFFFF3D81.toInt(), 0xFFFFB03A.toInt(), 0xFFE9FF4D.toInt(), 0xFF3DFFA2.toInt(),
+            0xFF3DC8FF.toInt(), 0xFF8A5CFF.toInt(), 0xFFFF3D81.toInt()
+        )
+        val white = 0xFFFFFFFF.toInt()
+        val holo = finish == CardFinish.HOLO
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        // Light can't be added to a white card, so there the finish is a tint instead.
+        paint.xfermode = PorterDuffXfermode(if (dark) PorterDuff.Mode.SCREEN else PorterDuff.Mode.MULTIPLY)
+        if (holo) {
+            val tints = IntArray(rainbow.size) {
+                if (dark) ColorUtils.blendARGB(0xFF000000.toInt(), rainbow[it], 0.18f) else ColorUtils.blendARGB(white, rainbow[it], 0.24f)
+            }
+            paint.shader = LinearGradient(0f, 0f, w * 0.75f, h * 0.55f, tints, null, Shader.TileMode.REPEAT)
+            c.drawRect(0f, 0f, w, h, paint)
+        }
+        val none = if (dark) 0xFF000000.toInt() else white
+        val soft = if (dark) 0xFF1C1C1F.toInt() else 0xFFECECEF.toInt()
+        val strong = if (dark) 0xFF4A4A50.toInt() else 0xFFD3D3DA.toInt()
+        paint.shader = LinearGradient(
+            0f, 0f, w, h * 0.6f,
+            intArrayOf(none, soft, strong, soft, none, none, soft, none),
+            floatArrayOf(0.1f, 0.3f, 0.36f, 0.42f, 0.6f, 0.72f, 0.78f, 0.84f),
+            Shader.TileMode.CLAMP
+        )
+        c.drawRect(0f, 0f, w, h, paint)
+
+        paint.xfermode = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 14f
+        val shine = ColorUtils.blendARGB(p.accent, white, 0.65f)
+        val shade = ColorUtils.blendARGB(p.accent, 0xFF000000.toInt(), 0.35f)
+        paint.shader = LinearGradient(
+            0f, 0f, w, h,
+            if (holo) rainbow else intArrayOf(p.accent, shine, shade, p.accent, shine, p.accent, shade),
+            null, Shader.TileMode.CLAMP
+        )
+        c.drawRect(7f, 7f, w - 7f, h - 7f, paint)
     }
 
     private fun timing(seconds: Long): String {
@@ -166,7 +400,25 @@ object TripCardRenderer {
         return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s) else String.format(Locale.US, "%d:%02d", m, s)
     }
 
-    private fun ellipsize(s: String, max: Int) = if (s.length <= max) s else s.take(max - 1) + "…"
+    private fun widthOf(s: String, size: Float, tf: Typeface): Float = Paint(Paint.ANTI_ALIAS_FLAG).run {
+        textSize = size
+        typeface = tf
+        measureText(s)
+    }
+
+    /** [s], cut short with a … when it is wider than [width]. */
+    private fun fitted(s: String, width: Float, size: Float, tf: Typeface): String {
+        if (widthOf(s, size, tf) <= width) return s
+        var end = s.length
+        while (end > 0 && widthOf(s.take(end).trimEnd() + "…", size, tf) > width) end--
+        // Never half of an emoji.
+        if (end > 0 && s[end - 1].isHighSurrogate()) end--
+        return s.take(end).trimEnd() + "…"
+    }
+
+    /** [size], or as small as it takes for [s] to fit in [width]. */
+    private fun sizeToFit(s: String, width: Float, size: Float, tf: Typeface): Float =
+        size * min(1f, width / widthOf(s, size, tf).coerceAtLeast(1f))
 
     private fun text(
         c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int, tf: Typeface,
@@ -181,25 +433,29 @@ object TripCardRenderer {
         c.drawText(s, x, y, paint)
     }
 
-    private fun grid(c: Canvas, stats: List<Pair<String, String>>, area: RectF, cols: Int, p: Palette, bold: Typeface) {
-        val rows = (stats.size + cols - 1) / cols
-        val cellW = area.width() / cols
-        val cellH = area.height() / rows
+    /** Up to three stats a row; a shorter row gets wider boxes. */
+    private fun grid(c: Canvas, stats: List<Pair<String, String>>, area: RectF, p: Palette, bold: Typeface) {
+        if (stats.isEmpty()) return
+        // Four look better as two and two.
+        val lines = stats.chunked(if (stats.size == 4) 2 else 3)
+        val cellH = area.height() / lines.size
+        val low = cellH < 170f
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        stats.forEachIndexed { i, (label, value) ->
-            val col = i % cols
-            val row = i / cols
-            val r = RectF(area.left + col * cellW + 8f, area.top + row * cellH + 8f, area.left + (col + 1) * cellW - 8f, area.top + (row + 1) * cellH - 8f)
-            paint.color = p.card
-            paint.style = Paint.Style.FILL
-            c.drawRoundRect(r, 24f, 24f, paint)
-            paint.color = p.line
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 2f
-            c.drawRoundRect(r, 24f, 24f, paint)
-            text(c, label, r.left + 28f, r.top + 56f, 26f, p.muted, bold, letterSpacing = 0.12f)
-            val size = if (value.length > 8) 46f else 58f
-            text(c, value, r.left + 28f, r.bottom - 40f, size, p.ink, bold)
+        lines.forEachIndexed { row, line ->
+            val cellW = area.width() / line.size
+            line.forEachIndexed { col, (label, value) ->
+                val r = RectF(area.left + col * cellW + 8f, area.top + row * cellH + 8f, area.left + (col + 1) * cellW - 8f, area.top + (row + 1) * cellH - 8f)
+                paint.color = p.card
+                paint.style = Paint.Style.FILL
+                c.drawRoundRect(r, 24f, 24f, paint)
+                paint.color = p.line
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2f
+                c.drawRoundRect(r, 24f, 24f, paint)
+                text(c, label.uppercase(Locale.US), r.left + 28f, r.top + if (low) 42f else 56f, if (low) 22f else 26f, p.muted, bold, letterSpacing = 0.12f)
+                val size = sizeToFit(value, r.width() - 56f, if (low) 46f else 58f, bold)
+                text(c, value, r.left + 28f, r.bottom - if (low) 24f else 40f, size, p.ink, bold)
+            }
         }
     }
 
@@ -235,7 +491,7 @@ object TripCardRenderer {
         val maxLat = pts.maxOf { it.lat }
         val minLng = pts.minOf { it.lng }
         val maxLng = pts.maxOf { it.lng }
-        val cosLat = kotlin.math.cos(Math.toRadians((minLat + maxLat) / 2.0))
+        val cosLat = cos(Math.toRadians((minLat + maxLat) / 2.0))
         val w = max((maxLng - minLng) * cosLat, 1e-6)
         val h = max(maxLat - minLat, 1e-6)
         val inset = 48f
@@ -346,7 +602,7 @@ object ShareFiles {
     fun safeName(s: String): String = s.replace(Regex("[^A-Za-z0-9_-]+"), "_").trim('_').take(40).ifBlank { "kudari" }
 }
 
-/** Pick a card style and light or dark, preview it, then save it to Photos or share it. */
+/** Set up the card, preview it, then save it to Photos or share it. The setup is kept for next time. */
 @Composable
 fun TripShareDialog(
     trip: DriveTrip,
@@ -356,13 +612,39 @@ fun TripShareDialog(
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var styleName by rememberSaveable { mutableStateOf(ShareCardStyle.STATS.name) }
-    var dark by rememberSaveable { mutableStateOf(initialDark) }
-    val style = ShareCardStyle.valueOf(styleName)
-    val bitmap = remember(trip.id, style, dark, useMetric) { TripCardRenderer.render(trip, style, dark, useMetric) }
+    val repo = remember { GarageRepository(context) }
+    val saved = remember { repo.store.driveCardLook }
+    var look by remember { mutableStateOf(saved) }
+    var customizing by rememberSaveable { mutableStateOf(false) }
+    val dark = look.dark ?: initialDark
+    val handle = remember { repo.store.social?.let { "${it.platform.label} ${it.text}" } }
+    // Null until it is read. The card is drawn right away, and again with the car if it needs it.
+    val car by produceState<DriveCardCar?>(null, trip.vehicleId) { value = repo.carForDrive(trip.vehicleId) }
+    val bitmap by produceState<Bitmap?>(null, trip.id, look, dark, useMetric, car) {
+        value = withContext(Dispatchers.Default) {
+            val scene = look.background.scene?.let { bg ->
+                runCatching { context.assets.open(bg.assetPath).use { BitmapFactory.decodeStream(it) } }.getOrNull()
+            }
+            TripCardRenderer.render(trip, look, dark, useMetric, car, scene, handle)
+        }
+    }
     val fileName = remember(trip.id) { "kudari_" + ShareFiles.safeName(trip.title) }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    fun update(new: DriveCardLook) {
+        look = new
+        repo.store.driveCardLook = new
+    }
+
+    fun close() {
+        if (look != saved) AppContainer.get(context).tripRepository.onGarageChanged()
+        onDismiss()
+    }
+
+    // On a phone held sideways everything scrolls. Otherwise the card and the buttons stay in place.
+    val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+    val short = screenHeight < 480.dp
+
+    Dialog(onDismissRequest = ::close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = kudariShape(16.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -374,64 +656,175 @@ fun TripShareDialog(
             Column(
                 modifier = Modifier
                     .padding(16.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .then(if (short) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Trip card", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "Preview of the trip card",
+                // The card stays in view while it is being changed.
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = if (short) 420.dp else if (customizing) minOf(260.dp, screenHeight * 0.32f) else minOf(420.dp, screenHeight * 0.48f))
                         .aspectRatio(TripCardRenderer.WIDTH / TripCardRenderer.HEIGHT.toFloat())
                         .align(Alignment.CenterHorizontally)
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
                 ) {
-                    ShareCardStyle.entries.forEach { s ->
-                        FilterChip(selected = s == style, onClick = { styleName = s.name }, label = { Text(s.label) })
+                    bitmap?.let {
+                        Image(
+                            bitmap = it.asImageBitmap(),
+                            contentDescription = "Preview of the trip card",
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !dark,
-                        onClick = { dark = false },
-                        label = { Text("Light") },
-                        leadingIcon = { Icon(Icons.Rounded.LightMode, null, modifier = Modifier.size(16.dp)) }
-                    )
-                    FilterChip(
-                        selected = dark,
-                        onClick = { dark = true },
-                        label = { Text("Dark") },
-                        leadingIcon = { Icon(Icons.Rounded.DarkMode, null, modifier = Modifier.size(16.dp)) }
-                    )
+                Column(
+                    modifier = if (short) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ChipRow {
+                        ShareCardStyle.entries.forEach { s ->
+                            FilterChip(selected = s == look.style, onClick = { update(look.copy(style = s)) }, label = { Text(s.label) })
+                        }
+                    }
+                    ChipRow {
+                        FilterChip(
+                            selected = !dark,
+                            onClick = { update(look.copy(dark = false)) },
+                            label = { Text("Light") },
+                            leadingIcon = { Icon(Icons.Rounded.LightMode, null, modifier = Modifier.size(16.dp)) }
+                        )
+                        FilterChip(
+                            selected = dark,
+                            onClick = { update(look.copy(dark = true)) },
+                            label = { Text("Dark") },
+                            leadingIcon = { Icon(Icons.Rounded.DarkMode, null, modifier = Modifier.size(16.dp)) }
+                        )
+                        FilterChip(
+                            selected = customizing,
+                            onClick = { customizing = !customizing },
+                            label = { Text("Customize") },
+                            leadingIcon = { Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(16.dp)) },
+                            modifier = Modifier.testTag("drive_card_customize")
+                        )
+                    }
+                    if (customizing) DriveCardOptions(look, dark, car, handle, onLook = ::update)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
                         onClick = {
-                            val saved = runCatching { ShareFiles.saveToGallery(context, bitmap, fileName) }.getOrDefault(false)
-                            if (saved) onMessage("Trip card saved to Pictures/Kudari")
+                            val picture = bitmap ?: return@OutlinedButton
+                            val done = runCatching { ShareFiles.saveToGallery(context, picture, fileName) }.getOrDefault(false)
+                            if (done) onMessage("Trip card saved to Pictures/Kudari")
                         },
+                        enabled = bitmap != null,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
                         Text("  Save")
                     }
                     Button(
-                        onClick = { runCatching { ShareFiles.shareImage(context, bitmap, fileName) } },
+                        onClick = { bitmap?.let { runCatching { ShareFiles.shareImage(context, it, fileName) } } },
+                        enabled = bitmap != null,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
                         Text("  Share")
                     }
                 }
-                androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
+                TextButton(onClick = ::close, modifier = Modifier.align(Alignment.End)) {
                     Text("Close")
                 }
             }
         }
     }
+}
+
+/** What the drive card shows and how it looks. */
+@Composable
+internal fun DriveCardOptions(look: DriveCardLook, dark: Boolean, car: DriveCardCar?, handle: String?, onLook: (DriveCardLook) -> Unit) {
+    val firstIsBig = look.style == ShareCardStyle.RALLY || look.style == ShareCardStyle.MINIMAL
+    OptionTitle(if (firstIsBig) "Stats, in the order you pick them. The first one is big." else "Stats, in the order you pick them")
+    ChipRow {
+        DriveStat.entries.forEach { stat ->
+            FilterChip(
+                selected = stat in look.shownStats,
+                onClick = { onLook(look.toggled(stat)) },
+                label = { Text(stat.label) },
+                modifier = Modifier.testTag("drive_card_stat_${stat.name.lowercase()}")
+            )
+        }
+    }
+    OptionTitle("Also show")
+    ChipRow {
+        // The Route layout is nothing without it.
+        if (look.style != ShareCardStyle.ROUTE) {
+            FilterChip(selected = look.showRoute, onClick = { onLook(look.copy(showRoute = !look.showRoute)) }, label = { Text("Route") })
+        }
+        FilterChip(selected = look.showDate, onClick = { onLook(look.copy(showDate = !look.showDate)) }, label = { Text("Date") })
+        if (car != null) {
+            FilterChip(selected = look.showCar, onClick = { onLook(look.copy(showCar = !look.showCar)) }, label = { Text("My car") })
+        }
+        if (handle != null) {
+            FilterChip(selected = look.showHandle, onClick = { onLook(look.copy(showHandle = !look.showHandle)) }, label = { Text(handle) })
+        }
+    }
+    OptionTitle("Background")
+    ChipRow {
+        DriveCardBackground.entries.forEach { bg ->
+            FilterChip(
+                selected = bg == look.background,
+                onClick = { onLook(look.copy(background = bg)) },
+                label = { Text(bg.label) },
+                modifier = Modifier.testTag("drive_card_bg_${bg.key}")
+            )
+        }
+    }
+    OptionTitle("Color")
+    ChipRow {
+        CardScheme.entries.forEach { scheme ->
+            FilterChip(
+                selected = scheme == look.scheme,
+                onClick = { onLook(look.copy(scheme = scheme)) },
+                label = { Text(scheme.label) },
+                leadingIcon = { Box(Modifier.size(16.dp).background(Color(if (dark) scheme.onDark else scheme.onLight), CircleShape)) },
+                modifier = Modifier.testTag("drive_card_color_${scheme.key}")
+            )
+        }
+    }
+    OptionTitle("Finish")
+    val level = car?.level ?: 1
+    ChipRow {
+        CardFinish.entries.forEach { finish ->
+            val unlocked = level >= finish.fromLevel
+            FilterChip(
+                selected = finish == look.finishAt(level),
+                onClick = { onLook(look.copy(finish = finish)) },
+                enabled = unlocked,
+                label = { Text(if (unlocked) finish.label else "${finish.label}, level ${finish.fromLevel}") },
+                leadingIcon = if (unlocked) null else {
+                    { Icon(Icons.Rounded.Lock, "Locked", modifier = Modifier.size(16.dp)) }
+                },
+                modifier = Modifier.testTag("drive_card_finish_${finish.key}")
+            )
+        }
+    }
+    if (level < CardFinish.entries.last().fromLevel) {
+        Text(
+            if (car == null) "Add a car to your Garage and level it up to unlock foil and holofoil."
+            else "${car.name} is level $level. Drive it to unlock shinier cards.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun OptionTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun ChipRow(content: @Composable () -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.horizontalScroll(rememberScrollState())
+    ) { content() }
 }

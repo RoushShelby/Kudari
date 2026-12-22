@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -150,15 +151,17 @@ internal fun GarageLayoutOptions(layout: GarageLayout, onLayout: (GarageLayout) 
                 ) {
                     Icon(Icons.Rounded.KeyboardArrowDown, "Move ${section.label} down", tint = GarageText, modifier = Modifier.alpha(if (last) 0.3f else 1f))
                 }
-                // Greyed out for "Add a car", which always stays.
-                Switch(
-                    checked = section in layout.shownSections,
-                    onCheckedChange = { onLayout(layout.with(section, it)) },
-                    enabled = section.canHide,
-                    modifier = Modifier
-                        .semantics { contentDescription = section.label }
-                        .testTag("customize_section_${section.name.lowercase()}")
-                )
+                if (section.canHide) {
+                    Switch(
+                        checked = section in layout.shownSections,
+                        onCheckedChange = { onLayout(layout.with(section, it)) },
+                        modifier = Modifier
+                            .semantics { contentDescription = section.label }
+                            .testTag("customize_section_${section.name.lowercase()}")
+                    )
+                } else {
+                    Text("Always", color = GarageMuted, textAlign = TextAlign.Center, modifier = Modifier.width(52.dp))
+                }
             }
         }
     }
