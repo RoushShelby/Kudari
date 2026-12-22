@@ -16,6 +16,6 @@ class GeminiHandoffTest {
         val prompt = GeminiHandoff.prompt("  ")
         assertFalse(prompt.contains("Car:"))
         assertTrue(prompt.lines()[1].startsWith("Keep its real details"))
-        assertTrue(prompt.contains("one solid color"))
+        assertTrue(prompt.contains("one bright, solid color"))
     }
 }

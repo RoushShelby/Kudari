@@ -58,7 +58,7 @@ object GeminiHandoff {
             Style: compress the wheelbase and exaggerate cabin height and wheel size for a playful, toy-like chibi silhouette. Crisp, photorealistic automotive lighting, glossy reflections and accurate vehicle details.
             Lighting: a distinct spotlight from above, casting a clean, soft-edged pool of light and natural contact shadows on the floor.
             View: clean front three-quarter angle, whole car in frame with margin.
-            Background: a simple, uncluttered studio in one solid color that contrasts with the car (e.g. yellow for a dark car, blue for a yellow car).
+            Background: a simple, uncluttered studio in one bright, solid color that contrasts with the car (e.g. yellow for a black or dark car, blue for a yellow car). Never a black, gray or white background.
             No license plate, no text, no people, no props, no outdoor scene. Square image.
             """.trimIndent()
     }

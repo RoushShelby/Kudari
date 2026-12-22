@@ -21,6 +21,9 @@ import kotlin.math.sqrt
  * car's outline are then measured against the local backdrop color, so no halo is left where
  * the light was brighter.
  *
+ * A picture that is already cut out, with a see-through background, is only cropped. Its hidden
+ * pixels read as black, so looking for a backdrop color there would eat into a black car.
+ *
  * Pixels are ARGB ints, row by row, as `Bitmap.getPixels` gives them.
  */
 object ChibiCutout {
@@ -40,6 +43,20 @@ object ChibiCutout {
     /** A shadow pixel may differ this much from the pixel it was reached from: shadows fade in. */
     internal const val SHADOW_STEP = 36.0
 
+    /** With at least this share of see-through pixels, the picture is already cut out. */
+    internal const val MIN_CLEAR_SHARE = 0.1
+
+    /** Pixels this faint count as see-through. */
+    internal const val CLEAR_ALPHA = 8
+
+    /** [HARD_DISTANCE] and [SHADOW_STEP] on a gray or white backdrop, and the darkest shadow there. */
+    internal const val NEUTRAL_HARD_DISTANCE = 26.0
+    internal const val NEUTRAL_SHADOW_STEP = 20.0
+    internal const val NEUTRAL_SHADOW_MAX = 0.6f
+
+    /** A gray backdrop darker than this can't be told from tires and black paint. */
+    internal const val DARK_BACKDROP = 96
+
     /** Pixels this close to the removed backdrop get its tint taken out. */
     internal const val SPILL_BAND = 3
 
@@ -48,13 +65,15 @@ object ChibiCutout {
         val height: Int,
         /** ARGB pixels of the car on a transparent background, cropped to the car plus a margin. */
         val pixels: IntArray,
-        /** The backdrop color that was removed, opaque ARGB. */
+        /** The backdrop color that was removed, opaque ARGB, or 0 when it was already see-through. */
         val backdrop: Int
     )
 
     enum class Failure {
         /** The image's edges are not one flat color, so there is no studio backdrop to remove. */
         NO_FLAT_BACKDROP,
+        /** The backdrop is black or dark gray, the same as tires, shadows and dark paint. */
+        DARK_BACKDROP,
         /** Almost nothing, or almost everything, matched the backdrop. */
         NO_SUBJECT
     }
@@ -99,7 +118,14 @@ object ChibiCutout {
     }
 
     fun cut(pixels: IntArray, width: Int, height: Int): Outcome {
+        require(pixels.size == width * height) { "pixels must be width x height" }
+        val clear = pixels.count { alpha(it) <= CLEAR_ALPHA }
+        if (clear >= pixels.size * MIN_CLEAR_SHARE) return cropOnly(pixels, width, height, clear)
         val bg = detectBackdrop(pixels, width, height) ?: return Outcome.Failed(Failure.NO_FLAT_BACKDROP)
+        // Better no cut-out than a car without its tires.
+        if (chroma(bg) < NEUTRAL_CHROMA && max(red(bg), max(green(bg), blue(bg))) < DARK_BACKDROP) {
+            return Outcome.Failed(Failure.DARK_BACKDROP)
+        }
         val n = width * height
         // 0 = keep, 1 = backdrop, 2 = shadow. Filled in from the edges through backdrop or shadow pixels.
         val kind = ByteArray(n)
@@ -110,6 +136,13 @@ object ChibiCutout {
         var head = 0
         var tail = 0
 
+        // Black, gray and white paint has no color of its own to tell it from a gray or white
+        // backdrop, so there a shadow has to be fainter, softer and down by the floor.
+        val neutral = chroma(bg) < NEUTRAL_CHROMA
+        val plain = if (neutral) NEUTRAL_HARD_DISTANCE else HARD_DISTANCE
+        val shadowStep = if (neutral) NEUTRAL_SHADOW_STEP else SHADOW_STEP
+        val shadowTop = if (neutral) shadowTop(pixels, width, height, bg) else 0
+
         fun visit(i: Int, local: Int, seed: Boolean, from: Int) {
             if (kind[i] != 0.toByte()) return
             val p = pixels[i]
@@ -119,7 +152,7 @@ object ChibiCutout {
                 // Only brighter than the edges: a spotlight lights the middle, so a darker patch of
                 // the backdrop's hue is shadow, or a reflection on the paint, never plain backdrop.
                 distance(p, local) < LOCAL_STEP &&
-                    (distance(p, bg) < HARD_DISTANCE || (sameHue(p, bg) && brightnessRatio(p, bg) in 1.0..2.5))
+                    (distance(p, bg) < plain || (sameHue(p, bg) && brightnessRatio(p, bg) in 1.0..2.5))
             }
             if (isBackdrop) {
                 kind[i] = 1
@@ -127,8 +160,10 @@ object ChibiCutout {
             } else {
                 // A shadow fades in softly. A hard jump from the backdrop is the car's outline, even
                 // when the paint looks like a darker shade of the backdrop (gray on light blue).
-                if (!seed && distance(p, pixels[from]) >= SHADOW_STEP) return
+                if (!seed && distance(p, pixels[from]) >= shadowStep) return
+                if (i / width < shadowTop) return
                 val a = shadowOpacity(p, local) ?: return
+                if (neutral && a > NEUTRAL_SHADOW_MAX) return
                 kind[i] = 2
                 shadowAlpha[i] = a
                 ref[i] = local
@@ -207,6 +242,22 @@ object ChibiCutout {
             }
         }
         return Outcome.Cut(crop(out, width, height, bg))
+    }
+
+    /** The row where the floor under the car may start: the lower part of what isn't backdrop. */
+    private fun shadowTop(pixels: IntArray, width: Int, height: Int, bg: Int): Int {
+        val busy = (0 until height).filter { y ->
+            (0 until width).count { distance(pixels[y * width + it], bg) >= SOFT_DISTANCE } > width / 20
+        }
+        if (busy.isEmpty()) return 0
+        return busy.first() + ((busy.last() - busy.first()) * 0.6).roundToInt()
+    }
+
+    /** Keeps an already cut out picture as it is, windows and shadow included, without its empty border. */
+    private fun cropOnly(pixels: IntArray, width: Int, height: Int, clear: Int): Outcome {
+        if (clear > pixels.size * 0.98) return Outcome.Failed(Failure.NO_SUBJECT)
+        val out = IntArray(pixels.size) { if (alpha(pixels[it]) <= CLEAR_ALPHA) 0 else pixels[it] }
+        return Outcome.Cut(crop(out, width, height, 0))
     }
 
     /**

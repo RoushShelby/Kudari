@@ -75,6 +75,61 @@ class ChibiCutoutTest {
     }
 
     @Test
+    fun `a black car that is already cut out is kept whole`() {
+        val glass = argb(120, 40, 50, 50)
+        // See-through pixels come out of a Bitmap as 0, which looks like black.
+        val px = IntArray(200 * 120) { i ->
+            val x = i % 200
+            val y = i / 200
+            when {
+                x !in 50..150 || y !in 30..88 -> 0
+                x in 80..100 && y in 40..50 -> glass
+                else -> carBlack
+            }
+        }
+        val r = (ChibiCutout.cut(px, 200, 120) as ChibiCutout.Outcome.Cut).result
+        assertEquals(101 * 59 - 21 * 11, r.pixels.count { it == carBlack })
+        assertEquals("see-through windows stay", 21 * 11, r.pixels.count { it == glass })
+        assertEquals("nothing else is left", r.pixels.size - 101 * 59, r.pixels.count { it == 0 })
+        assertTrue("cropped to the car", r.width in 101..110 && r.height in 59..68)
+    }
+
+    @Test
+    fun `an empty see-through picture has no car`() {
+        assertEquals(
+            ChibiCutout.Outcome.Failed(ChibiCutout.Failure.NO_SUBJECT),
+            ChibiCutout.cut(IntArray(200 * 120), 200, 120)
+        )
+    }
+
+    @Test
+    fun `glossy black paint is kept on a white backdrop`() {
+        val white = argb(255, 240, 240, 240)
+        val px = studio(white)
+        // A highlight on the roof that fades from white into the black paint, like a studio light.
+        for (y in 30..48) for (x in 70..130) {
+            val c = (240 - (y - 30) * 12).coerceAtLeast(20)
+            px[y * 200 + x] = argb(255, c, c, c)
+        }
+        val r = (ChibiCutout.cut(px, 200, 120) as ChibiCutout.Outcome.Cut).result
+        // Below the glare itself, every pixel of the car is still solid.
+        val left = (0 until r.width).first { x -> r.pixels[(r.height / 2) * r.width + x] == carBlack }
+        val top = (0 until r.height).first { y -> r.pixels[y * r.width + left] == carBlack }
+        for (y in 6..58) for (x in 0..100) {
+            assertEquals("at $x, $y", 255, alpha(r.pixels[(top + y) * r.width + left + x]))
+        }
+        assertEquals("the backdrop is gone", 0, alpha(r.pixels[0]))
+    }
+
+    @Test
+    fun `a dark backdrop is turned down instead of eating the tires`() {
+        assertEquals(
+            ChibiCutout.Outcome.Failed(ChibiCutout.Failure.DARK_BACKDROP),
+            ChibiCutout.cut(studio(argb(255, 45, 45, 48), car = argb(255, 200, 30, 30)), 200, 120)
+        )
+    }
+
+    @Test
     fun `shadow becomes see-through black, not a colored smear`() {
         val r = (ChibiCutout.cut(studio(yellow), 200, 120) as ChibiCutout.Outcome.Cut).result
         // A shadow pixel beside the car (x 45 in the source) on the shadow band (y 92).
