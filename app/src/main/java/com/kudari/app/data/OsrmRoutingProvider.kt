@@ -20,6 +20,7 @@ import com.kudari.app.model.RouteOption
 import com.kudari.app.model.RouteTrafficAlert
 import com.kudari.app.navigation.OtherTurn
 import com.kudari.app.navigation.OtherTurns
+import com.kudari.app.navigation.PaceNoteGrader
 import com.kudari.app.navigation.RouteManeuver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -43,6 +44,10 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.roundToInt
 
 /**
  * Driving routes from the public OSRM server. Crowd road reports along each route add a delay,
@@ -58,6 +63,10 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
             "Couldn't reach the route servers. Check your connection and try again."
         const val MAX_CORRIDOR_SAMPLES = 200
         const val CORRIDOR_RADIUS_M = 350.0
+        /** An unnamed piece up to this long, inside one junction, doesn't end the road it interrupts. */
+        const val UNNAMED_GAP_METERS = 150.0
+        /** How far before and after a maneuver the route's direction is compared. */
+        const val SHAPE_REACH_METERS = 40.0
     }
 
     suspend fun fetchBestRoutes(
@@ -305,6 +314,9 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         if (legs == null) return emptyList()
         val out = ArrayList<RouteManeuver>()
         var along = 0.0
+        val shape = RouteShape()
+        var road = RoadLabel(null, null)
+        var unnamedMeters = 0.0
         for (l in 0 until legs.length()) {
             val leg = legs.optJSONObject(l) ?: continue
             val steps = leg.optJSONArray("steps") ?: continue
@@ -323,6 +335,8 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                         name != null && ref != null && !name.contains(ref) -> "$name ($ref)"
                         else -> name ?: ref
                     }
+                    val label = RoadLabel(name, ref)
+                    val sameRoad = label.sameAs(road)
                     out.add(
                         RouteManeuver(
                             lat = loc.getDouble(1),
@@ -340,16 +354,66 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                                 ?.substringBefore(';')?.trim(),
                             destinations = step.optString("destinations").takeIf { it.isNotBlank() }
                                 ?.replace(";", ", ")?.trim(),
-                            otherTurns = otherTurns
+                            otherTurns = otherTurns,
+                            sameRoad = sameRoad
                         )
                     )
+                    // A short piece with no name (inside a big junction) doesn't end the road.
+                    if (!label.isEmpty) {
+                        road = label
+                        unnamedMeters = 0.0
+                    } else {
+                        unnamedMeters += step.optDouble("distance", 0.0)
+                        if (unnamedMeters > UNNAMED_GAP_METERS) road = label
+                    }
                 }
                 otherTurns = OtherTurns.beforeEndOf(step)
+                shape.add(parseGeoJsonPoints(step.optJSONObject("geometry")), along)
                 along += step.optDouble("distance", 0.0)
             }
         }
         // A waypoint's "depart" step repeats the arrive point; drop departs after the first leg.
         return out.filterIndexed { idx, m -> !(m.type == "depart" && idx > 0) }
+            .map { it.copy(routeAngleDeg = shape.angleAt(it.distanceFromStartMeters)) }
+    }
+
+    /** A road's name and route numbers, to tell whether the route is still on it. */
+    internal data class RoadLabel(val name: String?, val ref: String?) {
+        val isEmpty: Boolean get() = name == null && ref == null
+        private val refs: Set<String>
+            get() = ref.orEmpty().split(';', ',', '/').map { it.lowercase().filter(Char::isLetterOrDigit) }
+                .filter { it.isNotEmpty() }.toSet()
+
+        fun sameAs(other: RoadLabel): Boolean =
+            (name != null && name.equals(other.name, ignoreCase = true)) || refs.any { it in other.refs }
+    }
+
+    /** The route's points with their distance along it, to measure how far it really turns. */
+    private class RouteShape {
+        private val points = ArrayList<Pair<Double, GeoPointData>>()
+
+        fun add(stepPoints: List<GeoPointData>, startMeters: Double) {
+            var at = startMeters
+            stepPoints.forEachIndexed { i, p ->
+                if (i > 0) at += metersBetween(stepPoints[i - 1], p)
+                points.add(at to p)
+            }
+        }
+
+        fun angleAt(alongMeters: Double): Int? {
+            val here = points.filter { abs(it.first - alongMeters) <= 1.0 }.minByOrNull { abs(it.first - alongMeters) } ?: return null
+            val before = points.lastOrNull { it.first <= alongMeters - SHAPE_REACH_METERS } ?: return null
+            val after = points.firstOrNull { it.first >= alongMeters + SHAPE_REACH_METERS } ?: return null
+            return PaceNoteGrader.signedTurnAngle(bearing(before.second, here.second), bearing(here.second, after.second))
+        }
+
+        private fun bearing(a: GeoPointData, b: GeoPointData): Int {
+            val east = (b.lng - a.lng) * cos(Math.toRadians(a.lat))
+            return ((Math.toDegrees(atan2(east, b.lat - a.lat)) + 360.0) % 360.0).roundToInt()
+        }
+
+        private fun metersBetween(a: GeoPointData, b: GeoPointData): Double =
+            GpsTelemetryManager.haversineMeters(a.lat, a.lng, b.lat, b.lng)
     }
 
     private fun parseGeoJsonPoints(geom: JSONObject?): List<GeoPointData> {

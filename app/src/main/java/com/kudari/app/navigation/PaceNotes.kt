@@ -29,7 +29,14 @@ data class RouteManeuver(
     /** Where the ramp or fork leads, from the road signs ("I 35 North: Georgetown"). */
     val destinations: String? = null,
     /** Side roads and entrances passed shortly before this maneuver. */
-    val otherTurns: List<OtherTurn> = emptyList()
+    val otherTurns: List<OtherTurn> = emptyList(),
+    /** True when the road keeps its name or route number through this maneuver. */
+    val sameRoad: Boolean = false,
+    /**
+     * How far the route itself turns here in degrees, negative for left, measured between a little
+     * before and a little after the maneuver. Null when the route's shape isn't known.
+     */
+    val routeAngleDeg: Int? = null
 )
 
 enum class PaceDirection { LEFT, RIGHT, STRAIGHT }
@@ -58,8 +65,10 @@ enum class PaceNoteGrade(val label: String) {
     val colorArgb: Long
         get() = when (this) {
             SIX, FIVE, STRAIGHT -> 0xFF22E06B
-            // Keeps and exits are lane choices, not corners: their own colour and a diagonal arrow.
-            KEEP, EXIT -> 0xFFB48CFF
+            // Keeps and exits are lane choices, not corners. Each has its own colour and sign, so
+            // staying on the road is never mistaken for leaving it.
+            KEEP -> 0xFF60A5FA
+            EXIT -> 0xFFB48CFF
             FOUR -> 0xFFC6E01F
             THREE -> 0xFFFFC21A
             SQUARE, TWO -> 0xFFFF7A1A
@@ -156,8 +165,14 @@ data class PaceNoteGuidance(
     /** False while the car still has to pass another light (or stop sign) before that one. */
     val controlIsNext: Boolean = true,
     /** How far before the corner there are other places to turn the same way, nearest to it first. */
-    val otherTurnsBeforeMeters: List<Double> = emptyList()
-)
+    val otherTurnsBeforeMeters: List<Double> = emptyList(),
+    /** True when the car stays on the road it is already on ("to stay on", not "onto"). */
+    val sameRoad: Boolean = false
+) {
+    /** The words between the call and the road's name. */
+    val ontoWords: String
+        get() = if (sameRoad && note.grade != PaceNoteGrade.HAIRPIN && note.grade != PaceNoteGrade.FINISH) "to stay on" else "onto"
+}
 
 object PaceNoteGrader {
 
@@ -187,6 +202,32 @@ object PaceNoteGrader {
         // angle inside the range the modifier allows, so "turn left" is never called as a gentle
         // bend (or a keep) and "slight right" is never called as a square.
         val absAngle = adjustedAngleForModifier(abs(angle), modifier)
+
+        if (modifierDir != null && maneuver.type in LANE_CHOICE_TYPES) {
+            // "Sharp" is sometimes said of a mere split, where the first few meters of a lane point
+            // oddly. There the turn has to show in the junction and in the route's own shape too.
+            val shown = if (modifier.startsWith("sharp")) {
+                minOf(abs(angle), maneuver.routeAngleDeg?.let { abs(it) } ?: 180)
+            } else if (modifier.startsWith("slight")) {
+                abs(angle)
+            } else {
+                // A turn lane can leave the junction gently and still lead round a full corner.
+                maxOf(abs(angle), maneuver.routeAngleDeg?.let { abs(it) } ?: 0)
+            }
+            if (maneuver.sameRoad) {
+                if (shown < REAL_TURN_DEG) {
+                    // Following the road you are on is never a turn: a lane choice at most.
+                    val gentleBend = maneuver.type in BEND_TYPES && modifier.startsWith("slight") && shown < 30
+                    return if (gentleBend) null else PaceNote(PaceNoteGrade.KEEP, direction, angle)
+                }
+                // The road itself turns at the junction. Call the turn it makes, not a sharper one.
+                val turn = if (modifier.startsWith("sharp")) shown else absAngle
+                return PaceNote(gradeForAngle(turn, atJunction = maneuver.type !in BEND_TYPES, modifier = modifier), direction, angle)
+            }
+            if (maneuver.type == "fork" && modifier.startsWith("sharp") && shown < REAL_TURN_DEG) {
+                return PaceNote(PaceNoteGrade.KEEP, direction, angle)
+            }
+        }
 
         return when (maneuver.type) {
             "depart" -> null
@@ -232,6 +273,11 @@ object PaceNoteGrader {
             }
         }
     }
+
+    /** Less than this and staying on the same road is a lane choice, not a turn. */
+    private const val REAL_TURN_DEG = 45
+    private val BEND_TYPES = setOf("new name", "continue", "notification")
+    private val LANE_CHOICE_TYPES = BEND_TYPES + setOf("turn", "end of road", "fork", "on ramp", "merge")
 
     /** "left", "right", "sharp left", "sharp right", "uturn": the driver really turns, not just bears. */
     private fun isRealTurnModifier(modifier: String): Boolean =
@@ -410,7 +456,8 @@ class RouteProgressTracker(
             controlIsNext = controlIsNext,
             otherTurnsBeforeMeters = if (note.grade !in TURN_GRADES) emptyList() else {
                 maneuver.otherTurns.filter { it.direction == note.direction }.map { it.beforeMeters }.sorted()
-            }
+            },
+            sameRoad = maneuver.sameRoad
         )
     }
 
@@ -450,12 +497,17 @@ fun formatStageTime(ms: Long): String {
  * the Android Auto surface so both draw the same sign.
  */
 object PaceSignGeometry {
+    /** Grey for the branch of a split that isn't taken. */
+    const val OTHER_BRANCH_ARGB = 0xFF71717A
+
     data class Shape(
         val arrow: List<Pair<Float, Float>>,
         val headLeft: Pair<Float, Float>?,
         val headTip: Pair<Float, Float>?,
         val headRight: Pair<Float, Float>?,
-        val roundaboutCircle: Triple<Float, Float, Float>? = null
+        val roundaboutCircle: Triple<Float, Float, Float>? = null,
+        /** The branch not taken, drawn dimmed behind the arrow. */
+        val otherBranch: List<Pair<Float, Float>> = emptyList()
     )
 
     fun shapeFor(note: PaceNote): Shape {
@@ -467,8 +519,10 @@ object PaceSignGeometry {
         return when (note.grade) {
             PaceNoteGrade.START, PaceNoteGrade.FINISH -> Shape(emptyList(), null, null, null)
             PaceNoteGrade.STRAIGHT -> build(0.5f, 0.86f, 0.66f, 0f, 0f, 0f)
-            // Lane choice: one straight diagonal arrow, like the ↗ / ↖ on a road sign.
-            PaceNoteGrade.KEEP, PaceNoteGrade.EXIT ->
+            // The road splits in two and the arrow follows one side, still pointing ahead.
+            PaceNoteGrade.KEEP -> keepShape(if (dir == 0f) 1f else dir)
+            // Leaving the road: one straight diagonal arrow, like the ↗ / ↖ on an exit sign.
+            PaceNoteGrade.EXIT ->
                 build(0.5f - dir * 0.2f, 0.78f, 0.56f, 0f, 0f, 0f, initialHeading = dir * 45f)
             PaceNoteGrade.HAIRPIN -> build(0.5f - dir * 0.15f, 0.86f, 0.32f, dir * 180f, 0.47f, 0.12f)
             PaceNoteGrade.SQUARE -> build(0.5f - dir * 0.16f, 0.86f, 0.42f, dir * 90f, 0.02f, 0.30f)
@@ -505,6 +559,28 @@ object PaceSignGeometry {
                 build(0.5f - dir * shift, 0.86f, 0.30f, dir * theta, 0.24f, 0.12f)
             }
         }
+    }
+
+    private fun keepShape(dir: Float): Shape {
+        fun branch(side: Float, topY: Float): List<Pair<Float, Float>> {
+            val spread = 0.21f
+            // An S-bend from the stem out to the lane, then straight ahead.
+            val bend = (0..8).map { k ->
+                val t = k / 8f
+                val ease = t * t * (3f - 2f * t)
+                (0.5f + side * spread * ease) to (0.66f - 0.26f * t)
+            }
+            return bend + ((0.5f + side * spread) to topY)
+        }
+        val arrow = listOf(0.5f to 0.86f) + branch(dir, 0.17f)
+        val (x, y) = arrow.last()
+        return Shape(
+            arrow = arrow,
+            headLeft = (x - 0.10f) to (y + 0.11f),
+            headTip = x to y,
+            headRight = (x + 0.10f) to (y + 0.11f),
+            otherBranch = branch(-dir, 0.24f)
+        )
     }
 
     private fun build(

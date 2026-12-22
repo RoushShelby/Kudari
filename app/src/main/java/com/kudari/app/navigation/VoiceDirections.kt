@@ -248,7 +248,7 @@ class VoicePromptPlanner {
             val body = when (g.note.grade) {
                 PaceNoteGrade.FINISH -> if (prefix.isEmpty()) "Your destination is ahead" else "you will arrive at your destination"
                 PaceNoteGrade.START -> if (prefix.isEmpty()) "The stage start is ahead" else "you will reach the stage start"
-                else -> action + (road?.let { " onto $it" } ?: g.destinations?.takeIf { it.isNotBlank() }?.let { " toward $it" } ?: "")
+                else -> action + (road?.let { " ${g.ontoWords} $it" } ?: g.destinations?.takeIf { it.isNotBlank() }?.let { " toward $it" } ?: "")
             }
             // On the turn call an earlier light would be taken for the one meant, so then it isn't said.
             val control = g.control?.takeIf { prefix.isNotEmpty() || g.controlIsNext }?.let { "${it.spoken}, " }.orEmpty()
