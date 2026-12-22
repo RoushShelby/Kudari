@@ -67,6 +67,26 @@ class FriendBinder private constructor(context: Context) {
     /** Adds a scanned card, or updates the one for the same car. */
     suspend fun add(code: String) = change { BinderCard.withScanned(it, code, System.currentTimeMillis()) }
 
+    /**
+     * Adds a card that arrived all at once, as the [codes] a phone would show one after another.
+     * Returns it, or null when there is no whole card in them, or it is one of the driver's own cars ([mine]).
+     */
+    suspend fun addWhole(codes: List<String>, mine: Set<String> = emptySet()): FriendCard? {
+        val receiver = FriendCardReceiver()
+        var state: FriendCardReceiver.State? = null
+        var cardCode = ""
+        for (code in codes) {
+            val scan = FriendCardCode.decode(code)
+            if (scan is FriendCardCode.Scan.Card) cardCode = code
+            state = receiver.accept(scan)
+        }
+        val whole = state?.takeIf { it.done && it.card.id !in mine } ?: return null
+        add(cardCode)
+        whole.picture?.let { savePicture(whole.card, it) }
+        whole.scene?.let { saveScene(whole.card, it) }
+        return whole.card
+    }
+
     suspend fun remove(id: String) = change { cards ->
         if (GarageBackup.isCarId(id)) dir.listFiles { f -> f.name.startsWith("$id.") }?.forEach { it.delete() }
         cards.filter { it.card.id != id }

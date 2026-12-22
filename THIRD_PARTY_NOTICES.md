@@ -12,7 +12,7 @@ Kudari is built on open source software, open map data and public web services. 
 | [OkHttp](https://square.github.io/okhttp/) (Square) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [ZXing](https://github.com/zxing/zxing) core | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Coil](https://coil-kt.github.io/coil/) | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| [Google Play services](https://developers.google.com/android/guides/overview): Auth, Location | [Android Software Development Kit License](https://developer.android.com/studio/terms) and [Google APIs Terms of Service](https://developers.google.com/terms) |
+| [Google Play services](https://developers.google.com/android/guides/overview): Auth, Location, Nearby | [Android Software Development Kit License](https://developer.android.com/studio/terms) and [Google APIs Terms of Service](https://developers.google.com/terms) |
 
 Test-only tools (JUnit, Robolectric, Espresso, AndroidX Test) are used to build and test Kudari but are not included in the app.
 

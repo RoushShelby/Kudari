@@ -152,6 +152,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.okhttp)
   implementation(libs.play.services.location)
+  // Swapping Garage cards with a friend code, straight between two phones.
+  implementation(libs.play.services.nearby)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
