@@ -29,9 +29,11 @@ import kotlin.math.roundToInt
  * The driver's Garage: their cars, each with a cut-out picture, and which one is being driven.
  * Everything stays on the phone: the database row, and the pictures in `files/garage/<id>/`.
  */
-class GarageRepository(context: Context) {
+class GarageRepository(
+    context: Context,
+    private val dao: GarageCarDao = KudariDatabase.getInstance(context.applicationContext).garageCarDao()
+) {
     private val appContext = context.applicationContext
-    private val dao = KudariDatabase.getInstance(appContext).garageCarDao()
     val store = GarageStore(appContext)
 
     sealed interface AddResult {
@@ -180,14 +182,14 @@ class GarageRepository(context: Context) {
 
     /** The Garage part of the backup file. XP is not in it: it comes from the drives. */
     suspend fun backupJson(): JSONObject =
-        GarageBackup(dao.getCars(), store.activeCarId, store.betaTester).toJson()
+        GarageBackup(dao.getCars(), store.activeCarId, store.achievements).toJson()
 
     /** Cars whose own picture has to be backed up. Preset cars come with the app. */
     suspend fun carsWithOwnPicture(): List<String> =
         dao.getCars().filter { it.presetKey.isEmpty() && artFile(it.id).isFile }.map { it.id }
 
     /**
-     * Brings back the cars and achievement from a backup, keeping what is already here.
+     * Brings back the cars and achievements from a backup, keeping what is already here.
      * [loadPicture] gets an own picture from the backup, or null when it isn't there; the car
      * then comes back without one, so its name and drives aren't lost.
      */
@@ -206,7 +208,7 @@ class GarageRepository(context: Context) {
                 if (art != null) writePictures(car.id, art)
                 dao.upsertCar(car)
             }
-            if (backup.betaTester) store.betaTester = true
+            backup.achievements.forEach { (achievement, atMs) -> store.earn(achievement, atMs) }
             val cars = dao.getCars()
             if (cars.none { it.id == store.activeCarId }) {
                 store.activeCarId = (cars.firstOrNull { it.id == backup.activeCarId } ?: cars.lastOrNull())?.id

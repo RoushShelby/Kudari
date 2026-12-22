@@ -1,0 +1,167 @@
+package com.kudari.app.data.garage
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.net.Uri
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.kudari.app.data.KudariDatabase
+import com.kudari.app.data.LocalBackupPreferencesStore
+import com.kudari.app.data.TripRepository
+import com.kudari.app.model.MapStyle
+import com.kudari.app.model.RouteLineColor
+import com.kudari.app.model.RouteLineStyle
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** The Garage from adding a car to bringing it back from a backup, with real pictures and a real database. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class GarageRepositoryTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val db = Room.inMemoryDatabaseBuilder(context, KudariDatabase::class.java)
+        .allowMainThreadQueries().build()
+    private val trips = TripRepository(context, db.localTripDao(), LocalBackupPreferencesStore(context))
+    private val garage = GarageRepository(context, db.garageCarDao())
+    private val preset = GaragePreset(GaragePreset.Body.HATCH, GaragePreset.Paint.RED)
+
+    @After fun close() = db.close()
+
+    private suspend fun drive(miles: Double) = trips.saveTrip(
+        userId = null, cloudBackupEnabled = false, title = "Drive", destinationLabel = "",
+        distanceMeters = miles * 1609.344, durationSeconds = 600, maxSpeedMph = 30.0, avgSpeedMph = 20.0,
+        avgAccelerationMs2 = 0.0, maxAccelerationMs2 = 0.0, speedLimitViolations = 0,
+        maxExcessSpeedMph = 0.0, speedingDurationSeconds = 0, mapStyle = MapStyle.MODERN,
+        lineStyle = RouteLineStyle.NEON_SOLID, lineColor = RouteLineColor.AMBER,
+        trafficSummary = "", speedSamples = emptyList(), routePoints = emptyList(),
+        tripId = TripRepository.newTripId()
+    ).getOrThrow()
+
+    private suspend fun addPreset(name: String): GarageCarEntity {
+        // Times are in whole milliseconds, and a car only adopts drives saved before it.
+        Thread.sleep(5)
+        val added = garage.addPresetCar(preset, name, GarageBackground.RALLY)
+        return (added as GarageRepository.AddResult.Added).car
+    }
+
+    @Test fun oldDrivesCountTowardTheFirstCarOnly() = runTest {
+        drive(10.0)
+        val first = addPreset("First")
+        val second = addPreset("Second")
+        drive(4.0)
+        val progress = garage.observeProgress().first()
+        assertEquals(1, progress.getValue(first.id).drives)
+        assertEquals(10.0, progress.getValue(first.id).miles, 0.01)
+        assertEquals(150L, progress.getValue(first.id).xp.toLong())
+        // The newest car is the one being driven, so new drives go to it.
+        assertEquals(second.id, garage.store.activeCarId)
+        assertEquals(4.0, progress.getValue(second.id).miles, 0.01)
+    }
+
+    @Test fun aRemovedCarLeavesItsDrives() = runTest {
+        val car = addPreset("Gone")
+        drive(3.0)
+        assertTrue(garage.artFile(car.id).isFile)
+        garage.deleteCar(car.id)
+        assertFalse(garage.artFile(car.id).exists())
+        assertNull(garage.store.activeCarId)
+        assertEquals("", db.localTripDao().getAllTrips().single().vehicleId)
+    }
+
+    @Test fun anOwnPictureIsCutOutAndThenAdded() = runTest {
+        val cut = garage.cutOut(picture(withCar = true)) as GarageRepository.CutResult.Ready
+        assertEquals(0, Color.alpha(cut.art.getPixel(0, 0)))
+        assertTrue(garage.observeCars().first().isEmpty())
+        val added = garage.addOwnCar(cut.art, "Mine", GarageBackground.MINIMAL) as GarageRepository.AddResult.Added
+        assertFalse("the screen may still be drawing it", cut.art.isRecycled)
+        assertEquals("", added.car.presetKey)
+        assertNotNull(BitmapFactory.decodeFile(garage.artFile(added.car.id).path))
+        assertNotNull(BitmapFactory.decodeFile(garage.markerFile(added.car.id).path))
+        assertEquals(listOf(added.car.id), garage.carsWithOwnPicture())
+    }
+
+    @Test fun aPictureWithoutACarIsTurnedDown() = runTest {
+        assertFalse(garage.cutOut(picture(withCar = false)) is GarageRepository.CutResult.Ready)
+        val missing = Uri.fromFile(File(context.cacheDir, "missing.png"))
+        assertEquals(GarageRepository.CutResult.CouldNotRead, garage.cutOut(missing))
+    }
+
+    @Test fun theGarageComesBackOnANewPhone() = runTest {
+        val cut = garage.cutOut(picture(withCar = true)) as GarageRepository.CutResult.Ready
+        val own = (garage.addOwnCar(cut.art, "Mine", GarageBackground.MINIMAL) as GarageRepository.AddResult.Added).car
+        val ready = addPreset("Hatch")
+        garage.setActiveCar(own.id)
+        garage.store.earn(GarageAchievement.BETA_TESTER, 5_000L)
+        val json = garage.backupJson()
+        val png = garage.artFile(own.id).readBytes()
+
+        garage.deleteCar(own.id)
+        garage.deleteCar(ready.id)
+        context.getSharedPreferences(GarageStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        val asked = mutableListOf<String>()
+        garage.restore(json) { id -> asked += id; png }
+
+        assertEquals(listOf(own, ready).map { it.id }.toSet(), garage.observeCars().first().map { it.id }.toSet())
+        assertEquals("only own pictures are downloaded", listOf(own.id), asked)
+        assertTrue(garage.artFile(own.id).isFile)
+        assertTrue(garage.artFile(ready.id).isFile)
+        assertEquals(own.id, garage.store.activeCarId)
+        assertEquals(mapOf(GarageAchievement.BETA_TESTER to 5_000L), garage.store.achievements)
+    }
+
+    @Test fun geminiGetsACopyOfThePhotoAndThePromptIsCopied() = runTest {
+        assertTrue(GeminiHandoff.open(context, picture(withCar = true), "2015 Subaru WRX"))
+        val sent = shadowOf(context as android.app.Application).nextStartedActivity
+        assertEquals(Intent.ACTION_SEND, sent.action)
+        assertEquals(GeminiHandoff.GEMINI_PACKAGE, sent.`package`)
+        assertNotEquals(0, sent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+        assertEquals(GeminiHandoff.prompt("2015 Subaru WRX"), clip?.getItemAt(0)?.text.toString())
+        assertNotNull(BitmapFactory.decodeFile(File(context.cacheDir, "shared/garage-photo.jpg").path))
+    }
+
+    @Test fun onlySharedPicturesReachTheGarage() {
+        fun share(uri: String, type: String) = IncomingCarPicture.offer(
+            Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, Uri.parse(uri))
+        )
+        IncomingCarPicture.offer(Intent(Intent.ACTION_MAIN))
+        share("content://other.app/notes", "text/plain")
+        share("file:///data/data/com.kudari.app/databases/x", "image/png")
+        assertNull(IncomingCarPicture.take())
+        share("content://other.app/car", "image/png")
+        assertEquals(Uri.parse("content://other.app/car"), IncomingCarPicture.take())
+        assertNull("used once", IncomingCarPicture.take())
+    }
+
+    /** A plain blue studio picture, with a red block for a car or without one. */
+    private fun picture(withCar: Boolean): Uri {
+        val bitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.rgb(120, 180, 230))
+        if (withCar) {
+            val paint = Paint().apply { color = Color.rgb(190, 30, 30) }
+            Canvas(bitmap).drawRect(200f, 200f, 600f, 420f, paint)
+        }
+        val file = File(context.cacheDir, "picture.png")
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return Uri.fromFile(file)
+    }
+}

@@ -53,7 +53,8 @@ class AppContainer private constructor(context: Context) {
     init {
         // Beta Tester is earned by using a build from before the Play Store release, and kept after it.
         if (BuildConfig.BETA_TESTING) appScope.launch(Dispatchers.IO) {
-            com.kudari.app.data.garage.GarageStore(context).betaTester = true
+            com.kudari.app.data.garage.GarageStore(context)
+                .earn(com.kudari.app.data.garage.GarageAchievement.BETA_TESTER)
         }
         appScope.launch(Dispatchers.IO) { com.kudari.app.data.LocalPlaceIndex.load(placeIndexFile) }
         val tm = context.getSystemService(TelephonyManager::class.java)
