@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -49,13 +50,15 @@ fun TripInfoBox(
     distanceLeft: String,
     arrival: String,
     onEndNavigation: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Voice mode button (Directions / Alerts only / Off), shown beside the X when given. */
+    voice: TripBoxVoice? = null
 ) {
     val spoken = "$timeLeft, $distanceLeft left, arriving $arrival"
     if (isRallyUi) {
-        RallyTripInfoBox(timeLeft, distanceLeft, arrival, spoken, onEndNavigation, modifier)
+        RallyTripInfoBox(timeLeft, distanceLeft, arrival, spoken, onEndNavigation, modifier, voice)
     } else {
-        ModernTripInfoBox(timeLeft, distanceLeft, arrival, spoken, onEndNavigation, modifier)
+        ModernTripInfoBox(timeLeft, distanceLeft, arrival, spoken, onEndNavigation, modifier, voice)
     }
 }
 
@@ -66,7 +69,8 @@ private fun ModernTripInfoBox(
     arrival: String,
     spoken: String,
     onEndNavigation: () -> Unit,
-    modifier: Modifier
+    modifier: Modifier,
+    voice: TripBoxVoice?
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -112,6 +116,17 @@ private fun ModernTripInfoBox(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            voice?.let {
+                RoundBoxButton(
+                    icon = it.icon,
+                    label = it.label,
+                    testTag = "voice_directions_mute",
+                    onClick = it.onClick,
+                    container = MaterialTheme.colorScheme.surfaceVariant,
+                    border = MaterialTheme.colorScheme.outlineVariant,
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
             EndNavigationButton(
                 onClick = onEndNavigation,
                 container = MaterialTheme.colorScheme.surfaceVariant,
@@ -129,7 +144,8 @@ private fun RallyTripInfoBox(
     arrival: String,
     spoken: String,
     onEndNavigation: () -> Unit,
-    modifier: Modifier
+    modifier: Modifier,
+    voice: TripBoxVoice?
 ) {
     // Follows the theme accent (Appearance settings), like the rest of the Rally UI.
     val accent = MaterialTheme.colorScheme.primary
@@ -164,6 +180,17 @@ private fun RallyTripInfoBox(
                     maxLines = 1
                 )
             }
+            voice?.let {
+                RoundBoxButton(
+                    icon = it.icon,
+                    label = it.label,
+                    testTag = "voice_directions_mute",
+                    onClick = it.onClick,
+                    container = Color(0xFF1F2937),
+                    border = Color.White.copy(alpha = 0.5f),
+                    tint = Color.White
+                )
+            }
             EndNavigationButton(
                 onClick = onEndNavigation,
                 container = Color(0xFF1F2937),
@@ -193,6 +220,34 @@ private fun RallyReadout(text: String, color: Color) {
                 modifier = Modifier.padding(start = if (isNumber && i > 0) 4.dp else if (!isNumber) 2.dp else 0.dp)
             )
         }
+    }
+}
+
+/** The voice mode button inside the trip box: its icon, what TalkBack reads, and the tap. */
+class TripBoxVoice(val icon: ImageVector, val label: String, val onClick: () -> Unit)
+
+@Composable
+private fun RoundBoxButton(
+    icon: ImageVector,
+    label: String,
+    testTag: String,
+    onClick: () -> Unit,
+    container: Color,
+    border: Color,
+    tint: Color
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(container)
+            .border(1.dp, border, CircleShape)
+            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label }
+            .testTag(testTag)
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
     }
 }
 

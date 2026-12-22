@@ -42,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -146,6 +147,39 @@ private data class FitCameraParams(
     val zoom: Double
 )
 
+/**
+ * Center and zoom that fit the whole route inside a map of [widthPx] x [heightPx], with a margin
+ * all round and room for the buttons down the right edge. Worked out in map (Mercator) pixels, so
+ * a short drive fills the box instead of sitting small in the middle of a zoomed-out map.
+ */
+internal fun fitRouteCameraForSize(
+    lats: List<Double>,
+    lngs: List<Double>,
+    widthPx: Float,
+    heightPx: Float,
+    rightInsetPx: Float = 0f
+): Triple<Double, Double, Double>? {
+    if (lats.isEmpty() || lngs.size != lats.size || widthPx <= 0f || heightPx <= 0f) return null
+    val world = REPLAY_TILE_PX
+    val xs = lngs.map { replayLngToWorldX(it, world) }
+    val ys = lats.map { replayLatToWorldY(it, world) }
+    val minX = xs.min()
+    val maxX = xs.max()
+    val minY = ys.min()
+    val maxY = ys.max()
+    val usableW = (widthPx - rightInsetPx) * 0.84f
+    val usableH = heightPx * 0.80f
+    // A drive that barely moved still gets a street-level view, not an endless zoom.
+    val spanX = (maxX - minX).coerceAtLeast(1e-5)
+    val spanY = (maxY - minY).coerceAtLeast(1e-5)
+    val zoom = (ln(minOf(usableW / spanX, usableH / spanY)) / ln(2.0)).coerceIn(3.5, 17.0)
+    // Shift the center right by half the button column so the route sits in the clear part.
+    val scale = 2.0.pow(zoom)
+    val centerX = (minX + maxX) / 2.0 + (rightInsetPx / 2.0) / scale
+    val centerY = (minY + maxY) / 2.0
+    return Triple(replayWorldYToLat(centerY, world), replayWorldXToLng(centerX, world), zoom)
+}
+
 private fun computeFitRouteCamera(points: List<RoutePointSample>): FitCameraParams {
     if (points.isEmpty()) return FitCameraParams(30.2672, -97.7431, 13.0)
     val minLat = points.minOf { it.lat }
@@ -188,6 +222,25 @@ fun RecordedTripMapCanvas(
     var centerLng by remember(routePoints) { mutableDoubleStateOf(fitCamera.centerLng) }
     var zoomLevel by remember(routePoints) { mutableDoubleStateOf(fitCamera.zoom) }
     var followCar by remember { mutableStateOf(false) }
+    // Fit the route to the real size of the map once it is measured (and again after rotation).
+    var boxSizePx by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val rightInsetPx = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
+    fun fitToBox(): Boolean {
+        val fit = fitRouteCameraForSize(
+            routePoints.map { it.lat },
+            routePoints.map { it.lng },
+            boxSizePx.width.toFloat(),
+            boxSizePx.height.toFloat(),
+            rightInsetPx
+        ) ?: return false
+        centerLat = fit.first
+        centerLng = fit.second
+        zoomLevel = fit.third
+        return true
+    }
+    LaunchedEffect(routePoints, boxSizePx) {
+        if (!followCar) fitToBox()
+    }
     var useSatellite by remember(initialMapStyle) { mutableStateOf(initialMapStyle == MapStyle.SATELLITE) }
 
     val activeMapStyle = if (useSatellite) {
@@ -240,6 +293,7 @@ fun RecordedTripMapCanvas(
             .fillMaxWidth()
             .then(if (mapHeight != null) Modifier.height(mapHeight) else Modifier)
             .clip(kudariShape(10.dp))
+            .onSizeChanged { boxSizePx = it }
             .testTag("recorded_trip_map_canvas")
     ) {
         Canvas(
@@ -545,9 +599,11 @@ fun RecordedTripMapCanvas(
                 testTag = "trip_map_fit_button",
                 onClick = {
                     followCar = false
-                    centerLat = fitCamera.centerLat
-                    centerLng = fitCamera.centerLng
-                    zoomLevel = fitCamera.zoom
+                    if (!fitToBox()) {
+                        centerLat = fitCamera.centerLat
+                        centerLng = fitCamera.centerLng
+                        zoomLevel = fitCamera.zoom
+                    }
                 }
             )
             MiniMapActionButton(

@@ -1070,7 +1070,7 @@ class KudariViewModel(
             if (state.recordingState == RecordingState.RECORDING) {
                 newDistance += deltaMeters
                 if (newPath.isEmpty() || deltaMeters >= 2.0) {
-                    newPath = (newPath + enrichedPoint).takeLast(1200)
+                    newPath = (newPath + enrichedPoint).takeLast(7_200) // about 2 hours of moving; 1,200 cut off the start of drives past ~20 min
                 }
                 speedSum += computedSpeedMph
                 speedCount += 1L
@@ -1426,7 +1426,8 @@ class KudariViewModel(
                         it.copy(
                             elapsedSeconds = nextElapsed,
                             speedingDurationSeconds = nextSpeedingSecs,
-                            speedSamples = (it.speedSamples + sample).takeLast(3600)
+                            // Up to 4 hours at one a second; saving thins long drives evenly.
+                            speedSamples = (it.speedSamples + sample).takeLast(14_400)
                         )
                     }
                     if (nextElapsed % CHECKPOINT_EVERY_SECONDS == 0L) checkpointDrive()
