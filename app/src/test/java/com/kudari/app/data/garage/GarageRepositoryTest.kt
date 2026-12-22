@@ -114,7 +114,9 @@ class GarageRepositoryTest {
         assertEquals(listOf(added.car.id), garage.carsWithOwnPicture())
     }
 
-    @Test fun aBlackCarThatIsAlreadyCutOutStaysWhole() = runTest {
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aBlackCarThatIsAlreadyCutOutStaysWhole() = runTest {
         val black = Color.rgb(12, 12, 14)
         val bitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
         Canvas(bitmap).drawRect(200f, 200f, 600f, 420f, Paint().apply { color = black })
