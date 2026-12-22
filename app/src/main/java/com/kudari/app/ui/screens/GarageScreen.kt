@@ -845,19 +845,18 @@ private fun LevelTrack(
         drawPath(filled, earned, style = Stroke(band))
 
         val start = measure.getPosition(0f)
-        if (corner == null) {
-            val pointer = Path().apply {
-                moveTo(start.x - 9.dp.toPx(), start.y - band / 2 - 5.dp.toPx())
-                lineTo(start.x + 9.dp.toPx(), start.y - band / 2 - 5.dp.toPx())
-                lineTo(start.x, start.y + band / 2 + 6.dp.toPx())
-                close()
-            }
-            drawPath(pointer, outline, style = Stroke(line * 2))
-            drawPath(pointer, earned)
-        } else {
-            val reach = Offset(0f, band / 2 + 3.dp.toPx())
-            drawLine(earned, start - reach, start + reach, 4.dp.toPx())
+        // Smaller on the rectangle, where the track is thinner.
+        val wide = (if (corner == null) 9.dp else 7.dp).toPx()
+        val above = band / 2 + (if (corner == null) 5.dp else 4.dp).toPx()
+        val below = band / 2 + 6.dp.toPx()
+        val pointer = Path().apply {
+            moveTo(start.x - wide, start.y - above)
+            lineTo(start.x + wide, start.y - above)
+            lineTo(start.x, start.y + below)
+            close()
         }
+        drawPath(pointer, outline, style = Stroke(line * 2))
+        drawPath(pointer, earned)
 
         val at = if (fraction > 0f) measure.getPosition(earnedLength) else start
         if (corner == null || edged) drawCircle(outline, dot + line, at)
