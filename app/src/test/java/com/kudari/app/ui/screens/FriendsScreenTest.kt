@@ -159,6 +159,12 @@ class FriendsScreenTest {
         })
     }
 
+    /** The other phone runs on the main thread, which only moves on here when Compose is waited for. */
+    private fun waitForPhone(condition: () -> Boolean) = compose.waitUntil(20_000) {
+        compose.waitForIdle()
+        condition()
+    }
+
     private fun friendCode(cars: List<GarageCarEntity>) = compose.setContent {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             FriendCode(
@@ -177,7 +183,7 @@ class FriendsScreenTest {
         compose.runOnIdle { friend.join(SwapCode.typed(shown)!!) { listOf(FriendCardCode.encodeCard(card("friend-4"))) } }
         waitFor("friend_code_new_card")
         assertEquals(listOf("friend-4"), garage.binder.cards.value.map { it.card.id })
-        compose.waitUntil(20_000) { received?.id == "mine" }
+        waitForPhone { received?.id == "mine" }
     }
 
     @Test fun aFriendNearbyIsAddedByTypingTheirCode() {
@@ -185,13 +191,13 @@ class FriendsScreenTest {
         compose.onNodeWithTag("friend_code_get").assertIsNotEnabled()
         compose.onNodeWithTag("friend_code_add").assertIsNotEnabled()
         compose.runOnIdle { friend.host { listOf(FriendCardCode.encodeCard(card("friend-5"))) } }
-        compose.waitUntil(20_000) { friend.state.value is CodeSwap.State.Showing }
+        waitForPhone { friend.state.value is CodeSwap.State.Showing }
         val code = SwapCode.show((friend.state.value as CodeSwap.State.Showing).code)
         compose.onNodeWithTag("friend_code_field").performScrollTo().performTextInput(code.lowercase())
         compose.onNodeWithTag("friend_code_add").performScrollTo().performClick()
         waitFor("friend_code_new_card")
         assertEquals(listOf("friend-5"), garage.binder.cards.value.map { it.card.id })
-        compose.waitUntil(20_000) { friend.state.value == CodeSwap.State.Done(null) }
+        waitForPhone { friend.state.value == CodeSwap.State.Done(null) }
     }
 
     @Test fun aPhoneThatCannotLookNearbySaysWhy() {
