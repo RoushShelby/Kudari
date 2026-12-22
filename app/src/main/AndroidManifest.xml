@@ -16,6 +16,11 @@
     <uses-permission android:name="androidx.car.app.NAVIGATION_TEMPLATES" />
     <uses-permission android:name="androidx.car.app.ACCESS_SURFACE" />
 
+    <!-- The Garage hands a photo to the driver's own Gemini app when it is installed. -->
+    <queries>
+        <package android:name="com.google.android.apps.bard" />
+    </queries>
+
     <application
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -53,6 +58,14 @@
                 <category android:name="android.intent.category.BROWSABLE" />
 
                 <data android:scheme="google.navigation" />
+            </intent-filter>
+            <!-- A finished car picture shared from Gemini, Photos and so on goes to the Garage. -->
+            <intent-filter android:label="@string/share_to_garage">
+                <action android:name="android.intent.action.SEND" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
         <meta-data

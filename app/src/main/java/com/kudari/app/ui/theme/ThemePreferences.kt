@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import org.json.JSONObject
 
 enum class AppThemeMode(val label: String) {
     LIGHT("Light"),
@@ -178,6 +179,35 @@ class ThemePreferencesStore(context: Context) {
         _settings.update { it.copy(customSeeds = seeds, colorSource = ThemeColorSource.CUSTOM) }
     }
 
+    /** The look and colors as they are kept in the driver's Google Drive backup. */
+    fun backupJson(): JSONObject {
+        val s = _settings.value
+        return JSONObject()
+            .put(KEY_THEME_MODE, s.themeMode.name)
+            .put(KEY_UI_STYLE, s.uiStyle.name)
+            .put(KEY_COLOR_SOURCE, s.colorSource.name)
+            .put(KEY_CUSTOM_SEEDS, s.customSeeds.encode())
+            .also { json ->
+                s.photoSeeds?.let { json.put(KEY_PHOTO_SEEDS, it.encode()) }
+                if (s.photoColors.isNotEmpty()) json.put(KEY_PHOTO_COLORS, s.photoColors.joinToString(","))
+            }
+    }
+
+    /**
+     * Brings back the look and colors from a backup. Anything missing, as in backups made before
+     * they were included, keeps its current value.
+     */
+    fun restore(backup: JSONObject?) {
+        if (backup == null) return
+        val saved = BACKED_UP_KEYS.filter { backup.has(it) }
+        if (saved.isEmpty()) return
+        val edit = prefs.edit()
+        saved.forEach { edit.putString(it, backup.optString(it)) }
+        edit.apply()
+        // Read back the same way as on launch, which also covers a phone without Material You.
+        _settings.value = loadInitial()
+    }
+
     companion object {
         val dynamicColorSupported: Boolean
             get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -193,6 +223,9 @@ class ThemePreferencesStore(context: Context) {
         private const val KEY_CUSTOM_SEEDS = "custom_seeds"
         private const val KEY_UI_STYLE = "ui_style"
         private const val KEY_SETUP_DONE = "first_run_setup_done"
+        private val BACKED_UP_KEYS = listOf(
+            KEY_THEME_MODE, KEY_UI_STYLE, KEY_COLOR_SOURCE, KEY_PHOTO_SEEDS, KEY_PHOTO_COLORS, KEY_CUSTOM_SEEDS
+        )
     }
 }
 

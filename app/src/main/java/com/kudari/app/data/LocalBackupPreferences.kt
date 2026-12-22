@@ -39,6 +39,8 @@ data class BackupStorageSettings(
     val driveFolderId: String? = null,
     /** Human readable path of the picked folder, e.g. "My Drive / Kudari". */
     val driveFolderName: String? = null,
+    /** A folder was picked but what it holds hasn't been brought back yet, so it must not be written over. */
+    val driveRestorePending: Boolean = false,
     val lastDriveBackupAtMs: Long = 0L,
     /** Opt-in: time custom stages even after going over a posted limit. Off by default. */
     val timeStagesOverLimit: Boolean = false,
@@ -100,6 +102,7 @@ class LocalBackupPreferencesStore(context: Context) {
             customAvatarPath = rawPath,
             driveFolderId = prefs.getString(KEY_DRIVE_FOLDER_ID, null)?.takeIf { it.isNotBlank() },
             driveFolderName = prefs.getString(KEY_DRIVE_FOLDER_NAME, null)?.takeIf { it.isNotBlank() },
+            driveRestorePending = prefs.getBoolean(KEY_DRIVE_RESTORE_PENDING, false),
             lastDriveBackupAtMs = prefs.getLong(KEY_LAST_DRIVE_BACKUP, 0L),
             timeStagesOverLimit = prefs.getBoolean(KEY_TIME_STAGES_OVER_LIMIT, false),
             voiceDirectionsEnabled = loadVoiceMode().speaksDirections,
@@ -147,8 +150,18 @@ class LocalBackupPreferencesStore(context: Context) {
         prefs.edit()
             .putString(KEY_DRIVE_FOLDER_ID, folderId)
             .putString(KEY_DRIVE_FOLDER_NAME, folderName)
+            .putBoolean(KEY_DRIVE_RESTORE_PENDING, folderId != null)
             .apply()
-        _backupSettings.update { it.copy(driveFolderId = folderId, driveFolderName = folderName) }
+        _backupSettings.update {
+            it.copy(driveFolderId = folderId, driveFolderName = folderName, driveRestorePending = folderId != null)
+        }
+    }
+
+    /** Everything in [folderId] is on this phone now, so backups may replace it. */
+    fun setDriveRestored(folderId: String) {
+        if (_backupSettings.value.driveFolderId != folderId) return
+        prefs.edit().putBoolean(KEY_DRIVE_RESTORE_PENDING, false).apply()
+        _backupSettings.update { it.copy(driveRestorePending = false) }
     }
 
     fun setLastDriveBackupAt(timeMs: Long) {
@@ -351,6 +364,7 @@ class LocalBackupPreferencesStore(context: Context) {
         private const val KEY_AVOID_TOLLS = "avoid_tolls"
         private const val KEY_DRIVE_FOLDER_ID = "drive_backup_folder_id"
         private const val KEY_DRIVE_FOLDER_NAME = "drive_backup_folder_name"
+        private const val KEY_DRIVE_RESTORE_PENDING = "drive_restore_pending"
         private const val KEY_LAST_DRIVE_BACKUP = "drive_last_backup_at_ms"
         private const val KEY_TIME_STAGES_OVER_LIMIT = "time_stages_over_limit"
         private const val KEY_VOICE_DIRECTIONS = "voice_directions_enabled"

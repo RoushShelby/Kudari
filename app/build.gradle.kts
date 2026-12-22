@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -17,7 +19,9 @@ android {
     // CI numbers every build with its run number so each release installs over the last one.
     val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
     versionCode = runNumber ?: 6
-    versionName = if (runNumber != null) "1.0.$runNumber" else "6.0"
+    // CI works out the version people see (.github/scripts/version.sh).
+    versionName = System.getenv("KUDARI_VERSION")
+      ?: "${providers.gradleProperty("kudari.version").get()}-dev"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -25,6 +29,9 @@ android {
     // TOMTOM_API_KEY repository secret. Left empty, live incidents are simply turned off.
     val tomtomKey = (System.getenv("TOMTOM_API_KEY") ?: "").replace("\"", "")
     buildConfigField("String", "TOMTOM_API_KEY", "\"$tomtomKey\"")
+    // Unlocks the Beta Tester achievement. Set to false for the first Play Store release, so it
+    // can't be earned after that. Drivers who already have it keep it.
+    buildConfigField("boolean", "BETA_TESTING", "true")
   }
 
   // Release builds are signed with the key named by the KEYSTORE_PATH, KEY_ALIAS, STORE_PASSWORD and
@@ -68,7 +75,19 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      all {
+        // Failures show in the CI log, and a hung test stops the run instead of holding it for hours.
+        it.testLogging {
+          events("failed")
+          exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+        it.timeout.set(Duration.ofMinutes(15))
+      }
+    }
+  }
   lint {
     baseline = file("lint-baseline.xml")
     abortOnError = true

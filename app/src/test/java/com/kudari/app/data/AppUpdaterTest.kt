@@ -25,6 +25,9 @@ class AppUpdaterTest {
     fun `tag maps to the CI run number`() {
         assertEquals(180, AppUpdater.versionCodeFromTag("v1.0.180"))
         assertEquals(7, AppUpdater.versionCodeFromTag("1.0.7"))
+        // 1.5 goes on counting up from 1.0, so installed 1.0.x builds see it as an update.
+        assertEquals(400, AppUpdater.versionCodeFromTag("v1.5.400"))
+        assertTrue(AppUpdater.isNewer(AppUpdater.versionCodeFromTag("v1.5.400")!!, AppUpdater.versionCodeFromTag("v1.0.399")!!))
         assertNull(AppUpdater.versionCodeFromTag("nightly"))
         assertNull(AppUpdater.versionCodeFromTag("v1.0"))
     }
@@ -44,6 +47,18 @@ class AppUpdaterTest {
         assertTrue(update.apkUrl.endsWith("Kudari-Ver.1.0.180.apk"))
         assertEquals(70026127L, update.apkSizeBytes)
         assertEquals("Faster map\nFixes", update.notes)
+    }
+
+    @Test
+    fun `1_5_0 is an update for a 1_0 build and for its own test build`() {
+        val json = """{"tag_name":"v1.5.420","name":"Kudari v1.5.0, The Garage Update","body":"","assets":[$apk]}"""
+        val update = AppUpdater.parseLatestRelease(json)!!
+        assertEquals("1.5.0", update.versionName)
+        assertEquals("1.5.0", ReleaseHistory.parse("[$json]").single().versionName)
+        assertTrue(AppUpdater.isNewer(update.versionCode, installed = 389)) // 1.0.389
+        assertTrue(AppUpdater.isNewer(update.versionCode, installed = 415)) // 1.5.0-test.415
+        // Why the tag keeps the build number: a plain v1.5.0 reads as build 0.
+        assertFalse(AppUpdater.isNewer(AppUpdater.versionCodeFromTag("v1.5.0")!!, installed = 389))
     }
 
     @Test

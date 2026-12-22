@@ -42,9 +42,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.filled.AutoGraph
+import androidx.compose.material.icons.filled.Warehouse
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoGraph
+import androidx.compose.material.icons.outlined.Warehouse
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
@@ -111,10 +113,11 @@ import com.kudari.app.data.SavedPlacesStore
 import com.kudari.app.data.MapTileCache
 import com.kudari.app.data.ProfileAvatarMode
 import com.kudari.app.data.TrafficAndRoutingService
+import com.kudari.app.data.garage.IncomingCarPicture
 import com.kudari.app.model.DriveRules
 import kotlinx.coroutines.delay
 import com.kudari.app.model.DriveTrip
-import com.kudari.app.ui.components.SwipeRightToDismiss
+import com.kudari.app.ui.components.SwipeToDismiss
 import androidx.compose.material3.Snackbar
 import com.kudari.app.model.RecordingState
 import com.kudari.app.model.RouteLineColor
@@ -122,6 +125,7 @@ import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.tracking.DriveTrackingService
 import com.kudari.app.ui.screens.DriveMapScreen
 import com.kudari.app.ui.screens.FirstRunSetupScreen
+import com.kudari.app.ui.screens.GarageScreen
 import com.kudari.app.ui.screens.SettingsScreen
 import com.kudari.app.ui.screens.TripStatsScreen
 import com.kudari.app.ui.components.RallyBottomBar
@@ -140,13 +144,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Keep map tiles and other caches within about 200 MB.
         com.kudari.app.data.StorageBudget.apply(this)
-        val themeStore = ThemePreferencesStore(applicationContext)
+        val themeStore = AppContainer.get(this).themeStore
         val backupPrefsStore = AppContainer.get(this).backupPrefsStore
         // Sideloaded installs: check once a day for a new release and notify.
         UpdateCheckWorker.schedule(applicationContext)
         // Opened from "Open with" on an address or map link. Not again after a rotation, which
         // re-delivers the same intent.
-        if (savedInstanceState == null) IncomingMapLinks.offer(intent)
+        if (savedInstanceState == null) {
+            IncomingMapLinks.offer(intent)
+            IncomingCarPicture.offer(intent)
+        }
 
         setContent {
             val themeSettings by themeStore.settings.collectAsStateWithLifecycle()
@@ -198,6 +205,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         IncomingMapLinks.offer(intent)
+        IncomingCarPicture.offer(intent)
     }
 }
 
@@ -233,6 +241,7 @@ private enum class DriveTab(
 ) {
     DRIVE(R.string.nav_drive, Icons.Filled.Navigation, Icons.Outlined.Navigation, "nav_tab_drive"),
     STATS(R.string.nav_stats, Icons.Filled.AutoGraph, Icons.Outlined.AutoGraph, "nav_tab_stats"),
+    GARAGE(R.string.nav_garage, Icons.Filled.Warehouse, Icons.Outlined.Warehouse, "nav_tab_garage"),
     SETTINGS(R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_settings")
 }
 
@@ -519,6 +528,14 @@ private fun KudariShell(
         activeTab = DriveTab.DRIVE
         selectedTrip = null
         viewModel.openMapLink(link)
+    }
+
+    // A car picture shared from another app: the Garage tab takes it from here.
+    val incomingCarPicture by IncomingCarPicture.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(incomingCarPicture) {
+        if (incomingCarPicture == null) return@LaunchedEffect
+        activeTab = DriveTab.GARAGE
+        selectedTrip = null
     }
 
     // "What's new" after an update, then (sideloaded installs) the new-update pop-up.
@@ -856,6 +873,8 @@ private fun DriveTabBody(
                 routeLineColor = RouteLineColor.fromKey(session.preferences.lineColorKey)
             )
 
+            DriveTab.GARAGE -> GarageScreen(useMetric = session.preferences.useMetricUnits)
+
             DriveTab.SETTINGS -> {
             val voiceSpeaker = AppContainer.get(LocalContext.current).voiceSpeaker
             // Start the voice engine so the voice list is ready when the Driving page opens.
@@ -963,11 +982,11 @@ private fun triggerSafetyVibration(context: Context) {
     }
 }
 
-/** Snackbar host whose messages (e.g. "Trip saved") can be swiped right to dismiss. */
+/** Snackbar host whose messages (e.g. "Trip saved") can be swiped left or right to dismiss. */
 @Composable
 private fun SwipeableSnackbarHost(hostState: SnackbarHostState) {
     SnackbarHost(hostState) { data ->
-        SwipeRightToDismiss(resetKey = data, onDismissed = { data.dismiss() }) {
+        SwipeToDismiss(resetKey = data, onDismissed = { data.dismiss() }) {
             // A close button as well as the swipe, for drivers who can't swipe.
             Snackbar(
                 modifier = Modifier.padding(12.dp),

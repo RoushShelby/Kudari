@@ -14,4 +14,7 @@
     <exclude domain="sharedpref" path="kudari_google_account.xml" />
     <exclude domain="sharedpref" path="kudari_known_speed_limits.xml" />
     <exclude domain="sharedpref" path="kudari_last_location.xml" />
+    <!-- Garage car pictures and settings belong with the drives database, so they stay on the phone too. -->
+    <exclude domain="file" path="garage/" />
+    <exclude domain="sharedpref" path="kudari_garage.xml" />
 </full-backup-content>
