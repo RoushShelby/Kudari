@@ -71,7 +71,6 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -106,6 +105,7 @@ import com.kudari.app.data.garage.GeminiHandoff
 import com.kudari.app.data.garage.IncomingCarPicture
 import com.kudari.app.data.garage.MapMarkerMode
 import com.kudari.app.data.garage.placeGarageCar
+import com.kudari.app.ui.components.RankIcon
 import com.kudari.app.ui.theme.GeistFontFamily
 import com.kudari.app.ui.theme.RallyFontFamily
 import com.kudari.app.ui.theme.RallyLabelStyle
@@ -562,7 +562,7 @@ private val GarageCarProgress.xpText: String
         String.format(Locale.US, "%,d / %,d XP", xpIntoLevel, xpForNextLevel)
     }
 
-/** The rank's name, with the new driver mark while the car is on its first rank. */
+/** The rank's icon and name. */
 @Composable
 private fun RankLine(rank: GarageRank, modifier: Modifier = Modifier) {
     Row(
@@ -570,7 +570,7 @@ private fun RankLine(rank: GarageRank, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = modifier
     ) {
-        if (rank == GarageRank.WAKABA) NewDriverMark(Modifier.size(width = 26.dp, height = 36.dp))
+        RankIcon(rank, Modifier.size(44.dp))
         Text(garageCase(rank.label), style = GarageLabel.copy(fontSize = 18.sp), color = GarageAccent)
     }
 }
@@ -726,37 +726,6 @@ private fun LevelTrack(
         val at = if (fraction > 0f) measure.getPosition(earnedLength) else start
         drawCircle(outline, dot + line, at)
         drawCircle(earned, dot, at)
-    }
-}
-
-/** Japan's new driver mark (the wakaba): a two-tone leaf, yellow on the left and green on the right. */
-@Composable
-private fun NewDriverMark(modifier: Modifier = Modifier) {
-    val outline = GarageMuted
-    Canvas(modifier.semantics { contentDescription = "New driver mark" }) {
-        val edge = size.width * 0.11f
-        val w = size.width - edge * 2
-        val h = size.height - edge * 2
-        val dip = h * 0.27f
-
-        fun half(outerX: Float) = Path().apply {
-            moveTo(edge + w / 2, edge + dip)
-            lineTo(outerX, edge)
-            lineTo(outerX, edge + h - dip)
-            lineTo(edge + w / 2, edge + h)
-            close()
-        }
-        val left = half(edge)
-        val right = half(edge + w)
-        // A thin gray line keeps the white rim visible on a white card.
-        val line = Stroke(edge * 2, join = StrokeJoin.Round)
-        val rim = Stroke(edge * 1.4f, join = StrokeJoin.Round)
-        drawPath(left, outline, style = line)
-        drawPath(right, outline, style = line)
-        drawPath(left, Color.White, style = rim)
-        drawPath(right, Color.White, style = rim)
-        drawPath(left, Color(0xFFFFD400))
-        drawPath(right, Color(0xFF009A44))
     }
 }
 
