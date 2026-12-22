@@ -1057,6 +1057,7 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
                 description = description,
                 onDescription = { description = it.take(80) },
                 enabled = !working,
+                onStyle = { if (!GeminiHandoff.openStyle(context)) message = "Kudari couldn't open the style link." },
                 onPhoto = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 onFinished = { finishedPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
             )
@@ -1171,6 +1172,7 @@ private fun MakeMyOwnSteps(
     description: String,
     onDescription: (String) -> Unit,
     enabled: Boolean,
+    onStyle: () -> Unit,
     onPhoto: () -> Unit,
     onFinished: () -> Unit
 ) {
@@ -1178,7 +1180,16 @@ private fun MakeMyOwnSteps(
         "Turn a photo of your real car into a Garage car with your own Gemini app. It's free, and Kudari never uploads the photo itself.",
         color = GarageMuted
     )
-    MakeMyOwnStep(1, "Say what car it is, then pick a photo. Kudari copies the instructions and opens Gemini with your photo.") {
+    MakeMyOwnStep(1, "First time only: open the Kudari car style and tap Add to Library, so your car matches the others.") {
+        OutlinedButton(
+            onClick = onStyle,
+            shape = kudariShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("garage_own_style")
+        ) { Text("Get the Kudari style", color = GarageText) }
+    }
+    MakeMyOwnStep(2, "Say what car it is, then pick a photo. Kudari copies the instructions and opens Gemini with your photo.") {
         OutlinedTextField(
             value = description,
             onValueChange = onDescription,
@@ -1202,8 +1213,8 @@ private fun MakeMyOwnSteps(
             Text("Pick a photo and open Gemini", modifier = Modifier.padding(start = 8.dp), fontWeight = FontWeight.Bold)
         }
     }
-    MakeMyOwnStep(2, "In Gemini, paste the instructions if they aren't there already, and send.")
-    MakeMyOwnStep(3, "Share the finished picture and choose Add to Kudari Garage. Or save it and pick it here.") {
+    MakeMyOwnStep(3, "In Gemini, paste the instructions if they aren't there already. Type @, pick the Kudari style and send.")
+    MakeMyOwnStep(4, "Share the finished picture and choose Add to Kudari Garage. Or save it and pick it here.") {
         OutlinedButton(
             onClick = onFinished,
             enabled = enabled,

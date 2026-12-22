@@ -31,6 +31,21 @@ object GeminiHandoff {
     private const val PHOTO_FILE = "garage-photo.jpg"
     private const val MAX_PHOTO_PX = 2048
 
+    /**
+     * The Kudari car style, shared from Gemini. Drivers add it to their own Gemini library once and
+     * then pick it with "@". The prompt works without it, for anyone who skips it or can't use styles.
+     */
+    const val STYLE_LINK =
+        "https://gemini.google.com/shared-style/8df910f8-db05-42df-988b-b11efc5ebfb8.gL5joBa4VVv4AeBweU2H8Q"
+
+    /** Opens the shared style in Gemini or the browser. Returns false when nothing can open it. */
+    fun openStyle(context: Context): Boolean = try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(STYLE_LINK)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (e: ActivityNotFoundException) {
+        false
+    }
+
     /** The prompt, with [car] (such as "2015 Subaru WRX, black") filled in when it was given. */
     fun prompt(car: String): String {
         val described = car.replace(Regex("[\\p{Cntrl}\\s]+"), " ").trim().take(80)
