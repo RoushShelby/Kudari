@@ -42,9 +42,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.filled.AutoGraph
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoGraph
+import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
@@ -122,6 +124,7 @@ import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.tracking.DriveTrackingService
 import com.kudari.app.ui.screens.DriveMapScreen
 import com.kudari.app.ui.screens.FirstRunSetupScreen
+import com.kudari.app.ui.screens.GarageScreen
 import com.kudari.app.ui.screens.SettingsScreen
 import com.kudari.app.ui.screens.TripStatsScreen
 import com.kudari.app.ui.components.RallyBottomBar
@@ -233,6 +236,7 @@ private enum class DriveTab(
 ) {
     DRIVE(R.string.nav_drive, Icons.Filled.Navigation, Icons.Outlined.Navigation, "nav_tab_drive"),
     STATS(R.string.nav_stats, Icons.Filled.AutoGraph, Icons.Outlined.AutoGraph, "nav_tab_stats"),
+    GARAGE(R.string.nav_garage, Icons.Filled.DirectionsCar, Icons.Outlined.DirectionsCar, "nav_tab_garage"),
     SETTINGS(R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_settings")
 }
 
@@ -855,6 +859,8 @@ private fun DriveTabBody(
                 routeLineStyle = RouteLineStyle.fromKey(session.preferences.lineStyle),
                 routeLineColor = RouteLineColor.fromKey(session.preferences.lineColorKey)
             )
+
+            DriveTab.GARAGE -> GarageScreen(useMetric = session.preferences.useMetricUnits)
 
             DriveTab.SETTINGS -> {
             val voiceSpeaker = AppContainer.get(LocalContext.current).voiceSpeaker

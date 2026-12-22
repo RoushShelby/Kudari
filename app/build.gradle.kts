@@ -25,6 +25,9 @@ android {
     // TOMTOM_API_KEY repository secret. Left empty, live incidents are simply turned off.
     val tomtomKey = (System.getenv("TOMTOM_API_KEY") ?: "").replace("\"", "")
     buildConfigField("String", "TOMTOM_API_KEY", "\"$tomtomKey\"")
+    // Unlocks the Beta Tester achievement. Set to false for the first Play Store release, so it
+    // can't be earned after that. Drivers who already have it keep it.
+    buildConfigField("boolean", "BETA_TESTING", "true")
   }
 
   // Release builds are signed with the key named by the KEYSTORE_PATH, KEY_ALIAS, STORE_PASSWORD and

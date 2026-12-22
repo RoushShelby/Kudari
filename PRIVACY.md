@@ -30,13 +30,13 @@ Your recorded drives, saved places, your last map position and Google account de
 
 You can use Kudari without signing in. If you sign in with Google, Kudari asks for the `drive.file` permission, which only lets the app see and edit files and folders it creates. It cannot see the rest of your Google Drive.
 
-With backup turned on, Kudari writes one file, `kudari_backup.json`, containing your drives and settings, into the Drive folder you choose. It reads your Google account name, email address and profile photo to show who is signed in. This information goes only between your phone and Google. The developer never receives it.
+With backup turned on, Kudari writes `kudari_backup.json`, containing your drives, settings and Garage cars, into the Drive folder you choose. Each car picture you added yourself is saved next to it in a `kudari_car_….json` file. It reads your Google account name, email address and profile photo to show who is signed in. This information goes only between your phone and Google. The developer never receives it.
 
 Kudari's use of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
 
 ## Deleting your data
 
-You can delete any drive in the app, or erase everything at once with Settings → About → Delete all my data. Uninstalling Kudari removes everything stored on your phone. To remove your backup, delete the Kudari folder or `kudari_backup.json` from Google Drive. You can revoke Kudari's access at any time at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+You can delete any drive in the app, or erase everything at once with Settings → About → Delete all my data. Uninstalling Kudari removes everything stored on your phone. To remove your backup, delete the Kudari folder, or `kudari_backup.json` and any `kudari_car_….json` files, from Google Drive. You can revoke Kudari's access at any time at [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 
 ## Children
 

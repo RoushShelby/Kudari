@@ -26,11 +26,13 @@ data class GarageCarEntity(
     @ColumnInfo(defaultValue = "garage") val backgroundKey: String = GarageBackground.DEFAULT.key
 )
 
-/** Distance and drive count for one car, from the drives linked to it. */
-data class GarageCarTotals(
+/** What the Garage needs from a saved drive, without its route. */
+data class GarageDriveRow(
+    val id: String,
     val vehicleId: String,
-    val drives: Int,
-    val distanceMeters: Double
+    val createdAtMs: Long,
+    val distanceMeters: Double,
+    val durationSeconds: Long
 )
 
 @Dao
@@ -57,12 +59,19 @@ interface GarageCarDao {
     suspend fun deleteCar(id: String)
 
     /** Drives stay when their car is removed; they just stop belonging to it. */
-    @Query("UPDATE local_trips SET vehicleId = '' WHERE vehicleId = :id")
-    suspend fun unlinkDrives(id: String)
+    @Query("UPDATE local_trips SET vehicleId = '', updatedAtMs = :nowMs, syncedToCloud = 0 WHERE vehicleId = :id")
+    suspend fun unlinkDrives(id: String, nowMs: Long)
 
+    /** Gives a car the drives saved before [beforeMs] that belong to no car. */
     @Query(
-        "SELECT vehicleId, COUNT(*) AS drives, COALESCE(SUM(distanceMeters), 0) AS distanceMeters " +
-            "FROM local_trips WHERE vehicleId != '' GROUP BY vehicleId"
+        "UPDATE local_trips SET vehicleId = :id, updatedAtMs = :nowMs, syncedToCloud = 0 " +
+            "WHERE vehicleId = '' AND createdAtMs < :beforeMs"
     )
-    fun observeTotals(): Flow<List<GarageCarTotals>>
+    suspend fun adoptDrives(id: String, beforeMs: Long, nowMs: Long)
+
+    @Query("SELECT id, vehicleId, createdAtMs, distanceMeters, durationSeconds FROM local_trips")
+    fun observeDrives(): Flow<List<GarageDriveRow>>
+
+    @Query("SELECT routePointsJson FROM local_trips WHERE id = :tripId")
+    suspend fun getRouteJson(tripId: String): String?
 }

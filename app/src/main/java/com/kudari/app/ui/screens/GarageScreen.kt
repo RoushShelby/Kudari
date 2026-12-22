@@ -16,9 +16,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,12 +65,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -77,27 +81,36 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kudari.app.AppContainer
 import com.kudari.app.data.garage.GarageBackground
 import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GarageCarMetrics
+import com.kudari.app.data.garage.GarageCarProgress
+import com.kudari.app.data.garage.GarageMilestone
 import com.kudari.app.data.garage.GaragePreset
 import com.kudari.app.data.garage.GarageRepository
+import com.kudari.app.data.garage.GarageXp
 import com.kudari.app.data.garage.MapMarkerMode
 import com.kudari.app.data.garage.placeGarageCar
-import com.kudari.app.ui.theme.ElectricCyan
+import com.kudari.app.ui.components.SlantedShape
 import com.kudari.app.ui.theme.RallyFontFamily
+import com.kudari.app.ui.theme.RallyLabelStyle
 import com.kudari.app.ui.theme.kudariShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
-private val GarageInk = Color(0xFF09090B)
-private val GaragePanel = Color(0xFF18181B)
-private val GarageLine = Color(0xFF3F3F46)
-private val GarageMuted = Color(0xFFA1A1AA)
+private val GarageInk @Composable get() = MaterialTheme.colorScheme.background
+private val GaragePanel @Composable get() = MaterialTheme.colorScheme.surface
+private val GarageLine @Composable get() = MaterialTheme.colorScheme.outlineVariant
+private val GarageMuted @Composable get() = MaterialTheme.colorScheme.onSurfaceVariant
+private val GarageText @Composable get() = MaterialTheme.colorScheme.onSurface
+private val GarageAccent @Composable get() = MaterialTheme.colorScheme.primary
+private val GarageOnAccent @Composable get() = MaterialTheme.colorScheme.onPrimary
 
 /** A car picture ready to draw, with where the car sits inside it. */
 private class CarArt(val image: ImageBitmap, val metrics: GarageCarMetrics)
@@ -186,26 +199,15 @@ private fun DrawScope.drawFitted(image: ImageBitmap) {
     )
 }
 
-/** Opens the Garage full screen over whatever is showing. */
+/** The Garage tab: the car being driven with its level and milestones, and the driver's other cars. */
 @Composable
-fun GarageDialog(onClose: () -> Unit) {
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
-        Surface(color = GarageInk, modifier = Modifier.fillMaxSize()) {
-            GarageScreen(onClose = onClose)
-        }
-    }
-}
-
-@Composable
-fun GarageScreen(onClose: () -> Unit) {
+fun GarageScreen(useMetric: Boolean) {
     val context = LocalContext.current
     val repo = remember { GarageRepository(context) }
     val scope = rememberCoroutineScope()
-    val cars by repo.observeCars().collectAsStateWithLifecycle(initialValue = emptyList())
-    val totals by repo.observeTotals().collectAsStateWithLifecycle(initialValue = emptyList())
+    val cars by remember(repo) { repo.observeCars() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    val trips = remember { AppContainer.get(context).tripRepository }
+    val progress by remember(repo) { repo.observeProgress() }.collectAsStateWithLifecycle(initialValue = emptyMap())
     var revision by remember { mutableIntStateOf(0) }
     val activeId = remember(revision, cars) { repo.store.activeCarId }
     val markerMode = remember(revision) { repo.store.markerMode }
@@ -218,38 +220,38 @@ fun GarageScreen(onClose: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(GarageInk)
             .statusBarsPadding()
-            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("garage_screen"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose, modifier = Modifier.testTag("garage_close")) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
-            }
             Text(
                 "GARAGE",
-                color = Color.White,
+                color = GarageText,
                 fontFamily = RallyFontFamily,
                 fontWeight = FontWeight.ExtraBold,
                 fontStyle = FontStyle.Italic,
-                fontSize = 28.sp
+                fontSize = 28.sp,
+                modifier = Modifier.weight(1f)
             )
+            if (cars.isNotEmpty()) {
+                Text(if (cars.size == 1) "1 CAR" else "${cars.size} CARS", style = RallyLabelStyle, color = GarageMuted)
+            }
         }
 
         if (active == null) {
             EmptyGarage(onAdd = { adding = true })
         } else {
-            val total = totals.firstOrNull { it.vehicleId == active.id }
             HeroCard(
                 car = active,
                 art = rememberCarArt(repo.artFile(active.id), active.updatedAtMs),
-                drives = total?.drives ?: 0,
-                miles = (total?.distanceMeters ?: 0.0) / 1609.344,
+                progress = progress[active.id] ?: GarageXp.EMPTY,
+                useMetric = useMetric,
                 isDriving = active.id == activeId,
-                onBackground = { bg -> scope.launch { repo.setBackground(active.id, bg) } },
+                onBackground = { bg -> scope.launch { repo.setBackground(active.id, bg); trips.onGarageChanged() } },
                 onRename = { renaming = active },
                 onDelete = { deleting = active }
             )
@@ -265,11 +267,14 @@ fun GarageScreen(onClose: () -> Unit) {
                         SmallCarCard(
                             car = car,
                             art = rememberCarArt(repo.artFile(car.id), car.updatedAtMs),
-                            onClick = { scope.launch { repo.setActiveCar(car.id); revision++ } }
+                            level = (progress[car.id] ?: GarageXp.EMPTY).level,
+                            onClick = { scope.launch { repo.setActiveCar(car.id); revision++; trips.onGarageChanged() } }
                         )
                     }
                 }
             }
+
+            if (repo.store.betaTester) BetaTesterCard()
 
             Text("Map marker", color = GarageMuted, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -283,7 +288,7 @@ fun GarageScreen(onClose: () -> Unit) {
 
             Button(
                 onClick = { adding = true },
-                colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
                 shape = kudariShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -302,6 +307,7 @@ fun GarageScreen(onClose: () -> Unit) {
             onDone = {
                 adding = false
                 revision++
+                trips.onGarageChanged()
             },
             onDismiss = { adding = false }
         )
@@ -312,11 +318,11 @@ fun GarageScreen(onClose: () -> Unit) {
             onDismissRequest = { deleting = null },
             shape = kudariShape(12.dp),
             title = { Text("Remove ${car.name}?", fontWeight = FontWeight.SemiBold) },
-            text = { Text("Its picture is deleted. Drives you logged with it stay in your history.") },
+            text = { Text("Its picture, level and XP are deleted. Drives you logged with it stay in your history.") },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
-                    scope.launch { repo.deleteCar(car.id); revision++ }
+                    scope.launch { repo.deleteCar(car.id); revision++; trips.onGarageChanged() }
                 }) { Text("Remove") }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }
@@ -340,7 +346,7 @@ fun GarageScreen(onClose: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     renaming = null
-                    scope.launch { repo.renameCar(car.id, name) }
+                    scope.launch { repo.renameCar(car.id, name); trips.onGarageChanged() }
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } }
@@ -357,19 +363,20 @@ private fun EmptyGarage(onAdd: () -> Unit) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     "Your Garage is empty",
-                    color = Color.White,
+                    color = GarageText,
                     fontFamily = RallyFontFamily,
                     fontWeight = FontWeight.Bold,
                     fontStyle = FontStyle.Italic,
                     fontSize = 22.sp
                 )
                 Text(
-                    "Pick a car to drive. It shows on its own card and as your marker on the map.",
+                    "Pick a car to drive. It levels up as you drive and shows as your marker on the map. " +
+                        "Drives you already have count toward your first car.",
                     color = GarageMuted
                 )
                 Button(
                     onClick = onAdd,
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
                     shape = kudariShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -387,8 +394,8 @@ private fun EmptyGarage(onAdd: () -> Unit) {
 private fun HeroCard(
     car: GarageCarEntity,
     art: CarArt?,
-    drives: Int,
-    miles: Double,
+    progress: GarageCarProgress,
+    useMetric: Boolean,
     isDriving: Boolean,
     onBackground: (GarageBackground) -> Unit,
     onRename: () -> Unit,
@@ -407,14 +414,14 @@ private fun HeroCard(
                 if (isDriving) {
                     Text(
                         "DRIVING",
-                        color = Color.White,
+                        color = GarageOnAccent,
                         fontFamily = RallyFontFamily,
                         fontWeight = FontWeight.Bold,
                         fontStyle = FontStyle.Italic,
                         fontSize = 13.sp,
                         modifier = Modifier
                             .padding(10.dp)
-                            .background(ElectricCyan, kudariShape(6.dp))
+                            .background(GarageAccent, kudariShape(6.dp))
                             .padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
@@ -423,7 +430,7 @@ private fun HeroCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         car.name.uppercase(Locale.getDefault()),
-                        color = Color.White,
+                        color = GarageText,
                         fontFamily = RallyFontFamily,
                         fontWeight = FontWeight.ExtraBold,
                         fontStyle = FontStyle.Italic,
@@ -439,9 +446,21 @@ private fun HeroCard(
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove car", tint = GarageMuted)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                    Stat(String.format(Locale.US, "%,.0f", miles), "MILES")
-                    Stat(drives.toString(), "DRIVES")
+                LevelBlock(progress)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val unit = if (useMetric) "KM" else "MILES"
+                    Stat(garageDistance(progress.miles, useMetric), unit, Modifier.weight(1f))
+                    Stat(String.format(Locale.US, "%,d", progress.drives), "DRIVES", Modifier.weight(1f))
+                    Stat(garageDistance(progress.newRoadMiles, useMetric), if (useMetric) "NEW ROAD KM" else "NEW ROAD MI", Modifier.weight(1f))
+                }
+                Text("Milestones", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+                progress.milestones.chunked(3).forEach { row ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.height(IntrinsicSize.Min)
+                    ) {
+                        row.forEach { MilestoneTile(it, useMetric, Modifier.weight(1f).fillMaxHeight()) }
+                    }
                 }
                 Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
                 Row(
@@ -457,23 +476,163 @@ private fun HeroCard(
     }
 }
 
+/** Whole miles or kilometers, rounded down so a goal never looks reached before it is. */
+private fun garageDistance(miles: Double, useMetric: Boolean): String =
+    String.format(Locale.US, "%,d", floor(if (useMetric) miles * 1.609344 else miles).toLong())
+
 @Composable
-private fun Stat(value: String, label: String) {
-    Column {
+private fun LevelBlock(progress: GarageCarProgress) {
+    val bar = remember { SlantedShape(6.dp) }
+    val fraction = progress.xpIntoLevel.toFloat() / progress.xpForNextLevel
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("garage_level")) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                "LV ${progress.level}",
+                color = GarageAccent,
+                fontFamily = RallyFontFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontStyle = FontStyle.Italic,
+                fontSize = 28.sp
+            )
+            Text(
+                progress.title.uppercase(Locale.US),
+                style = RallyLabelStyle,
+                color = GarageText,
+                modifier = Modifier.padding(start = 10.dp, bottom = 5.dp)
+            )
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(12.dp)
+                .clip(bar)
+                .background(GarageLine)
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(fraction)
+                    .fillMaxHeight()
+                    .clip(bar)
+                    .background(GarageAccent)
+            )
+        }
         Text(
-            value,
-            color = ElectricCyan,
-            fontFamily = RallyFontFamily,
-            fontWeight = FontWeight.ExtraBold,
-            fontStyle = FontStyle.Italic,
-            fontSize = 26.sp
+            String.format(
+                Locale.US, "%,d / %,d XP to LV %d", progress.xpIntoLevel, progress.xpForNextLevel, progress.level + 1
+            ),
+            color = GarageMuted,
+            fontSize = 13.sp
         )
-        Text(label, color = GarageMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
-private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, onClick: () -> Unit) {
+private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .border(1.dp, GarageLine, kudariShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Text(
+            value,
+            color = GarageText,
+            fontFamily = RallyFontFamily,
+            fontWeight = FontWeight.ExtraBold,
+            fontStyle = FontStyle.Italic,
+            fontSize = 24.sp,
+            maxLines = 1
+        )
+        Text(label, color = GarageMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun MilestoneTile(milestone: GarageMilestone, useMetric: Boolean, modifier: Modifier = Modifier) {
+    val kind = milestone.kind
+    val status = when {
+        milestone.unlocked -> "Unlocked"
+        kind.goal <= 1.0 -> "Locked"
+        kind.isDistance -> garageDistance(milestone.progress, useMetric) + " / " +
+            garageDistance(kind.goal, useMetric) + if (useMetric) " km" else " mi"
+        else -> "${milestone.progress.toInt()} / ${kind.goal.toInt()}"
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = modifier
+            .border(1.dp, GarageLine, kudariShape(10.dp))
+            .padding(horizontal = 6.dp, vertical = 10.dp)
+            .testTag("garage_milestone_${kind.name.lowercase(Locale.US)}")
+    ) {
+        Badge(earned = milestone.unlocked)
+        Text(
+            kind.label,
+            color = if (milestone.unlocked) GarageText else GarageMuted,
+            fontFamily = RallyFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontStyle = FontStyle.Italic,
+            fontSize = 15.sp,
+            textAlign = TextAlign.Center
+        )
+        Text(kind.hint, color = GarageMuted, fontSize = 11.sp, lineHeight = 13.sp, textAlign = TextAlign.Center)
+        Text(
+            status,
+            color = if (milestone.unlocked) GarageAccent else GarageMuted,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+/** A hexagon badge, filled in once it is earned. */
+@Composable
+private fun Badge(earned: Boolean) {
+    val color = if (earned) GarageAccent else GarageLine
+    Canvas(Modifier.size(28.dp)) {
+        val hexagon = Path().apply {
+            moveTo(size.width / 2, 0f)
+            lineTo(size.width, size.height * 0.25f)
+            lineTo(size.width, size.height * 0.75f)
+            lineTo(size.width / 2, size.height)
+            lineTo(0f, size.height * 0.75f)
+            lineTo(0f, size.height * 0.25f)
+            close()
+        }
+        drawPath(hexagon, color)
+    }
+}
+
+/** Belongs to the driver, not a car. Only shown to those who have it: it can't be earned after launch. */
+@Composable
+private fun BetaTesterCard() {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(GaragePanel, kudariShape(12.dp))
+            .border(1.dp, GarageAccent, kudariShape(12.dp))
+            .padding(14.dp)
+            .testTag("garage_beta_tester")
+    ) {
+        Badge(earned = true)
+        Column {
+            Text(
+                "Beta Tester",
+                color = GarageText,
+                fontFamily = RallyFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontStyle = FontStyle.Italic,
+                fontSize = 18.sp
+            )
+            Text("Drove with Kudari before its Play Store release", color = GarageMuted, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, level: Int, onClick: () -> Unit) {
     Surface(
         color = GaragePanel,
         shape = kudariShape(12.dp),
@@ -485,14 +644,17 @@ private fun SmallCarCard(car: GarageCarEntity, art: CarArt?, onClick: () -> Unit
     ) {
         Column {
             GarageScene(GarageBackground.fromKey(car.backgroundKey), art, Modifier.clip(kudariShape(12.dp)))
-            Text(
-                car.name,
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-            )
+            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    car.name,
+                    color = GarageText,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text("LV $level", style = RallyLabelStyle, color = GarageAccent, modifier = Modifier.padding(start = 6.dp))
+            }
         }
     }
 }
@@ -503,17 +665,17 @@ private fun GarageChip(label: String, selected: Boolean, tag: String, onClick: (
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(kudariShape(10.dp))
-            .background(if (selected) ElectricCyan else GaragePanel)
-            .border(1.dp, if (selected) ElectricCyan else GarageLine, kudariShape(10.dp))
+            .background(if (selected) GarageAccent else GaragePanel)
+            .border(1.dp, if (selected) GarageAccent else GarageLine, kudariShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag(tag)
     ) {
         if (selected) {
-            Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.Check, contentDescription = null, tint = GarageOnAccent, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
         }
-        Text(label, color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text(label, color = if (selected) GarageOnAccent else GarageText, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -567,11 +729,11 @@ private fun AddCarDialog(repo: GarageRepository, onDone: () -> Unit, onDismiss: 
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = GarageText)
                     }
                     Text(
                         "ADD A CAR",
-                        color = Color.White,
+                        color = GarageText,
                         fontFamily = RallyFontFamily,
                         fontWeight = FontWeight.ExtraBold,
                         fontStyle = FontStyle.Italic,
@@ -597,7 +759,7 @@ private fun AddCarDialog(repo: GarageRepository, onDone: () -> Unit, onDismiss: 
                                 .size(44.dp)
                                 .clip(CircleShape)
                                 .background(Color(p.swatch))
-                                .border(3.dp, if (p == paint) Color.White else Color.Transparent, CircleShape)
+                                .border(3.dp, if (p == paint) GarageText else Color.Transparent, CircleShape)
                                 .clickable { paint = p }
                                 .testTag("garage_paint_${p.key}")
                         ) {
@@ -636,14 +798,14 @@ private fun AddCarDialog(repo: GarageRepository, onDone: () -> Unit, onDismiss: 
                         scope.launch { finish(repo.addPresetCar(preset, name, background)) }
                     },
                     enabled = !working,
-                    colors = ButtonDefaults.buttonColors(containerColor = ElectricCyan, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
                     shape = kudariShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("garage_add_preset")
                 ) {
                     if (working) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = GarageOnAccent)
                     } else {
                         Text("Add to Garage", fontWeight = FontWeight.Bold)
                     }
@@ -661,8 +823,8 @@ private fun AddCarDialog(repo: GarageRepository, onDone: () -> Unit, onDismiss: 
                         .fillMaxWidth()
                         .testTag("garage_add_own")
                 ) {
-                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = Color.White)
-                    Text("Use my own picture", color = Color.White, modifier = Modifier.padding(start = 8.dp))
+                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = GarageText)
+                    Text("Use my own picture", color = GarageText, modifier = Modifier.padding(start = 8.dp))
                 }
                 Spacer(Modifier.height(12.dp))
             }

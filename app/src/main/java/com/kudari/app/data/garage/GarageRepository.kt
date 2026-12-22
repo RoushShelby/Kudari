@@ -9,13 +9,19 @@ import android.graphics.Rect
 import android.net.Uri
 import android.util.Log
 import com.kudari.app.data.KudariDatabase
+import com.kudari.app.data.parseRoutePointsJson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -39,7 +45,24 @@ class GarageRepository(context: Context) {
 
     fun observeCars(): Flow<List<GarageCarEntity>> = dao.observeCars()
 
-    fun observeTotals(): Flow<List<GarageCarTotals>> = dao.observeTotals()
+    /** Level, XP, stats and milestones for every car with drives, worked out from the saved drives. */
+    fun observeProgress(): Flow<Map<String, GarageCarProgress>> =
+        dao.observeDrives().distinctUntilChanged().map { rows ->
+            GarageXp.progressByCar(
+                rows.map { row ->
+                    GarageDrive(row.vehicleId, row.createdAtMs, row.distanceMeters, row.durationSeconds, traceOf(row.id))
+                }
+            )
+        }.flowOn(Dispatchers.Default)
+
+    /** The roads of a saved drive. A drive's route never changes, so each is read once. */
+    private suspend fun traceOf(tripId: String): RoadTrace = traces[tripId] ?: run {
+        val points = parseRoutePointsJson(dao.getRouteJson(tripId).orEmpty())
+        RoadTrace.of(
+            DoubleArray(points.size) { points[it].lat },
+            DoubleArray(points.size) { points[it].lng }
+        ).also { traces[tripId] = it }
+    }
 
     fun artFile(carId: String): File = File(carDir(carId), ART_FILE)
 
@@ -97,14 +120,8 @@ class GarageRepository(context: Context) {
         background: GarageBackground
     ): AddResult {
         val id = UUID.randomUUID().toString()
-        val dir = carDir(id).apply { mkdirs() }
-        val scaledArt = scaleToFit(art, MAX_ART_PX)
-        writePng(scaledArt, File(dir, ART_FILE))
-        val marker = squareMarker(art, MARKER_PX)
-        writePng(marker, File(dir, MARKER_FILE))
-        if (scaledArt !== art) scaledArt.recycle()
-        art.recycle()
-        marker.recycle()
+        writePictures(id, art)
+        val isFirstCar = dao.getCars().isEmpty()
         val now = System.currentTimeMillis()
         val car = GarageCarEntity(
             id = id,
@@ -115,12 +132,67 @@ class GarageRepository(context: Context) {
             backgroundKey = background.key
         )
         dao.upsertCar(car)
+        // Drives from before the Garage count toward the first car.
+        if (isFirstCar) dao.adoptDrives(id, beforeMs = now, nowMs = now)
         if (GarageStore.NEW_CAR_BECOMES_MARKER) {
             store.activeCarId = id
             store.markerMode = MapMarkerMode.CAR
         }
         GarageMarker.reload(appContext)
         return AddResult.Added(car)
+    }
+
+    /** Saves a car's card and map pictures, and frees [art]. */
+    private fun writePictures(id: String, art: Bitmap) {
+        val dir = carDir(id).apply { mkdirs() }
+        val scaledArt = scaleToFit(art, MAX_ART_PX)
+        writePng(scaledArt, File(dir, ART_FILE))
+        val marker = squareMarker(art, MARKER_PX)
+        writePng(marker, File(dir, MARKER_FILE))
+        if (scaledArt !== art) scaledArt.recycle()
+        art.recycle()
+        marker.recycle()
+    }
+
+    // --- Google Drive backup ---
+
+    /** The Garage part of the backup file. XP is not in it: it comes from the drives. */
+    suspend fun backupJson(): JSONObject =
+        GarageBackup(dao.getCars(), store.activeCarId, store.betaTester).toJson()
+
+    /** Cars whose own picture has to be backed up. Preset cars come with the app. */
+    suspend fun carsWithOwnPicture(): List<String> =
+        dao.getCars().filter { it.presetKey.isEmpty() && artFile(it.id).isFile }.map { it.id }
+
+    /**
+     * Brings back the cars and achievement from a backup, keeping what is already here.
+     * [loadPicture] gets an own picture from the backup, or null when it isn't there; the car
+     * then comes back without one, so its name and drives aren't lost.
+     */
+    suspend fun restore(json: JSONObject?, loadPicture: suspend (carId: String) -> ByteArray?) = withContext(Dispatchers.IO) {
+        if (json != null) {
+            val backup = GarageBackup.fromJson(json)
+            val here = dao.getCars().mapTo(HashSet()) { it.id }
+            for (car in backup.cars) {
+                if (car.id in here) continue
+                val preset = GaragePreset.fromKey(car.presetKey)
+                val art = if (preset != null) {
+                    appContext.assets.open(preset.assetPath).use { BitmapFactory.decodeStream(it) }
+                } else {
+                    loadPicture(car.id)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                }
+                if (art != null) writePictures(car.id, art)
+                dao.upsertCar(car)
+            }
+            if (backup.betaTester) store.betaTester = true
+            val cars = dao.getCars()
+            if (cars.none { it.id == store.activeCarId }) {
+                store.activeCarId = (cars.firstOrNull { it.id == backup.activeCarId } ?: cars.lastOrNull())?.id
+            }
+        }
+        // Drives from before the Garage may have just come back too.
+        dao.getCars().firstOrNull()?.let { dao.adoptDrives(it.id, it.createdAtMs, System.currentTimeMillis()) }
+        GarageMarker.reload(appContext)
     }
 
     suspend fun setBackground(id: String, background: GarageBackground) = withContext(Dispatchers.IO) {
@@ -133,7 +205,7 @@ class GarageRepository(context: Context) {
 
     /** Removes a car and its pictures. Its drives stay, no longer linked to a car. */
     suspend fun deleteCar(id: String) = withContext(Dispatchers.IO) {
-        dao.unlinkDrives(id)
+        dao.unlinkDrives(id, System.currentTimeMillis())
         dao.deleteCar(id)
         carDir(id).deleteRecursively()
         if (store.activeCarId == id) store.activeCarId = dao.getCars().lastOrNull()?.id
@@ -151,7 +223,7 @@ class GarageRepository(context: Context) {
     }
 
     private fun carDir(id: String): File {
-        require(id.matches(Regex("[A-Za-z0-9-]{1,64}"))) { "bad car id" }
+        require(GarageBackup.isCarId(id)) { "bad car id" }
         return File(File(appContext.filesDir, GARAGE_DIR), id)
     }
 
@@ -180,6 +252,7 @@ class GarageRepository(context: Context) {
         private const val MAX_SOURCE_PX = 1600
         private const val MAX_ART_PX = 1024
         const val MARKER_PX = 192
+        private val traces = ConcurrentHashMap<String, RoadTrace>()
 
         fun cleanName(raw: String): String =
             raw.replace(Regex("[<>\\p{Cntrl}]"), " ").trim().take(40).ifBlank { "My car" }

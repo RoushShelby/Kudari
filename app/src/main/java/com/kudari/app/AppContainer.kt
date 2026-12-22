@@ -51,6 +51,10 @@ class AppContainer private constructor(context: Context) {
     val placeIndexFile = java.io.File(context.filesDir, "place-index.tsv")
 
     init {
+        // Beta Tester is earned by using a build from before the Play Store release, and kept after it.
+        if (BuildConfig.BETA_TESTING) appScope.launch(Dispatchers.IO) {
+            com.kudari.app.data.garage.GarageStore(context).betaTester = true
+        }
         appScope.launch(Dispatchers.IO) { com.kudari.app.data.LocalPlaceIndex.load(placeIndexFile) }
         val tm = context.getSystemService(TelephonyManager::class.java)
         val country = listOfNotNull(tm?.simCountryIso, tm?.networkCountryIso, java.util.Locale.getDefault().country)

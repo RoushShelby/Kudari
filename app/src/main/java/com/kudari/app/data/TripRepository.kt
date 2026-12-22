@@ -1,7 +1,10 @@
 package com.kudari.app.data
 
 import android.content.Context
+import android.util.Base64
 import android.util.Log
+import com.kudari.app.data.garage.GarageBackup
+import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageStore
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.DriverPreferences
@@ -45,6 +48,7 @@ class TripRepository(
     private val drive: DriveBackupClient = DriveBackupClient(context)
 ) {
     private val appContext = context.applicationContext
+    private val garage by lazy { GarageRepository(appContext) }
     private val unreadableTrips = UnreadableBackupTrips(appContext.filesDir)
 
     constructor(context: Context) : this(
@@ -229,6 +233,9 @@ class TripRepository(
                 if (fileId != null) {
                     val snapshot = JSONObject(drive.downloadText(token, fileId))
                     outcome = mergeSnapshot(snapshot, applyRemotePreferences)
+                    garage.restore(snapshot.optJSONObject("garage")) { carId ->
+                        downloadCarPicture(token, folderId, carId)
+                    }
                 }
                 // Everything in the new folder must be re-uploaded. Drives this version could not
                 // read are kept and written back as they were, so the upload never deletes them.
@@ -292,11 +299,43 @@ class TripRepository(
             trips,
             localPrefsStore.localDriverPreferences.value,
             snapshotAtMs,
-            preservedTrips = unreadableTrips.load()
+            preservedTrips = unreadableTrips.load(),
+            garage = garage.backupJson()
         )
+        backUpCarPictures(token, folderId)
         drive.uploadJson(token, folderId, DriveBackupClient.BACKUP_FILE_NAME, json.toString(), knownFileId)
         localTripDao.markTripsSynced(trips.map { it.id }, snapshotAtMs)
         localPrefsStore.setLastDriveBackupAt(snapshotAtMs)
+    }
+
+    /** Sends each own car picture once. A failure here never holds up the drives. */
+    private suspend fun backUpCarPictures(token: String, folderId: String) {
+        for (carId in garage.carsWithOwnPicture()) {
+            val key = "$folderId/$carId"
+            if (key in garage.store.backedUpArt) continue
+            try {
+                val png = Base64.encodeToString(garage.artFile(carId).readBytes(), Base64.NO_WRAP)
+                val json = JSONObject().put("id", carId).put("png", png)
+                drive.uploadJson(token, folderId, GarageBackup.pictureFileName(carId), json.toString())
+                garage.store.backedUpArt += key
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Car picture backup failed: ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun downloadCarPicture(token: String, folderId: String, carId: String): ByteArray? {
+        val fileId = drive.findFileId(token, folderId, GarageBackup.pictureFileName(carId)) ?: return null
+        val text = drive.downloadText(token, fileId)
+        return runCatching { Base64.decode(JSONObject(text).getString("png"), Base64.DEFAULT) }.getOrNull()
+    }
+
+    /** Backs up a change made in the Garage, when Drive backup is on. */
+    fun onGarageChanged() {
+        val settings = localPrefsStore.backupSettings.value
+        if (isCloudSessionReady(GoogleAccountStore.current(appContext)?.id, settings.cloudBackupEnabled)) scheduleDriveSync()
     }
 
     private suspend fun mergeSnapshot(snapshot: JSONObject, applyRemotePreferences: Boolean): RestoreOutcome {
@@ -415,7 +454,8 @@ class TripRepository(
             trips: List<LocalTripEntity>,
             prefs: DriverPreferences,
             exportedAtMs: Long,
-            preservedTrips: List<JSONObject> = emptyList()
+            preservedTrips: List<JSONObject> = emptyList(),
+            garage: JSONObject? = null
         ): JSONObject {
             val tripArray = JSONArray()
             trips.forEach { tripArray.put(it.toSnapshotJson()) }
@@ -440,6 +480,7 @@ class TripRepository(
                         .put("vibrationAlertEnabled", prefs.vibrationAlertEnabled)
                 )
                 .put("trips", tripArray)
+                .also { if (garage != null) it.put("garage", garage) }
         }
 
         private fun LocalTripEntity.toSnapshotJson(): JSONObject = JSONObject()
