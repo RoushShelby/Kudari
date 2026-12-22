@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.lang.ref.SoftReference
 import java.util.Date
 
 @Entity(tableName = "local_trips")
@@ -60,9 +61,6 @@ interface LocalTripDao {
 
     @Query("SELECT COUNT(*) FROM local_trips WHERE syncedToCloud = 0")
     fun observeUnsyncedCount(): Flow<Int>
-
-    @Query("SELECT * FROM local_trips WHERE syncedToCloud = 0 ORDER BY createdAtMs DESC")
-    suspend fun getUnsyncedTrips(): List<LocalTripEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTrip(trip: LocalTripEntity)
@@ -148,9 +146,26 @@ abstract class KudariDatabase : RoomDatabase() {
     }
 }
 
+/**
+ * The samples or route of a saved drive, read from their saved text only when something shows them.
+ * The list of drives holds every drive there is, and an hour of samples takes megabytes once read.
+ */
+private class SavedList<T : Any>(private val json: String, private val parse: (String) -> List<T>) : AbstractList<T>() {
+    // Given back when memory runs low, and then read again.
+    @Volatile private var read = SoftReference<List<T>>(null)
+
+    private fun items(): List<T> = read.get() ?: parse(json).also { read = SoftReference(it) }
+
+    override val size: Int get() = items().size
+    override fun get(index: Int): T = items()[index]
+    override fun iterator(): Iterator<T> = items().iterator()
+
+    /** Comparing two lists of drives must not read them all. */
+    override fun equals(other: Any?): Boolean = if (other is SavedList<*>) json == other.json else super.equals(other)
+    override fun hashCode(): Int = super.hashCode()
+}
+
 fun LocalTripEntity.toDriveTrip(): DriveTrip {
-    val speedMaps = parseSpeedSamplesJson(speedSamplesJson).map { it.toFirestoreMap() }
-    val routeMaps = parseRoutePointsJson(routePointsJson).map { it.toFirestoreMap() }
     return DriveTrip(
         id = id,
         userId = userId,
@@ -169,8 +184,8 @@ fun LocalTripEntity.toDriveTrip(): DriveTrip {
         lineStyle = lineStyle,
         lineColorKey = lineColorKey,
         trafficSummary = trafficSummary,
-        speedSamples = speedMaps,
-        routePoints = routeMaps,
+        speedSamples = SavedList(speedSamplesJson) { json -> parseSpeedSamplesJson(json).map { it.toFirestoreMap() } },
+        routePoints = SavedList(routePointsJson) { json -> parseRoutePointsJson(json).map { it.toFirestoreMap() } },
         createdAt = Timestamp(Date(createdAtMs)),
         updatedAt = Timestamp(Date(updatedAtMs)),
         vehicleId = vehicleId

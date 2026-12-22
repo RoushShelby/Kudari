@@ -58,7 +58,7 @@ object GeminiHandoff {
             Style: compress the wheelbase and exaggerate cabin height and wheel size for a playful, toy-like chibi silhouette. Crisp, photorealistic automotive lighting, glossy reflections and accurate vehicle details.
             Lighting: a distinct spotlight from above, casting a clean, soft-edged pool of light and natural contact shadows on the floor.
             View: clean front three-quarter angle, whole car in frame with margin.
-            Background: a simple, uncluttered studio in one solid color that contrasts with the car (e.g. yellow for a dark car, blue for a yellow car).
+            Background: a simple, uncluttered studio in one bright, solid color that contrasts with the car (e.g. yellow for a black or dark car, blue for a yellow car). Never a black, gray or white background.
             No license plate, no text, no people, no props, no outdoor scene. Square image.
             """.trimIndent()
     }
@@ -155,6 +155,8 @@ object IncomingCarPicture {
 
     fun offer(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND || intent.type?.startsWith("image/") != true) return
+        // Reopening from recents delivers the old share again, and its picture can't be read anymore.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         @Suppress("DEPRECATION")
         val picture = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
         // Only real shared content, never a path into Kudari's own files.

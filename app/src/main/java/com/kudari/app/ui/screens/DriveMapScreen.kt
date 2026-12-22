@@ -60,7 +60,7 @@ import com.kudari.app.ui.components.RallyPrimaryButton
 import com.kudari.app.ui.theme.RallyLabelStyle
 import com.kudari.app.ui.viewmodel.PlannerField
 import com.kudari.app.ui.components.SavedPlacesSidebar
-import com.kudari.app.ui.components.SwipeRightToDismiss
+import com.kudari.app.ui.components.SwipeToDismiss
 import com.kudari.app.ui.components.RoutePlannerBox
 import com.kudari.app.ui.components.RouteChoicesSection
 import com.kudari.app.ui.components.RecentPlacesPopup
@@ -1070,8 +1070,8 @@ fun DriveMapScreen(
                     }
                 }
                 if (savedTrip != null) {
-                    // Swipe right to dismiss the banner.
-                    SwipeRightToDismiss(
+                    // Swipe either way to dismiss the banner.
+                    SwipeToDismiss(
                         resetKey = savedTrip.id,
                         onDismissed = { viewModel.clearLastSavedTripNotice() },
                         modifier = Modifier.fillMaxWidth().testTag("saved_trip_banner")

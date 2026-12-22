@@ -48,6 +48,8 @@ class GarageRepository(
         data class Ready(val art: Bitmap) : CutResult
         /** The image has no plain one-color background to cut the car out of. */
         data object NoPlainBackground : CutResult
+        /** The background is black or dark gray, like tires and dark paint. */
+        data object DarkBackground : CutResult
         /** A plain background was found but no car on it. */
         data object NoCarFound : CutResult
         data object CouldNotRead : CutResult
@@ -101,6 +103,7 @@ class GarageRepository(
                 is ChibiCutout.Outcome.Cut -> outcome.result
                 is ChibiCutout.Outcome.Failed -> return@withContext when (outcome.reason) {
                     ChibiCutout.Failure.NO_FLAT_BACKDROP -> CutResult.NoPlainBackground
+                    ChibiCutout.Failure.DARK_BACKDROP -> CutResult.DarkBackground
                     ChibiCutout.Failure.NO_SUBJECT -> CutResult.NoCarFound
                 }
             }
@@ -144,6 +147,9 @@ class GarageRepository(
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Could not add a preset car: ${e.message}")
+                AddResult.CouldNotRead
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "Not enough memory for a preset car")
                 AddResult.CouldNotRead
             }
         }

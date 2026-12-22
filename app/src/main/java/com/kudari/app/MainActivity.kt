@@ -117,7 +117,7 @@ import com.kudari.app.data.garage.IncomingCarPicture
 import com.kudari.app.model.DriveRules
 import kotlinx.coroutines.delay
 import com.kudari.app.model.DriveTrip
-import com.kudari.app.ui.components.SwipeRightToDismiss
+import com.kudari.app.ui.components.SwipeToDismiss
 import androidx.compose.material3.Snackbar
 import com.kudari.app.model.RecordingState
 import com.kudari.app.model.RouteLineColor
@@ -983,11 +983,11 @@ private fun triggerSafetyVibration(context: Context) {
     }
 }
 
-/** Snackbar host whose messages (e.g. "Trip saved") can be swiped right to dismiss. */
+/** Snackbar host whose messages (e.g. "Trip saved") can be swiped left or right to dismiss. */
 @Composable
 private fun SwipeableSnackbarHost(hostState: SnackbarHostState) {
     SnackbarHost(hostState) { data ->
-        SwipeRightToDismiss(resetKey = data, onDismissed = { data.dismiss() }) {
+        SwipeToDismiss(resetKey = data, onDismissed = { data.dismiss() }) {
             // A close button as well as the swipe, for drivers who can't swipe.
             Snackbar(
                 modifier = Modifier.padding(12.dp),

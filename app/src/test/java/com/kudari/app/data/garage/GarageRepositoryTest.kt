@@ -114,6 +114,21 @@ class GarageRepositoryTest {
         assertEquals(listOf(added.car.id), garage.carsWithOwnPicture())
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aBlackCarThatIsAlreadyCutOutStaysWhole() = runTest {
+        val black = Color.rgb(12, 12, 14)
+        val bitmap = Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888)
+        Canvas(bitmap).drawRect(200f, 200f, 600f, 420f, Paint().apply { color = black })
+        val file = File(context.cacheDir, "clear.png")
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val art = (garage.cutOut(Uri.fromFile(file)) as GarageRepository.CutResult.Ready).art
+        val pixels = IntArray(art.width * art.height)
+        art.getPixels(pixels, 0, art.width, 0, 0, art.width, art.height)
+        assertEquals(400 * 220, pixels.count { it == black })
+        assertEquals(pixels.size - 400 * 220, pixels.count { Color.alpha(it) == 0 })
+    }
+
     @Test fun aPictureWithoutACarIsTurnedDown() = runTest {
         assertFalse(garage.cutOut(picture(withCar = false)) is GarageRepository.CutResult.Ready)
         val missing = Uri.fromFile(File(context.cacheDir, "missing.png"))
@@ -165,6 +180,12 @@ class GarageRepositoryTest {
         share("content://other.app/car", "image/png")
         assertEquals(Uri.parse("content://other.app/car"), IncomingCarPicture.take())
         assertNull("used once", IncomingCarPicture.take())
+        IncomingCarPicture.offer(
+            Intent(Intent.ACTION_SEND).setType("image/png")
+                .putExtra(Intent.EXTRA_STREAM, Uri.parse("content://other.app/car"))
+                .addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        )
+        assertNull("an old share from recents", IncomingCarPicture.take())
     }
 
     /** A plain blue studio picture, with a red block for a car or without one. */

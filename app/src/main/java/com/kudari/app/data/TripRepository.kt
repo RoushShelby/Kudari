@@ -25,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -32,6 +33,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -47,10 +49,11 @@ class TripRepository(
     private val localTripDao: LocalTripDao,
     private val localPrefsStore: LocalBackupPreferencesStore,
     private val drive: DriveBackupClient = DriveBackupClient(context),
-    private val theme: ThemePreferencesStore = ThemePreferencesStore(context)
+    private val theme: ThemePreferencesStore = ThemePreferencesStore(context),
+    garageRepository: GarageRepository? = null
 ) {
     private val appContext = context.applicationContext
-    private val garage by lazy { GarageRepository(appContext) }
+    private val garage by lazy { garageRepository ?: GarageRepository(appContext) }
     private val unreadableTrips = UnreadableBackupTrips(appContext.filesDir)
 
     constructor(context: Context) : this(
@@ -160,7 +163,7 @@ class TripRepository(
             check(!localPrefsStore.backupSettings.value.driveFolderId.isNullOrBlank()) {
                 "Pick a Google Drive folder for backups first."
             }
-            val pending = localTripDao.getUnsyncedTrips().size
+            val pending = localTripDao.observeUnsyncedCount().first()
             syncToDrive()
             Result.success(pending)
         } catch (e: CancellationException) {
@@ -239,6 +242,7 @@ class TripRepository(
                         downloadCarPicture(token, folderId, carId)
                     }
                 }
+                localPrefsStore.setDriveRestored(folderId)
                 // Everything in the new folder must be re-uploaded. Drives this version could not
                 // read are kept and written back as they were, so the upload never deletes them.
                 localTripDao.markAllTripsUnsynced()
@@ -251,16 +255,37 @@ class TripRepository(
         } catch (e: Exception) {
             Log.w(TAG, "Drive restore failed", e)
             Result.failure(e)
+        } catch (e: OutOfMemoryError) {
+            Result.failure(tooBig(e))
         }
     }
 
-    /** Uploads the full snapshot to the picked folder now. */
+    /**
+     * Uploads the full snapshot to the picked folder now. When bringing back what that folder holds
+     * was cut off (no signal, the app closed), that is finished first: this phone's snapshot would
+     * otherwise replace the only copy of those drives and cars.
+     */
     suspend fun syncToDrive() {
-        val folderId = localPrefsStore.backupSettings.value.driveFolderId ?: return
-        syncMutex.withLock {
-            val token = drive.requireAccessToken()
-            uploadSnapshotLocked(token, folderId, null)
+        val settings = localPrefsStore.backupSettings.value
+        val folderId = settings.driveFolderId ?: return
+        if (settings.driveRestorePending) {
+            restoreFromDriveAndSync(applyRemotePreferences = true).getOrThrow()
+            return
         }
+        try {
+            syncMutex.withLock {
+                val token = drive.requireAccessToken()
+                uploadSnapshotLocked(token, folderId, null)
+            }
+        } catch (e: OutOfMemoryError) {
+            throw tooBig(e)
+        }
+    }
+
+    /** Running out of memory fails the backup, never the app. The drives are still on the phone. */
+    private fun tooBig(e: OutOfMemoryError): IOException {
+        Log.w(TAG, "Backup is too big for this phone's memory")
+        return IOException("Not enough memory on this phone", e)
     }
 
     /**
@@ -272,8 +297,8 @@ class TripRepository(
     suspend fun retryPendingBackups(userId: String?, cloudBackupEnabled: Boolean): Result<Int> {
         if (!isCloudSessionReady(userId, cloudBackupEnabled)) return Result.success(0)
         return try {
-            val pending = localTripDao.getUnsyncedTrips().size
-            if (pending > 0) syncToDrive()
+            val pending = localTripDao.observeUnsyncedCount().first()
+            if (pending > 0 || localPrefsStore.backupSettings.value.driveRestorePending) syncToDrive()
             Result.success(pending)
         } catch (e: CancellationException) {
             throw e

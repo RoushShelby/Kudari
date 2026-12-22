@@ -974,6 +974,8 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
             is GarageRepository.CutResult.Ready -> cutOut = result.art
             GarageRepository.CutResult.NoPlainBackground ->
                 message = "That picture doesn't have a plain one-color background to cut the car out of."
+            GarageRepository.CutResult.DarkBackground ->
+                message = "That background is too dark to tell from the tires. Ask Gemini to make it bright yellow or blue."
             GarageRepository.CutResult.NoCarFound -> message = "Kudari couldn't find a car on that background."
             GarageRepository.CutResult.CouldNotRead -> message = "Kudari couldn't open that picture."
         }
