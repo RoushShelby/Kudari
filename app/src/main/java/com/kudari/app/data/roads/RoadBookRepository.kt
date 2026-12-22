@@ -121,7 +121,7 @@ class RoadBookRepository(
         val known = filesLock.withLock { files.roadsOf(row.id, row.distanceMeters) }
         val drive = garage.driveOf(row)
         val fits = known != null && known.wayByCell.size == drive.trace.cells.size
-        if (fits && known?.complete == true) return false
+        if (fits && known.complete) return false
         if (drive.trace.cells.isEmpty()) return false
         val fresh = System.currentTimeMillis() - row.createdAtMs < FRESH_MS
         val mayDownload = !serverBusy && isOnline(anyNetwork = fresh)
@@ -133,7 +133,7 @@ class RoadBookRepository(
             }
         }
         fun found(roads: DriveRoads) = roads.wayByCell.count { it != 0L }
-        if (!result.roads.complete && (!result.ways.any() || fits && found(result.roads) <= found(known!!))) return false
+        if (!result.roads.complete && (!result.ways.any() || fits && found(result.roads) <= found(known))) return false
         filesLock.withLock { files.save(row.id, row.distanceMeters, result.roads, result.ways.map(BookWay::of)) }
         return true
     }

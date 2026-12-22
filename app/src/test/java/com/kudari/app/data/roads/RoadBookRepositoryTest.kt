@@ -87,7 +87,7 @@ class RoadBookRepositoryTest {
         val steps = 120
         trips.saveTrip(
             userId = null, cloudBackupEnabled = false, title = "Drive", destinationLabel = "",
-            distanceMeters = (to - from) * 111_195, durationSeconds = steps, maxSpeedMph = 40.0, avgSpeedMph = 35.0,
+            distanceMeters = (to - from) * 111_195, durationSeconds = steps.toLong(), maxSpeedMph = 40.0, avgSpeedMph = 35.0,
             avgAccelerationMs2 = 0.0, maxAccelerationMs2 = 0.0, speedLimitViolations = 0,
             maxExcessSpeedMph = 0.0, speedingDurationSeconds = 0, mapStyle = MapStyle.MODERN,
             lineStyle = RouteLineStyle.NEON_SOLID, lineColor = RouteLineColor.AMBER,
