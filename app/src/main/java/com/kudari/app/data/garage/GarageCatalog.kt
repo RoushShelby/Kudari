@@ -1,15 +1,14 @@
 package com.kudari.app.data.garage
 
 /**
- * The scenes a Garage car can stand in. Each one is a 16:9 picture in `assets/garage/backgrounds/`
- * with its own spot for the car, tuned by eye with the driver:
- * the car is [CAR_WIDTH] of the scene's width with its wheels at [WHEEL_LINE] of its height.
+ * The scenes a Garage car can stand in. Each one is a 16:9 picture in `assets/garage/backgrounds/`.
+ * Every car stands the same way in all of them: [CAR_WIDTH] of the scene's width, centred on
+ * [CAR_CENTER_X] so the gaps left and right match, with its wheels at [WHEEL_LINE] of the height.
  */
-enum class GarageBackground(val key: String, val label: String, val carCenterX: Float) {
-    RALLY("rally", "Rally start", 0.47f),
-    GARAGE("garage", "Garage", 0.5f),
-    // Centred so the orange strip on the back wall shows equally on both sides.
-    MINIMAL("minimal", "Minimal", 0.49f);
+enum class GarageBackground(val key: String, val label: String) {
+    RALLY("rally", "Rally start"),
+    GARAGE("garage", "Garage"),
+    MINIMAL("minimal", "Minimal");
 
     val assetPath: String get() = "garage/backgrounds/$key.webp"
 
@@ -19,6 +18,9 @@ enum class GarageBackground(val key: String, val label: String, val carCenterX: 
 
         /** Car width as a share of the scene's width. */
         const val CAR_WIDTH = 0.48f
+
+        /** Where the middle of the car sits, as a share of the scene's width. */
+        const val CAR_CENTER_X = 0.5f
 
         /** Where the bottom of the tires sits, as a share of the scene's height. */
         const val WHEEL_LINE = 0.96f
@@ -120,10 +122,9 @@ data class GarageCarPlacement(val carLeft: Float, val carTop: Float, val carWidt
 
 /**
  * Places a car picture in a scene: [GarageBackground.CAR_WIDTH] of the scene wide, front tire on
- * the [GarageBackground.WHEEL_LINE], and the lower body centred on the scene's spot for cars.
+ * the [GarageBackground.WHEEL_LINE], and the lower body centred on [GarageBackground.CAR_CENTER_X].
  */
 fun placeGarageCar(
-    background: GarageBackground,
     sceneWidth: Float,
     sceneHeight: Float,
     pictureWidth: Int,
@@ -133,6 +134,6 @@ fun placeGarageCar(
     val visibleW = (metrics.right - metrics.left + 1).coerceAtLeast(1)
     val scale = sceneWidth * GarageBackground.CAR_WIDTH / visibleW
     val top = sceneHeight * GarageBackground.WHEEL_LINE - (metrics.frontWheelY + 1) * scale
-    val left = sceneWidth * background.carCenterX - metrics.lowCenterX * scale
+    val left = sceneWidth * GarageBackground.CAR_CENTER_X - metrics.lowCenterX * scale
     return GarageCarPlacement(left, top, pictureWidth * scale, pictureHeight * scale)
 }

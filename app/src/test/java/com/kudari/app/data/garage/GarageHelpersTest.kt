@@ -58,7 +58,7 @@ class GarageCatalogTest {
 
     @Test fun placementPutsFrontTireOnTheFloorLine() {
         val m = GarageCarMetrics.of(car(), 200, 100)!!
-        val p = placeGarageCar(GarageBackground.GARAGE, 1000f, 562.5f, 200, 100, m)
+        val p = placeGarageCar(1000f, 562.5f, 200, 100, m)
         val scale = 1000f * GarageBackground.CAR_WIDTH / 180f
         assertEquals(562.5f * GarageBackground.WHEEL_LINE, p.carTop + 91 * scale, 0.5f)
         assertEquals(500f, p.carLeft + 99.5f * scale, 0.5f)

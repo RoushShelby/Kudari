@@ -140,7 +140,7 @@ private fun rememberCarArt(file: File, revision: Long): CarArt? {
     return art
 }
 
-/** A Garage scene: the chosen background with the car standing in its spot. */
+/** A Garage scene: the chosen background with the car standing in the middle. */
 @Composable
 private fun GarageScene(
     background: GarageBackground,
@@ -157,7 +157,6 @@ private fun GarageScene(
         scene?.let { drawFitted(it) }
         if (art != null) {
             val place = placeGarageCar(
-                background = background,
                 sceneWidth = size.width,
                 sceneHeight = size.height,
                 pictureWidth = art.image.width,
