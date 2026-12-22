@@ -446,8 +446,8 @@ class GarageRepository(
 
         /** Shared pictures get smaller until they fit: about 30 codes, a few seconds to scan. */
         private const val SHARE_TARGET_BYTES = 9_000
-        private val SHARE_SIZES_PX = intArrayOf(360, 300, 240, 180)
-        private val SHARE_SCENE_SIZES_PX = intArrayOf(300, 270, 225, 180, 120)
+        private val SHARE_SIZES_PX = intArrayOf(360, 300, 240, 180, 130, 90)
+        private val SHARE_SCENE_SIZES_PX = intArrayOf(300, 270, 225, 180, 120, 90)
         private val SHARE_QUALITIES = intArrayOf(80, 60, 40)
         private val traces = ConcurrentHashMap<String, RoadTrace>()
 
