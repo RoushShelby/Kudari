@@ -29,7 +29,7 @@ object CarRoutingInfo {
             setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, iconFor(note))).build())
         }.build()
         val cue = note.spokenInstruction + (
-            guidance.roadName?.takeIf { it.isNotBlank() }?.let { " onto $it" }
+            guidance.roadName?.takeIf { it.isNotBlank() }?.let { " ${guidance.ontoWords} $it" }
                 ?: guidance.destinations?.takeIf { it.isNotBlank() }?.let { " toward $it" }
                 ?: ""
             )
@@ -71,6 +71,8 @@ object CarRoutingInfo {
 
     private fun iconFor(note: PaceNote): Int = when {
         note.grade == PaceNoteGrade.FINISH -> R.drawable.ic_turn_arrive
+        note.grade == PaceNoteGrade.KEEP && note.direction == PaceDirection.LEFT -> R.drawable.ic_keep_left
+        note.grade == PaceNoteGrade.KEEP && note.direction == PaceDirection.RIGHT -> R.drawable.ic_keep_right
         note.direction == PaceDirection.LEFT -> R.drawable.ic_turn_left
         note.direction == PaceDirection.RIGHT -> R.drawable.ic_turn_right
         else -> R.drawable.ic_turn_straight

@@ -587,6 +587,15 @@ class KudariCarSurfaceRenderer(
         shape.roundaboutCircle?.let { (rx, ry, rr) ->
             canvas.drawCircle(px(rx), py(ry), rr * box, strokePaint)
         }
+        if (shape.otherBranch.isNotEmpty()) {
+            paceArrowPath.rewind()
+            shape.otherBranch.forEachIndexed { i, (x, y) ->
+                if (i == 0) paceArrowPath.moveTo(px(x), py(y)) else paceArrowPath.lineTo(px(x), py(y))
+            }
+            strokePaint.color = com.kudari.app.navigation.PaceSignGeometry.OTHER_BRANCH_ARGB.toInt()
+            canvas.drawPath(paceArrowPath, strokePaint)
+            strokePaint.color = accent
+        }
         paceArrowPath.rewind()
         var penUp = true
         for ((x, y) in shape.arrow) {

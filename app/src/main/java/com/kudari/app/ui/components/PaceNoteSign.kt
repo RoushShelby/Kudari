@@ -203,6 +203,18 @@ fun PaceNoteSign(
                                 style = Stroke(width = stroke * 0.85f)
                             )
                         }
+                        if (shape.otherBranch.isNotEmpty()) {
+                            val other = Path()
+                            shape.otherBranch.forEachIndexed { i, p ->
+                                val o = map(p)
+                                if (i == 0) other.moveTo(o.x, o.y) else other.lineTo(o.x, o.y)
+                            }
+                            drawPath(
+                                path = other,
+                                color = Color(PaceSignGeometry.OTHER_BRANCH_ARGB),
+                                style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                        }
                         val path = Path()
                         var penUp = true
                         shape.arrow.forEach { p ->
