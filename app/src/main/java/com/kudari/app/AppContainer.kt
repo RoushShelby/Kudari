@@ -49,6 +49,12 @@ class AppContainer private constructor(context: Context) {
         com.kudari.app.speedlimit.TomTomSpeedLimits(com.kudari.app.BuildConfig.TOMTOM_API_KEY)
     )
 
+    /** What may start a drive while the app is closed (car Bluetooth, sensed driving). */
+    val carStartStore = com.kudari.app.tracking.CarStartStore(context)
+
+    /** Traffic lights and stop signs along routes. */
+    val routeControlsService = com.kudari.app.data.RouteControlsService()
+
     /** Saved rally stages and their best runs. */
     val stageStore = com.kudari.app.data.StageStore(context)
 

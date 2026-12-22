@@ -44,11 +44,13 @@ Kudari is designed by me, with ideas from family and friends. The code is writte
 - **Rally pace notes** that turn your route into stage-style callouts for the corners ahead.
 - **Speed limits** from OpenStreetMap, matched to the road you're on by position, heading and continuity. Untagged pieces of a road take its posted limit; anything else is marked EST as a guess from the road type. Can be turned off in Settings.
 - **Rally stages**: long-press a start and a finish, save the stage, and every corner is called like real pace notes. Callouts can come Very early, Early, Normal or Late. Each run is timed against a ghost of your best, and going 3 mph over a posted limit for 20 seconds ends the run.
-- **Auto start and stop**: a drive starts once you're clearly driving and saves after five minutes parked.
+- **Auto start and stop**: a drive starts once you're clearly driving, or as soon as you set off with a destination picked, and saves after five minutes parked. Turn on **Start when my car's Bluetooth connects** or **Start when driving is sensed** in Settings > Driving and it works with Kudari closed too (both are off by default).
 - **Imperial or metric** units (mph or km/h).
 - **G meter** showing lateral and longitudinal g-force in real time.
-- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. Typos are forgiven ("McDonnalds" finds McDonald's).
-- **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute.
+- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. Typos are forgiven ("McDonnalds" finds McDonald's). While moving, say a place or tap a saved or recent one; typing is only for a passenger.
+- **Route preview**: pick a place and the whole route shows from above in 2D. The card counts the alerts on your route, and their icons come back once you drive. Setting off goes back behind the car in your own 2D or 3D view.
+- **Traffic lights and stop signs** from OpenStreetMap along your route, on the map and in the spoken turns ("At the light, turn left").
+- **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute. Zoomed out, bunched-up alerts share one marker with a count.
 - **Background recording** that keeps tracking with the screen off.
 
 ### After the drive

@@ -14,9 +14,17 @@ Kudari saves the drives you record (route, speed, acceleration, g-force, speed-l
 
 Kudari uses your device's location while you drive to show your position, record your route, look up speed limits and give directions. Location is processed on your device.
 
+If you turn on starting drives with Kudari closed (Settings → Driving, off by default) and set location to "Allow all the time", Kudari also uses your location in the background, but only while a drive is being recorded. A notification shows the whole time, with a button to stop.
+
+## Car Bluetooth, sensed driving and voice search (optional)
+
+"Start when my car's Bluetooth connects" lets Kudari see your paired devices so you can pick your car. The devices you pick are stored only on your phone and left out of Android's cloud backup. "Start when driving is sensed" uses Google Play services on your phone to tell when you are in a vehicle. Both are off until you turn them on.
+
+Voice search opens your phone's own speech app (usually Google's), which handles the recording under its own privacy policy. Kudari receives only the words, and searches for them like typed text.
+
 ## Map, search and routing services
 
-To draw maps, search for places and calculate routes, Kudari sends the needed coordinates or search text to public mapping services: OpenStreetMap tiles and Nominatim, Humanitarian OSM Team tiles (hosted by OpenStreetMap France), OpenFreeMap, Esri ArcGIS map tiles, Photon (Komoot), OSRM routing, Valhalla routing (a public server run by FOSSGIS), and the Overpass API. To show live crashes, jams and closures, Kudari also sends the map area around you to the TomTom Traffic API, and where OpenStreetMap has no posted speed limit it sends your current position and heading to TomTom's Reverse Geocoding API to look one up. These requests do not include your name or Google account. Each service has its own privacy policy.
+To draw maps, search for places, calculate routes and find the traffic lights and stop signs along them, Kudari sends the needed coordinates or search text to public mapping services: OpenStreetMap tiles and Nominatim, Humanitarian OSM Team tiles (hosted by OpenStreetMap France), OpenFreeMap, Esri ArcGIS map tiles, Photon (Komoot), OSRM routing, Valhalla routing (a public server run by FOSSGIS), and the Overpass API. To show live crashes, jams and closures, Kudari also sends the map area around you to the TomTom Traffic API, and where OpenStreetMap has no posted speed limit it sends your current position and heading to TomTom's Reverse Geocoding API to look one up. These requests do not include your name or Google account. Each service has its own privacy policy.
 
 ## Update checks
 

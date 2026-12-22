@@ -76,6 +76,28 @@ class DriveRulesTest {
         val (again, _) = d.feed(30.0, 25, recording = false, startMs = t + 2_000L)
         assertEquals(AutoDriveDetector.Action.START, again)
     }
+
+    @Test fun settingOffWithARouteReadyStartsWithinSeconds() {
+        fun secondsToStart(speed: Double, routeReady: Boolean): Int? {
+            val d = AutoDriveDetector()
+            return (1..60).firstOrNull { s ->
+                d.onFix(speed, speed * 0.44704, false, false, s * 1_000L, routeReady) == AutoDriveDetector.Action.START
+            }
+        }
+        assertEquals(4, secondsToStart(10.0, routeReady = true))
+        // Without a destination, and on foot with one, nothing changes.
+        assertEquals(null, secondsToStart(10.0, routeReady = false))
+        assertEquals(null, secondsToStart(4.0, routeReady = true))
+    }
+
+    @Test fun aNewDestinationStartsEvenRightAfterAManualStop() {
+        val d = AutoDriveDetector()
+        d.onManualStop(30.0)
+        val started = (1..10).any {
+            d.onFix(30.0, 13.4, false, false, it * 1_000L, routeReady = true) == AutoDriveDetector.Action.START
+        }
+        assertTrue(started)
+    }
 }
 
 class TurnAlertPlannerTest {

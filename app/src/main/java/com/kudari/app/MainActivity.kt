@@ -93,26 +93,20 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import android.net.Uri
 import com.kudari.app.auth.AuthScreen
 import com.kudari.app.auth.signOutUser
 import com.kudari.app.data.GoogleAccountStore
 import com.kudari.app.ui.components.DriveFolderPickerDialog
 import com.kudari.app.data.BackupStorageSettings
-import com.kudari.app.data.GpsTelemetryManager
 import com.kudari.app.data.LocalBackupPreferencesStore
-import com.kudari.app.data.SavedPlacesStore
 import com.kudari.app.data.MapTileCache
 import com.kudari.app.data.ProfileAvatarMode
-import com.kudari.app.data.TrafficAndRoutingService
 import com.kudari.app.data.garage.IncomingCarPicture
 import com.kudari.app.model.DriveRules
 import kotlinx.coroutines.delay
@@ -122,6 +116,9 @@ import androidx.compose.material3.Snackbar
 import com.kudari.app.model.RecordingState
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
+import com.kudari.app.tracking.CarStart
+import com.kudari.app.tracking.CarStartCue
+import com.kudari.app.tracking.CarStartSession
 import com.kudari.app.tracking.DriveTrackingService
 import com.kudari.app.ui.screens.DriveMapScreen
 import com.kudari.app.ui.screens.FirstRunSetupScreen
@@ -138,6 +135,7 @@ import com.kudari.app.ui.theme.LocalThemePreferencesStore
 import com.kudari.app.navigation.VoiceDirectionStyle
 import com.kudari.app.ui.theme.ThemePreferencesStore
 import com.kudari.app.ui.viewmodel.KudariViewModel
+import com.kudari.app.ui.viewmodel.kudariViewModelFactory
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -153,7 +151,11 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             IncomingMapLinks.offer(intent)
             IncomingCarPicture.offer(intent)
+            IncomingCarStart.offer(intent)
         }
+        CarStartSession.onUiCreated()
+        // Android drops driving detection now and then (a restart, clearing Play services data).
+        if (savedInstanceState == null) CarStart.syncMotionDetection(this)
 
         setContent {
             val themeSettings by themeStore.settings.collectAsStateWithLifecycle()
@@ -206,7 +208,39 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         IncomingMapLinks.offer(intent)
         IncomingCarPicture.offer(intent)
+        IncomingCarStart.offer(intent)
     }
+
+    override fun onStart() {
+        super.onStart()
+        CarStartSession.onUiVisible(true)
+    }
+
+    override fun onStop() {
+        CarStartSession.onUiVisible(false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        CarStartSession.onUiDestroyed(recreating = isChangingConfigurations)
+    }
+}
+
+/** A tap on the "Car connected" notification, waiting for the drive screen to start the drive. */
+internal object IncomingCarStart {
+    private val _pending = kotlinx.coroutines.flow.MutableStateFlow<CarStartCue?>(null)
+    val pending: kotlinx.coroutines.flow.StateFlow<CarStartCue?> = _pending
+
+    fun offer(intent: android.content.Intent?) {
+        val key = intent?.getStringExtra(CarStart.EXTRA_START_DRIVE) ?: return
+        // Reopening from recents delivers the old tap again.
+        if (intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        _pending.value = CarStartCue.entries.firstOrNull { it.name == key }
+    }
+
+    /** Takes the waiting start, so it is used once. */
+    fun take(): CarStartCue? = _pending.value.also { _pending.value = null }
 }
 
 /**
@@ -316,29 +350,9 @@ private fun KudariShell(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val vmKey = currentUserId ?: LocalBackupPreferencesStore.LOCAL_USER_ID
-    val viewModel: KudariViewModel = viewModel(
-        key = vmKey,
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
-                }
-                KudariViewModel(
-                    tripRepository = AppContainer.get(app).tripRepository,
-                    localPrefsStore = backupPrefsStore,
-                    trafficService = TrafficAndRoutingService(app),
-                    gpsManager = GpsTelemetryManager(app),
-                    currentUserId = currentUserId,
-                    savedPlacesStore = SavedPlacesStore(app),
-                    saveScope = AppContainer.get(app).appScope,
-                    voiceAnnouncer = AppContainer.get(app).voiceSpeaker,
-                    speedLimitEngine = AppContainer.get(app).speedLimitEngine,
-                    stageStore = AppContainer.get(app).stageStore,
-                    placeIndexFile = AppContainer.get(app).placeIndexFile
-                )
-            }
-        }
-    )
+    // A drive the car started while the app was closed already has its view model: carry on with it.
+    val viewModel: KudariViewModel = remember(vmKey) { CarStartSession.viewModelFor(currentUserId) }
+        ?: viewModel(key = vmKey, factory = kudariViewModelFactory(context, currentUserId))
 
     val session by viewModel.session.collectAsStateWithLifecycle()
     val tripsState by viewModel.tripsState.collectAsStateWithLifecycle()
@@ -440,7 +454,8 @@ private fun KudariShell(
         onDispose {
             // Leaving the app for good ends the drive's view model, so end the service with it.
             // (A rotation or other config change also disposes, but must not stop tracking.)
-            if ((context as? ComponentActivity)?.isFinishing == true) {
+            // A drive the car started with the app closed carries on without the app.
+            if ((context as? ComponentActivity)?.isFinishing == true && !CarStartSession.keepsDriveWithoutScreen()) {
                 DriveTrackingService.stop(context.applicationContext)
             }
         }
@@ -536,6 +551,16 @@ private fun KudariShell(
         if (incomingCarPicture == null) return@LaunchedEffect
         activeTab = DriveTab.GARAGE
         selectedTrip = null
+    }
+
+    // The driver tapped "Car connected" or "Looks like you're driving".
+    val incomingCarStart by IncomingCarStart.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(incomingCarStart) {
+        if (incomingCarStart == null) return@LaunchedEffect
+        val cue = IncomingCarStart.take() ?: return@LaunchedEffect
+        activeTab = DriveTab.DRIVE
+        selectedTrip = null
+        viewModel.startDriveFromCar(cue.startedMessage)
     }
 
     // "What's new" after an update, then (sideloaded installs) the new-update pop-up.

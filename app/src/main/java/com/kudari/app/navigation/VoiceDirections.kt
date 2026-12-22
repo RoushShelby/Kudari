@@ -43,8 +43,9 @@ enum class VoiceMode(val label: String, val description: String) {
  * Standard style, the same pattern every time:
  *  1. On fast roads (40 mph and up) a heads-up at 2 miles: "In 2 miles, turn left onto Main Street."
  *  2. A prepare call at half a mile (a quarter mile on slower streets): "In half a mile, ..."
- *  3. The turn call about 7 seconds before the corner, with no distance: "Turn left onto Main
+ *  3. The turn call about 10 seconds before the corner, with no distance: "Turn left onto Main
  *     Street." When another turn follows right after, it adds ", then turn right".
+ * A turn made at a traffic light or stop sign says so: "At the light, turn left onto Main Street."
  * Spoken distances are rounded to the usual steps (500 feet, a quarter mile, half a mile, 1 mile,
  * 1.5 miles...) so the same corner always sounds the same. Rally pace-note style: one co-driver pace note per corner, read early
  * enough to act on ("150, 4 left into square right").
@@ -55,12 +56,27 @@ class VoicePromptPlanner {
     /** Highest call stage spoken for the current corner: -1 none, 0 = 2 mi, 1 = half a mile, 2 = 500 ft. */
     private var spokenStage = -1
     private var wasOffRoute = false
+    /** Speed the call points are worked out from: see [approachSpeed]. */
+    private var approachMph = 0.0
+    private var approachAtMs = 0L
 
     /** Forget every call made so far (a new drive, or directions were switched back on). */
     fun reset() {
         currentKey = null
         spokenStage = -1
         wasOffRoute = false
+        approachMph = 0.0
+    }
+
+    /**
+     * Braking for a corner must not push its call back, so the call points follow the speed the car
+     * was doing on the way in and come down slowly (about 1.5 mph a second), not as fast as it brakes.
+     */
+    private fun approachSpeed(speedMph: Double, nowMs: Long): Double {
+        val seconds = ((nowMs - approachAtMs) / 1000.0).coerceIn(0.0, 60.0)
+        approachAtMs = nowMs
+        approachMph = maxOf(speedMph, approachMph - 1.5 * seconds)
+        return approachMph
     }
 
     /**
@@ -79,6 +95,7 @@ class VoicePromptPlanner {
         timing: CalloutTiming = CalloutTiming.NORMAL,
         nowMs: Long = System.currentTimeMillis()
     ): String? {
+        val approach = approachSpeed(speedMph, nowMs)
         if (guidance == null) {
             currentKey = null
             wasOffRoute = false
@@ -100,7 +117,7 @@ class VoicePromptPlanner {
         }
 
         val dist = guidance.distanceToTurnMeters
-        val stages = callStages(useMetric, speedMph, timing, rally)
+        val stages = callStages(useMetric, approach, timing, rally, arriving = guidance.note.grade == PaceNoteGrade.FINISH)
         // Deepest call point already reached; earlier ones that were skipped stay unsaid.
         val reached = stages.lastOrNull { dist <= it.second } ?: return null
         val level = reached.first
@@ -137,13 +154,16 @@ class VoicePromptPlanner {
             useMetric: Boolean,
             speedMph: Double,
             timing: CalloutTiming,
-            rally: Boolean = true
+            rally: Boolean = true,
+            /** The destination gets half as much warning again: there is a place to park to look for. */
+            arriving: Boolean = false
         ): List<Pair<Int, Double>> {
             val speedMs = speedMph.coerceAtLeast(0.0) * 0.44704
+            val lead = timing.leadSeconds * if (arriving) 1.5 else 1.0
             if (!rally) {
                 // Standard directions: heads-up (fast roads only), prepare, then the turn call
                 // [CalloutTiming.leadSeconds] before the corner.
-                val turn = (speedMs * timing.leadSeconds).coerceIn(60.0 * timing.scale, 450.0)
+                val turn = (speedMs * lead).coerceIn((if (arriving) 150.0 else 90.0) * timing.scale, 600.0)
                 val fast = speedMph >= 40.0
                 val prepareBase = if (fast) {
                     if (useMetric) 800.0 else 804.7
@@ -159,8 +179,8 @@ class VoicePromptPlanner {
                 }
             }
             val base = callPointsMeters(useMetric)
-            val final = maxOf(base[2] * timing.scale, speedMs * timing.leadSeconds).coerceAtMost(450.0)
-            val main = maxOf(base[1] * timing.scale, speedMs * timing.leadSeconds * 4.0)
+            val final = maxOf(base[2] * timing.scale, speedMs * lead).coerceAtMost(600.0)
+            val main = maxOf(base[1] * timing.scale, speedMs * lead * 3.0)
                 .coerceAtMost(1_700.0)
                 .coerceAtLeast(final + 150.0)
             val early = (base[0] * timing.scale).coerceAtLeast(main + 500.0)
@@ -184,9 +204,12 @@ class VoicePromptPlanner {
                 PaceNoteGrade.START -> if (prefix.isEmpty()) "The stage start is ahead" else "you will reach the stage start"
                 else -> action + (road?.let { " onto $it" } ?: g.destinations?.takeIf { it.isNotBlank() }?.let { " toward $it" } ?: "")
             }
+            // On the turn call an earlier light would be taken for the one meant, so then it isn't said.
+            val control = g.control?.takeIf { prefix.isNotEmpty() || g.controlIsNext }?.let { "${it.spoken}, " }.orEmpty()
             // "Then ..." only on the turn call, when the next move comes right after this one.
             val then = g.intoNote?.takeIf { prefix.isEmpty() }?.let { ", then ${modernAction(it).replaceFirstChar { c -> c.lowercase() }}" }.orEmpty()
-            val sentence = prefix + (if (prefix.isEmpty()) body else body.replaceFirstChar { it.lowercase() }) + then
+            val sentence = prefix + control +
+                (if (prefix.isEmpty() && control.isEmpty()) body else body.replaceFirstChar { it.lowercase() }) + then
             return sentence.replaceFirstChar { it.uppercase() } + "."
         }
 
@@ -194,7 +217,8 @@ class VoicePromptPlanner {
 
         /** Co-driver phrasing: distance, then the note, then what follows ("150, 4 left into square right"). */
         fun rallyCall(g: PaceNoteGuidance, distanceMeters: Double, useMetric: Boolean, finalCall: Boolean = true): String {
-            val note = rallyNote(g.note)
+            val note = rallyNote(g.note) +
+                g.control?.takeIf { !finalCall || g.controlIsNext }?.let { " ${it.spoken}" }.orEmpty()
             val into = g.intoNote?.takeIf { finalCall }?.let { " into ${rallyNote(it)}" }.orEmpty()
             val lead = when {
                 distanceMeters < 40.0 -> ""

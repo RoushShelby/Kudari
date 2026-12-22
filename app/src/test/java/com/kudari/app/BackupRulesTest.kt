@@ -22,6 +22,8 @@ class BackupRulesTest {
     // Garage car pictures and settings.
     "file:garage/",
     "sharedpref:kudari_garage.xml",
+    // Names the driver's Bluetooth devices.
+    "sharedpref:kudari_car_start.xml",
   )
 
   private fun excludes(file: String, parentTag: String): Set<String> {

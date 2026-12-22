@@ -148,7 +148,11 @@ data class PaceNoteGuidance(
     /** A second corner close behind the first ("6 Left into Sq Right"). */
     val intoNote: PaceNote? = null,
     val remainingMeters: Double = 0.0,
-    val offRoute: Boolean = false
+    val offRoute: Boolean = false,
+    /** The traffic light or stop sign the turn is made at, when the map has one there. */
+    val control: RoadControlType? = null,
+    /** False while the car still has to pass another light (or stop sign) before that one. */
+    val controlIsNext: Boolean = true
 )
 
 object PaceNoteGrader {
@@ -277,7 +281,7 @@ class RouteProgressTracker(
      * Rally stage mode: also call every corner found in the road's shape ([StageCorners]), not only
      * the router's junction turns.
      */
-    stageCorners: Boolean = false
+    private val stageCorners: Boolean = false
 ) {
     private val cumulative = DoubleArray(routePoints.size)
     val totalMeters: Double
@@ -304,6 +308,33 @@ class RouteProgressTracker(
             cumulative[i] = acc
         }
         totalMeters = acc
+    }
+
+    /** Lights and stop signs on this route; they arrive a moment after the route itself. */
+    var controls: List<RouteControl> = emptyList()
+        set(value) {
+            field = value
+            junctionControls = RouteControls.perJunction(value)
+            turnControls = gradedNotes.map { (maneuver, note) ->
+                if (value.isEmpty() || note.grade !in TURN_GRADES) return@map null
+                val at = alongAt(maneuver) ?: return@map null
+                RouteControls.atTurn(value, at)?.let { it to at }
+            }
+        }
+    private var junctionControls: List<RouteControl> = emptyList()
+    /** For each graded note, the control its turn is made at and how far along the route that is. */
+    private var turnControls: List<Pair<RoadControlType, Double>?> = emptyList()
+
+    /** Where a turn sits on this polyline; the router's own distances drift a little on long routes. */
+    private fun alongAt(maneuver: RouteManeuver): Double? {
+        val expected = maneuver.distanceFromStartMeters
+        val slack = 60.0 + expected * 0.02
+        return cumulative.indices
+            .filter { abs(cumulative[it] - expected) <= slack }
+            .map { cumulative[it] to GpsTelemetryManager.haversineMeters(routePoints[it].lat, routePoints[it].lng, maneuver.lat, maneuver.lng) }
+            .minByOrNull { it.second }
+            ?.takeIf { it.second <= 30.0 }
+            ?.first
     }
 
     data class Match(val alongMeters: Double, val offsetMeters: Double, val segmentIndex: Int)
@@ -355,9 +386,14 @@ class RouteProgressTracker(
         val (maneuver, note) = gradedNotes[idx]
         val dist = (maneuver.distanceFromStartMeters - alongMeters).coerceAtLeast(0.0)
         val into = gradedNotes.getOrNull(idx + 1)?.takeIf {
-            it.first.distanceFromStartMeters - maneuver.distanceFromStartMeters <= 120.0 &&
+            it.first.distanceFromStartMeters - maneuver.distanceFromStartMeters <= (if (stageCorners) 120.0 else 200.0) &&
                 it.second.grade != PaceNoteGrade.STRAIGHT
         }?.second
+        val turnControl = turnControls.getOrNull(idx)
+        val controlIsNext = turnControl == null || junctionControls.none {
+            it.type == turnControl.first && it.alongMeters > alongMeters + 5.0 &&
+                it.alongMeters < turnControl.second - RouteControls.reachBefore(it.type)
+        }
         return PaceNoteGuidance(
             note = note,
             distanceToTurnMeters = dist,
@@ -365,7 +401,9 @@ class RouteProgressTracker(
             destinations = maneuver.destinations,
             intoNote = into,
             remainingMeters = (totalMeters - alongMeters).coerceAtLeast(0.0),
-            offRoute = offRoute
+            offRoute = offRoute,
+            control = turnControl?.first,
+            controlIsNext = controlIsNext
         )
     }
 
@@ -380,6 +418,14 @@ class RouteProgressTracker(
         val a = routePoints[i]
         val b = routePoints[i + 1]
         return GeoPointData(lat = a.lat + (b.lat - a.lat) * t, lng = a.lng + (b.lng - a.lng) * t)
+    }
+
+    private companion object {
+        /** Real corners, where "at the light" helps: not lane choices, exits, roundabouts or the finish. */
+        val TURN_GRADES = setOf(
+            PaceNoteGrade.SIX, PaceNoteGrade.FIVE, PaceNoteGrade.FOUR, PaceNoteGrade.THREE, PaceNoteGrade.TWO,
+            PaceNoteGrade.ONE, PaceNoteGrade.SQUARE, PaceNoteGrade.HAIRPIN
+        )
     }
 }
 

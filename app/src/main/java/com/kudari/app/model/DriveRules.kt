@@ -67,6 +67,8 @@ object DriveRules {
  *
  * Start: faster than [startMph] for [startHoldMs], covering at least [startMeters]. Walking,
  * cycling at a jog, or GPS jumps don't add up to that.
+ * With a route ready to go ([onFix]'s routeReady) setting off is enough: [routeStartMph] for
+ * [routeStartHoldMs] over [routeStartMeters], so directions are up before the first turn.
  * Stop: slower than [stoppedMph] for [stopAfterMs] (about five minutes), so lights, drive-throughs
  * and traffic jams don't end the drive. A drive the driver paused is never ended automatically.
  */
@@ -75,7 +77,10 @@ class AutoDriveDetector(
     private val startHoldMs: Long = 20_000L,
     private val startMeters: Double = 200.0,
     private val stoppedMph: Double = 3.0,
-    private val stopAfterMs: Long = 5 * 60_000L
+    private val stopAfterMs: Long = 5 * 60_000L,
+    private val routeStartMph: Double = 8.0,
+    private val routeStartHoldMs: Long = 3_000L,
+    private val routeStartMeters: Double = 15.0
 ) {
     enum class Action { NONE, START, STOP }
 
@@ -102,23 +107,29 @@ class AutoDriveDetector(
         movedMeters: Double,
         recording: Boolean,
         paused: Boolean,
-        nowMs: Long
+        nowMs: Long,
+        /** A destination is picked and its route is on screen, waiting for the drive to start. */
+        routeReady: Boolean = false
     ): Action {
         if (speedMph < stoppedMph) suppressUntilStopped = false
         if (!recording && !paused) {
             stoppedSinceMs = -1L
-            if (suppressUntilStopped) return Action.NONE
-            if (speedMph >= startMph) {
+            // A destination picked after ending a drive is a new trip, even if the car never stopped.
+            if (suppressUntilStopped && !routeReady) return Action.NONE
+            val fromMph = if (routeReady) routeStartMph else startMph
+            val holdMs = if (routeReady) routeStartHoldMs else startHoldMs
+            val overMeters = if (routeReady) routeStartMeters else startMeters
+            if (speedMph >= fromMph) {
                 if (fastSinceMs < 0L) {
                     fastSinceMs = nowMs
                     fastMeters = 0.0
                 }
                 fastMeters += movedMeters
-                if (nowMs - fastSinceMs >= startHoldMs && fastMeters >= startMeters) {
+                if (nowMs - fastSinceMs >= holdMs && fastMeters >= overMeters) {
                     reset()
                     return Action.START
                 }
-            } else if (speedMph < startMph * 0.5) {
+            } else if (speedMph < fromMph * 0.5) {
                 fastSinceMs = -1L
                 fastMeters = 0.0
             }

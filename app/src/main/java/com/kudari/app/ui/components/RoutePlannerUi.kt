@@ -664,7 +664,9 @@ fun RouteChoicesSection(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
     /** Gives the destination the driver's own label (saving it), or removes it (null). */
-    onSetLabel: ((String?) -> Unit)? = null
+    onSetLabel: ((String?) -> Unit)? = null,
+    /** Alerts on the selected route; their icons stay off the map until the drive starts. */
+    alertCount: Int = 0
 ) {
     var editingLabel by remember { mutableStateOf(false) }
     if (editingLabel && onSetLabel != null) {
@@ -750,6 +752,19 @@ fun RouteChoicesSection(
                         modifier = Modifier.testTag("route_choice_$idx")
                     )
                 }
+            }
+        }
+        val alerts = com.kudari.app.model.RouteAlerts.label(alertCount)
+        if (alerts != null && !loading && routes.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("route_alert_count")) {
+                Icon(
+                    imageVector = com.kudari.app.model.RoadReportType.HAZARD.icon,
+                    contentDescription = null,
+                    tint = SolarAmber,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(alerts, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
             }
         }
     }

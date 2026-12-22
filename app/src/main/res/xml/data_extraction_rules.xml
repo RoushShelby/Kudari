@@ -18,5 +18,6 @@
         <!-- Garage car pictures and settings belong with the drives database, so they stay on the phone too. -->
         <exclude domain="file" path="garage/" />
         <exclude domain="sharedpref" path="kudari_garage.xml" />
+        <exclude domain="sharedpref" path="kudari_car_start.xml" />
     </cloud-backup>
 </data-extraction-rules>

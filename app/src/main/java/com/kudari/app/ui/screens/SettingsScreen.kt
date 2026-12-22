@@ -301,8 +301,6 @@ fun SettingsScreen(
                         onOpen = { openPage = it }
                     )
                 }
-                // Up front on the main Settings page, not tucked away: how the app is made.
-                item { HowKudariIsMadeCard() }
                 item {
                     Text(
                         text = "MORE",
@@ -397,12 +395,12 @@ fun SettingsScreen(
                                     .testTag("replay_quick_tour_button")
                             ) { Text("Replay quick tour") }
                         }
-                        item { HowKudariIsMadeCard() }
                         item { SafetyPrivacyCreditsCard() }
                         item { DeleteAllDataCard() }
                         item { AppVersionCard() }
                         item { AppUpdateCard() }
                         item { PastUpdatesCard() }
+                        item { HowKudariIsMadeCard() }
                     }
                     SettingsPage.FUN -> {
                         item {
@@ -617,11 +615,14 @@ private fun DrivingTelemetryCard(
             SettingsToggleRow(
                 icon = Icons.Rounded.AutoMode,
                 title = "Auto start and stop drives",
-                description = "Start recording once you're clearly driving, and save after 5 minutes parked",
+                description = "Start recording once you're clearly driving, or as soon as you set off with a destination picked, and save after 5 minutes parked",
                 checked = driveSettings.autoDriveDetection,
                 onCheckedChange = { drivePrefs.setAutoDriveDetection(it) },
                 testTag = "settings_auto_drive_switch"
             )
+
+            // Starting with the app closed relies on auto stop to end the drive once parked.
+            if (driveSettings.autoDriveDetection) com.kudari.app.ui.components.CarStartSettingsSection()
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
