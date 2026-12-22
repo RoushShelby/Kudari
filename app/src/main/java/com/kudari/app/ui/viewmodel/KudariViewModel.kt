@@ -2666,7 +2666,7 @@ internal fun isStoppedForGForce(speedMph: Double): Boolean = !(speedMph >= G_FOR
 
 private const val CHECKPOINT_EVERY_SECONDS = 15L
 /** Waits between tries at looking up a route's lights and stop signs. */
-private val ROUTE_CONTROLS_RETRY_MS = listOf(5_000L, 15_000L, 40_000L)
+private val ROUTE_CONTROLS_RETRY_MS = listOf(2_000L, 4_000L, 8_000L, 15_000L, 30_000L, 60_000L)
 
 /** Runs [block]; if it fails (not cancelled), waits [delayMs] and runs it once more. */
 internal suspend fun <T> retryOnce(delayMs: Long = 2_000L, block: suspend () -> Result<T>): Result<T> {
