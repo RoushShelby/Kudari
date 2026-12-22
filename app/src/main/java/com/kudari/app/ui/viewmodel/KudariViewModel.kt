@@ -2297,12 +2297,19 @@ class KudariViewModel(
             return
         }
         routeControlsJob = viewModelScope.launch {
-            val found = service.along(route.points).orEmpty()
+            // The map servers are often busy for a moment, most of all right after the app opens.
+            var found = service.along(route.points)
+            for (waitMs in ROUTE_CONTROLS_RETRY_MS) {
+                if (found != null) break
+                delay(waitMs)
+                found = service.along(route.points)
+            }
+            val controls = found.orEmpty()
             val now = _session.value
             if (now.routeOptions.getOrNull(now.selectedRouteIndex) !== route) return@launch
             routeControlsRoute = route
-            _session.update { it.copy(routeControls = found) }
-            if (trackedRoute === route) routeTracker?.controls = found
+            _session.update { it.copy(routeControls = controls) }
+            if (trackedRoute === route) routeTracker?.controls = controls
         }
     }
 
@@ -2658,6 +2665,8 @@ internal const val G_FORCE_MIN_SPEED_MPH = 2.0
 internal fun isStoppedForGForce(speedMph: Double): Boolean = !(speedMph >= G_FORCE_MIN_SPEED_MPH)
 
 private const val CHECKPOINT_EVERY_SECONDS = 15L
+/** Waits between tries at looking up a route's lights and stop signs. */
+private val ROUTE_CONTROLS_RETRY_MS = listOf(5_000L, 15_000L, 40_000L)
 
 /** Runs [block]; if it fails (not cancelled), waits [delayMs] and runs it once more. */
 internal suspend fun <T> retryOnce(delayMs: Long = 2_000L, block: suspend () -> Result<T>): Result<T> {

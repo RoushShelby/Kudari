@@ -307,6 +307,19 @@ fun DriveMapScreen(
         previewFlat = false
         mapViewPrefs.edit().putBoolean("three_d", map3d).apply()
     }
+    val alertsCounted = destinationPicked && !behindCar
+    val routeAlertCount by androidx.compose.runtime.produceState(
+        0, session.routeOptions, session.selectedRouteIndex, session.osmMarkers, session.roadReports, alertsCounted
+    ) {
+        val route = session.routeOptions.getOrNull(session.selectedRouteIndex)
+        value = if (!alertsCounted || route == null) {
+            0
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                com.kudari.app.model.RouteAlerts.count(route, session.osmMarkers, session.roadReports)
+            }
+        }
+    }
     var inPreview by remember { mutableStateOf(false) }
     LaunchedEffect(routePreview, behindCar, destinationPicked) {
         if (routePreview) {
@@ -492,8 +505,9 @@ fun DriveMapScreen(
             routeOptions = session.routeOptions,
             selectedRouteIndex = session.selectedRouteIndex,
             selectedDestination = session.selectedDestination,
-            roadReports = session.roadReports,
-            osmMarkers = session.osmMarkers,
+            // Before the drive the route card counts the alerts instead; driving shows them again.
+            roadReports = if (alertsCounted) emptyList() else session.roadReports,
+            osmMarkers = if (alertsCounted) emptyList() else session.osmMarkers,
             routeControls = session.routeControls,
             nearbyPois = session.nearbyPois,
             showPois = showPlaces,
@@ -1392,6 +1406,7 @@ fun DriveMapScreen(
                         session.selectedDestination?.let { dest ->
                             RouteChoicesSection(
                                 destination = dest,
+                                alertCount = routeAlertCount,
                                 isFavorite = session.favoritePlaces.any { SavedPlacesStore.samePlace(it, dest) },
                                 isHome = SavedPlacesStore.isHome(session.homePlace, dest),
                                 routes = session.routeOptions,
@@ -1518,6 +1533,7 @@ fun DriveMapScreen(
                                 session.selectedDestination?.let { dest ->
                                     RouteChoicesSection(
                                         destination = dest,
+                                        alertCount = routeAlertCount,
                                         isFavorite = session.favoritePlaces.any { SavedPlacesStore.samePlace(it, dest) },
                                         isHome = SavedPlacesStore.isHome(session.homePlace, dest),
                                         routes = session.routeOptions,
@@ -1587,6 +1603,7 @@ fun DriveMapScreen(
                                 session.selectedDestination?.let { dest ->
                                     RouteChoicesSection(
                                         destination = dest,
+                                        alertCount = routeAlertCount,
                                         isFavorite = session.favoritePlaces.any { SavedPlacesStore.samePlace(it, dest) },
                                         isHome = SavedPlacesStore.isHome(session.homePlace, dest),
                                         routes = session.routeOptions,

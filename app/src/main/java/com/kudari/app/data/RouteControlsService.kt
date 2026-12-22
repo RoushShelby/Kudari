@@ -7,6 +7,7 @@ import com.kudari.app.navigation.RouteControl
 import com.kudari.app.navigation.RouteControls
 import com.kudari.app.speedlimit.RoadTileStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
@@ -27,12 +28,13 @@ class RouteControlsService {
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
     private val known = ArrayDeque<Corridor>()
-    private var retryAtMs = 0L
+    // One lookup at a time. Kept apart from the speed limit tiles, which can queue for minutes.
+    private val fetchLock = Mutex()
 
     /** Lights and stop signs on [route] in driving order, or null when they couldn't be looked up. */
     suspend fun along(route: List<GeoPointData>): List<RouteControl>? = withContext(Dispatchers.IO) {
         if (route.size < 2) return@withContext emptyList()
-        val nodes = remembered(route) ?: OverpassGate.lock.withLock {
+        val nodes = remembered(route) ?: fetchLock.withLock {
             remembered(route) ?: fetch(route)
         } ?: return@withContext null
         RouteControls.along(route, nodes)
@@ -43,10 +45,9 @@ class RouteControlsService {
         .firstOrNull { RouteControls.covers(it.points, route, it.meters * 0.6) }?.nodes
 
     private fun fetch(route: List<GeoPointData>): List<RoadControlNode>? {
-        if (System.currentTimeMillis() < retryAtMs) return null
         val points = RouteControls.simplify(route, MAX_LOOKUP_METERS)
         val query = query(points)
-        for (base in RoadTileStore.MIRRORS.take(2)) {
+        for (base in RoadTileStore.MIRRORS) {
             val request = Request.Builder()
                 .url(base)
                 .post(FormBody.Builder().add("data", query).build())
@@ -54,7 +55,10 @@ class RouteControlsService {
                 .build()
             try {
                 val body = client.newCall(request).execute().use { if (it.isSuccessful) it.body?.string().orEmpty() else "" }
-                if (!RoadTileStore.isUsableAnswer(body)) continue
+                if (!RoadTileStore.isUsableAnswer(body)) {
+                    Log.d("RouteControls", "No lights and stop signs from $base")
+                    continue
+                }
                 val nodes = RouteControls.parse(body)
                 synchronized(known) {
                     known.addFirst(Corridor(points, RouteControls.length(points), nodes))
@@ -66,14 +70,12 @@ class RouteControlsService {
                 Log.d("RouteControls", "Lights and stop signs lookup failed: ${e.message}")
             }
         }
-        retryAtMs = System.currentTimeMillis() + RETRY_MS
         return null
     }
 
     internal companion object {
         const val MAX_LOOKUP_METERS = 60_000.0
         const val MAX_REMEMBERED = 6
-        const val RETRY_MS = 20_000L
 
         /** Control nodes along the line, then the roads the stop signs stand on (for their direction). */
         fun query(points: List<GeoPointData>): String {

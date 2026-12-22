@@ -127,6 +127,10 @@ object RouteControls {
         }.sortedBy { it.alongMeters }
     }
 
+    /** True when a spot is within [withinMeters] of the route's line. */
+    fun isNear(route: List<GeoPointData>, lat: Double, lng: Double, withinMeters: Double): Boolean =
+        (nearest(route, lat, lng)?.offsetMeters ?: Double.MAX_VALUE) <= withinMeters
+
     /** One entry per junction: several lights of the same crossing count once. */
     fun perJunction(controls: List<RouteControl>): List<RouteControl> {
         val out = ArrayList<RouteControl>(controls.size)
