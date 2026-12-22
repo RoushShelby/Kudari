@@ -6,6 +6,7 @@ import android.util.Log
 import com.kudari.app.data.garage.GarageBackup
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageStore
+import com.kudari.app.ui.theme.ThemePreferencesStore
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.DriverPreferences
 import com.kudari.app.model.MapStyle
@@ -45,7 +46,8 @@ class TripRepository(
     context: Context,
     private val localTripDao: LocalTripDao,
     private val localPrefsStore: LocalBackupPreferencesStore,
-    private val drive: DriveBackupClient = DriveBackupClient(context)
+    private val drive: DriveBackupClient = DriveBackupClient(context),
+    private val theme: ThemePreferencesStore = ThemePreferencesStore(context)
 ) {
     private val appContext = context.applicationContext
     private val garage by lazy { GarageRepository(appContext) }
@@ -300,7 +302,8 @@ class TripRepository(
             localPrefsStore.localDriverPreferences.value,
             snapshotAtMs,
             preservedTrips = unreadableTrips.load(),
-            garage = garage.backupJson()
+            garage = garage.backupJson(),
+            theme = theme.backupJson()
         )
         backUpCarPictures(token, folderId)
         drive.uploadJson(token, folderId, DriveBackupClient.BACKUP_FILE_NAME, json.toString(), knownFileId)
@@ -332,8 +335,13 @@ class TripRepository(
         return runCatching { Base64.decode(JSONObject(text).getString("png"), Base64.DEFAULT) }.getOrNull()
     }
 
+    /** Backs up a new look or color palette, when Drive backup is on. */
+    fun onThemeChanged() = scheduleDriveSyncIfOn()
+
     /** Backs up a change made in the Garage, when Drive backup is on. */
-    fun onGarageChanged() {
+    fun onGarageChanged() = scheduleDriveSyncIfOn()
+
+    private fun scheduleDriveSyncIfOn() {
         val settings = localPrefsStore.backupSettings.value
         if (isCloudSessionReady(GoogleAccountStore.current(appContext)?.id, settings.cloudBackupEnabled)) scheduleDriveSync()
     }
@@ -349,6 +357,7 @@ class TripRepository(
         }
         unreadableTrips.save(split.unreadable)
         if (applyRemotePreferences) {
+            theme.restore(snapshot.optJSONObject("theme"))
             snapshot.optJSONObject("preferences")?.let { p ->
                 val current = localPrefsStore.localDriverPreferences.value
                 localPrefsStore.saveDriverPreferences(
@@ -455,7 +464,8 @@ class TripRepository(
             prefs: DriverPreferences,
             exportedAtMs: Long,
             preservedTrips: List<JSONObject> = emptyList(),
-            garage: JSONObject? = null
+            garage: JSONObject? = null,
+            theme: JSONObject? = null
         ): JSONObject {
             val tripArray = JSONArray()
             trips.forEach { tripArray.put(it.toSnapshotJson()) }
@@ -480,7 +490,10 @@ class TripRepository(
                         .put("vibrationAlertEnabled", prefs.vibrationAlertEnabled)
                 )
                 .put("trips", tripArray)
-                .also { if (garage != null) it.put("garage", garage) }
+                .also {
+                    if (garage != null) it.put("garage", garage)
+                    if (theme != null) it.put("theme", theme)
+                }
         }
 
         private fun LocalTripEntity.toSnapshotJson(): JSONObject = JSONObject()
