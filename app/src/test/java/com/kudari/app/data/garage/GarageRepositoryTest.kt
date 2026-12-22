@@ -243,6 +243,7 @@ class GarageRepositoryTest {
         // Friends don't get the photo until the driver turns that on.
         assertEquals(FriendLook(GaragePreset.STAND_IN.key), garage.friendLook(added))
         assertNull(garage.sharePicture(added))
+        assertFalse("no chibi picture yet", garage.hasChibi(added.id))
         assertNull(garage.shareScene(added))
         garage.setSendsPhoto(added.id, true)
         assertEquals(FriendLook("", sendsPhoto = true), garage.friendLook(added))
@@ -252,6 +253,8 @@ class GarageRepositoryTest {
         assertFalse("a new photo asks again", garage.sendsPhoto(added))
 
         // It can get a chibi picture later, and go back and forth.
+        val files = garage.artFile(added.id).parentFile!!.list()!!.map { it.replace(Regex("[0-9]+"), "#") }.sorted()
+        assertEquals(listOf("marker-photo.png", "photo-#.jpg"), files)
         assertFalse(garage.hasChibi(added.id))
         assertTrue(garage.setChibi(added.id, preset, null))
         val chibi = garage.observeCars().first().single()
