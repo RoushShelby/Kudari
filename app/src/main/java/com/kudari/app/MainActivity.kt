@@ -42,11 +42,11 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.filled.AutoGraph
-import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Warehouse
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AutoGraph
-import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Warehouse
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
@@ -236,7 +236,7 @@ private enum class DriveTab(
 ) {
     DRIVE(R.string.nav_drive, Icons.Filled.Navigation, Icons.Outlined.Navigation, "nav_tab_drive"),
     STATS(R.string.nav_stats, Icons.Filled.AutoGraph, Icons.Outlined.AutoGraph, "nav_tab_stats"),
-    GARAGE(R.string.nav_garage, Icons.Filled.DirectionsCar, Icons.Outlined.DirectionsCar, "nav_tab_garage"),
+    GARAGE(R.string.nav_garage, Icons.Filled.Warehouse, Icons.Outlined.Warehouse, "nav_tab_garage"),
     SETTINGS(R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_settings")
 }
 

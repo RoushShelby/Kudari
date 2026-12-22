@@ -16,11 +16,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,17 +60,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -86,23 +86,25 @@ import com.kudari.app.data.garage.GarageBackground
 import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GarageCarMetrics
 import com.kudari.app.data.garage.GarageCarProgress
-import com.kudari.app.data.garage.GarageMilestone
 import com.kudari.app.data.garage.GaragePreset
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageXp
 import com.kudari.app.data.garage.MapMarkerMode
 import com.kudari.app.data.garage.placeGarageCar
-import com.kudari.app.ui.components.SlantedShape
 import com.kudari.app.ui.theme.RallyFontFamily
 import com.kudari.app.ui.theme.RallyLabelStyle
+import com.kudari.app.ui.theme.RallyNumberStyle
 import com.kudari.app.ui.theme.kudariShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private val GarageInk @Composable get() = MaterialTheme.colorScheme.background
 private val GaragePanel @Composable get() = MaterialTheme.colorScheme.surface
@@ -199,7 +201,7 @@ private fun DrawScope.drawFitted(image: ImageBitmap) {
     )
 }
 
-/** The Garage tab: the car being driven with its level and milestones, and the driver's other cars. */
+/** The Garage tab: the car being driven with its level, and the driver's other cars. */
 @Composable
 fun GarageScreen(useMetric: Boolean) {
     val context = LocalContext.current
@@ -274,7 +276,10 @@ fun GarageScreen(useMetric: Boolean) {
                 }
             }
 
-            if (repo.store.betaTester) BetaTesterCard()
+            if (repo.store.betaTester) {
+                Text("Achievements", color = GarageMuted, fontWeight = FontWeight.SemiBold)
+                BetaTesterCard()
+            }
 
             Text("Map marker", color = GarageMuted, fontWeight = FontWeight.SemiBold)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -453,15 +458,6 @@ private fun HeroCard(
                     Stat(String.format(Locale.US, "%,d", progress.drives), "DRIVES", Modifier.weight(1f))
                     Stat(garageDistance(progress.newRoadMiles, useMetric), if (useMetric) "NEW ROAD KM" else "NEW ROAD MI", Modifier.weight(1f))
                 }
-                Text("Milestones", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-                progress.milestones.chunked(3).forEach { row ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.height(IntrinsicSize.Min)
-                    ) {
-                        row.forEach { MilestoneTile(it, useMetric, Modifier.weight(1f).fillMaxHeight()) }
-                    }
-                }
                 Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -480,49 +476,75 @@ private fun HeroCard(
 private fun garageDistance(miles: Double, useMetric: Boolean): String =
     String.format(Locale.US, "%,d", floor(if (useMetric) miles * 1.609344 else miles).toLong())
 
+/** The car's level inside a ring that fills clockwise from the top as it earns XP. */
 @Composable
 private fun LevelBlock(progress: GarageCarProgress) {
-    val bar = remember { SlantedShape(6.dp) }
-    val fraction = progress.xpIntoLevel.toFloat() / progress.xpForNextLevel
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("garage_level")) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                "LV ${progress.level}",
-                color = GarageAccent,
-                fontFamily = RallyFontFamily,
-                fontWeight = FontWeight.ExtraBold,
-                fontStyle = FontStyle.Italic,
-                fontSize = 28.sp
-            )
-            Text(
-                progress.title.uppercase(Locale.US),
-                style = RallyLabelStyle,
-                color = GarageText,
-                modifier = Modifier.padding(start = 10.dp, bottom = 5.dp)
-            )
+    val fraction = (progress.xpIntoLevel.toFloat() / progress.xpForNextLevel).coerceIn(0f, 1f)
+    val earned = GarageAccent
+    val rest = GarageText
+    val face = GarageLine
+    val outline = GarageInk
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("garage_level")
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.size(208.dp)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val band = 12.dp.toPx()
+                val dot = 11.dp.toPx()
+                val line = 2.dp.toPx()
+                // Leaves room for the dot and the pointer, which stick out of the ring.
+                val radius = size.minDimension / 2 - dot - line
+                val corner = Offset(center.x - radius, center.y - radius)
+                val arc = Size(radius * 2, radius * 2)
+                drawCircle(face, radius)
+                drawCircle(rest, radius, style = Stroke(band))
+                drawArc(earned, -90f, 360f * fraction, false, corner, arc, style = Stroke(band))
+
+                val top = center.y - radius
+                val pointer = Path().apply {
+                    moveTo(center.x - 9.dp.toPx(), top - band / 2 - 5.dp.toPx())
+                    lineTo(center.x + 9.dp.toPx(), top - band / 2 - 5.dp.toPx())
+                    lineTo(center.x, top + band / 2 + 6.dp.toPx())
+                    close()
+                }
+                drawPath(pointer, outline, style = Stroke(line * 2))
+                drawPath(pointer, earned)
+
+                val angle = (fraction * 2 * PI - PI / 2).toFloat()
+                val at = Offset(center.x + radius * cos(angle), center.y + radius * sin(angle))
+                drawCircle(outline, dot + line, at)
+                drawCircle(earned, dot, at)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("XP", style = RallyLabelStyle.copy(fontSize = 18.sp, lineHeight = 20.sp), color = GarageAccent)
+                Row {
+                    Text(
+                        "Lvl.",
+                        style = RallyNumberStyle.copy(fontSize = 22.sp),
+                        color = GarageText,
+                        modifier = Modifier
+                            .alignByBaseline()
+                            .padding(end = 4.dp)
+                    )
+                    Text(
+                        progress.level.toString(),
+                        style = RallyNumberStyle.copy(fontSize = 60.sp, lineHeight = 62.sp),
+                        color = GarageText,
+                        modifier = Modifier.alignByBaseline()
+                    )
+                }
+                Text(
+                    String.format(Locale.US, "%,d / %,d XP", progress.xpIntoLevel, progress.xpForNextLevel),
+                    style = RallyLabelStyle.copy(fontSize = 15.sp, letterSpacing = 0.5.sp),
+                    color = GarageText
+                )
+            }
         }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(12.dp)
-                .clip(bar)
-                .background(GarageLine)
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth(fraction)
-                    .fillMaxHeight()
-                    .clip(bar)
-                    .background(GarageAccent)
-            )
-        }
-        Text(
-            String.format(
-                Locale.US, "%,d / %,d XP to LV %d", progress.xpIntoLevel, progress.xpForNextLevel, progress.level + 1
-            ),
-            color = GarageMuted,
-            fontSize = 13.sp
-        )
+        Text(progress.title.uppercase(Locale.US), style = RallyLabelStyle.copy(fontSize = 16.sp), color = GarageAccent)
     }
 }
 
@@ -546,49 +568,10 @@ private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** The hexagon badge of an earned achievement. */
 @Composable
-private fun MilestoneTile(milestone: GarageMilestone, useMetric: Boolean, modifier: Modifier = Modifier) {
-    val kind = milestone.kind
-    val status = when {
-        milestone.unlocked -> "Unlocked"
-        kind.goal <= 1.0 -> "Locked"
-        kind.isDistance -> garageDistance(milestone.progress, useMetric) + " / " +
-            garageDistance(kind.goal, useMetric) + if (useMetric) " km" else " mi"
-        else -> "${milestone.progress.toInt()} / ${kind.goal.toInt()}"
-    }
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        modifier = modifier
-            .border(1.dp, GarageLine, kudariShape(10.dp))
-            .padding(horizontal = 6.dp, vertical = 10.dp)
-            .testTag("garage_milestone_${kind.name.lowercase(Locale.US)}")
-    ) {
-        Badge(earned = milestone.unlocked)
-        Text(
-            kind.label,
-            color = if (milestone.unlocked) GarageText else GarageMuted,
-            fontFamily = RallyFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontStyle = FontStyle.Italic,
-            fontSize = 15.sp,
-            textAlign = TextAlign.Center
-        )
-        Text(kind.hint, color = GarageMuted, fontSize = 11.sp, lineHeight = 13.sp, textAlign = TextAlign.Center)
-        Text(
-            status,
-            color = if (milestone.unlocked) GarageAccent else GarageMuted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-/** A hexagon badge, filled in once it is earned. */
-@Composable
-private fun Badge(earned: Boolean) {
-    val color = if (earned) GarageAccent else GarageLine
+private fun Badge() {
+    val color = GarageAccent
     Canvas(Modifier.size(28.dp)) {
         val hexagon = Path().apply {
             moveTo(size.width / 2, 0f)
@@ -616,7 +599,7 @@ private fun BetaTesterCard() {
             .padding(14.dp)
             .testTag("garage_beta_tester")
     ) {
-        Badge(earned = true)
+        Badge()
         Column {
             Text(
                 "Beta Tester",

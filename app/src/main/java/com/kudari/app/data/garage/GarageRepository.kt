@@ -45,12 +45,12 @@ class GarageRepository(context: Context) {
 
     fun observeCars(): Flow<List<GarageCarEntity>> = dao.observeCars()
 
-    /** Level, XP, stats and milestones for every car with drives, worked out from the saved drives. */
+    /** Level, XP and stats for every car with drives, worked out from the saved drives. */
     fun observeProgress(): Flow<Map<String, GarageCarProgress>> =
         dao.observeDrives().distinctUntilChanged().map { rows ->
             GarageXp.progressByCar(
                 rows.map { row ->
-                    GarageDrive(row.vehicleId, row.createdAtMs, row.distanceMeters, row.durationSeconds, traceOf(row.id))
+                    GarageDrive(row.vehicleId, row.createdAtMs, row.distanceMeters, traceOf(row.id))
                 }
             )
         }.flowOn(Dispatchers.Default)

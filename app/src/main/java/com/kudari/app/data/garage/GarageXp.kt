@@ -1,7 +1,5 @@
 package com.kudari.app.data.garage
 
-import java.util.Calendar
-import java.util.TimeZone
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -13,40 +11,8 @@ data class GarageDrive(
     val vehicleId: String,
     val finishedAtMs: Long,
     val distanceMeters: Double,
-    val durationSeconds: Long,
     val trace: RoadTrace
 )
-
-/** A badge a car earns. [progress] runs from 0 to [goal]; it is unlocked when it gets there. */
-data class GarageMilestone(val kind: Kind, val progress: Double) {
-    val unlocked: Boolean get() = progress >= kind.goal
-
-    enum class Kind(val label: String, val goal: Double, val isDistance: Boolean) {
-        SHAKEDOWN("Shakedown", 1.0, false),
-        NIGHT_RUN("Night Run", 1.0, false),
-        TOFU_RUN("Tofu Run", 1.0, false),
-        TRANSIT_STAGE("Transit Stage", 100.0, true),
-        PATHFINDER("Pathfinder", 100.0, true),
-        BAYSHORE_NIGHTS("Bayshore Nights", 25.0, false),
-        ROAD_REGULAR("Road Regular", 100.0, false),
-        FOUR_FIGURES("Four Figures", 1_000.0, true),
-        KENS_MILES("Ken's Miles", 3_009.0, true);
-
-        /** How it is earned, in a few words. */
-        val hint: String
-            get() = when (this) {
-                SHAKEDOWN -> "Finish a drive"
-                NIGHT_RUN -> "Finish a drive after dark"
-                TOFU_RUN -> "Out before sunrise"
-                TRANSIT_STAGE -> "One long drive"
-                PATHFINDER -> "On new roads"
-                BAYSHORE_NIGHTS -> "25 night drives"
-                ROAD_REGULAR -> "Finish 100 drives"
-                FOUR_FIGURES -> "Total distance"
-                KENS_MILES -> "A 24-hour race distance"
-            }
-    }
-}
 
 /** Everything the Garage shows about how far a car has come. */
 data class GarageCarProgress(
@@ -58,8 +24,7 @@ data class GarageCarProgress(
     val title: String,
     /** XP earned since reaching [level], out of [xpForNextLevel]. */
     val xpIntoLevel: Int,
-    val xpForNextLevel: Int,
-    val milestones: List<GarageMilestone>
+    val xpForNextLevel: Int
 )
 
 /**
@@ -100,7 +65,7 @@ object GarageXp {
      * Progress for each car in [drives]. A road counts as new only the first time it is driven in
      * any car, and drives with no car still mark their roads as driven.
      */
-    fun progressByCar(drives: List<GarageDrive>, zone: TimeZone = TimeZone.getDefault()): Map<String, GarageCarProgress> {
+    fun progressByCar(drives: List<GarageDrive>): Map<String, GarageCarProgress> {
         val driven = HashSet<Long>()
         val byCar = LinkedHashMap<String, MutableList<Pair<GarageDrive, Double>>>()
         for (drive in drives.sortedBy { it.finishedAtMs }) {
@@ -110,12 +75,12 @@ object GarageXp {
                 byCar.getOrPut(drive.vehicleId) { mutableListOf() } += drive to newMeters / METERS_PER_MILE
             }
         }
-        return byCar.mapValues { (_, own) -> progress(own, zone) }
+        return byCar.mapValues { (_, own) -> progress(own) }
     }
 
-    val EMPTY: GarageCarProgress = progress(emptyList(), TimeZone.getDefault())
+    val EMPTY: GarageCarProgress = progress(emptyList())
 
-    private fun progress(own: List<Pair<GarageDrive, Double>>, zone: TimeZone): GarageCarProgress {
+    private fun progress(own: List<Pair<GarageDrive, Double>>): GarageCarProgress {
         val miles = own.sumOf { it.first.distanceMeters } / METERS_PER_MILE
         val newMiles = own.sumOf { it.second }
         val finished = own.map { it.first }.filter { it.distanceMeters / METERS_PER_MILE >= MIN_FINISHED_DRIVE_MILES }
@@ -126,22 +91,6 @@ object GarageXp {
             into -= xpToNextLevel(level)
             level++
         }
-        val hours = finished.map { startHour(it, zone) }
-        val nights = hours.count { it >= 21 || it < 4 }
-        val milestones = GarageMilestone.Kind.entries.map { kind ->
-            GarageMilestone(
-                kind,
-                when (kind) {
-                    GarageMilestone.Kind.SHAKEDOWN, GarageMilestone.Kind.ROAD_REGULAR -> finished.size.toDouble()
-                    GarageMilestone.Kind.NIGHT_RUN, GarageMilestone.Kind.BAYSHORE_NIGHTS -> nights.toDouble()
-                    GarageMilestone.Kind.TOFU_RUN -> hours.count { it in 4..5 }.toDouble()
-                    GarageMilestone.Kind.TRANSIT_STAGE ->
-                        (finished.maxOfOrNull { it.distanceMeters } ?: 0.0) / METERS_PER_MILE
-                    GarageMilestone.Kind.PATHFINDER -> newMiles
-                    GarageMilestone.Kind.FOUR_FIGURES, GarageMilestone.Kind.KENS_MILES -> miles
-                }.coerceAtMost(kind.goal)
-            )
-        }
         return GarageCarProgress(
             drives = own.size,
             miles = miles,
@@ -150,14 +99,9 @@ object GarageXp {
             level = level,
             title = titleFor(level),
             xpIntoLevel = into,
-            xpForNextLevel = xpToNextLevel(level),
-            milestones = milestones
+            xpForNextLevel = xpToNextLevel(level)
         )
     }
-
-    private fun startHour(drive: GarageDrive, zone: TimeZone): Int =
-        Calendar.getInstance(zone).apply { timeInMillis = drive.finishedAtMs - drive.durationSeconds * 1000 }
-            .get(Calendar.HOUR_OF_DAY)
 }
 
 /**
