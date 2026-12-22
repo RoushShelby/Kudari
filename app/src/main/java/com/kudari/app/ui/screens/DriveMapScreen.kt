@@ -890,11 +890,8 @@ fun DriveMapScreen(
                 upcomingLimitMph = session.upcomingSpeedLimitMph,
                 isViolating = session.speedViolationActive,
                 useMetric = useMetric,
-                onTapSpeedLimit = {
-                    // Tapping the sign looks the limit up again and opens the limit options.
-                    viewModel.recheckSpeedLimit()
-                    showSpeedLimitSheet = true
-                },
+                onTapSpeedLimit = { viewModel.recheckSpeedLimit() },
+                onHoldSpeedLimit = { showSpeedLimitSheet = true },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .zIndex(3f)
@@ -1453,11 +1450,8 @@ fun DriveMapScreen(
                     noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
                     isViolating = session.speedViolationActive,
                     useMetric = useMetric,
-                    onTapSpeedLimit = {
-                    // Tapping the sign looks the limit up again and opens the limit options.
-                    viewModel.recheckSpeedLimit()
-                    showSpeedLimitSheet = true
-                },
+                    onTapSpeedLimit = { viewModel.recheckSpeedLimit() },
+                    onHoldSpeedLimit = { showSpeedLimitSheet = true },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .zIndex(2f)
@@ -1488,10 +1482,8 @@ fun DriveMapScreen(
                             noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
                             isViolating = session.speedViolationActive,
                             useMetric = useMetric,
-                            onClick = {
-                                viewModel.recheckSpeedLimit()
-                                showSpeedLimitSheet = true
-                            }
+                            onClick = { viewModel.recheckSpeedLimit() },
+                            onHold = { showSpeedLimitSheet = true }
                         )
                     }
 

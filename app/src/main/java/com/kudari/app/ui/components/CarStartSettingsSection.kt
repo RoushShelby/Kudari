@@ -20,10 +20,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +40,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kudari.app.AppContainer
 import com.kudari.app.tracking.CarStart
+import com.kudari.app.tracking.CarStartRules
 
 /**
  * Settings for starting a drive with Kudari closed: when the car's Bluetooth connects, or when the
@@ -88,11 +92,15 @@ fun CarStartSettingsSection(modifier: Modifier = Modifier) {
             testTag = "settings_bluetooth_start_switch"
         )
         if (settings.bluetoothEnabled && bluetoothAllowed) {
+            var showAll by rememberSaveable { mutableStateOf(false) }
+            val likely = CarStartRules.likelyCars(devices, settings.carAddresses)
             if (devices.isEmpty()) {
                 Note("No paired devices found. Turn Bluetooth on and pair your phone with your car first.")
+            } else if (likely.isEmpty() && !showAll) {
+                Note("None of your paired devices looks like a car. If yours is missing, show all devices.")
             }
             Column {
-                devices.forEach { device ->
+                (if (showAll) devices else likely).forEach { device ->
                     val picked = device.address in settings.carAddresses
                     Row(
                         modifier = Modifier
@@ -104,12 +112,18 @@ fun CarStartSettingsSection(modifier: Modifier = Modifier) {
                     ) {
                         Checkbox(checked = picked, onCheckedChange = null)
                         Text(
-                            text = device.name + if (device.looksLikeCar) " (car)" else "",
+                            text = device.name + if (showAll && device.kind == CarStartRules.DeviceKind.CAR) " (car)" else "",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
+            }
+            if (likely.size < devices.size) {
+                TextButton(
+                    onClick = { showAll = !showAll },
+                    modifier = Modifier.testTag("settings_bluetooth_show_all_button")
+                ) { Text(if (showAll) "Show only cars" else "Show all devices") }
             }
         }
         StartRow(

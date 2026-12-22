@@ -2005,11 +2005,16 @@ class KudariViewModel(
 
     /**
      * The driver tapped the speed limit sign: look the limit up again from scratch (fresh road
-     * data, a new TomTom answer, no saved correction). A manual limit, if picked, stays.
+     * data, a new TomTom answer, no saved correction). A manual limit, if picked, stays, and the
+     * driver is told how to change it.
      */
     fun recheckSpeedLimit() {
         val engine = speedLimitEngine ?: return
         if (!com.kudari.app.model.SpeedLimits.ENABLED) return
+        if (_session.value.manualSpeedLimitOverride != null) {
+            _session.update { it.copy(statusMessage = "Using the limit you picked. Hold the sign to change it.") }
+            return
+        }
         val here = _session.value.currentLocation ?: run {
             _session.update { it.copy(statusMessage = "Waiting for GPS to check the speed limit") }
             return
@@ -2017,7 +2022,7 @@ class KudariViewModel(
         val started = engine.recheck(here.lat, here.lng)
         _session.update {
             it.copy(
-                statusMessage = if (started) "Checking the speed limit again…" else "Speed limit was just checked. Try again in a few seconds."
+                statusMessage = if (started) "Checking the speed limit again… Hold the sign for options." else "Speed limit was just checked. Try again in a few seconds."
             )
         }
     }
