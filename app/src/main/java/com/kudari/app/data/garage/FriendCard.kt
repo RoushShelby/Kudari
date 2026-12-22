@@ -144,7 +144,8 @@ data class FriendCard(
             driver = cleanDriver(driver),
             carName = GarageRepository.cleanName(car.name),
             presetKey = car.presetKey,
-            backgroundKey = car.backgroundKey,
+            backgroundKey = GarageBackground.fromKey(car.backgroundKey)
+                .let { if (it == GarageBackground.OWN) style.scene else it }.key,
             xp = progress.xp,
             stats = style.stats.map { stat ->
                 CardStatValue(

@@ -8,6 +8,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.media.ExifInterface
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -109,7 +110,7 @@ class GarageRepositoryTest {
         assertEquals("", added.car.presetKey)
         assertNotNull(BitmapFactory.decodeFile(garage.artFile(added.car.id).path))
         assertNotNull(BitmapFactory.decodeFile(garage.markerFile(added.car.id).path))
-        assertEquals(listOf(added.car.id), garage.carsWithOwnPicture())
+        assertEquals(setOf(added.car.id), garage.ownPictures().keys)
     }
 
     @Test fun aPictureWithoutACarIsTurnedDown() = runTest {
@@ -139,6 +140,49 @@ class GarageRepositoryTest {
         assertTrue(garage.artFile(ready.id).isFile)
         assertEquals(own.id, garage.store.activeCarId)
         assertEquals(mapOf(GarageAchievement.BETA_TESTER to 5_000L), garage.store.achievements)
+    }
+
+    @Test fun anOwnBackgroundIsCroppedReplacedAndBackedUp() = runTest {
+        assertNotNull("a built-in scene stands in until there is one", garage.scene(GarageBackground.OWN))
+        assertNull(garage.ownSceneFile())
+        val photo = garage.loadScenePicture(picture(withCar = true))!!
+        assertTrue(garage.saveOwnScene(photo, SceneCrop()))
+        val first = garage.ownSceneFile()!!
+        val scene = garage.scene(GarageBackground.OWN)!!
+        assertEquals(800, scene.width)
+        assertEquals(450, scene.height)
+
+        assertTrue(garage.saveOwnScene(photo, SceneCrop(zoom = 2f)))
+        assertFalse("only the newest is kept", first.exists())
+        assertEquals(400, garage.scene(GarageBackground.OWN)!!.width)
+
+        val id = garage.ownPictures().keys.single()
+        val bytes = garage.ownSceneFile()!!.readBytes()
+        val json = garage.backupJson()
+        garage.ownSceneFile()!!.delete()
+        context.getSharedPreferences(GarageStore.PREFS_NAME, Context.MODE_PRIVATE).edit().clear().commit()
+        garage.restore(json) { null }
+        assertNull("nothing to bring back", garage.store.ownSceneId)
+        garage.restore(json) { asked -> bytes.takeIf { asked == id } }
+        assertEquals(400, garage.scene(GarageBackground.OWN)!!.width)
+    }
+
+    @Test fun aSidewaysPhotoIsTurnedAndItsLocationIsNotKept() = runTest {
+        val file = File(context.cacheDir, "sideways.jpg")
+        file.outputStream().use {
+            Bitmap.createBitmap(800, 600, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it)
+        }
+        ExifInterface(file.path).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+            setAttribute(ExifInterface.TAG_GPS_LATITUDE, "30/1,15/1,0/1")
+            setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, "N")
+            saveAttributes()
+        }
+        assertNotNull(ExifInterface(file.path).getAttribute(ExifInterface.TAG_GPS_LATITUDE))
+        val photo = garage.loadScenePicture(Uri.fromFile(file))!!
+        assertEquals(600 to 800, photo.width to photo.height)
+        assertTrue(garage.saveOwnScene(photo, SceneCrop()))
+        assertNull(ExifInterface(garage.ownSceneFile()!!.path).getAttribute(ExifInterface.TAG_GPS_LATITUDE))
     }
 
     @Test fun geminiGetsACopyOfThePhotoAndThePromptIsCopied() = runTest {

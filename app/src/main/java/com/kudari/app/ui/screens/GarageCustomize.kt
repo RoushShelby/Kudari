@@ -199,8 +199,20 @@ internal fun CarCardOptions(
                     onStyle(style.copy(stats = if (on) style.stats - stat else style.stats + stat))
                 }
             }
-            CardTab.BACKGROUND -> GarageBackground.entries.forEach { bg ->
-                GarageChip(bg.label, bg == background, "card_bg_${bg.key}") { onBackground(bg) }
+            CardTab.BACKGROUND -> {
+                val own = background == GarageBackground.OWN
+                GarageBackground.builtIn.forEach { bg ->
+                    GarageChip(bg.label, bg == if (own) style.scene else background, "card_bg_${bg.key}") {
+                        if (own) onStyle(style.copy(scene = bg)) else onBackground(bg)
+                    }
+                }
+                if (own) {
+                    Text(
+                        "Your own picture stays in your Garage, because it doesn't fit in the code. Friends see this scene.",
+                        color = GarageMuted,
+                        fontSize = 13.sp
+                    )
+                }
             }
             CardTab.COLOR -> {
                 // The first one changes as the car levels up.

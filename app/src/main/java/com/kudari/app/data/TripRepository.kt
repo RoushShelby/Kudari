@@ -311,15 +311,15 @@ class TripRepository(
         localPrefsStore.setLastDriveBackupAt(snapshotAtMs)
     }
 
-    /** Sends each own car picture once. A failure here never holds up the drives. */
+    /** Sends each own car and background picture once. A failure here never holds up the drives. */
     private suspend fun backUpCarPictures(token: String, folderId: String) {
-        for (carId in garage.carsWithOwnPicture()) {
-            val key = "$folderId/$carId"
+        for ((id, file) in garage.ownPictures()) {
+            val key = "$folderId/$id"
             if (key in garage.store.backedUpArt) continue
             try {
-                val png = Base64.encodeToString(garage.artFile(carId).readBytes(), Base64.NO_WRAP)
-                val json = JSONObject().put("id", carId).put("png", png)
-                drive.uploadJson(token, folderId, GarageBackup.pictureFileName(carId), json.toString())
+                val png = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+                val json = JSONObject().put("id", id).put("png", png)
+                drive.uploadJson(token, folderId, GarageBackup.pictureFileName(id), json.toString())
                 garage.store.backedUpArt += key
             } catch (e: CancellationException) {
                 throw e

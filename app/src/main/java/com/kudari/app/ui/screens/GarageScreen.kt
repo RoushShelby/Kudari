@@ -159,7 +159,7 @@ internal fun garageCase(text: String): String = if (isRallyUi) text.uppercase(Lo
 /** A car picture ready to draw, with where the car sits inside it. */
 internal class CarArt(val image: ImageBitmap, val metrics: GarageCarMetrics)
 
-private fun Bitmap.toCarArt(): CarArt? {
+internal fun Bitmap.toCarArt(): CarArt? {
     val px = IntArray(width * height)
     getPixels(px, 0, width, 0, 0, width, height)
     val metrics = GarageCarMetrics.of(px, width, height) ?: return null
@@ -170,10 +170,11 @@ private fun loadAssetBitmap(context: Context, path: String): Bitmap? =
     runCatching { context.assets.open(path).use { BitmapFactory.decodeStream(it) } }.getOrNull()
 
 @Composable
-private fun rememberAssetImage(path: String): ImageBitmap? {
-    val context = LocalContext.current
-    val image by produceState<ImageBitmap?>(null, path) {
-        value = withContext(Dispatchers.IO) { loadAssetBitmap(context, path)?.asImageBitmap() }
+private fun rememberScene(background: GarageBackground): ImageBitmap? {
+    val repo = rememberGarage()
+    val ownRevision by GarageRepository.ownSceneRevision.collectAsStateWithLifecycle()
+    val image by produceState<ImageBitmap?>(null, background, if (background == GarageBackground.OWN) ownRevision else 0) {
+        value = withContext(Dispatchers.IO) { repo.scene(background)?.asImageBitmap() }
     }
     return image
 }
@@ -204,14 +205,20 @@ internal fun GarageScene(
     art: CarArt?,
     modifier: Modifier = Modifier
 ) {
-    val scene = rememberAssetImage(background.assetPath)
+    val scene = rememberScene(background)
+    GarageStage(art, modifier) { scene?.let { drawFitted(it) } }
+}
+
+/** A car standing in front of whatever [backdrop] draws. */
+@Composable
+internal fun GarageStage(art: CarArt?, modifier: Modifier = Modifier, backdrop: DrawScope.() -> Unit) {
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
             .background(GaragePanel)
     ) {
-        scene?.let { drawFitted(it) }
+        backdrop()
         if (art != null) {
             val place = placeGarageCar(
                 sceneWidth = size.width,
@@ -578,14 +585,7 @@ private fun HeroCard(
                 }
                 if (layout.shows(GarageCarPart.BACKGROUNDS)) {
                     Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        GarageBackground.entries.forEach { bg ->
-                            GarageChip(bg.label, bg == background, "garage_bg_${bg.key}") { onBackground(bg) }
-                        }
-                    }
+                    BackgroundChoices(background, art, "garage_bg", onBackground)
                 }
             }
         }
@@ -1104,14 +1104,7 @@ private fun AddCarForm(repo: GarageRepository, sharedPicture: Uri?, onDone: () -
 
         if (showForm) {
             Text("Background", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GarageBackground.entries.forEach { bg ->
-                    GarageChip(bg.label, bg == background, "garage_add_bg_${bg.key}") { background = bg }
-                }
-            }
+            BackgroundChoices(background, if (ownCar) ownArt else presetArt, "garage_add_bg") { background = it }
 
             OutlinedTextField(
                 value = name,

@@ -174,7 +174,7 @@ private fun CardPictureBox(card: FriendCard, art: CarArt?, accent: Color) {
             .border(1.5.dp, accent, RoundedCornerShape(8.dp))
     ) {
         // The scene is wider than the card, so its sides are cut off and the car in the middle is bigger.
-        GarageScene(GarageBackground.fromKey(card.backgroundKey), art, Modifier.requiredSize(height * 16 / 9, height))
+        GarageScene(GarageBackground.shared(card.backgroundKey), art, Modifier.requiredSize(height * 16 / 9, height))
         if (art == null && card.picture != null) {
             Text(
                 "Scan again to get the picture",
