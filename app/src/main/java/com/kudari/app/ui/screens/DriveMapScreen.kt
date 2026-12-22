@@ -936,7 +936,8 @@ fun DriveMapScreen(
             val searchWidthModifier = if (isLandscape) {
                 Modifier
                     .align(Alignment.TopStart)
-                    .widthIn(max = 340.dp)
+                    // Wide enough for its hint, but never under the row of map buttons.
+                    .widthIn(max = (screenWidth - LANDSCAPE_MAP_BUTTONS_WIDTH).coerceIn(280.dp, 400.dp))
             } else {
                 Modifier
                     .align(Alignment.TopCenter)
@@ -1784,6 +1785,8 @@ private const val STOPPED_FOR_SEARCH_MPH = 3.0
 /** Drive screen spacing: from the screen edges, and between neighbouring boxes. */
 private val DRIVE_EDGE_PADDING = 10.dp
 private val DRIVE_GAP = 8.dp
+/** The five map buttons across the top in landscape before a drive, with their margins. */
+private val LANDSCAPE_MAP_BUTTONS_WIDTH = 258.dp
 /** Room for the map button column on the right: 44 dp buttons with 12 dp on each side. */
 private val DRIVE_RIGHT_COLUMN_CLEARANCE = 68.dp
 

@@ -26,16 +26,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -59,9 +54,6 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -125,8 +117,10 @@ import com.kudari.app.ui.screens.FirstRunSetupScreen
 import com.kudari.app.ui.screens.GarageScreen
 import com.kudari.app.ui.screens.SettingsScreen
 import com.kudari.app.ui.screens.TripStatsScreen
+import com.kudari.app.ui.components.ChamferedShape
 import com.kudari.app.ui.components.RallyBottomBar
 import com.kudari.app.ui.components.RallyNavItem
+import com.kudari.app.ui.components.SideNavBar
 import com.kudari.app.ui.theme.AppThemeMode
 import com.kudari.app.ui.theme.isRallyUi
 import com.kudari.app.ui.theme.AppThemeSettings
@@ -604,42 +598,25 @@ private fun KudariShell(
             Row(modifier = Modifier.fillMaxSize()) {
                 // No camera-cutout inset: in landscape Android reserves a whole band down the
                 // left edge for a small camera hole, which pushed the rail's buttons right and left
-                // a wide empty strip. The status and navigation bars are still kept clear below.
-                if (!hideTabs) NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    windowInsets = WindowInsets(0, 0, 0, 0),
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                ) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    DriveTab.entries.forEach { tab ->
-                        val selected = activeTab == tab
-                        NavigationRailItem(
-                            selected = selected,
-                            onClick = {
-                                activeTab = tab
-                                if (tab != DriveTab.STATS) selectedTrip = null
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                    contentDescription = stringResource(tab.labelRes)
-                                )
-                            },
-                            label = { Text(stringResource(tab.labelRes)) },
-                            colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                            ),
-                            modifier = Modifier.testTag(tab.testTag)
+                // a wide empty strip. The bar itself keeps the status and navigation bars clear.
+                val tabs = DriveTab.entries
+                if (!hideTabs) SideNavBar(
+                    items = tabs.map { tab ->
+                        RallyNavItem(
+                            label = stringResource(tab.labelRes),
+                            selectedIcon = tab.selectedIcon,
+                            unselectedIcon = tab.unselectedIcon,
+                            testTag = tab.testTag
                         )
-                    }
-                }
+                    },
+                    selectedIndex = tabs.indexOf(activeTab),
+                    onSelect = { index ->
+                        val tab = tabs[index]
+                        activeTab = tab
+                        if (tab != DriveTab.STATS) selectedTrip = null
+                    },
+                    markerShape = if (isRallyUi) remember { ChamferedShape(cut = 8.dp, radius = 4.dp) } else CircleShape
+                )
                 if (!hideTabs) VerticalDivider(
                     thickness = 1.dp,
                     color = MaterialTheme.colorScheme.outlineVariant

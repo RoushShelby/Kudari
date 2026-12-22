@@ -82,8 +82,6 @@ class TripRepository(
         cloudBackupEnabled: Boolean
     ): Flow<DriverPreferences> = localPrefsStore.localDriverPreferences
 
-    suspend fun isTripBackedUp(tripId: String): Boolean = localTripDao.isTripSynced(tripId) == true
-
     suspend fun saveTrip(
         userId: String?,
         cloudBackupEnabled: Boolean,
@@ -139,13 +137,9 @@ class TripRepository(
             )
             localTripDao.upsertTrip(trip.toLocalEntity(syncedToCloud = false, nowMs = nowMs))
 
-            if (isCloudSessionReady(userId, cloudBackupEnabled)) {
-                // Best effort: if Drive is unreachable the trip stays queued as "not backed up".
-                runCatching { syncToDrive() }.onFailure { e ->
-                    if (e is CancellationException) throw e
-                    Log.w(TAG, "Drive backup after save failed: ${e.message}")
-                }
-            }
+            // The drive is safe on the phone now. The upload runs on its own, so a slow connection
+            // never holds up the next drive; a failed one stays queued as "not backed up".
+            if (isCloudSessionReady(userId, cloudBackupEnabled)) scheduleDriveSync()
             Result.success(trip)
         } catch (e: CancellationException) {
             throw e
@@ -308,7 +302,7 @@ class TripRepository(
         }
     }
 
-    /** Debounced background sync, used after small edits like renames and settings changes. */
+    /** Debounced background sync, used after a drive is saved and after small edits like renames. */
     private fun scheduleDriveSync() {
         pendingSyncJob?.cancel()
         pendingSyncJob = backgroundScope.launch {
