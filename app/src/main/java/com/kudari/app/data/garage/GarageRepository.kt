@@ -133,6 +133,9 @@ class GarageRepository(
             } catch (e: Exception) {
                 Log.w(TAG, "Could not add a preset car: ${e.message}")
                 AddResult.CouldNotRead
+            } catch (e: OutOfMemoryError) {
+                Log.w(TAG, "Not enough memory for a preset car")
+                AddResult.CouldNotRead
             }
         }
 
