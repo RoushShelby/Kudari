@@ -2,6 +2,7 @@ package com.kudari.app.ui.screens
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -38,6 +39,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.io.File
 
@@ -140,6 +142,8 @@ class FriendsScreenTest {
         assertEquals(SocialHandle(SocialPlatform.INSTAGRAM, "daily.dee"), garage.store.social)
     }
 
+    // Robolectric's simple pictures save WebP as PNG, so this one uses Android's own drawing code.
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun aSharedPictureFitsItsCodes() = runBlocking {
         val car = GarageCarEntity("own", "Own", 1, 1)
         val noise = java.util.Random(3)
@@ -150,8 +154,11 @@ class FriendsScreenTest {
         }
         garage.artFile("own").apply { parentFile!!.mkdirs() }.outputStream().use { art.compress(Bitmap.CompressFormat.PNG, 100, it) }
         val shared = garage.sharePicture(car)
-        assertNotNull(shared)
-        assertTrue(shared!!.size <= FriendCardCode.MAX_PICTURE_BYTES)
+        assertNotNull("no size was small enough", shared)
+        assertEquals("RIFF", String(shared!!, 0, 4, Charsets.US_ASCII))
+        assertTrue("${shared.size} bytes", shared.size <= FriendCardCode.MAX_PICTURE_BYTES)
+        val back = BitmapFactory.decodeByteArray(shared, 0, shared.size)
+        assertEquals(1.5f, back.width.toFloat() / back.height, 0.05f)
         assertTrue(File(garage.artFile("own").path).delete())
     }
 
