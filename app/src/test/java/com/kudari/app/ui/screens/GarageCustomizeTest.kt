@@ -9,9 +9,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
@@ -185,9 +182,6 @@ class GarageCustomizeTest {
         compose.onAllNodesWithTag("garage_card_back", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 
-    private fun hasClickLabel(label: String) =
-        SemanticsMatcher("click label is $label") { it.config.getOrNull(SemanticsActions.OnClick)?.label == label }
-
     @Test fun aTapTurnsTheCarOverToTheBackOfTheCard() {
         addCar()
         garage.store.driverName = "Sam"
@@ -203,26 +197,38 @@ class GarageCustomizeTest {
         compose.onNodeWithTag("garage_photo_change").assertDoesNotExist()
     }
 
-    @Test fun theOtherPictureComesAfterTheBack() {
+    @Test fun thePickedPictureStaysTheFrontAndTheCardKeepsItsSize() {
+        val photos = listOf(1600 to 900, 900 to 1600).map { (w, h) -> Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) }
         addCar()
         val id = garage.store.activeCarId!!
-        runBlocking { assertTrue(garage.savePhoto(id, Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888), SceneCrop())) }
+        fun size() = compose.onNodeWithTag("garage_flip").fetchSemanticsNode().size
         compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
         waitFor("garage_level")
-        turnOver()
-        waitForBack()
-        // The photo is read in the background.
-        compose.waitUntil(20_000) {
-            compose.onAllNodes(hasClickLabel("Show the photo of the real car")).fetchSemanticsNodes().isNotEmpty()
+        photos.forEach { photo ->
+            runBlocking {
+                assertTrue(garage.savePhoto(id, photo, SceneCrop(tall = photo.height > photo.width)))
+                garage.setPhotoFirst(id, true)
+            }
+            waitFor("garage_photo_change")
+            compose.waitUntil(20_000) { size().let { it.height > it.width } == photo.height > photo.width }
+            val front = size()
+            turnOver()
+            waitForBack()
+            assertEquals(front, size())
+            turnOver()
+            waitFor("garage_photo_change")
         }
-        turnOver()
-        waitFor("garage_photo_change")
-        compose.onNodeWithTag("garage_photo_remove").performClick()
+    }
+
+    @Test fun theUnusedPhotoCanBeDeleted() {
+        addCar()
+        val id = garage.store.activeCarId!!
+        runBlocking { assertTrue(garage.savePhoto(id, Bitmap.createBitmap(1600, 900, Bitmap.Config.ARGB_8888), SceneCrop())) }
+        compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
+        waitFor("garage_photo_remove")
+        tap("garage_photo_remove")
         compose.waitUntil(20_000) { garage.photoFile(id) == null }
-        compose.waitUntil(20_000) { compose.onAllNodesWithTag("garage_photo_change").fetchSemanticsNodes().isEmpty() }
-        compose.waitForIdle()
-        turnOver()
-        waitForBack()
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag("garage_photo_remove").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test fun emptyLinesAreLeftOffTheBackOfTheCard() {

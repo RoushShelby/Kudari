@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.Cached
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,10 +28,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,7 +59,6 @@ import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.SceneCrop
 import com.kudari.app.ui.components.rememberReduceMotion
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -133,13 +131,10 @@ internal fun rememberCarPhotoPicker(repo: GarageRepository, onSave: suspend (Bit
         onSave = onSave
     )
 
-/** The sides of a card in the order that taps turn them up. */
-private enum class CardSide { FRONT, BACK, OTHER_PICTURE }
-
 /**
- * The [car]'s card in the Garage. The driver picks if the chibi car or a photo of the real car is
- * the front. A tap turns it over like a trading card, to a drawn back with [backLines]. If the car
- * has both pictures, the next tap shows the other one.
+ * The [car]'s card in the Garage. The front is the picture the driver picked: the chibi car or a
+ * photo of the real car. A tap turns it over like a trading card, to a drawn back with [backLines],
+ * and the next tap turns it to the front again. Both sides are the same size, so nothing moves.
  */
 @Composable
 internal fun FlipCard(
@@ -151,68 +146,50 @@ internal fun FlipCard(
     modifier: Modifier = Modifier,
     badge: @Composable () -> Unit = {}
 ) {
-    val scope = rememberCoroutineScope()
-    val photo = rememberCarPhoto(repo, car.id)
-    val hasOther = if (car.photoFirst) remember(car.id, car.updatedAtMs) { repo.hasChibi(car.id) } else photo?.image != null
-    val sides = if (hasOther) CardSide.entries else listOf(CardSide.FRONT, CardSide.BACK)
-    // How many times the card was turned. It keeps turning the same way.
-    var turns by rememberSaveable(car.id, car.photoFirst) { mutableIntStateOf(0) }
+    val photo = if (car.photoFirst) rememberCarPhoto(repo, car.id) else null
+    var flipped by rememberSaveable(car.id, car.photoFirst) { mutableStateOf(false) }
     val still = rememberReduceMotion()
-    val angle by animateFloatAsState(turns * 180f, if (still) snap() else tween(FLIP_MS), label = "flip")
-    // The next side shows once the card is past its edge.
-    val shown = ((angle + 90f) / 180f).toInt()
-    val side = sides[shown % sides.size]
-    val label = when (sides[(turns + 1) % sides.size]) {
-        CardSide.BACK -> "Show the back of the card"
-        CardSide.FRONT -> "Show the front of the card"
-        CardSide.OTHER_PICTURE -> if (car.photoFirst) "Show the chibi car" else "Show the photo of the real car"
-    }
+    val turn by animateFloatAsState(if (flipped) 180f else 0f, if (still) snap() else tween(FLIP_MS), label = "flip")
+    val showBack = turn > 90f
     Box(
         modifier
+            .fillMaxWidth()
+            .aspectRatio(if (photo?.image?.isTall == true) TALL_SIDE else 16f / 9f)
             .graphicsLayer {
-                rotationY = angle % 360f
+                rotationY = turn
                 cameraDistance = 14f * density
             }
-            .clickable(onClickLabel = label) { turns++ }
+            .clickable(onClickLabel = if (flipped) "Show the front of the card" else "Show the back of the card") { flipped = !flipped }
             .testTag("garage_flip")
     ) {
-        // Every second side is turned once more, or it would be a mirror image.
-        Box(Modifier.graphicsLayer { rotationY = if (shown % 2 == 1) 180f else 0f }) {
-            when {
-                side == CardSide.BACK -> CardBack(backLines)
-                (side == CardSide.FRONT) == car.photoFirst -> PhotoSide(
+        if (showBack) {
+            // Turned once more, or it would be a mirror image.
+            CardBack(backLines, Modifier.graphicsLayer { rotationY = 180f })
+        } else {
+            if (car.photoFirst) {
+                PhotoSide(
                     photo = photo,
                     onPick = rememberCarPhotoPicker(repo) { picture, crop ->
                         repo.savePhoto(car.id, picture, crop).also { if (it) onChanged() }
-                    },
-                    // The front always has a picture. To take this one off, the driver first picks the chibi car.
-                    onRemove = if (car.photoFirst) null else {
-                        {
-                            scope.launch {
-                                repo.removePhoto(car.id)
-                                turns = 0
-                                onChanged()
-                            }
-                        }
                     }
                 )
-                else -> GarageScene(GarageBackground.fromKey(car.backgroundKey), art)
+            } else {
+                GarageScene(GarageBackground.fromKey(car.backgroundKey), art)
             }
-            if (side == CardSide.FRONT) badge()
+            badge()
             CornerIcon(Icons.Rounded.Cached, Modifier.align(Alignment.TopEnd))
         }
     }
 }
 
 @Composable
-private fun PhotoSide(photo: CarPhoto?, onPick: () -> Unit, onRemove: (() -> Unit)?) {
+private fun PhotoSide(photo: CarPhoto?, onPick: () -> Unit) {
     val image = photo?.image
     val soft = rememberSoftCopy(image)
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(if (image?.isTall == true) TALL_SIDE else 16f / 9f)
+            .fillMaxSize()
             .background(GaragePanel)
     ) {
         if (image != null) {
@@ -222,15 +199,7 @@ private fun PhotoSide(photo: CarPhoto?, onPick: () -> Unit, onRemove: (() -> Uni
                     .semantics { contentDescription = "Photo of the real car" }
                     .testTag("garage_photo")
             ) { drawWhole(image, soft) }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp)
-            ) {
-                PhotoButton(Icons.Rounded.Edit, "Change the photo", "garage_photo_change", onPick)
-                if (onRemove != null) PhotoButton(Icons.Rounded.DeleteOutline, "Remove the photo", "garage_photo_remove", onRemove)
-            }
+            PhotoButton(Icons.Rounded.Edit, "Change the photo", "garage_photo_change", Modifier.align(Alignment.BottomEnd).padding(8.dp), onPick)
         } else if (photo != null) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("The real one goes here.", color = GarageMuted, fontSize = 14.sp, textAlign = TextAlign.Center)
@@ -284,10 +253,10 @@ internal fun SharePhotoSwitch(shared: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 @Composable
-private fun PhotoButton(icon: ImageVector, label: String, tag: String, onClick: () -> Unit) {
+private fun PhotoButton(icon: ImageVector, label: String, tag: String, modifier: Modifier, onClick: () -> Unit) {
     IconButton(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .background(OnPhoto, CircleShape)
             .testTag(tag)
     ) { Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(20.dp)) }
@@ -310,6 +279,6 @@ private fun CornerIcon(icon: ImageVector, modifier: Modifier) {
 
 private const val FLIP_MS = 450
 
-/** Tall enough to show a 9:16 photo big, and short enough to keep the level in view. */
+/** The card around a tall photo: tall enough to show it big, and short enough to keep the level in view. */
 private const val TALL_SIDE = 4f / 5f
 private val OnPhoto = Color(0x99000000)

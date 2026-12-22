@@ -1,23 +1,19 @@
 package com.kudari.app.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -64,61 +60,93 @@ internal fun cardBackLines(driver: String, handle: String?, miles: Double, since
 }
 
 /**
- * The back of a car's card, after the driver's own sketch: a road coming down from snowy
- * mountains and their mist to the top of the Kudari name, with thin [lines] under it. It stands upright in the middle.
+ * The back of a car's card, after the driver's own sketch: a road coming down from snowy mountains
+ * and their mist to the top of the Kudari name, with thin [lines] under it. It fills the space it
+ * is given, wide or tall, so that it is the same size as the front.
  */
 @Composable
 internal fun CardBack(lines: List<String>, modifier: Modifier = Modifier) {
     val picked = GarageAccent
     val art = remember(picked) { CardBackArt(picked) }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-            .fillMaxWidth()
+    BoxWithConstraints(
+        modifier
+            .fillMaxSize()
             .background(GaragePanel)
-            .padding(vertical = 14.dp)
+            .testTag("garage_card_back")
+            .clearAndSetSemantics { contentDescription = "Back of the card. " + lines.joinToString(". ") }
     ) {
-        BoxWithConstraints(
-            Modifier
-                .widthIn(max = 270.dp)
-                .fillMaxWidth()
-                .aspectRatio(CARD_W / CARD_H)
-                .testTag("garage_card_back")
-                .clearAndSetSemantics { contentDescription = "Back of the card. " + lines.joinToString(". ") }
-                .drawBehind { with(art) { draw() } }
-        ) {
-            val scale = maxWidth / CARD_W.dp
-            val density = LocalDensity.current
-            // The phone's text size is left out, or the words would grow out of the card.
-            CompositionLocalProvider(LocalDensity provides Density(density.density * scale, 1f)) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                    modifier = Modifier
-                        .offset(x = 28.dp, y = 316.dp)
-                        .size((CARD_W - 56).dp, 72.dp)
-                ) {
-                    lines.forEachIndexed { i, line ->
-                        val last = i == lines.lastIndex
-                        Text(
-                            line,
-                            color = if (last) art.paper.copy(alpha = 0.85f) else art.paper,
-                            fontFamily = ThinFontFamily,
-                            fontSize = if (last) 11.sp else if (line.startsWith("@")) 12.sp else 14.sp,
-                            lineHeight = if (last) 15.sp else 18.sp,
-                            letterSpacing = 0.2.sp,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+        val shape = remember(maxWidth, maxHeight) { CardShape.fitting(maxWidth / maxHeight) }
+        val scale = maxWidth / shape.width.dp
+        val density = LocalDensity.current
+        Canvas(Modifier.matchParentSize()) { with(art) { draw(shape) } }
+        // The phone's text size is left out, or the words would grow out of the card.
+        CompositionLocalProvider(LocalDensity provides Density(density.density * scale, 1f)) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(shape.lineGap.dp, Alignment.CenterVertically),
+                modifier = Modifier
+                    .offset(x = TEXT_MARGIN.dp, y = shape.textTop.dp)
+                    .size((shape.width - TEXT_MARGIN * 2).dp, (shape.height - shape.edge - shape.textTop - 6).dp)
+            ) {
+                val shown = shape.arrange(lines)
+                shown.forEachIndexed { i, line ->
+                    val last = i == shown.lastIndex
+                    Text(
+                        line,
+                        color = if (last) art.paper.copy(alpha = 0.85f) else art.paper,
+                        fontFamily = ThinFontFamily,
+                        fontSize = if (last) shape.smallText.sp else if (line.startsWith("@")) 12.sp else 14.sp,
+                        lineHeight = if (last) 15.sp else 18.sp,
+                        letterSpacing = 0.2.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
     }
 }
 
-/** The drawing, in the driver's [accent] on black, whatever the app's theme. All of it is in [CARD_W] by [CARD_H] units. */
+/**
+ * Where everything goes on a card, in units of its own. The scene is drawn once, in the units of a
+ * [SCENE_W] wide card, and then moved and scaled into place.
+ */
+private class CardShape(
+    val width: Float,
+    val height: Float,
+    /** How far in the black middle starts. */
+    val edge: Float,
+    val sceneScale: Float,
+    val sceneTop: Float,
+    val textTop: Float,
+    val lineGap: Int,
+    val smallText: Int,
+    val stars: List<Triple<Float, Float, Float>>,
+    private val oneLineForNames: Boolean
+) {
+    val sceneLeft: Float get() = (width - SCENE_W * sceneScale) / 2
+
+    /** A wide card has little height, so the driver's name and handle share a line there. */
+    fun arrange(lines: List<String>): List<String> =
+        if (oneLineForNames && lines.size > 2) listOf(lines.dropLast(1).joinToString("  \u00B7  "), lines.last()) else lines
+
+    companion object {
+        fun fitting(aspect: Float): CardShape = if (aspect > 1f) {
+            CardShape(
+                width = 480f, height = 480f / aspect, edge = 17f, sceneScale = 0.8f, sceneTop = -48f, textTop = 198f,
+                lineGap = 2, smallText = 12, stars = WIDE_STARS, oneLineForNames = true
+            )
+        } else {
+            CardShape(
+                width = 420f * aspect, height = 420f, edge = 22f, sceneScale = 1f, sceneTop = 0f, textTop = 316f,
+                lineGap = 4, smallText = 11, stars = STARS, oneLineForNames = false
+            )
+        }
+    }
+}
+
+/** The drawing, in the driver's [accent] on black, whatever the app's theme. */
 private class CardBackArt(picked: Color) {
     // Dark accents would disappear on the black card.
     val accent = if (picked.luminance() < 0.12f) lerp(picked, Color.White, 0.6f) else picked
@@ -133,13 +161,22 @@ private class CardBackArt(picked: Color) {
         Mountain(150f, 122f, 101f, 198f, 218f, 0.42f, floatArrayOf(-7f, 5f, -9f, 6f, -8f, 3f))
     )
 
-    fun DrawScope.draw() = scale(size.width / CARD_W, pivot = Offset.Zero) {
-        box(0.6f, 16f, lerp(INK, accent, 0.18f))
-        box(0.6f, 16f, accent, Stroke(1.1f))
-        box(13f, 11f, accent)
-        box(22f, 7f, INK)
-        box(22f, 7f, Brush.radialGradient(listOf(accent.copy(alpha = 0.16f), Color.Transparent), MOON, 120f))
-        STARS.forEach { (x, y, width) ->
+    fun DrawScope.draw(shape: CardShape) = scale(size.width / shape.width, pivot = Offset.Zero) {
+        val rim = shape.edge * 0.6f
+        box(shape, 0.6f, 14f, lerp(INK, accent, 0.18f))
+        box(shape, 0.6f, 14f, accent, Stroke(1.1f))
+        box(shape, rim, 11f, accent)
+        box(shape, shape.edge, 7f, INK)
+        withTransform({
+            clipRect(shape.edge, shape.edge, shape.width - shape.edge, shape.height - shape.edge)
+            translate(shape.sceneLeft, shape.sceneTop)
+            scale(shape.sceneScale, shape.sceneScale, Offset.Zero)
+        }) { drawScene(shape.stars) }
+    }
+
+    private fun DrawScope.drawScene(stars: List<Triple<Float, Float, Float>>) {
+        drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.16f), Color.Transparent), MOON, GLOW), GLOW, MOON)
+        stars.forEach { (x, y, width) ->
             rotate(-10f, Offset(x, y)) {
                 drawLine(paper.copy(alpha = 0.8f), Offset(x, y), Offset(x + width, y), 0.9f, StrokeCap.Round)
             }
@@ -150,10 +187,10 @@ private class CardBackArt(picked: Color) {
         // The ground is dark, and so are the feet of the mountains.
         drawRect(
             Brush.verticalGradient(0f to Color.Transparent, 0.4f to INK, 1f to Color.Transparent, startY = 188f, endY = 250f),
-            Offset(22f, 188f),
-            Size(CARD_W - 44, 62f)
+            Offset(MOON.x - GLOW, 188f),
+            Size(GLOW * 2, 62f)
         )
-        clipRect(right = CARD_W, bottom = ROAD_END) {
+        clipRect(right = SCENE_W, bottom = ROAD_END) {
             drawPath(road, outOfTheMist(INK), style = Stroke(5f))
             drawPath(road, outOfTheMist(lerp(INK, accent, 0.14f)))
             drawPath(road, outOfTheMist(paper), style = Stroke(1.1f, join = StrokeJoin.Round))
@@ -200,11 +237,8 @@ private class CardBackArt(picked: Color) {
         drawPath(m.ridge, paper, style = Stroke(0.9f, join = StrokeJoin.Round))
     }
 
-    private fun DrawScope.box(inset: Float, corner: Float, color: Color, style: DrawStyle = Fill) =
-        drawRoundRect(color, Offset(inset, inset), Size(CARD_W - inset * 2, CARD_H - inset * 2), CornerRadius(corner), style)
-
-    private fun DrawScope.box(inset: Float, corner: Float, brush: Brush) =
-        drawRoundRect(brush, Offset(inset, inset), Size(CARD_W - inset * 2, CARD_H - inset * 2), CornerRadius(corner))
+    private fun DrawScope.box(shape: CardShape, inset: Float, corner: Float, color: Color, style: DrawStyle = Fill) =
+        drawRoundRect(color, Offset(inset, inset), Size(shape.width - inset * 2, shape.height - inset * 2), CornerRadius(corner), style)
 }
 
 /** A mountain with its tip, the ends of its foot, and [snow] down to a share of its height, with a jagged edge. */
@@ -255,8 +289,9 @@ private fun path(data: String): Path = PathParser().parsePathString(data).toPath
 
 private fun Color.isNearlyGray(): Boolean = maxOf(red, green, blue) - minOf(red, green, blue) < 0.15f
 
-private const val CARD_W = 300f
-private const val CARD_H = 420f
+private const val SCENE_W = 300f
+private const val GLOW = 112f
+private const val TEXT_MARGIN = 28f
 private val INK = Color(0xFF0C0C0B)
 private val MOON = Offset(150f, 134f)
 
@@ -287,6 +322,15 @@ private val STARS = listOf(
     Triple(183f, 61.5f, 5f), Triple(177f, 88f, 5f), Triple(231f, 94f, 5f), Triple(210f, 114f, 4f), Triple(241f, 152f, 5f),
     Triple(151f, 64f, 0.4f), Triple(122f, 69f, 0.4f), Triple(77f, 107f, 5f), Triple(101f, 88f, 0.4f), Triple(57f, 136f, 0.4f),
     Triple(83f, 62.5f, 0.4f), Triple(209f, 52f, 0.4f), Triple(254f, 124f, 0.4f), Triple(49f, 83f, 0.4f)
+)
+
+/** A wide card has less sky above the moon and more beside it. */
+private val WIDE_STARS = listOf(
+    Triple(183f, 88f, 5f), Triple(231f, 94f, 5f), Triple(214f, 116f, 4f), Triple(247f, 146f, 5f), Triple(101f, 93f, 0.4f),
+    Triple(77f, 107f, 5f), Triple(57f, 136f, 0.4f), Triple(49f, 92f, 0.4f), Triple(254f, 118f, 0.4f), Triple(24f, 116f, 5f),
+    Triple(8f, 150f, 0.4f), Triple(-22f, 98f, 5f), Triple(-40f, 138f, 0.4f), Triple(-58f, 110f, 0.4f), Triple(-48f, 172f, 5f),
+    Triple(276f, 92f, 0.4f), Triple(292f, 128f, 5f), Triple(318f, 100f, 0.4f), Triple(338f, 122f, 5f), Triple(356f, 96f, 0.4f),
+    Triple(326f, 164f, 0.4f)
 )
 
 /** The road stops just above the name. */

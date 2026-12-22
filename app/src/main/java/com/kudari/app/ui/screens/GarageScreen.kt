@@ -557,6 +557,18 @@ private fun PictureChoices(repo: GarageRepository, car: GarageCarEntity, onChibi
         }
     }
     Text("Tap ${if (car.photoFirst) "Real photo" else "Chibi car"} again to change it.", color = GarageMuted)
+    // The card only shows the picture that is picked, so the other one is deleted here.
+    if (!car.photoFirst && rememberCarPhoto(repo, car.id)?.image != null) {
+        TextButton(
+            onClick = {
+                scope.launch {
+                    repo.removePhoto(car.id)
+                    onChanged()
+                }
+            },
+            modifier = Modifier.testTag("garage_photo_remove")
+        ) { Text("Delete the real photo", color = GarageText) }
+    }
 }
 
 /** Sets a card's picture in from the card's edge by a small gap, with rounded corners of its own. */
