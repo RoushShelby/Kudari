@@ -14,6 +14,22 @@ data class GarageDrive(
     val trace: RoadTrace
 )
 
+/** The ranks a car goes through, in order, each from level [fromLevel] on. Add more here. */
+enum class GarageRank(val fromLevel: Int, val label: String) {
+    /** Wears Japan's new driver mark. */
+    WAKABA(1, "Wakaba"),
+    SUNDAY_DRIVER(10, "Sunday Driver"),
+    GRAVEL_ROOKIE(20, "Gravel Rookie"),
+    TOUGE_REGULAR(30, "Touge Regular"),
+    APEX_HUNTER(40, "Apex Hunter"),
+    STAGE_WINNER(50, "Stage Winner"),
+    DOWNHILL_ACE(60, "Downhill Ace"),
+    POLE_SITTER(70, "Pole Sitter"),
+    NIGHT_RUNNER(80, "Night Runner"),
+    RALLY_CHAMPION(90, "Rally Champion"),
+    KUDARI_LEGEND(100, "Kudari Legend")
+}
+
 /** Everything the Garage shows about how far a car has come. */
 data class GarageCarProgress(
     val drives: Int,
@@ -21,11 +37,13 @@ data class GarageCarProgress(
     val newRoadMiles: Double,
     val xp: Int,
     val level: Int,
-    val title: String,
+    val rank: GarageRank,
     /** XP earned since reaching [level], out of [xpForNextLevel]. */
     val xpIntoLevel: Int,
     val xpForNextLevel: Int
-)
+) {
+    val atMaxLevel: Boolean get() = level >= GarageXp.MAX_LEVEL
+}
 
 /**
  * Garage XP. It comes from miles, finished drives and roads never driven before. Speed is never
@@ -40,26 +58,23 @@ object GarageXp {
     /** Shorter drives still earn their miles, but not the finished-drive bonus. */
     const val MIN_FINISHED_DRIVE_MILES = 0.5
 
-    /** XP to go from level 1 to 2, and how much more each level after that takes. */
+    /**
+     * XP from level 1 to 2, how much more each level after that takes, and the most any level
+     * takes.
+     */
     const val FIRST_LEVEL_XP = 500
-    const val LEVEL_STEP_XP = 250
+    const val LEVEL_STEP_XP = 25
+    const val MAX_LEVEL_XP = 2_500
+
+    /** The last level. XP keeps counting past it, so raising this moves cars up straight away. */
+    const val MAX_LEVEL = 100
 
     private const val METERS_PER_MILE = 1609.344
 
-    private val TITLES = listOf(
-        1 to "Shakedown Driver",
-        3 to "Recce Crew",
-        6 to "Stage Rookie",
-        10 to "Hairpin Regular",
-        15 to "Night Stage Veteran",
-        20 to "Touge Local",
-        30 to "Mountain Pass Ace",
-        40 to "Rally Legend"
-    )
+    fun xpToNextLevel(level: Int): Int =
+        (FIRST_LEVEL_XP + LEVEL_STEP_XP * (level - 1)).coerceAtMost(MAX_LEVEL_XP)
 
-    fun xpToNextLevel(level: Int): Int = FIRST_LEVEL_XP + LEVEL_STEP_XP * (level - 1)
-
-    fun titleFor(level: Int): String = TITLES.last { level >= it.first }.second
+    fun rankFor(level: Int): GarageRank = GarageRank.entries.last { level >= it.fromLevel }
 
     /**
      * Progress for each car in [drives]. A road counts as new only the first time it is driven in
@@ -87,7 +102,7 @@ object GarageXp {
         val xp = (miles * XP_PER_MILE + newMiles * XP_PER_NEW_ROAD_MILE + finished.size * XP_PER_DRIVE + 1e-6).toInt()
         var level = 1
         var into = xp
-        while (into >= xpToNextLevel(level)) {
+        while (level < MAX_LEVEL && into >= xpToNextLevel(level)) {
             into -= xpToNextLevel(level)
             level++
         }
@@ -97,7 +112,7 @@ object GarageXp {
             newRoadMiles = newMiles,
             xp = xp,
             level = level,
-            title = titleFor(level),
+            rank = rankFor(level),
             xpIntoLevel = into,
             xpForNextLevel = xpToNextLevel(level)
         )

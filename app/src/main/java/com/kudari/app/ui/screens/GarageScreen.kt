@@ -66,11 +66,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +90,7 @@ import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GarageCarMetrics
 import com.kudari.app.data.garage.GarageCarProgress
 import com.kudari.app.data.garage.GaragePreset
+import com.kudari.app.data.garage.GarageRank
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageXp
 import com.kudari.app.data.garage.MapMarkerMode
@@ -479,11 +483,18 @@ private fun garageDistance(miles: Double, useMetric: Boolean): String =
 /** The car's level inside a ring that fills clockwise from the top as it earns XP. */
 @Composable
 private fun LevelBlock(progress: GarageCarProgress) {
-    val fraction = (progress.xpIntoLevel.toFloat() / progress.xpForNextLevel).coerceIn(0f, 1f)
+    val fraction =
+        if (progress.atMaxLevel) 1f else (progress.xpIntoLevel.toFloat() / progress.xpForNextLevel).coerceIn(0f, 1f)
     val earned = GarageAccent
     val rest = GarageText
     val face = GarageLine
     val outline = GarageInk
+    // Smaller numbers for higher levels, so four digits still fit.
+    val levelSize = when (progress.level.toString().length) {
+        1, 2 -> 60.sp
+        3 -> 52.sp
+        else -> 42.sp
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -532,19 +543,56 @@ private fun LevelBlock(progress: GarageCarProgress) {
                     )
                     Text(
                         progress.level.toString(),
-                        style = RallyNumberStyle.copy(fontSize = 60.sp, lineHeight = 62.sp),
+                        style = RallyNumberStyle.copy(fontSize = levelSize, lineHeight = 62.sp),
                         color = GarageText,
                         modifier = Modifier.alignByBaseline()
                     )
                 }
                 Text(
-                    String.format(Locale.US, "%,d / %,d XP", progress.xpIntoLevel, progress.xpForNextLevel),
+                    if (progress.atMaxLevel) {
+                        String.format(Locale.US, "%,d XP", progress.xp)
+                    } else {
+                        String.format(Locale.US, "%,d / %,d XP", progress.xpIntoLevel, progress.xpForNextLevel)
+                    },
                     style = RallyLabelStyle.copy(fontSize = 15.sp, letterSpacing = 0.5.sp),
                     color = GarageText
                 )
             }
         }
-        Text(progress.title.uppercase(Locale.US), style = RallyLabelStyle.copy(fontSize = 16.sp), color = GarageAccent)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (progress.rank == GarageRank.WAKABA) NewDriverMark(Modifier.size(width = 26.dp, height = 36.dp))
+            Text(
+                progress.rank.label.uppercase(Locale.US),
+                style = RallyLabelStyle.copy(fontSize = 18.sp),
+                color = GarageAccent
+            )
+        }
+    }
+}
+
+/** Japan's new driver mark (the wakaba): a two-tone leaf, yellow on the left and green on the right. */
+@Composable
+private fun NewDriverMark(modifier: Modifier = Modifier) {
+    Canvas(modifier.semantics { contentDescription = "New driver mark" }) {
+        val edge = size.width * 0.09f
+        val w = size.width - edge * 2
+        val h = size.height - edge * 2
+        val dip = h * 0.27f
+
+        fun half(outerX: Float) = Path().apply {
+            moveTo(edge + w / 2, edge + dip)
+            lineTo(outerX, edge)
+            lineTo(outerX, edge + h - dip)
+            lineTo(edge + w / 2, edge + h)
+            close()
+        }
+        val left = half(edge)
+        val right = half(edge + w)
+        val rim = Stroke(edge * 2, join = StrokeJoin.Round)
+        drawPath(left, Color.White, style = rim)
+        drawPath(right, Color.White, style = rim)
+        drawPath(left, Color(0xFFFFD400))
+        drawPath(right, Color(0xFF009A44))
     }
 }
 

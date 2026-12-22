@@ -64,12 +64,26 @@ class GarageXpTest {
         val p = GarageXp.progressByCar(listOf(drive("a", 45.0, 12 * hour))).getValue("a")
         assertEquals(2, p.level)
         assertEquals(0, p.xpIntoLevel)
-        assertEquals(750, p.xpForNextLevel)
-        assertEquals("Hairpin Regular", GarageXp.titleFor(14))
+        assertEquals(525, p.xpForNextLevel)
+        assertEquals(GarageXp.MAX_LEVEL_XP, GarageXp.xpToNextLevel(1_000))
+    }
+
+    @Test fun newDriversMoveUpAtLevelTen() {
+        assertEquals(GarageRank.WAKABA, GarageXp.rankFor(1))
+        assertEquals(GarageRank.WAKABA, GarageXp.rankFor(9))
+        assertEquals(GarageRank.SUNDAY_DRIVER, GarageXp.rankFor(10))
+        assertEquals(GarageRank.KUDARI_LEGEND, GarageXp.rankFor(GarageXp.MAX_LEVEL))
     }
 
     @Test fun veryShortDrivesEarnNoFinishBonus() {
         val p = GarageXp.progressByCar(List(20) { drive("a", 0.1, 12 * hour + it) }).getValue("a")
         assertEquals(20, p.xp, 1)
+    }
+
+    @Test fun levelsStopAtTheLastOneButXpKeepsCounting() {
+        val p = GarageXp.progressByCar(listOf(drive("a", 50_000.0, 12 * hour))).getValue("a")
+        assertEquals(GarageXp.MAX_LEVEL, p.level)
+        assertTrue(p.atMaxLevel)
+        assertEquals(500_050, p.xp, 1)
     }
 }
