@@ -32,6 +32,8 @@ data class RouteManeuver(
     val otherTurns: List<OtherTurn> = emptyList(),
     /** True when the road keeps its name or route number through this maneuver. */
     val sameRoad: Boolean = false,
+    /** True when the road before this maneuver is a freeway. */
+    val fromFreeway: Boolean = false,
     /**
      * How far the route itself turns here in degrees, negative for left, measured between a little
      * before and a little after the maneuver. Null when the route's shape isn't known.
@@ -244,7 +246,11 @@ object PaceNoteGrader {
                 }
             "off ramp" ->
                 // Leaving the highway: "Take the exit on the right", unless OSRM says it is a real turn.
-                if (absAngle < 35 && !isRealTurnModifier(modifier)) {
+                if (absAngle < 35 && direction == PaceDirection.LEFT && !maneuver.fromFreeway && maneuver.exitNumber == null) {
+                    // A left turn lane at an interchange on an ordinary road. "Take the exit" means
+                    // leaving a freeway, so there it only confused.
+                    PaceNote(PaceNoteGrade.KEEP, direction, angle)
+                } else if (absAngle < 35 && !isRealTurnModifier(modifier)) {
                     PaceNote(
                         PaceNoteGrade.EXIT,
                         if (direction == PaceDirection.STRAIGHT) PaceDirection.RIGHT else direction,

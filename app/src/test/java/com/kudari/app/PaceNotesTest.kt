@@ -100,6 +100,15 @@ class PaceNotesTest {
     }
 
     @Test
+    fun aLeftLaneAtAnInterchangeIsNotAnExit() {
+        val lane = RouteManeuver(0.0, 0.0, "off ramp", "slight left", 90, 75, null, 0.0, destinations = "Interstate 35")
+        assertEquals("Keep left", PaceNoteGrader.grade(lane)!!.instruction)
+        // Leaving a freeway on the left is an exit.
+        assertEquals("Take the exit on the left", PaceNoteGrader.grade(lane.copy(fromFreeway = true))!!.instruction)
+        assertEquals("Take exit 12 on the left", PaceNoteGrader.grade(lane.copy(exitNumber = "12"))!!.spokenInstruction)
+    }
+
+    @Test
     fun cardWordingIsPlain() {
         assertEquals("Turn left", PaceNoteGrader.grade(maneuver("turn", "left", 90, 0))!!.instruction)
         assertEquals("Slight right", PaceNoteGrader.grade(maneuver("turn", "slight right", 0, 20))!!.instruction)

@@ -314,6 +314,7 @@ class KudariViewModel(
     /** The route session.routeControls was worked out for. */
     private var routeControlsRoute: RouteOption? = null
     private var userPickedAlternate = false
+    private val travelHeading = com.kudari.app.navigation.TravelHeading()
 
     // Speed limit timing: a short grace after the limit drops before speeding is flagged.
     private var limitDropGraceUntilMs = 0L
@@ -979,6 +980,7 @@ class KudariViewModel(
             bearing = computedBearing
         )
         previousFix = fix.copy(point = enrichedPoint)
+        travelHeading.onFix(enrichedPoint)
 
         if (derivedAccelMs2 != null) {
             handleGForceReading(
@@ -2416,15 +2418,24 @@ class KudariViewModel(
                 { slot, pts, freeFlow -> liveTrafficTimeService.forRoute(destKey, slot, pts, freeFlow, fetchLiveTimes) }
             } else {
                 null
-            }
+            },
+            // Without it a route asked for right after a turn could start on the road just left.
+            originHeading = if (origin === gps) travelHeading.near(gps) else null
         )
+        // Another place was picked, or the route closed, while the router was answering.
+        if (_session.value.selectedDestination != dest) {
+            if (_session.value.selectedDestination == null) _session.update { it.copy(trafficLoading = false) }
+            return
+        }
+        val followed = if (isReroute) null else keepFollowedRoute(result.getOrNull())
 
         result.fold(
-            onSuccess = { options ->
+            onSuccess = { fresh ->
+                val options = followed ?: fresh
                 val refreshedAt = SimpleDateFormat("h:mm:ss a", Locale.US).format(Date())
                 // Periodic refreshes keep the driver on the alternative they picked instead of
                 // silently swapping routes under them; a real reroute always takes the best route.
-                val keepIdx = if (!isReroute && userPickedAlternate && previousRoute != null && options.size > 1) {
+                val keepIdx = if (followed == null && !isReroute && userPickedAlternate && previousRoute != null && options.size > 1) {
                     val target = previousRemaining ?: previousRoute.distanceMeters
                     options.indices.minByOrNull { kotlin.math.abs(options[it].distanceMeters - target) } ?: 0
                 } else {
@@ -2472,6 +2483,22 @@ class KudariViewModel(
                 }
             }
         )
+    }
+
+    /**
+     * On a routine refresh in the middle of a drive: the route being followed, brought up to date,
+     * with the other choices after it. Null when the fresh routes should be used as they are.
+     */
+    private suspend fun keepFollowedRoute(fresh: List<RouteOption>?): List<RouteOption>? {
+        val state = _session.value
+        if (fresh == null || state.recordingState == RecordingState.IDLE || offRouteTicks > 0) return null
+        val route = trackedRoute?.takeIf { it === state.routeOptions.getOrNull(state.selectedRouteIndex) } ?: return null
+        val along = lastRouteAlongMeters ?: return null
+        val metersToTurn = state.paceNote?.distanceToTurnMeters
+        val driverChose = userPickedAlternate
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            com.kudari.app.navigation.RouteKeeper.afterRefresh(route, along, metersToTurn, fresh, driverChose)
+        }
     }
 
     /** Live TomTom incidents around the start and, for longer trips, the destination. */
