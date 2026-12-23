@@ -81,6 +81,11 @@ android {
     compose = true
     buildConfig = true
   }
+  // The map library comes twice, for Vulkan and for OpenGL ES. Compressed, that costs a few MB of
+  // download instead of about 19.
+  packaging {
+    jniLibs { useLegacyPackaging = true }
+  }
   testOptions {
     unitTests {
       isIncludeAndroidResources = true
@@ -148,6 +153,8 @@ dependencies {
   implementation(libs.androidx.room.runtime)
   implementation(libs.coil.compose)
   // Open-source GL map renderer (2D + tilted 3D with extruded buildings), fed by keyless OpenFreeMap tiles.
+  // The vulkan-opengl package draws with Vulkan where the phone has it and OpenGL ES where it doesn't. The
+  // plain android-sdk package is Vulkan only since 13.0 and crashes on phones without it (Moto E4).
   implementation(libs.maplibre.android)
   // Daily background check for a new Kudari release (built-in updater notification).
   implementation(libs.androidx.work.runtime.ktx)
