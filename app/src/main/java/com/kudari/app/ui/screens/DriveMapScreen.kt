@@ -1167,18 +1167,6 @@ fun DriveMapScreen(
                     }
                 } else if (!rememberLocationTurnedOn()) {
                     LocationOffCard()
-                } else if (session.currentLocation == null) {
-                    // TEMPORARY, for the Moto E4 test.
-                    val trace by com.kudari.app.data.LocationTrace.lines.collectAsStateWithLifecycle()
-                    if (trace.isNotEmpty()) {
-                        Surface(modifier = Modifier.fillMaxWidth(), shape = kudariShape(12.dp)) {
-                            Text(
-                                text = "No location yet\n" + trace.joinToString("\n"),
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
                 }
             }
 

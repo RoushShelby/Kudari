@@ -109,19 +109,6 @@
                 android:resource="@xml/update_paths" />
         </provider>
 
-        <!-- TEMPORARY, for the Moto E4 crash. Remove before merging. -->
-        <provider
-            android:name=".crash.CrashWatcher"
-            android:authorities="${applicationId}.crash"
-            android:exported="false"
-            android:initOrder="1000" />
-        <activity
-            android:name=".crash.CrashScreen"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:process=":crash"
-            android:taskAffinity="${applicationId}.crash" />
-
         <service
             android:name=".tracking.DriveTrackingService"
             android:exported="false"
