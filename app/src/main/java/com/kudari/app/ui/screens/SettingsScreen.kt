@@ -388,12 +388,12 @@ fun SettingsScreen(
                     SettingsPage.ABOUT -> {
                         item {
                             androidx.compose.material3.OutlinedButton(
-                                onClick = { com.kudari.app.ui.components.QuickTour.requestReplay() },
+                                onClick = { com.kudari.app.ui.tutorial.Tutorial.open() },
                                 shape = kudariShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("replay_quick_tour_button")
-                            ) { Text("Replay quick tour") }
+                                    .testTag("open_tutorial_button")
+                            ) { Text("Tutorial") }
                         }
                         item { SafetyPrivacyCreditsCard() }
                         item { DeleteAllDataCard() }
@@ -1893,7 +1893,7 @@ internal enum class SettingsPage(val title: String, val blurb: String, val icon:
     DRIVING("Driving", "Speed display, units, alerts and tolls", Icons.Rounded.Speed, "settings_menu_driving"),
     APPEARANCE("Appearance", "Light or dark, map style, UI style and colors", Icons.Rounded.Palette, "settings_menu_appearance"),
     BACKUP("Backup & Account", "Google sign-in and Drive backup", Icons.Rounded.CloudDone, "settings_menu_backup"),
-    ABOUT("About & Updates", "Safety, privacy, map credits and version", Icons.Rounded.Info, "settings_menu_about"),
+    ABOUT("About & Updates", "Tutorial, safety, privacy and version", Icons.Rounded.Info, "settings_menu_about"),
     FUN("Fun Settings", "Route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
 }
 

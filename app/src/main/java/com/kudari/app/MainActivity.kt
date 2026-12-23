@@ -551,6 +551,7 @@ private fun KudariShell(
                 viewModel.updatePreferences { it.copy(mapStyle = look.mapStyle.name) }
                 backupPrefsStore.setVoiceDirectionStyle(voiceStyle)
                 themeStore?.completeSetup(look.uiStyle, colors)
+                com.kudari.app.ui.tutorial.Tutorial.openAfterSetup(context)
             }
         )
         return

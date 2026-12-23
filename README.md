@@ -74,7 +74,7 @@ Kudari is designed by me, with ideas from family and friends. The code is writte
 2. Under **Assets**, download the **`Kudari-….apk`** file (for example `Kudari-1.5.0.apk`).
    Skip the `…-play-upload.aab` file next to it: that one is only for uploading to Google Play and can't be installed on a phone.
 3. Open the downloaded APK. If Android asks, allow your browser or file manager to **install unknown apps**.
-4. Open Kudari and follow the short setup: pick a look (Minimal, Rally or Modern), pick Kudari's colors or your phone's, pick how directions sound (Standard or Rally pace notes), then allow **precise location** so it can track your drive. A quick tour follows, and you can replay it from Settings > About & Updates.
+4. Open Kudari and follow the short setup: pick a look (Minimal, Rally or Modern), pick Kudari's colors or your phone's, pick how directions sound (Standard or Rally pace notes), then allow **precise location** so it can track your drive. A tutorial follows, in short chapters. You can skip it, and open it any time from Settings > About & Updates.
 
 **Updating:** install the newer APK the same way. It installs over the old version and keeps your drives. You can also check for updates in Settings > About & Updates (automatic update checks are off unless you turn them on).
 
