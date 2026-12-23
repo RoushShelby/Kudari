@@ -63,7 +63,7 @@ object MapLibreStyleBuilder {
         val theme = resolveTheme(mapStyle, isDarkTheme, accent, surface)
         return when {
             theme == null -> satelliteStyle(mapStyle.tileUrlTemplate)
-            mapStyle == MapStyle.RALLY -> rallyStyle(theme)
+            mapStyle == MapStyle.RALLY -> rallyStyle(theme, oldGraphics)
             else -> vectorStyle(theme, buildings3d && mapStyle.buildings3d, oldGraphics)
         }
     }
@@ -139,6 +139,7 @@ object MapLibreStyleBuilder {
       "paint": { "fill-color": "$water" } },
     { "id": "waterway", "type": "line", "source": "openmaptiles", "source-layer": "waterway",
       "paint": { "line-color": "$water", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.5, 16, 2.5] } },
+${borders(label)}
 
     { "id": "path", "type": "line", "source": "openmaptiles", "source-layer": "transportation", "minzoom": 14,
       "filter": ["==", ["get", "class"], "path"],
@@ -217,7 +218,7 @@ $namesOnTopLayer
         "symbol-spacing": 320
       },
       "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 2.0 } },
-${placeLabels(label, halo, 0.85)}
+${placeLabels(label, halo, 0.85, oldGraphics)}
   ]
 }
 """.trimIndent()
@@ -250,7 +251,7 @@ ${placeLabels(label, halo, 0.85)}
      * parks and woods, and two GeoJSON layers the app fills at street zoom with 3D pines, fences,
      * guard rails and the finish-line arch. Textures are added by the app as style images.
      */
-    private fun rallyStyle(t: VectorMapTheme): String {
+    private fun rallyStyle(t: VectorMapTheme, oldGraphics: Boolean): String {
         val ground = hex(t.ground)
         val water = hex(t.water)
         val park = hex(t.park)
@@ -287,6 +288,7 @@ ${placeLabels(label, halo, 0.85)}
       "paint": { "fill-color": "$water" } },
     { "id": "waterway", "type": "line", "source": "openmaptiles", "source-layer": "waterway",
       "paint": { "line-color": "$water", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.5, 16, 2.5] } },
+${borders(label)}
 
     { "id": "path", "type": "line", "source": "openmaptiles", "source-layer": "transportation", "minzoom": 14,
       "filter": ["==", ["get", "class"], "path"],
@@ -344,24 +346,37 @@ ${placeLabels(label, halo, 0.85)}
         "symbol-spacing": 360
       },
       "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6 } },
-${placeLabels(label, halo, 0.9)}
+${placeLabels(label, halo, 0.9, oldGraphics)}
   ]
 }
 """.trimIndent()
+    }
+
+    /** Faint country and state borders, for the zoomed-out map. They fade out before driving zooms. */
+    private fun borders(color: String): String {
+        fun layer(id: String, level: Int, opacity: Double, width: String) = """
+    { "id": "$id", "type": "line", "source": "openmaptiles", "source-layer": "boundary", "maxzoom": 11,
+      "filter": ["all", ["==", ["get", "admin_level"], $level], ["!=", ["get", "maritime"], 1]],
+      "layout": { "line-join": "round" },
+      "paint": { "line-color": "$color", "line-width": $width,
+                 "line-opacity": ["interpolate", ["linear"], ["zoom"], 9, $opacity, 11, 0] } },"""
+        return (layer("border-state", 4, 0.3, "0.8") + layer("border-country", 2, 0.5, "1.4")).removePrefix("\n")
     }
 
     /**
      * Names of places, from neighborhoods up to countries as the map zooms out. The last layers get their
      * room first. Each kind has its own layer with a size that only depends on the zoom, like the road
      * names: with one layer that looked the size up per place, a Moto E4 showed road names but no cities.
+     * [oldGraphics] also lays them flat on the map in 3D, again like the road names.
      */
-    private fun placeLabels(label: String, halo: String, opacity: Double): String {
+    private fun placeLabels(label: String, halo: String, opacity: Double, oldGraphics: Boolean): String {
+        val flat = if (oldGraphics) """"text-pitch-alignment": "map", "text-rotation-alignment": "viewport",""" else ""
         val localName = """["coalesce", ["get", "name:latin"], ["get", "name"]]"""
         val englishName = """["coalesce", ["get", "name:en"], ["get", "name:latin"], ["get", "name"]]"""
         fun layer(id: String, classes: String, zooms: String, size: String, name: String = localName) = """
     { "id": "$id", "type": "symbol", "source": "openmaptiles", "source-layer": "place", $zooms
       "filter": ["in", ["get", "class"], ["literal", [$classes]]],
-      "layout": {
+      "layout": { $flat
         "text-field": $name,
         "text-font": ["Noto Sans Bold"],
         "text-transform": "uppercase",

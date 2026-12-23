@@ -65,6 +65,7 @@ class MapLibreStyleBuilderTest {
             assertTrue(classes.containsAll(listOf("suburb", "town", "city", "state", "country")))
             assertEquals("each kind of place is named once", classes.size, classes.toSet().size)
             // A size looked up per place left the Moto E4 without city names.
+            assertTrue(layers(MapLibreStyleBuilder.build(style, true, buildings3d = false)).keys.containsAll(listOf("border-state", "border-country")))
             all.forEach { assertEquals("interpolate", it.getJSONObject("layout").getJSONArray("text-size").getString(0)) }
         }
     }
@@ -74,6 +75,7 @@ class MapLibreStyleBuilderTest {
         val old = JSONObject(MapLibreStyleBuilder.build(MapStyle.MODERN, true, buildings3d = false, oldGraphics = true))
         val ids = old.getJSONArray("layers").let { all -> (0 until all.length()).map { all.getJSONObject(it).getString("id") } }
         assertEquals(ids.indexOf("road-label") - 1, ids.indexOf(MapLibreStyleBuilder.NAMES_ON_TOP))
+        assertEquals("map", layers(old.toString())["place-city"]!!.getJSONObject("layout").getString("text-pitch-alignment"))
         assertTrue(old.getJSONObject("sources").has(MapLibreStyleBuilder.NAMES_ON_TOP))
 
         val new = layers(MapLibreStyleBuilder.build(MapStyle.MODERN, true, buildings3d = false))
