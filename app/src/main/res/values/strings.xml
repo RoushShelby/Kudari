@@ -24,6 +24,9 @@
     <string name="gps_permission_title">Real-Time GPS Required</string>
     <string name="gps_permission_body">Grant precise location access to plot your live route, measure speed &amp; acceleration, detect speed limit violations, and compute live traffic routes.</string>
     <string name="gps_permission_grant">Enable Live GPS</string>
+    <string name="location_off_title">Location is off</string>
+    <string name="location_off_body">Turn on location on your phone so Kudari can show where you are.</string>
+    <string name="location_off_open">Open location settings</string>
     <string name="action_start_drive">Start Drive</string>
     <string name="action_stop_save">Stop &amp; Save</string>
     <string name="action_pause_drive">Pause</string>

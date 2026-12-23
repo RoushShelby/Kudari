@@ -146,6 +146,8 @@ import com.kudari.app.model.RoadReportType
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.ui.components.InteractiveRouteMap
+import com.kudari.app.ui.components.LocationOffCard
+import com.kudari.app.ui.components.rememberLocationTurnedOn
 import com.kudari.app.ui.components.TripInfoBox
 import com.kudari.app.navigation.TripInfo
 import com.kudari.app.ui.components.MapCameraState
@@ -1163,6 +1165,8 @@ fun DriveMapScreen(
                             }
                         }
                     }
+                } else if (!rememberLocationTurnedOn()) {
+                    LocationOffCard()
                 }
             }
 

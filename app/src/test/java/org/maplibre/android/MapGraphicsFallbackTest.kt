@@ -1,7 +1,10 @@
 package org.maplibre.android
 
 import android.content.pm.PackageManager
+import com.kudari.app.ui.components.canDrawRaisedBuildings
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -22,11 +25,13 @@ class MapGraphicsFallbackTest {
   @Test fun phoneWithoutVulkanDrawsWithOpenGl() {
     VulkanPackageManager.vulkanVersion = 0
     assertEquals(RenderingEngine.Type.OPENGL, chosen())
+    assertFalse("raised buildings are too slow there", canDrawRaisedBuildings(RuntimeEnvironment.getApplication()))
   }
 
   @Test fun phoneWithVulkanKeepsIt() {
     VulkanPackageManager.vulkanVersion = 0x400003
     assertEquals(RenderingEngine.Type.VULKAN, chosen())
+    assertTrue(canDrawRaisedBuildings(RuntimeEnvironment.getApplication()))
   }
 
   private fun chosen() = RenderingEngine.getDefaultRenderingEngine(RuntimeEnvironment.getApplication())
