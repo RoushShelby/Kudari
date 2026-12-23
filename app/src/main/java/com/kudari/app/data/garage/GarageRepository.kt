@@ -448,12 +448,16 @@ class GarageRepository(
 
     /**
      * The car's own picture made small enough to send to a friend's phone through QR codes, or
-     * null for a preset car, which every Kudari already has, or one that shares its real photo.
+     * a sharper one for two linked phones when [sharp]. It is null for a preset car, which every Kudari already has, or one that shares its real photo.
      */
-    suspend fun sharePicture(car: GarageCarEntity): ByteArray? = withContext(Dispatchers.Default) {
+    suspend fun sharePicture(car: GarageCarEntity, sharp: Boolean = false): ByteArray? = withContext(Dispatchers.Default) {
         if (car.presetKey.isNotEmpty() || sendsPhoto(car)) return@withContext null
         val art = loadArt(car.id) ?: return@withContext null
-        shrink(art, SHARE_SIZES_PX, SHARE_TARGET_BYTES)
+        if (sharp) {
+            shrink(art, SHARP_SIZES_PX, FriendCardCode.MAX_LINK_PICTURE_BYTES, SHARP_QUALITIES)
+        } else {
+            shrink(art, SHARE_SIZES_PX, SHARE_TARGET_BYTES)
+        }
     }
 
     /**
@@ -461,14 +465,19 @@ class GarageRepository(
      * built-in scene. It is just the middle, which is all a card has room for. A car that shares its
      * real photo sends that in its place.
      */
-    suspend fun shareScene(car: GarageCarEntity): ByteArray? = withContext(Dispatchers.Default) {
+    suspend fun shareScene(car: GarageCarEntity, sharp: Boolean = false): ByteArray? = withContext(Dispatchers.Default) {
         if (sendsPhoto(car)) {
-            return@withContext loadPhoto(car.id)?.let { shrink(middleOf(it), SHARE_PHOTO_SIZES_PX, FriendCardCode.MAX_SCENE_BYTES) }
+            return@withContext loadPhoto(car.id)?.let {
+                if (sharp) shrinkSharpScene(it) else shrink(middleOf(it), SHARE_PHOTO_SIZES_PX, FriendCardCode.MAX_SCENE_BYTES)
+            }
         }
         if (!store.carCardStyle.sendsOwnScene(car)) return@withContext null
         val scene = ownSceneFile()?.let { BitmapFactory.decodeFile(it.path) } ?: return@withContext null
-        shrink(middleOf(scene), SHARE_SCENE_SIZES_PX, SHARE_SCENE_BYTES)
+        if (sharp) shrinkSharpScene(scene) else shrink(middleOf(scene), SHARE_SCENE_SIZES_PX, SHARE_SCENE_BYTES)
     }
+
+    private fun shrinkSharpScene(scene: Bitmap): ByteArray? =
+        shrink(middleOf(scene), SHARP_SIZES_PX, FriendCardCode.MAX_LINK_SCENE_BYTES, SHARP_QUALITIES)
 
     private fun middleOf(scene: Bitmap): Bitmap {
         val width = minOf(scene.width, scene.height * 3 / 2)
@@ -476,10 +485,10 @@ class GarageRepository(
     }
 
     /** [picture] at the best of [sizesPx] and quality that fits in [maxBytes], or null when none does. */
-    private fun shrink(picture: Bitmap, sizesPx: IntArray, maxBytes: Int): ByteArray? {
+    private fun shrink(picture: Bitmap, sizesPx: IntArray, maxBytes: Int, qualities: IntArray = SHARE_QUALITIES): ByteArray? {
         for (px in sizesPx) {
             val small = scaleToFit(picture, px)
-            for (quality in SHARE_QUALITIES) {
+            for (quality in qualities) {
                 @Suppress("DEPRECATION") // WEBP_LOSSY needs Android 11; below quality 100 this is the same.
                 val bytes = small.toBytes(Bitmap.CompressFormat.WEBP, quality)
                 if (bytes.size in 1..maxBytes) return bytes
@@ -507,10 +516,13 @@ class GarageRepository(
         DriveCardCar(car.name, level, art, isPhoto = photo != null)
     }
 
-    /** The car's card as this driver shares it: the card's own code, then the pieces of its pictures. */
-    suspend fun cardCodes(car: GarageCarEntity, progress: GarageCarProgress): List<String> = withContext(Dispatchers.Default) {
-        val picture = sharePicture(car)
-        val scene = shareScene(car)
+    /**
+     * The car's card as this driver shares it: the card's own code, then the pieces of its pictures.
+     * With [sharp] pictures it is too big for QR codes, and meant for two linked phones.
+     */
+    suspend fun cardCodes(car: GarageCarEntity, progress: GarageCarProgress, sharp: Boolean = false): List<String> = withContext(Dispatchers.Default) {
+        val picture = sharePicture(car, sharp)
+        val scene = shareScene(car, sharp)
         val card = FriendCard.of(
             car = car,
             progress = progress,
@@ -673,6 +685,10 @@ class GarageRepository(
         private val SHARE_PHOTO_SIZES_PX = intArrayOf(480, 420, 360, 300, 240, 180, 120)
         private val SHARE_SCENE_SIZES_PX = intArrayOf(300, 270, 225, 180, 120, 90)
         private val SHARE_QUALITIES = intArrayOf(80, 60, 40)
+
+        /** For linked phones: as many pixels as a card shows on a sharp screen. */
+        private val SHARP_SIZES_PX = intArrayOf(960, 800, 640, 480, 360, 240, 120)
+        private val SHARP_QUALITIES = intArrayOf(90, 80, 70)
         private val traces = ConcurrentHashMap<String, Pair<Double, RoadTrace>>()
 
         /** Goes up each time the driver's own background or a photo of a car changes, so screens showing it read it again. */
