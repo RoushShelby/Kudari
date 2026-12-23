@@ -201,8 +201,8 @@ object Tutorial {
                     "Change your mind on the way",
                     "The search button works during a drive too, without typing at the wheel.",
                     listOf(
-                        TutorialPoint("Moving", "say a place, or tap a saved or recent one."),
-                        TutorialPoint("Stopped", "you can type. It closes again when you pull away."),
+                        TutorialPoint("Moving:", "say a place, or tap a saved or recent one."),
+                        TutorialPoint("Stopped:", "you can type. It closes again when you pull away."),
                         TutorialPoint("Got a passenger?", "They can tap \"I'm a passenger\" and type at any time.")
                     )
                 )
@@ -246,7 +246,7 @@ object Tutorial {
                         TutorialPoint("6", "is a gentle bend and 1 is very tight."),
                         TutorialPoint("Sq", "is a square corner, like at a junction."),
                         TutorialPoint("Hp", "is a hairpin, the tightest of all."),
-                        TutorialPoint("\"150, 4 left\"", "means a medium left in 150.")
+                        TutorialPoint("\"150, 4 left\"", "means a medium left in 150 feet, or meters if you use kilometers.")
                     )
                 ),
                 TutorialPage(
@@ -270,9 +270,9 @@ object Tutorial {
                     "Drive complete",
                     "When you stop, Kudari walks you through the drive.",
                     listOf(
-                        TutorialPoint("First", "your route, distance, time, average speed and most g-force."),
-                        TutorialPoint("Then", "the XP your car earned, filling up its level."),
-                        TutorialPoint("Sometimes", "a new rank, or roads you'd never driven before."),
+                        TutorialPoint("First:", "your route, distance, time, average speed and most g-force."),
+                        TutorialPoint("Then:", "the XP your car earned, filling up its level."),
+                        TutorialPoint("Sometimes:", "a new rank, or roads you'd never driven before."),
                         TutorialPoint("Closed it too soon?", "Open it again from the drive in Trip Stats.")
                     )
                 ),

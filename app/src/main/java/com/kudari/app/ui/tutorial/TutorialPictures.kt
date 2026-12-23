@@ -148,7 +148,7 @@ enum class TutorialPicture(val spoken: String?) {
     AUTO_START("Auto start is on. Car Bluetooth and sensed driving are off."),
     SEARCH("A search for gas station, with the closest ones first"),
     ROUTES("A route card for each way to get there"),
-    TURN("Turn left in a quarter mile onto Mill Creek Road"),
+    TURN("Turn left in 0.2 miles onto Mill Creek Road"),
     VOICE(null),
     MID_DRIVE("Say a place, pick a saved one, or let a passenger type"),
     SPEED_SIGN(null),
@@ -573,7 +573,8 @@ private fun CarPicture(car: GaragePreset, background: GarageBackground, modifier
 
 @Composable
 private fun Cars() {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Narrow enough to fit whole with the phone sideways.
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.widthIn(max = 320.dp)) {
         CarPicture(HATCH, GarageBackground.RALLY)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CarPicture(COUPE, GarageBackground.GARAGE, Modifier.weight(1f))
@@ -755,7 +756,7 @@ private fun SettingsMenus() = IconList {
 private fun Backup() {
     @Composable
     fun Place(icon: ImageVector, label: String) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.width(110.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.width(130.dp)) {
             Box(Modifier.size(72.dp).background(GarageAccent.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
                 Icon(icon, contentDescription = null, tint = GarageAccent, modifier = Modifier.size(36.dp))
             }
