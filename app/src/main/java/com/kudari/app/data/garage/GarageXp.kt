@@ -33,6 +33,14 @@ data class DriveXp(val miles: Double, val newRoadMiles: Double) {
     val total: Int get() = forMiles + forNewRoads + forFinishing
 }
 
+/**
+ * What one drive earned, with its car's progress right [before] and [after] it. Both are empty for a
+ * drive without a car.
+ */
+class DriveReward(val vehicleId: String, val xp: DriveXp, val before: GarageCarProgress, val after: GarageCarProgress) {
+    val newRank: GarageRank? get() = after.rank.takeIf { it != before.rank }
+}
+
 /** The ranks a car goes through, in order, each from level [fromLevel] on. Add more here. */
 enum class GarageRank(val fromLevel: Int, val label: String) {
     /** Wears Japan's new driver mark. */
@@ -142,13 +150,39 @@ object GarageXp {
             .groupBy({ it.drive.vehicleId }, { it.drive to it.meters / METERS_PER_MILE })
             .mapValues { (_, own) -> progress(own) }
 
+    /** What the drive [id] earned, or null when it isn't one of [drives]. */
+    fun rewardOf(drives: List<GarageDrive>, id: String): DriveReward? {
+        val counted = newRoads(drives)
+        val at = counted.indexOfFirst { it.drive.id == id }
+        if (at < 0) return null
+        val car = counted[at].drive.vehicleId
+        val own = counted.take(at + 1)
+            .filter { car.isNotEmpty() && it.drive.vehicleId == car }
+            .map { it.drive to it.meters / METERS_PER_MILE }
+        return DriveReward(car, counted[at].let { xpOf(it.drive, it.meters / METERS_PER_MILE) }, progress(own.dropLast(1)), progress(own))
+    }
+
+    private fun xpOf(drive: GarageDrive, newMiles: Double) = DriveXp(drive.distanceMeters / METERS_PER_MILE, newMiles)
+
+    /** [progress] as it was, or will be, at [xp]. For showing XP being added. */
+    fun atXp(progress: GarageCarProgress, xp: Int): GarageCarProgress {
+        val (level, into) = levelAndRest(xp)
+        return progress.copy(
+            xp = xp,
+            level = level,
+            rank = rankFor(level),
+            xpIntoLevel = into,
+            xpForNextLevel = xpToNextLevel(level)
+        )
+    }
+
     val EMPTY: GarageCarProgress = progress(emptyList())
 
     private fun progress(own: List<Pair<GarageDrive, Double>>): GarageCarProgress {
         val miles = own.sumOf { it.first.distanceMeters } / METERS_PER_MILE
         val newMiles = own.sumOf { it.second }
-        val finished = own.filter { isFinished(it.first.distanceMeters / METERS_PER_MILE) }
-        val xp = (miles * XP_PER_MILE + newMiles * XP_PER_NEW_ROAD_MILE + finished.size * XP_PER_DRIVE + 1e-6).toInt()
+        // Added up drive by drive, so it is exactly what each drive said it earned.
+        val xp = own.sumOf { (drive, new) -> xpOf(drive, new).total }
         val (level, into) = levelAndRest(xp)
         return GarageCarProgress(
             drives = own.size,

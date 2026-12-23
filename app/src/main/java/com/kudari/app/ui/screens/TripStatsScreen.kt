@@ -534,7 +534,7 @@ private fun TripDetailScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
     var showFinds by remember(trip.id) { mutableStateOf(false) }
-    if (showFinds) TripFindsDialog(trip, useMetric) { showFinds = false }
+    if (showFinds) DriveCompleteDialog(trip, useMetric, isDarkThemeActive, onDismiss = { showFinds = false })
     val context = androidx.compose.ui.platform.LocalContext.current
     var renameText by remember(trip.title) { mutableStateOf(trip.title) }
     val previewLineStyle = remember(trip.lineStyle) {

@@ -85,6 +85,11 @@ class GarageRepository(
 
     suspend fun currentDrives(): List<GarageDriveRow> = dao.observeDrives().first()
 
+    /** What a saved drive earned its car. Null when the drive isn't saved. */
+    suspend fun rewardOf(tripId: String): DriveReward? = withContext(Dispatchers.Default) {
+        GarageXp.rewardOf(currentDrives().map { driveOf(it) }, tripId)
+    }
+
     suspend fun routeOf(tripId: String): List<RoutePointSample> =
         parseRoutePointsJson(dao.getRouteJson(tripId).orEmpty())
 

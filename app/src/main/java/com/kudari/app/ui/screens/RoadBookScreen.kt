@@ -25,8 +25,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -54,19 +52,17 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kudari.app.data.MapTileCache
 import com.kudari.app.data.garage.GarageCarEntity
-import com.kudari.app.data.garage.GarageCarProgress
 import com.kudari.app.data.roads.DriveFinds
 import com.kudari.app.data.roads.RoadBook
 import com.kudari.app.data.roads.RoadBookRepository
 import com.kudari.app.data.roads.RoadEntry
-import com.kudari.app.data.roads.RoadLine
+import com.kudari.app.data.roads.RoadFind
 import com.kudari.app.data.roads.RoadTier
 import com.kudari.app.model.MapStyle
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.navigation.PaceNoteGrade
 import com.kudari.app.speedlimit.RoadData
-import com.kudari.app.ui.components.DriveFindsPicture
 import com.kudari.app.ui.components.MapRoad
 import com.kudari.app.ui.components.RecordedTripMapCanvas
 import com.kudari.app.ui.components.RoadThumbnail
@@ -134,7 +130,7 @@ internal fun RoadBookRowCard(book: RoadBook?, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun FullScreenDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun FullScreenDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -416,11 +412,11 @@ private fun Fact(label: String, value: String) {
     }
 }
 
-/** What a finished drive found, in one tappable line. Shows nothing while there is nothing to say. */
+/** What a finished drive found and earned, in one tappable line. Shows nothing while there is nothing to say. */
 @Composable
 internal fun DriveFindsRow(finds: DriveFinds?, useMetric: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) {
-    if (finds == null) return
-    val headline = findsHeadline(finds, useMetric) ?: return
+    if (finds == null || finds.xp.total == 0) return
+    val headline = findsHeadline(finds, useMetric) ?: "XP earned"
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -447,132 +443,33 @@ internal fun findsHeadline(finds: DriveFinds, useMetric: Boolean): String? = whe
     else -> null
 }
 
-/** The end-of-drive page: the new roads lit up on the route, and the XP they earned. */
+/** The roads a drive added to the book, twistiest first. */
 @Composable
-internal fun DriveFindsDialog(
-    finds: DriveFinds,
-    route: RoadLine,
-    car: GarageCarEntity?,
-    progress: GarageCarProgress?,
-    useMetric: Boolean,
-    onRoadBook: (() -> Unit)?,
-    onDismiss: () -> Unit
-) = FullScreenDialog(onDismiss) {
-    DriveFindsPage(finds, route, car, progress, useMetric, onRoadBook, onDismiss)
-}
-
-@Composable
-internal fun DriveFindsPage(
-    finds: DriveFinds,
-    route: RoadLine,
-    car: GarageCarEntity?,
-    progress: GarageCarProgress?,
-    useMetric: Boolean,
-    onRoadBook: (() -> Unit)?,
-    onDismiss: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag("drive_finds"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        GarageTopBar("Drive finished", onDismiss)
-        Column {
-            RoadTitle(findsHeadline(finds, useMetric) ?: "No new roads this time", size = 36)
-            Text(
-                "${distance(finds.xp.miles * METERS_PER_MILE, useMetric)}, " +
-                    "${distance(finds.xp.newRoadMiles * METERS_PER_MILE, useMetric)} of it on road you'd never driven",
-                color = GarageMuted,
-                fontSize = 14.sp
-            )
-            if (!finds.lookedUp) {
-                Text("Still looking up some of the road names.", color = GarageMuted, fontSize = 13.sp)
+internal fun FoundRoads(roads: List<RoadFind>, useMetric: Boolean) {
+    roads.take(MAX_FINDS).forEach { find ->
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(GaragePanel, kudariShape(12.dp))
+                .border(1.dp, find.entry.tier.color, kudariShape(12.dp))
+                .padding(9.dp)
+        ) {
+            RoadThumbnail(find.entry, Modifier.size(width = 64.dp, height = 48.dp))
+            Column(Modifier.weight(1f)) {
+                RoadTitle(find.entry.title, size = 18)
+                Text(distance(find.newMeters, useMetric) + " new", color = GarageMuted, fontSize = 12.sp)
             }
+            TierTag(find.entry.tier)
         }
-        Surface(color = GaragePanel, shape = kudariShape(14.dp), border = BorderStroke(1.dp, GarageLine)) {
-            DriveFindsPicture(finds, route, Modifier.fillMaxWidth().height(200.dp))
-        }
-        finds.roads.take(MAX_FINDS).forEach { find ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(GaragePanel, kudariShape(12.dp))
-                    .border(1.dp, find.entry.tier.color, kudariShape(12.dp))
-                    .padding(9.dp)
-            ) {
-                RoadThumbnail(find.entry, Modifier.size(width = 64.dp, height = 48.dp))
-                Column(Modifier.weight(1f)) {
-                    RoadTitle(find.entry.title, size = 18)
-                    Text(distance(find.newMeters, useMetric) + " new", color = GarageMuted, fontSize = 12.sp)
-                }
-                TierTag(find.entry.tier)
-            }
-        }
-        if (finds.roads.size > MAX_FINDS) {
-            Text("and ${finds.roads.size - MAX_FINDS} more in the Road Book", color = GarageMuted)
-        }
-        Surface(color = GaragePanel, shape = kudariShape(12.dp), border = BorderStroke(1.dp, GarageLine)) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(garageCase("XP earned"), style = GarageLabel, color = GarageText, modifier = Modifier.weight(1f))
-                    Text(xpText(finds.xp.total), style = GarageNumber.copy(fontSize = 28.sp), color = GarageAccent)
-                }
-                XpLine(distance(finds.xp.miles * METERS_PER_MILE, useMetric), finds.xp.forMiles)
-                XpLine(distance(finds.xp.newRoadMiles * METERS_PER_MILE, useMetric) + " of new road", finds.xp.forNewRoads)
-                if (finds.xp.forFinishing > 0) XpLine("Finished drive", finds.xp.forFinishing)
-                if (car != null && progress != null) {
-                    SlantBar(
-                        if (progress.atMaxLevel) 1f else progress.xpIntoLevel.toFloat() / progress.xpForNextLevel,
-                        GarageAccent,
-                        Modifier.fillMaxWidth().padding(top = 6.dp).height(8.dp)
-                    )
-                    Row {
-                        Text("${car.name}, Lvl ${progress.level}", color = GarageMuted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        if (!progress.atMaxLevel) {
-                            Text(
-                                String.format(Locale.US, "%,d / %,d XP", progress.xpIntoLevel, progress.xpForNextLevel),
-                                color = GarageMuted,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                } else if (car == null) {
-                    Text("Pick a car in the Garage and your drives earn it this XP.", color = GarageMuted, fontSize = 12.sp)
-                }
-            }
-        }
-        if (onRoadBook != null) {
-            Button(
-                onClick = onRoadBook,
-                colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
-                shape = kudariShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("drive_finds_open_book")
-            ) { Text("Open Road Book", fontWeight = FontWeight.Bold) }
-        }
-        Spacer(Modifier.height(12.dp))
     }
-}
-
-@Composable
-private fun XpLine(what: String, xp: Int) {
-    Row {
-        Text(what, color = GarageMuted, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        Text(xpText(xp), style = GarageLabel, color = GarageText)
-    }
+    if (roads.size > MAX_FINDS) Text("and ${roads.size - MAX_FINDS} more in the Road Book", color = GarageMuted)
 }
 
 /** A road name or heading in the Garage's lettering. */
 @Composable
-private fun RoadTitle(text: String, size: Int, modifier: Modifier = Modifier, color: Color = GarageText) {
+internal fun RoadTitle(text: String, size: Int, modifier: Modifier = Modifier, color: Color = GarageText) {
     Text(
         garageCase(text),
         color = color,
@@ -592,7 +489,7 @@ private const val MAX_FINDS = 6
 
 internal fun countOf(n: Int, what: String): String = String.format(Locale.US, "%,d %s%s", n, what, if (n == 1) "" else "s")
 
-private fun xpText(xp: Int): String = String.format(Locale.US, "+%,d", xp)
+internal fun xpText(xp: Int): String = String.format(Locale.US, "+%,d", xp)
 
 /** One decimal, such as "4.2 mi". */
 internal fun distance(meters: Double, useMetric: Boolean): String =

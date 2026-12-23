@@ -94,4 +94,39 @@ class GarageXpTest {
         assertTrue(p.atMaxLevel)
         assertEquals(500_050, p.xp, 1)
     }
+
+    @Test fun aDriveSaysWhatItAddedToItsCar() {
+        val drives = listOf(
+            drive("a", 30.0, 12 * hour, road(3.0)).copy(id = "first"),
+            drive("b", 30.0, 13 * hour).copy(id = "other"),
+            drive("a", 20.3, 14 * hour, road(4.0)).copy(id = "last")
+        )
+        val reward = GarageXp.rewardOf(drives, "last")!!
+        assertEquals("a", reward.vehicleId)
+        // Three of the four miles were already driven the first time.
+        assertEquals(1.0, reward.xp.newRoadMiles, 0.15)
+        assertEquals(GarageXp.progressByCar(drives).getValue("a"), reward.after)
+        assertEquals(reward.after.xp, reward.before.xp + reward.xp.total)
+        assertEquals(1, reward.before.level)
+        assertEquals(2, reward.after.level)
+        assertEquals(null, reward.newRank)
+        assertEquals(reward.after, GarageXp.atXp(reward.after, reward.after.xp))
+        assertEquals(1, GarageXp.atXp(reward.after, reward.before.xp).level)
+
+        // An older drive shows how far the car was back then.
+        assertEquals(0, GarageXp.rewardOf(drives, "first")!!.before.xp)
+        assertEquals(null, GarageXp.rewardOf(drives, "gone"))
+    }
+
+    @Test fun aDriveWithoutACarLevelsNothing() {
+        val reward = GarageXp.rewardOf(listOf(drive("", 5.0, hour).copy(id = "x")), "x")!!
+        assertEquals(100, reward.xp.total)
+        assertEquals(0, reward.after.xp)
+    }
+
+    @Test fun aNewRankIsNoticed() {
+        val drives = List(8) { drive("a", 100.0, hour * (it + 1)).copy(id = "$it") }
+        val ranks = drives.map { GarageXp.rewardOf(drives, it.id)!!.newRank }
+        assertEquals(listOf(GarageRank.SUNDAY_DRIVER), ranks.filterNotNull())
+    }
 }

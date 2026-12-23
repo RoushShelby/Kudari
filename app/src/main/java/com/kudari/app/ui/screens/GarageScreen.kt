@@ -762,7 +762,7 @@ private fun levelTrack(bounds: Rect, corner: Float) = Path().apply {
 
 /** The car's level, rank and XP: a ring in the Rally style, a rounded rectangle in Minimal. */
 @Composable
-private fun LevelBlock(progress: GarageCarProgress) {
+internal fun LevelBlock(progress: GarageCarProgress) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),

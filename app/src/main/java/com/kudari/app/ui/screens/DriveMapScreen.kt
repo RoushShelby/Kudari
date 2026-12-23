@@ -13,7 +13,6 @@ import com.kudari.app.ui.theme.kudariShape
 import com.kudari.app.ui.theme.kudariIconShape
 import com.kudari.app.ui.theme.isRallyUi
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -22,8 +21,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,9 +28,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -64,7 +59,6 @@ import com.kudari.app.ui.components.RallyPrimaryButton
 import com.kudari.app.ui.theme.RallyLabelStyle
 import com.kudari.app.ui.viewmodel.PlannerField
 import com.kudari.app.ui.components.SavedPlacesSidebar
-import com.kudari.app.ui.components.SwipeToDismiss
 import com.kudari.app.ui.components.RoutePlannerBox
 import com.kudari.app.ui.components.RouteChoicesSection
 import com.kudari.app.ui.components.RecentPlacesPopup
@@ -75,7 +69,6 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.AddAlert
 import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Directions
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Hotel
@@ -97,8 +90,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -120,7 +111,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
@@ -154,7 +144,6 @@ import com.kudari.app.model.RecordingState
 import com.kudari.app.model.RoadReportType
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
-import com.kudari.app.model.UnitFormatter
 import com.kudari.app.ui.components.InteractiveRouteMap
 import com.kudari.app.ui.components.TripInfoBox
 import com.kudari.app.navigation.TripInfo
@@ -165,7 +154,6 @@ import com.kudari.app.ui.components.hint
 import com.kudari.app.ui.components.icon
 import com.kudari.app.ui.components.SpeedLimitAlertSheet
 import com.kudari.app.ui.components.PaceNoteBanner
-import com.kudari.app.ui.theme.HyperMint
 import com.kudari.app.ui.theme.InkPrimary
 import com.kudari.app.ui.theme.SignalCrimson
 import com.kudari.app.ui.theme.SolarAmber
@@ -263,7 +251,6 @@ fun DriveMapScreen(
     // Saveable so a rotation while the phone listens doesn't lose the sheet the answer goes to.
     var askPassenger by rememberSaveable { mutableStateOf(false) }
     var shareTrip by remember { mutableStateOf<DriveTrip?>(null) }
-    var findsTrip by remember { mutableStateOf<DriveTrip?>(null) }
     var tappedPoi by remember { mutableStateOf<MapPoiItem?>(null) }
     var searchFocused by remember { mutableStateOf(false) }
     var showSavedPlaces by rememberSaveable { mutableStateOf(false) }
@@ -1160,128 +1147,6 @@ fun DriveMapScreen(
                         }
                     }
                 }
-
-                // Post-Save Quick Jump Banner
-                val savedTrip = session.lastSavedTrip
-                // The card hides itself after a few seconds (a thin bar along its bottom shows the
-                // time left); the trip stays in Trip Stats. Keyed on the save, not the trip id, which
-                // can change once the database writes it, so the timer never starts over.
-                val savedCardLeft = remember { Animatable(1f) }
-                LaunchedEffect(savedTrip != null) {
-                    if (savedTrip != null) {
-                        savedCardLeft.snapTo(1f)
-                        savedCardLeft.animateTo(
-                            0f,
-                            tween(
-                                durationMillis = com.kudari.app.model.DriveRules.SAVED_CARD_MS.toInt(),
-                                easing = androidx.compose.animation.core.LinearEasing
-                            )
-                        )
-                        viewModel.clearLastSavedTripNotice()
-                    }
-                }
-                if (savedTrip != null) {
-                    // Swipe either way to dismiss the banner.
-                    SwipeToDismiss(
-                        resetKey = savedTrip.id,
-                        onDismissed = { viewModel.clearLastSavedTripNotice() },
-                        modifier = Modifier.fillMaxWidth().testTag("saved_trip_banner")
-                    ) {
-                        Surface(
-                            shape = kudariShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-                            border = BorderStroke(1.dp, HyperMint),
-                            shadowElevation = kudariShadow(3.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                          Column {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Drive saved",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = HyperMint,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${UnitFormatter.formatDistance(savedTrip.distanceMeters, useMetric)} • Max ${
-                                            UnitFormatter.formatSpeedDecimal(savedTrip.maxSpeedMph, useMetric)
-                                        }",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                TextButton(
-                                    onClick = {
-                                        viewModel.clearLastSavedTripNotice()
-                                        onInspectSavedTrip(savedTrip)
-                                    },
-                                    modifier = Modifier.testTag("view_saved_trip_stats_button")
-                                ) {
-                                    Text("Stats", color = HyperMint, fontWeight = FontWeight.Bold)
-                                }
-                                // The share card is the main thing to do here, so it's a filled
-                                // button with an icon instead of a bare word.
-                                androidx.compose.material3.Button(
-                                    onClick = {
-                                        shareTrip = savedTrip
-                                        viewModel.clearLastSavedTripNotice()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = HyperMint,
-                                        contentColor = Color(0xFF0B0F17)
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.testTag("share_saved_trip_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Share,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Share card", fontWeight = FontWeight.Bold)
-                                }
-                                // A visible way to close it, for drivers who can't swipe.
-                                IconButton(
-                                    onClick = { viewModel.clearLastSavedTripNotice() },
-                                    modifier = Modifier.testTag("saved_trip_banner_close")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Close",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            TripFindsRow(
-                                trip = savedTrip,
-                                useMetric = useMetric,
-                                onOpen = {
-                                    findsTrip = savedTrip
-                                    viewModel.clearLastSavedTripNotice()
-                                },
-                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
-                            )
-                            // Time left before the card hides itself.
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(savedCardLeft.value)
-                                    .height(3.dp)
-                                    .background(HyperMint.copy(alpha = 0.7f))
-                                    .testTag("saved_trip_banner_timer")
-                            )
-                          }
-                        }
-                    }
-                }
             }
 
             // 3. Map Tool Controls — Horizontal Top-Right in Landscape, Vertical Right-Edge in Portrait
@@ -1753,7 +1618,22 @@ fun DriveMapScreen(
         }
     }
 
-    findsTrip?.let { trip -> TripFindsDialog(trip, useMetric) { findsTrip = null } }
+    session.lastSavedTrip?.let { trip ->
+        DriveCompleteDialog(
+            trip = trip,
+            useMetric = useMetric,
+            isDark = isDarkThemeActive,
+            onStats = {
+                viewModel.clearLastSavedTripNotice()
+                onInspectSavedTrip(trip)
+            },
+            onShare = {
+                shareTrip = trip
+                viewModel.clearLastSavedTripNotice()
+            },
+            onDismiss = viewModel::clearLastSavedTripNotice
+        )
+    }
 
     shareTrip?.let { trip ->
         com.kudari.app.ui.components.TripShareDialog(
