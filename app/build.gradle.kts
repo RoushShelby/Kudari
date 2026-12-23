@@ -84,7 +84,11 @@ android {
   // The map library comes twice, for Vulkan and for OpenGL ES. Compressed, that costs a few MB of
   // download instead of about 19.
   packaging {
-    jniLibs { useLegacyPackaging = true }
+    jniLibs {
+      useLegacyPackaging = true
+      // CI puts a patched copy in src/main/jniLibs, which comes before the one in MapLibre's package.
+      pickFirsts += "**/libmaplibre-opengl.so"
+    }
   }
   testOptions {
     unitTests {
