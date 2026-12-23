@@ -1,0 +1,328 @@
+diff --git a/src/mln/gl/context.cpp b/src/mln/gl/context.cpp
+index f30d62c..84534f8 100644
+--- a/src/mln/gl/context.cpp
++++ b/src/mln/gl/context.cpp
+@@ -28,6 +28,7 @@
+ 
+ #include <cstring>
+ #include <iterator>
++#include <string_view>
+ 
+ namespace mln {
+ namespace gl {
+@@ -94,6 +95,14 @@ std::string getExtensionList() {
+     return extensions;
+ }
+ 
++bool shouldDisableVertexArrays(std::string_view renderer) noexcept {
++    // Disable VAOs on Adreno 2xx/3xx/4xx to work around driver crashes in
++    // oxili_primitive_delete_vao_state / core_glDeleteVertexArraysOES.
++    return renderer.find("Adreno (TM) 2") != std::string_view::npos ||
++           renderer.find("Adreno (TM) 3") != std::string_view::npos ||
++           renderer.find("Adreno (TM) 4") != std::string_view::npos;
++}
++
+ // Currently renderBufferByteSize is only used when Tracy profiling is enabled
+ #ifdef MLN_TRACY_ENABLE
+ constexpr size_t renderBufferByteSize(const gfx::RenderbufferPixelType type, const Size size) noexcept {
+@@ -190,11 +199,17 @@ void Context::initializeExtensions(const std::function<gl::ProcAddress(const cha
+         };
+ 
+         static const std::string renderer = [] {
+-            std::string r = reinterpret_cast<const char*>(MBGL_CHECK_ERROR(glGetString(GL_RENDERER)));
++            const auto* str = reinterpret_cast<const char*>(MBGL_CHECK_ERROR(glGetString(GL_RENDERER)));
++            std::string r = str ? str : "";
+             Log::Info(Event::General, "GPU Identifier: " + r);
+             return r;
+         }();
+ 
++        if (shouldDisableVertexArrays(renderer)) {
++            disableVertexArrays = true;
++            Log::Info(Event::General, "Disabling VAO on GPU: " + renderer);
++        }
++
+         // Block ANGLE on Direct3D since the debugging extension is causing crashes
+         if (renderer.find("ANGLE") == std::string::npos || renderer.find("Direct3D") == std::string::npos) {
+             debugging = std::make_unique<extension::Debugging>(fn);
+@@ -310,6 +325,10 @@ UniqueTexture Context::createUniqueTexture(const Size& size,
+ VertexArray Context::createVertexArray() {
+     MLN_TRACE_FUNC();
+ 
++    if (!supportsVertexArrays()) {
++        return {UniqueVertexArrayState(&globalVertexArrayState, VertexArrayStateDeleter{false})};
++    }
++
+     VertexArrayID id = 0;
+     MBGL_CHECK_ERROR(glGenVertexArrays(1, &id));
+     // NOLINTNEXTLINE(performance-move-const-arg)
+@@ -485,7 +504,9 @@ void Context::resetState(gfx::DepthMode depthMode, gfx::ColorMode colorMode) {
+     MLN_TRACE_FUNC_GL();
+ 
+     // Reset GL state to a known state so the CustomLayer always has a clean slate.
+-    bindVertexArray = value::BindVertexArray::Default;
++    if (supportsVertexArrays()) {
++        bindVertexArray = value::BindVertexArray::Default;
++    }
+     setDepthMode(depthMode);
+     setStencilMode(gfx::StencilMode::disabled());
+     setColorMode(colorMode);
+@@ -800,7 +821,9 @@ void Context::performCleanup() {
+             texture[i] = 0;
+         }
+ 
+-        bindVertexArray = 0;
++        if (supportsVertexArrays()) {
++            bindVertexArray = 0;
++        }
+     }
+ #endif
+ 
+@@ -818,11 +841,17 @@ void Context::performCleanup() {
+     abandonedShaders.clear();
+ 
+     if (!abandonedBuffers.empty()) {
+-        for (const auto id : abandonedBuffers) {
+-            if (vertexBuffer == id) {
+-                vertexBuffer.setDirty();
+-            } else if (globalVertexArrayState.indexBuffer == id) {
+-                globalVertexArrayState.indexBuffer.setDirty();
++        if (!supportsVertexArrays()) {
++            vertexBuffer = 0;
++            globalVertexArrayState.indexBuffer = 0;
++            globalVertexArrayState.setDirty();
++        } else {
++            for (const auto id : abandonedBuffers) {
++                if (vertexBuffer == id) {
++                    vertexBuffer.setDirty();
++                } else if (globalVertexArrayState.indexBuffer == id) {
++                    globalVertexArrayState.indexBuffer.setDirty();
++                }
+             }
+         }
+         MBGL_CHECK_ERROR(glDeleteBuffers(int(abandonedBuffers.size()), abandonedBuffers.data()));
+diff --git a/src/mln/gl/context.hpp b/src/mln/gl/context.hpp
+index 2c23204..35b9346 100644
+--- a/src/mln/gl/context.hpp
++++ b/src/mln/gl/context.hpp
+@@ -113,6 +113,8 @@ public:
+     bool getCleanupOnDestruction() const { return cleanupOnDestruction; }
+     void setCleanupOnDestruction(bool cleanup) { cleanupOnDestruction = cleanup; }
+ 
++    bool supportsVertexArrays() const noexcept { return !disableVertexArrays; }
++
+     gfx::UniqueDrawableBuilder createDrawableBuilder(std::string name) override;
+     gfx::UniformBufferPtr createUniformBuffer(const void* data,
+                                               std::size_t size,
+@@ -163,6 +165,7 @@ public:
+ private:
+     RendererBackend& backend;
+     bool cleanupOnDestruction = true;
++    bool disableVertexArrays = false;
+ 
+     std::unique_ptr<extension::Debugging> debugging;
+     std::shared_ptr<gl::Fence> frameInFlightFence;
+diff --git a/src/mln/gl/drawable_gl.cpp b/src/mln/gl/drawable_gl.cpp
+index c111f3f..be1fcf3 100644
+--- a/src/mln/gl/drawable_gl.cpp
++++ b/src/mln/gl/drawable_gl.cpp
+@@ -13,6 +13,14 @@
+ namespace mln {
+ namespace gl {
+ 
++struct IndexBufferGL : public gfx::IndexBufferBase {
++    IndexBufferGL(std::unique_ptr<gfx::IndexBuffer>&& buffer_)
++        : buffer(std::move(buffer_)) {}
++    ~IndexBufferGL() override = default;
++
++    std::unique_ptr<mln::gfx::IndexBuffer> buffer;
++};
++
+ DrawableGL::DrawableGL(std::string name_)
+     : Drawable(std::move(name_)),
+       impl(std::make_unique<Impl>()) {}
+@@ -67,16 +75,34 @@ void DrawableGL::draw(PaintParameters& parameters) const {
+     impl->uniformBuffers.bind();
+     bindTextures();
+ 
+-    for (const auto& seg : impl->segments) {
+-        const auto& glSeg = static_cast<DrawSegmentGL&>(*seg);
+-        const auto& mlSeg = glSeg.getSegment();
+-        if (mlSeg.indexLength > 0 && glSeg.getVertexArray().isValid()) {
+-            context.bindVertexArray = glSeg.getVertexArray().getID();
+-            context.draw(glSeg.getMode(), mlSeg.indexOffset, mlSeg.indexLength);
++    if (context.supportsVertexArrays()) {
++        for (const auto& seg : impl->segments) {
++            const auto& glSeg = static_cast<DrawSegmentGL&>(*seg);
++            const auto& mlSeg = glSeg.getSegment();
++            if (mlSeg.indexLength > 0 && glSeg.getVertexArray().isValid()) {
++                context.bindVertexArray = glSeg.getVertexArray().getID();
++                context.draw(glSeg.getMode(), mlSeg.indexOffset, mlSeg.indexLength);
++            }
++        }
++        // Unbind the VAO so that future buffer commands outside Drawable do not change the current VAO state
++        context.bindVertexArray = value::BindVertexArray::Default;
++    } else if (impl->indexes && impl->indexes->getBuffer() && !impl->attributeBindings.empty()) {
++        const auto& indexBuffer = static_cast<const IndexBufferGL&>(*impl->indexes->getBuffer());
++        VertexArray globalVao({&context.globalVertexArrayState, VertexArrayStateDeleter{false}});
++        for (const auto& seg : impl->segments) {
++            const auto& glSeg = static_cast<const DrawSegmentGL&>(*seg);
++            const auto& mlSeg = glSeg.getSegment();
++            if (mlSeg.indexLength > 0) {
++                for (auto& binding : impl->attributeBindings) {
++                    if (binding) {
++                        binding->vertexOffset = static_cast<uint32_t>(mlSeg.vertexOffset);
++                    }
++                }
++                globalVao.bind(context, *indexBuffer.buffer, impl->attributeBindings);
++                context.draw(glSeg.getMode(), mlSeg.indexOffset, mlSeg.indexLength);
++            }
+         }
+     }
+-    // Unbind the VAO so that future buffer commands outside Drawable do not change the current VAO state
+-    context.bindVertexArray = value::BindVertexArray::Default;
+ 
+     unbindTextures();
+     impl->uniformBuffers.unbind();
+@@ -137,14 +163,6 @@ void DrawableGL::setVertexAttrId(const size_t id) {
+     impl->vertexAttrId = id;
+ }
+ 
+-struct IndexBufferGL : public gfx::IndexBufferBase {
+-    IndexBufferGL(std::unique_ptr<gfx::IndexBuffer>&& buffer_)
+-        : buffer(std::move(buffer_)) {}
+-    ~IndexBufferGL() override = default;
+-
+-    std::unique_ptr<mln::gfx::IndexBuffer> buffer;
+-};
+-
+ void DrawableGL::upload(gfx::UploadPass& uploadPass) {
+     if (isCustom) {
+         return;
+@@ -206,28 +224,30 @@ void DrawableGL::upload(gfx::UploadPass& uploadPass) {
+     }
+ 
+     // Bind a VAO for each group of vertexes described by a segment
+-    for (const auto& seg : impl->segments) {
+-        MLN_TRACE_ZONE(segment);
+-        auto& glSeg = static_cast<DrawSegmentGL&>(*seg);
+-        const auto& mlSeg = glSeg.getSegment();
+-
+-        if (mlSeg.indexLength == 0) {
+-            continue;
+-        }
++    if (glContext.supportsVertexArrays()) {
++        for (const auto& seg : impl->segments) {
++            MLN_TRACE_ZONE(segment);
++            auto& glSeg = static_cast<DrawSegmentGL&>(*seg);
++            const auto& mlSeg = glSeg.getSegment();
++
++            if (mlSeg.indexLength == 0) {
++                continue;
++            }
+ 
+-        for (auto& binding : impl->attributeBindings) {
+-            if (binding) {
+-                binding->vertexOffset = static_cast<uint32_t>(mlSeg.vertexOffset);
++            for (auto& binding : impl->attributeBindings) {
++                if (binding) {
++                    binding->vertexOffset = static_cast<uint32_t>(mlSeg.vertexOffset);
++                }
+             }
+-        }
+ 
+-        if (!glSeg.getVertexArray().isValid() && impl->indexes) {
+-            auto vertexArray = glContext.createVertexArray();
+-            const auto& indexBuffer = static_cast<IndexBufferGL&>(*impl->indexes->getBuffer());
+-            vertexArray.bind(glContext, *indexBuffer.buffer, impl->attributeBindings);
+-            assert(vertexArray.isValid());
+-            if (vertexArray.isValid()) {
+-                glSeg.setVertexArray(std::move(vertexArray));
++            if (!glSeg.getVertexArray().isValid() && impl->indexes) {
++                auto vertexArray = glContext.createVertexArray();
++                const auto& indexBuffer = static_cast<IndexBufferGL&>(*impl->indexes->getBuffer());
++                vertexArray.bind(glContext, *indexBuffer.buffer, impl->attributeBindings);
++                assert(vertexArray.isValid());
++                if (vertexArray.isValid()) {
++                    glSeg.setVertexArray(std::move(vertexArray));
++                }
+             }
+         }
+     }
+diff --git a/src/mln/gl/upload_pass.cpp b/src/mln/gl/upload_pass.cpp
+index d547371..a0c5c39 100644
+--- a/src/mln/gl/upload_pass.cpp
++++ b/src/mln/gl/upload_pass.cpp
+@@ -62,7 +62,9 @@ std::unique_ptr<gfx::IndexBufferResource> UploadPass::createIndexBufferResource(
+ 
+     // NOLINTNEXTLINE(performance-move-const-arg)
+     UniqueBuffer result{std::move(id), {commandEncoder.context}};
+-    commandEncoder.context.bindVertexArray = 0;
++    if (commandEncoder.context.supportsVertexArrays()) {
++        commandEncoder.context.bindVertexArray = 0;
++    }
+     commandEncoder.context.globalVertexArrayState.indexBuffer = result;
+     MBGL_CHECK_ERROR(glBufferData(GL_ELEMENT_ARRAY_BUFFER, size, data, Enum<gfx::BufferUsageType>::to(usage)));
+     if (glGetError()) {
+@@ -74,7 +76,9 @@ std::unique_ptr<gfx::IndexBufferResource> UploadPass::createIndexBufferResource(
+ void UploadPass::updateIndexBufferResource(gfx::IndexBufferResource& resource, const void* data, std::size_t size) {
+     // Be sure to unbind any existing vertex array object before binding the
+     // index buffer so that we don't mess up another VAO
+-    commandEncoder.context.bindVertexArray = 0;
++    if (commandEncoder.context.supportsVertexArrays()) {
++        commandEncoder.context.bindVertexArray = 0;
++    }
+     commandEncoder.context.globalVertexArrayState.indexBuffer = static_cast<gl::IndexBufferResource&>(resource).buffer;
+     MBGL_CHECK_ERROR(glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, size, data));
+ 
+diff --git a/src/mln/gl/vertex_array.cpp b/src/mln/gl/vertex_array.cpp
+index 5ff9e64..303db03 100644
+--- a/src/mln/gl/vertex_array.cpp
++++ b/src/mln/gl/vertex_array.cpp
+@@ -6,7 +6,10 @@ namespace mln {
+ namespace gl {
+ 
+ void VertexArray::bind(Context& context, const gfx::IndexBuffer& indexBuffer, const AttributeBindingArray& bindings) {
+-    context.bindVertexArray = state->vertexArray;
++    const bool useVao = context.supportsVertexArrays();
++    if (useVao) {
++        context.bindVertexArray = state->vertexArray;
++    }
+     state->indexBuffer = indexBuffer.getResource<gl::IndexBufferResource>().buffer;
+ 
+     state->bindings.reserve(bindings.size());
+@@ -17,8 +20,20 @@ void VertexArray::bind(Context& context, const gfx::IndexBuffer& indexBuffer, co
+             AttributeLocation loc = location;
+             state->bindings.emplace_back(context, std::move(loc));
+         }
++        if (!useVao && bindings[location]) {
++            state->bindings[location].setDirty();
++        }
+         state->bindings[location] = bindings[location];
+     }
++
++    if (!useVao) {
++        // NOLINTNEXTLINE(bugprone-too-small-loop-variable)
++        for (AttributeLocation location = static_cast<AttributeLocation>(bindings.size());
++             location < state->bindings.size();
++             ++location) {
++            state->bindings[location] = std::nullopt;
++        }
++    }
+ }
+ 
+ } // namespace gl
+diff --git a/src/mln/renderer/layers/render_location_indicator_layer.cpp b/src/mln/renderer/layers/render_location_indicator_layer.cpp
+index 2cd3257..3d6e1df 100644
+--- a/src/mln/renderer/layers/render_location_indicator_layer.cpp
++++ b/src/mln/renderer/layers/render_location_indicator_layer.cpp
+@@ -1030,7 +1030,9 @@ void RenderLocationIndicatorLayer::render(PaintParameters& paintParameters) {
+     }
+ 
+     // Reset GL state to a known state so the CustomLayer always has a clean slate.
+-    glContext.bindVertexArray = 0;
++    if (glContext.supportsVertexArrays()) {
++        glContext.bindVertexArray = 0;
++    }
+     glContext.setDepthMode(paintParameters.depthModeForSublayer(0, gfx::DepthMaskType::ReadOnly));
+     glContext.setStencilMode(gfx::StencilMode::disabled());
+     glContext.setColorMode(paintParameters.colorModeForRenderPass()); // this is gfx::ColorMode::alphaBlended()

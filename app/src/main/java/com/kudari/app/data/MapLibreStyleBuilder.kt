@@ -37,26 +37,34 @@ object MapLibreStyleBuilder {
     /** Lowest zoom at which the Rally map shows trees and fences. */
     const val RALLY_SCENERY_MIN_ZOOM = 15.0
 
+    /**
+     * An empty 3D layer right below the names, for old phones. On a Moto E4 (Adreno 308) names only showed
+     * while a 3D layer was on the map. MapLibre draws what is above a 3D layer without a depth test, and
+     * that test is the likely reason they vanished. The Rally map always has a 3D layer there.
+     */
+    const val NAMES_ON_TOP = "names-on-top"
+
     /** Layers shown only in 2D. */
     val flatBuildingLayers = listOf(LAYER_BUILDING_FLAT, LAYER_BUILDING_OUTLINE)
 
     /**
      * [accent] and [surface] are the app theme's primary and background colors; when given, the
      * map is tinted to match them (see [tintedWith]). 3D buildings only appear on styles that
-     * have them ([MapStyle.buildings3d]).
+     * have them ([MapStyle.buildings3d]). [oldGraphics] is for phones without Vulkan (see [NAMES_ON_TOP]).
      */
     fun build(
         mapStyle: MapStyle,
         isDarkTheme: Boolean,
         buildings3d: Boolean,
         accent: Color? = null,
-        surface: Color? = null
+        surface: Color? = null,
+        oldGraphics: Boolean = false
     ): String {
         val theme = resolveTheme(mapStyle, isDarkTheme, accent, surface)
         return when {
             theme == null -> satelliteStyle(mapStyle.tileUrlTemplate)
-            mapStyle == MapStyle.RALLY -> rallyStyle(theme)
-            else -> vectorStyle(theme, buildings3d && mapStyle.buildings3d)
+            mapStyle == MapStyle.RALLY -> rallyStyle(theme, oldGraphics)
+            else -> vectorStyle(theme, buildings3d && mapStyle.buildings3d, oldGraphics)
         }
     }
 
@@ -83,7 +91,7 @@ object MapLibreStyleBuilder {
 }
 """.trimIndent()
 
-    private fun vectorStyle(t: VectorMapTheme, buildings3d: Boolean): String {
+    private fun vectorStyle(t: VectorMapTheme, buildings3d: Boolean, oldGraphics: Boolean): String {
         val ground = hex(t.ground)
         val water = hex(t.water)
         val park = hex(t.park)
@@ -106,13 +114,18 @@ object MapLibreStyleBuilder {
         val midClasses = """["secondary","tertiary"]"""
         val majorClasses = """["primary","trunk"]"""
 
+        val emptyGeo = """{ "type": "geojson", "data": { "type": "FeatureCollection", "features": [] } }"""
+        val namesOnTopSource = if (oldGraphics) ", \"$NAMES_ON_TOP\": $emptyGeo" else ""
+        val namesOnTopLayer =
+            if (oldGraphics) """    { "id": "$NAMES_ON_TOP", "type": "fill-extrusion", "source": "$NAMES_ON_TOP" },""" else ""
+
         return """
 {
   "version": 8,
   "name": "Kudari",
   "glyphs": "$OPENFREEMAP_GLYPHS",
   "sources": {
-    "openmaptiles": { "type": "vector", "url": "$OPENFREEMAP_TILEJSON" }
+    "openmaptiles": { "type": "vector", "url": "$OPENFREEMAP_TILEJSON" }$namesOnTopSource
   },
   "layers": [
     { "id": "background", "type": "background", "paint": { "background-color": "$ground" } },
@@ -126,6 +139,7 @@ object MapLibreStyleBuilder {
       "paint": { "fill-color": "$water" } },
     { "id": "waterway", "type": "line", "source": "openmaptiles", "source-layer": "waterway",
       "paint": { "line-color": "$water", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.5, 16, 2.5] } },
+${borders(label)}
 
     { "id": "path", "type": "line", "source": "openmaptiles", "source-layer": "transportation", "minzoom": 14,
       "filter": ["==", ["get", "class"], "path"],
@@ -190,7 +204,7 @@ object MapLibreStyleBuilder {
 
     { "id": "poi-probe", "type": "circle", "source": "openmaptiles", "source-layer": "poi", "minzoom": 13,
       "paint": { "circle-radius": 0, "circle-opacity": 0 } },
-
+$namesOnTopLayer
     { "id": "road-label", "type": "symbol", "source": "openmaptiles", "source-layer": "transportation_name", "minzoom": 13,
       "filter": ["has", "name"],
       "layout": {
@@ -204,17 +218,7 @@ object MapLibreStyleBuilder {
         "symbol-spacing": 320
       },
       "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 2.0 } },
-    { "id": "place-label", "type": "symbol", "source": "openmaptiles", "source-layer": "place",
-      "filter": ["in", ["get", "class"], ["literal", ["city","town","village","suburb","neighbourhood","hamlet"]]],
-      "layout": {
-        "text-field": ["coalesce", ["get", "name:latin"], ["get", "name"]],
-        "text-font": ["Noto Sans Bold"],
-        "text-transform": "uppercase",
-        "text-letter-spacing": 0.1,
-        "text-size": ["match", ["get", "class"], "city", 15, "town", 13, 11],
-        "text-max-width": 8
-      },
-      "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6, "text-opacity": 0.85 } }
+${placeLabels(label, halo, 0.85, oldGraphics)}
   ]
 }
 """.trimIndent()
@@ -247,7 +251,7 @@ object MapLibreStyleBuilder {
      * parks and woods, and two GeoJSON layers the app fills at street zoom with 3D pines, fences,
      * guard rails and the finish-line arch. Textures are added by the app as style images.
      */
-    private fun rallyStyle(t: VectorMapTheme): String {
+    private fun rallyStyle(t: VectorMapTheme, oldGraphics: Boolean): String {
         val ground = hex(t.ground)
         val water = hex(t.water)
         val park = hex(t.park)
@@ -284,6 +288,7 @@ object MapLibreStyleBuilder {
       "paint": { "fill-color": "$water" } },
     { "id": "waterway", "type": "line", "source": "openmaptiles", "source-layer": "waterway",
       "paint": { "line-color": "$water", "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.5, 16, 2.5] } },
+${borders(label)}
 
     { "id": "path", "type": "line", "source": "openmaptiles", "source-layer": "transportation", "minzoom": 14,
       "filter": ["==", ["get", "class"], "path"],
@@ -341,20 +346,52 @@ object MapLibreStyleBuilder {
         "symbol-spacing": 360
       },
       "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6 } },
-    { "id": "place-label", "type": "symbol", "source": "openmaptiles", "source-layer": "place",
-      "filter": ["in", ["get", "class"], ["literal", ["city","town","village","suburb","neighbourhood","hamlet"]]],
-      "layout": {
-        "text-field": ["coalesce", ["get", "name:latin"], ["get", "name"]],
-        "text-font": ["Noto Sans Bold"],
-        "text-transform": "uppercase",
-        "text-letter-spacing": 0.1,
-        "text-size": ["match", ["get", "class"], "city", 15, "town", 13, 11],
-        "text-max-width": 8
-      },
-      "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6, "text-opacity": 0.9 } }
+${placeLabels(label, halo, 0.9, oldGraphics)}
   ]
 }
 """.trimIndent()
+    }
+
+    /** Faint country and state borders, for the zoomed-out map. They fade out before driving zooms. */
+    private fun borders(color: String): String {
+        fun layer(id: String, level: Int, opacity: Double, width: String) = """
+    { "id": "$id", "type": "line", "source": "openmaptiles", "source-layer": "boundary", "maxzoom": 11,
+      "filter": ["all", ["==", ["get", "admin_level"], $level], ["!=", ["get", "maritime"], 1]],
+      "layout": { "line-join": "round" },
+      "paint": { "line-color": "$color", "line-width": $width,
+                 "line-opacity": ["interpolate", ["linear"], ["zoom"], 9, $opacity, 11, 0] } },"""
+        return (layer("border-state", 4, 0.3, "0.8") + layer("border-country", 2, 0.5, "1.4")).removePrefix("\n")
+    }
+
+    /**
+     * Names of places, from neighborhoods up to countries as the map zooms out. The last layers get their
+     * room first. Each kind has its own layer with a size that only depends on the zoom, like the road
+     * names: with one layer that looked the size up per place, a Moto E4 showed road names but no cities.
+     * [oldGraphics] also lays them flat on the map in 3D, again like the road names.
+     */
+    private fun placeLabels(label: String, halo: String, opacity: Double, oldGraphics: Boolean): String {
+        val flat = if (oldGraphics) """"text-pitch-alignment": "map", "text-rotation-alignment": "viewport",""" else ""
+        val localName = """["coalesce", ["get", "name:latin"], ["get", "name"]]"""
+        val englishName = """["coalesce", ["get", "name:en"], ["get", "name:latin"], ["get", "name"]]"""
+        fun layer(id: String, classes: String, zooms: String, size: String, name: String = localName) = """
+    { "id": "$id", "type": "symbol", "source": "openmaptiles", "source-layer": "place", $zooms
+      "filter": ["in", ["get", "class"], ["literal", [$classes]]],
+      "layout": { $flat
+        "text-field": $name,
+        "text-font": ["Noto Sans Bold"],
+        "text-transform": "uppercase",
+        "text-letter-spacing": 0.1,
+        "text-size": ["interpolate", ["linear"], ["zoom"], $size],
+        "text-max-width": 8
+      },
+      "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6, "text-opacity": $opacity } }"""
+        return listOf(
+            layer("place-local", """"village","suburb","neighbourhood","hamlet"""", """"minzoom": 9,""", "9, 10, 16, 12"),
+            layer("place-town", """"town"""", """"minzoom": 6,""", "6, 11, 14, 14"),
+            layer("place-city", """"city"""", "", "3, 11, 8, 14, 14, 16"),
+            layer("place-state", """"state","province"""", """"minzoom": 3, "maxzoom": 8,""", "3, 10, 7, 14", englishName),
+            layer("place-country", """"country"""", """"maxzoom": 7,""", "2, 11, 6, 17", englishName)
+        ).joinToString(",").removePrefix("\n")
     }
 
     private fun lerpColor(a: Color, b: Color, t: Float): Color = Color(

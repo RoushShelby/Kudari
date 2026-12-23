@@ -54,6 +54,35 @@ class MapLibreStyleBuilderTest {
     }
 
     @Test
+    fun `names go from neighborhoods to countries as the map zooms out`() {
+        listOf(MapStyle.MODERN, MapStyle.RALLY).forEach { style ->
+            val all = layers(MapLibreStyleBuilder.build(style, true, buildings3d = false)).values
+                .filter { it.optString("source-layer") == "place" }
+            val classes = all.flatMap { layer ->
+                val listed = layer.getJSONArray("filter").getJSONArray(2).getJSONArray(1)
+                (0 until listed.length()).map { listed.getString(it) }
+            }
+            assertTrue(classes.containsAll(listOf("suburb", "town", "city", "state", "country")))
+            assertEquals("each kind of place is named once", classes.size, classes.toSet().size)
+            // A size looked up per place left the Moto E4 without city names.
+            assertTrue(layers(MapLibreStyleBuilder.build(style, true, buildings3d = false)).keys.containsAll(listOf("border-state", "border-country")))
+            all.forEach { assertEquals("interpolate", it.getJSONObject("layout").getJSONArray("text-size").getString(0)) }
+        }
+    }
+
+    @Test
+    fun `old phones get an empty 3D layer right below the names`() {
+        val old = JSONObject(MapLibreStyleBuilder.build(MapStyle.MODERN, true, buildings3d = false, oldGraphics = true))
+        val ids = old.getJSONArray("layers").let { all -> (0 until all.length()).map { all.getJSONObject(it).getString("id") } }
+        assertEquals(ids.indexOf("road-label") - 1, ids.indexOf(MapLibreStyleBuilder.NAMES_ON_TOP))
+        assertEquals("map", layers(old.toString())["place-city"]!!.getJSONObject("layout").getString("text-pitch-alignment"))
+        assertTrue(old.getJSONObject("sources").has(MapLibreStyleBuilder.NAMES_ON_TOP))
+
+        val new = layers(MapLibreStyleBuilder.build(MapStyle.MODERN, true, buildings3d = false))
+        assertEquals(null, new[MapLibreStyleBuilder.NAMES_ON_TOP])
+    }
+
+    @Test
     fun `modern style at night uses the dark navy ground when not tinted`() {
         val bg = layers(MapLibreStyleBuilder.build(MapStyle.MODERN, true, buildings3d = false))["background"]!!
         assertEquals("#0B0E14", bg.getJSONObject("paint").getString("background-color"))

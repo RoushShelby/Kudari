@@ -24,8 +24,29 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          # Keeps Gradle's downloads between runs, so a plugin site being down doesn't fail the build.
-          cache: 'gradle'
+
+      # Keeps Gradle's downloads between runs, so a plugin site being down doesn't fail the build. When a
+      # build file changes, it starts from the newest older cache instead of downloading everything again.
+      # The last key and the full paths match the caches that setup-java saved before this step existed.
+      - name: Keep Gradle's downloads between runs
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/.gradle/caches
+            /home/runner/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-
+            setup-java-Linux-x64-gradle-
+
+      # Robolectric downloads whole Android images here, outside Gradle's cache, and Maven Central
+      # sometimes refuses them (HTTP 429), which fails every test that needs one.
+      - name: Keep Robolectric's Android images between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
 
       # Google sign-in / Drive access is tied to the signing certificate's SHA-1, and Android only
       # installs an update signed with the same key. The key lives base64-encoded in the
@@ -76,6 +97,19 @@ jobs:
             app/lint-baseline.xml
           if-no-files-found: ignore
 
+      # MapLibre's OpenGL ES library with a fix for old Adreno chips, in place of the one in its package.
+      # Built once by build-maplibre.yml; third_party/maplibre explains why.
+      - name: Get the patched map library
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/maplibre"
+          gh release download maplibre-13.8.0-adreno --repo "$GITHUB_REPOSITORY" --pattern '*.so' --dir "$RUNNER_TEMP/maplibre"
+          (cd "$RUNNER_TEMP/maplibre" && sha256sum --check --strict "$GITHUB_WORKSPACE/third_party/maplibre/SHA256SUMS")
+          for abi in armeabi-v7a arm64-v8a; do
+            install -D -m 644 "$RUNNER_TEMP/maplibre/libmaplibre-opengl-$abi.so" "app/src/main/jniLibs/$abi/libmaplibre-opengl.so"
+          done
+
       # A pull request labelled "checks only" is compiled, tested, linted and shrunk, but no APK is
       # built or published. Take the label off to get a test APK from the next push.
       - name: Compile and shrink the release code (no APK)
@@ -94,6 +128,13 @@ jobs:
           STORE_PASSWORD: android
           KEY_PASSWORD: android
         run: ./gradlew assembleRelease bundleRelease
+
+      - name: Check that the APK has the patched map library
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'checks only') }}
+        run: |
+          for abi in armeabi-v7a arm64-v8a; do
+            unzip -p app/build/outputs/apk/release/app-release.apk "lib/$abi/libmaplibre-opengl.so" | grep -q "Disabling VAO on GPU"
+          done
 
       # Room writes the database schema during the build. A new or changed schema file must be committed,
       # so a database change can never ship without its migration being reviewable.

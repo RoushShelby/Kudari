@@ -9,7 +9,9 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import com.kudari.app.model.GeoPointData
 import com.google.android.gms.location.LocationCallback
@@ -17,9 +19,13 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -38,6 +44,73 @@ data class GForceSample(
     val magnitudeMs2: Double
 )
 
+/**
+ * Fixes straight from the phone's GPS, for when Google Play services can't deliver them. Before
+ * Android 11 the system calls all four methods and none has a default, so a lambda, which only has
+ * the first, crashes the app as soon as the GPS reports its status.
+ */
+internal class PhoneGpsListener(private val onFix: (Location) -> Unit) : LocationListener {
+    override fun onLocationChanged(location: Location) = onFix(location)
+    override fun onProviderEnabled(provider: String) = Unit
+    override fun onProviderDisabled(provider: String) = Unit
+
+    @Deprecated("Not called since Android 10")
+    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+}
+
+/**
+ * The phone's own location: GPS, and Wi-Fi or cell towers until GPS has a fix, which indoors can be
+ * never. A source that is switched off starts by itself when the driver turns location on.
+ */
+internal class PhoneLocationSource(
+    private val manager: LocationManager?,
+    private val onFix: (Location) -> Unit
+) {
+    private val listeners = mutableListOf<LocationListener>()
+    private var lastGpsMs: Long? = null
+
+    @SuppressLint("MissingPermission")
+    fun start() {
+        if (manager == null || listeners.isNotEmpty()) return
+        val available = manager.allProviders
+        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+            if (provider !in available) continue
+            val listener = PhoneGpsListener { onLocation(provider, it) }
+            try {
+                manager.requestLocationUpdates(provider, 1000L, 0f, listener, Looper.getMainLooper())
+                listeners += listener
+            } catch (e: Exception) {
+                // GPS needs the precise location permission, the network one doesn't.
+                Log.w("GpsTelemetry", "LocationManager $provider unavailable: ${e.message}")
+            }
+        }
+    }
+
+    fun stop() {
+        listeners.forEach { listener ->
+            try {
+                manager?.removeUpdates(listener)
+            } catch (_: Exception) {
+            }
+        }
+        listeners.clear()
+    }
+
+    private fun onLocation(provider: String, location: Location) {
+        val now = SystemClock.elapsedRealtime()
+        if (provider == LocationManager.GPS_PROVIDER) {
+            lastGpsMs = now
+        } else if (lastGpsMs?.let { now - it < GPS_FRESH_MS } == true) {
+            return // Much rougher than the GPS fix it would replace.
+        }
+        onFix(location)
+    }
+
+    private companion object {
+        const val GPS_FRESH_MS = 10_000L
+    }
+}
+
 open class GpsTelemetryManager(context: Context) {
     private val appContext = context.applicationContext
     private val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
@@ -54,7 +127,6 @@ open class GpsTelemetryManager(context: Context) {
             .setWaitForAccurateLocation(false)
             .build()
 
-        var fallbackListener: LocationListener? = null
         val locationManager = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
         fun emitLocation(location: Location) {
@@ -79,8 +151,21 @@ open class GpsTelemetryManager(context: Context) {
             )
         }
 
+        val phoneFixes = PhoneLocationSource(locationManager, ::emitLocation)
+        // Google's service can also accept the request and then never answer (old phones, outdated Play
+        // services), so its silence starts the phone's own location too.
+        val silence = launch(Dispatchers.Main.immediate) {
+            delay(GOOGLE_SILENCE_MS)
+            Log.w("GpsTelemetry", "No fix from FusedLocation yet, using LocationManager too")
+            phoneFixes.start()
+        }
+
         val fusedCallback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
+                if (result.locations.isNotEmpty()) {
+                    silence.cancel()
+                    phoneFixes.stop()
+                }
                 // Deliver every fix in the result (not just the last) so no samples are dropped.
                 result.locations.forEach { emitLocation(it) }
             }
@@ -93,30 +178,10 @@ open class GpsTelemetryManager(context: Context) {
             fusedClient.requestLocationUpdates(request, fusedCallback, Looper.getMainLooper())
                 .addOnFailureListener { e ->
                     Log.w("GpsTelemetry", "FusedLocation fallback to LocationManager: ${e.message}")
-                    if (locationManager != null && fallbackListener == null) {
-                        val listener = LocationListener { loc -> emitLocation(loc) }
-                        fallbackListener = listener
-                        try {
-                            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                                locationManager.requestLocationUpdates(
-                                    LocationManager.GPS_PROVIDER,
-                                    1000L,
-                                    0f,
-                                    listener,
-                                    Looper.getMainLooper()
-                                )
-                            } else if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                                locationManager.requestLocationUpdates(
-                                    LocationManager.NETWORK_PROVIDER,
-                                    1500L,
-                                    0f,
-                                    listener,
-                                    Looper.getMainLooper()
-                                )
-                            }
-                        } catch (sec: Exception) {
-                            Log.w("GpsTelemetry", "LocationManager unavailable: ${sec.message}")
-                        }
+                    // The driver may have left the map before the answer came.
+                    if (isActive) {
+                        silence.cancel()
+                        phoneFixes.start()
                     }
                 }
         } catch (e: SecurityException) {
@@ -126,16 +191,12 @@ open class GpsTelemetryManager(context: Context) {
         }
 
         awaitClose {
+            silence.cancel()
             try {
                 fusedClient.removeLocationUpdates(fusedCallback)
             } catch (_: Exception) {
             }
-            fallbackListener?.let { listener ->
-                try {
-                    locationManager?.removeUpdates(listener)
-                } catch (_: Exception) {
-                }
-            }
+            phoneFixes.stop()
         }
     }
 
@@ -234,6 +295,9 @@ open class GpsTelemetryManager(context: Context) {
     }
 
     companion object {
+        /** How long to wait for Google's location service before also asking the phone itself. */
+        private const val GOOGLE_SILENCE_MS = 6_000L
+
         fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
             val r = 6371000.0
             val dLat = Math.toRadians(lat2 - lat1)

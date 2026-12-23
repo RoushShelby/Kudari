@@ -1,0 +1,97 @@
+name: Build patched MapLibre
+
+# Builds the map library's OpenGL ES version with a fix for old Adreno chips: see third_party/maplibre.
+# It publishes each version once and then does nothing, so the checksums in the repository stay right.
+# To build again, change TAG.
+on:
+  pull_request:
+    paths:
+      - 'third_party/maplibre/**'
+      - '.github/workflows/build-maplibre.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TAG: maplibre-13.8.0-adreno
+  MAPLIBRE_TAG: android-v13.8.0
+  MAPLIBRE_COMMIT: d2a1ce968cb73340cf29426fe101f6f9363fe25d
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.look.outputs.needed }}
+    steps:
+      - id: look
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$TAG is already published."
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  library:
+    needs: check
+    if: needs.check.outputs.needed == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        abi: [armeabi-v7a, arm64-v8a]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Get MapLibre and apply the patch
+        run: |
+          git clone --quiet --depth 1 --branch "$MAPLIBRE_TAG" --recurse-submodules --shallow-submodules --jobs 8 \
+            https://github.com/maplibre/maplibre-native.git "$RUNNER_TEMP/maplibre"
+          cd "$RUNNER_TEMP/maplibre"
+          test "$(git rev-parse HEAD)" = "$MAPLIBRE_COMMIT"
+          git apply --verbose "$GITHUB_WORKSPACE/third_party/maplibre/no-vao-on-old-adreno.patch"
+
+      - name: Build the OpenGL ES library
+        env:
+          IS_LOCAL_DEVELOPMENT: false
+        run: |
+          cd "$RUNNER_TEMP/maplibre/platform/android"
+          npm install --ignore-scripts
+          ndk="$(sed -n 's/.*ndkVersion = "\(.*\)".*/\1/p' buildSrc/src/main/kotlin/Versions.kt)"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk" >/dev/null || true
+          test -d "$ANDROID_HOME/ndk/$ndk"
+          ./gradlew -Pmapbox.buildtype=release -Pmapbox.stl=c++_static -Pmaplibre.abis=${{ matrix.abi }} \
+            :MapLibreAndroid:assembleOpenglRelease
+          mkdir -p "$RUNNER_TEMP/out/aar"
+          unzip -q MapLibreAndroid/build/outputs/aar/MapLibreAndroid-opengl-release.aar -d "$RUNNER_TEMP/out/aar"
+          # The combined vulkan-opengl package that Kudari uses loads it by this name.
+          cp "$RUNNER_TEMP/out/aar/jni/${{ matrix.abi }}/libmaplibre.so" "$RUNNER_TEMP/out/libmaplibre-opengl-${{ matrix.abi }}.so"
+          grep -q "Disabling VAO on GPU" "$RUNNER_TEMP/out/libmaplibre-opengl-${{ matrix.abi }}.so"
+          ls -l "$RUNNER_TEMP/out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.abi }}
+          path: ${{ runner.temp }}/out/*.so
+          if-no-files-found: error
+
+  publish:
+    needs: library
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: |
+          sha256sum ./*.so | tee SHA256SUMS
+          gh release create "$TAG" ./*.so SHA256SUMS --repo "$GITHUB_REPOSITORY" --prerelease \
+            --target "${{ github.event.pull_request.head.sha || github.sha }}" \
+            --title "MapLibre 13.8.0 with a fix for old Adreno chips (build part, not an app)" \
+            --notes "Used by Kudari's builds. Not something to install. See third_party/maplibre in the repository."

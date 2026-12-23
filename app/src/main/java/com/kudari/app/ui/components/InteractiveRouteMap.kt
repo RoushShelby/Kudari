@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.ContextWrapper
 import android.view.WindowManager
 import android.graphics.Paint
@@ -1073,7 +1074,10 @@ private fun MapLibreBaseMap(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val threeDState = rememberUpdatedState(threeD)
+    // Raised buildings are the slowest part of the map. Old phones get them flat in the tilted view.
+    val oldGraphics = remember { !hasVulkan(context) }
+    val raisedBuildings = threeD && mapStyle.buildings3d && !oldGraphics
+    val raisedBuildingsState = rememberUpdatedState(raisedBuildings)
     var loadedStyleKey by remember { mutableStateOf<String?>(null) }
     var mapReady by remember { mutableStateOf(false) }
 
@@ -1163,7 +1167,7 @@ private fun MapLibreBaseMap(
         val map = bridge.map ?: return@LaunchedEffect
         if (loadedStyleKey == styleKey) return@LaunchedEffect
         loadedStyleKey = styleKey
-        val json = MapLibreStyleBuilder.build(mapStyle, isDarkTheme, threeDState.value, accent, surface)
+        val json = MapLibreStyleBuilder.build(mapStyle, isDarkTheme, raisedBuildingsState.value, accent, surface, oldGraphics)
         var builder = Style.Builder().fromJson(json)
         if (mapStyle == MapStyle.RALLY) {
             builder = builder
@@ -1171,14 +1175,14 @@ private fun MapLibreBaseMap(
                 .withImage(MapLibreStyleBuilder.IMAGE_RALLY_GRASS, RallyTextures.grass(isDarkTheme))
         }
         map.setStyle(builder) { style ->
-            applyBuildingMode(style, threeDState.value && mapStyle.buildings3d)
+            applyBuildingMode(style, raisedBuildingsState.value)
             bridge.styleVersion += 1
         }
     }
 
-    LaunchedEffect(mapReady, threeD) {
+    LaunchedEffect(mapReady, raisedBuildings) {
         val style = bridge.map?.style ?: return@LaunchedEffect
-        if (style.isFullyLoaded) applyBuildingMode(style, threeD && mapStyle.buildings3d)
+        if (style.isFullyLoaded) applyBuildingMode(style, raisedBuildings)
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)
@@ -1217,9 +1221,16 @@ private fun queryTilePois(bridge: MapLibreCameraBridge): List<MapPoiItem> {
     }
 }
 
-private fun applyBuildingMode(style: Style, threeD: Boolean) {
-    val flat = if (threeD) Property.NONE else Property.VISIBLE
-    val extruded = if (threeD) Property.VISIBLE else Property.NONE
+/** Phones without Vulkan are old ones: the map draws with OpenGL ES and raised buildings make it lag. */
+internal fun hasVulkan(context: Context): Boolean =
+    context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_1_0_3)
+
+/** The version MapLibre asks for before it draws with Vulkan instead of OpenGL ES. */
+private const val VULKAN_1_0_3 = 0x400003
+
+private fun applyBuildingMode(style: Style, raised: Boolean) {
+    val flat = if (raised) Property.NONE else Property.VISIBLE
+    val extruded = if (raised) Property.VISIBLE else Property.NONE
     MapLibreStyleBuilder.flatBuildingLayers.forEach { id ->
         style.getLayer(id)?.setProperties(PropertyFactory.visibility(flat))
     }
