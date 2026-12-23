@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
@@ -169,13 +170,18 @@ class TutorialTest {
         compose.setContent {
             CompositionLocalProvider(LocalUiStyle provides AppUiStyle.MINIMAL) { TutorialPictureView(TutorialPicture.LEVEL) }
         }
-        compose.onNodeWithText("0 / 500 XP").assertExists()
+        fun xp() = compose.onNodeWithText(" / 500 XP", substring = true).fetchSemanticsNode()
+            .config[SemanticsProperties.Text].first().text.substringBefore(" /").toInt()
+        assertEquals(0, xp())
         compose.onNodeWithTag("tutorial_add_drive").performClick()
-        compose.mainClock.advanceTimeBy(700)
-        compose.onNodeWithText("0 / 500 XP").assertDoesNotExist()
-        compose.onNodeWithText("400 / 500 XP").assertDoesNotExist()
-        compose.mainClock.advanceTimeBy(1_500)
-        compose.onNodeWithText("400 / 500 XP").assertExists()
+        // Reading the number also lets the tap through, so every step looks at it.
+        val seen = List(25) {
+            compose.mainClock.advanceTimeBy(100)
+            xp()
+        }
+        assertEquals(seen.sorted(), seen)
+        assertEquals(400, seen.last())
+        assertTrue("$seen", seen.toSet().size > 5)
     }
 
     @Test fun picturesThatSaySoCanBePlayedWith() {
