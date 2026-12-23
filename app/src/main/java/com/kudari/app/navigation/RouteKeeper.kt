@@ -93,7 +93,7 @@ object RouteKeeper {
             distanceMeters = leftMeters,
             durationSeconds = (route.durationSeconds * share).toLong(),
             // A turn just being made stays until the car is through it.
-            maneuvers = route.maneuvers
+            maneuvers = RouteProgressTracker.snappedToRoute(points, route.maneuvers)
                 .filter { it.distanceFromStartMeters > alongMeters - 10.0 }
                 .map { it.copy(distanceFromStartMeters = it.distanceFromStartMeters - alongMeters) }
         )

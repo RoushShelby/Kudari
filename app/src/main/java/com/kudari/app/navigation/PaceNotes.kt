@@ -343,7 +343,8 @@ class RouteProgressTracker(
     val totalMeters: Double
     private var lastIndex = 0
     private val gradedNotes: List<Pair<RouteManeuver, PaceNote>> = run {
-        val router = maneuvers.mapNotNull { m -> PaceNoteGrader.grade(m)?.let { m to it } }
+        // The router's distances are placed on the line itself, so the countdown ends at the turn.
+        val router = snappedToRoute(routePoints, maneuvers).mapNotNull { m -> PaceNoteGrader.grade(m)?.let { m to it } }
         if (!stageCorners) {
             router
         } else {
@@ -393,7 +394,25 @@ class RouteProgressTracker(
             ?.first
     }
 
-    data class Match(val alongMeters: Double, val offsetMeters: Double, val segmentIndex: Int)
+    data class Match(
+        val alongMeters: Double,
+        val offsetMeters: Double,
+        val segmentIndex: Int,
+        /** Which way the route runs here, in degrees. */
+        val routeBearingDeg: Double = 0.0
+    )
+
+    /**
+     * True when the car at [point] has clearly left the route: far from it, or some way from it and
+     * driving in another direction, as right after turning off it.
+     */
+    fun hasLeft(match: Match, point: GeoPointData, accuracyMeters: Float): Boolean {
+        val farMeters = maxOf(45.0, accuracyMeters * 1.5 + 15.0)
+        if (match.offsetMeters > farMeters) return point.speedMph >= 4.0
+        if (point.speedMph < 8.0 || point.bearing <= 0f) return false
+        val turn = abs(((point.bearing - match.routeBearingDeg) % 360.0 + 540.0) % 360.0 - 180.0)
+        return match.offsetMeters > maxOf(15.0, accuracyMeters.toDouble()) && turn > 60.0
+    }
 
     fun match(lat: Double, lng: Double): Match? {
         if (routePoints.size < 2) return null
@@ -432,7 +451,11 @@ class RouteProgressTracker(
                 bestAlong = cumulative[i] + t * (cumulative[i + 1] - cumulative[i])
             }
         }
-        return if (bestIdx >= 0) Match(bestAlong, bestDist, bestIdx) else null
+        if (bestIdx < 0) return null
+        val a = routePoints[bestIdx]
+        val b = routePoints[bestIdx + 1]
+        val bearing = Math.toDegrees(kotlin.math.atan2((b.lng - a.lng) * mPerLng, (b.lat - a.lat) * mPerLat))
+        return Match(bestAlong, bestDist, bestIdx, (bearing + 360.0) % 360.0)
     }
 
     fun guidanceAt(alongMeters: Double, offRoute: Boolean): PaceNoteGuidance? {
@@ -480,9 +503,36 @@ class RouteProgressTracker(
         return GeoPointData(lat = a.lat + (b.lat - a.lat) * t, lng = a.lng + (b.lng - a.lng) * t)
     }
 
-    private companion object {
+    companion object {
+        /**
+         * [maneuvers] with their distances measured along [points]. Routers measure a little
+         * differently, and over a long route that adds up to a turn that is called late or stays up
+         * after it is made. One that isn't found on the line keeps the router's distance.
+         */
+        fun snappedToRoute(points: List<GeoPointData>, maneuvers: List<RouteManeuver>): List<RouteManeuver> {
+            if (points.size < 2 || maneuvers.isEmpty()) return maneuvers
+            val along = DoubleArray(points.size)
+            for (i in 1 until points.size) {
+                along[i] = along[i - 1] + GpsTelemetryManager.haversineMeters(points[i - 1].lat, points[i - 1].lng, points[i].lat, points[i].lng)
+            }
+            return maneuvers.map { m ->
+                val slack = 60.0 + m.distanceFromStartMeters * 0.02
+                var best = -1
+                var bestOff = 15.0
+                for (i in points.indices) {
+                    if (abs(along[i] - m.distanceFromStartMeters) > slack) continue
+                    val off = GpsTelemetryManager.haversineMeters(points[i].lat, points[i].lng, m.lat, m.lng)
+                    if (off < bestOff) {
+                        bestOff = off
+                        best = i
+                    }
+                }
+                if (best < 0) m else m.copy(distanceFromStartMeters = along[best])
+            }
+        }
+
         /** Real corners, where "at the light" helps: not lane choices, exits, roundabouts or the finish. */
-        val TURN_GRADES = setOf(
+        private val TURN_GRADES = setOf(
             PaceNoteGrade.SIX, PaceNoteGrade.FIVE, PaceNoteGrade.FOUR, PaceNoteGrade.THREE, PaceNoteGrade.TWO,
             PaceNoteGrade.ONE, PaceNoteGrade.SQUARE, PaceNoteGrade.HAIRPIN
         )

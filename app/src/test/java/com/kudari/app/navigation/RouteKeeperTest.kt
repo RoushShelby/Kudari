@@ -41,7 +41,7 @@ class RouteKeeperTest {
     @Test fun aDifferentAnswerDoesNotChangeTheDirections() {
         val kept = RouteKeeper.afterRefresh(current, 2_224.0, 3_336.0, listOf(otherWay(400)), driverChose = false)!!
         assertEquals("followed", kept[0].id)
-        assertEquals(turnAt - 2_224.0, kept[0].maneuvers.single().distanceFromStartMeters, 0.01)
+        assertEquals(turnAt - 2_224.0, kept[0].maneuvers.single().distanceFromStartMeters, 1.0)
         // The new idea is still on offer.
         assertEquals(2, kept.size)
         assertFalse(kept[1].recommended)
@@ -87,5 +87,27 @@ class RouteKeeperTest {
         heading.onFix(here.copy(speedMph = 0.0, bearing = 200f))
         assertEquals(88, heading.near(here))
         assertNull(heading.near(GeoPointData(30.001, -97.0)))
+    }
+
+    @Test fun theCountdownEndsAtTheTurnWhenTheRouterMeasuresDifferently() {
+        // The router put the turn 60 m too far along; the line has it at 5,560 m.
+        val tracker = RouteProgressTracker(points, listOf(turn(5_620.0)))
+        assertEquals(60.0, tracker.guidanceAt(5_500.0, false)!!.distanceToTurnMeters, 2.0)
+        assertNull(tracker.guidanceAt(5_580.0, false))
+        val kept = RouteKeeper.remainingOf(current.copy(maneuvers = listOf(turn(5_620.0))), 3_000.0)!!
+        assertEquals(2_560.0, kept.maneuvers.single().distanceFromStartMeters, 2.0)
+    }
+
+    @Test fun turningOffTheRouteIsNoticedBeforeTheCarIsFarAway() {
+        val tracker = RouteProgressTracker(points, listOf(turn(turnAt)))
+        // 25 m west of the northbound road.
+        val beside = GeoPointData(30.0205, -97.00026, speedMph = 20.0, bearing = 270f)
+        val match = tracker.match(beside.lat, beside.lng)!!
+        assertEquals(0.0, match.routeBearingDeg, 0.5)
+        assertTrue(tracker.hasLeft(match, beside, 5f))
+        // Same spot, still driving north: GPS drift.
+        assertFalse(tracker.hasLeft(match, beside.copy(bearing = 355f), 5f))
+        // Stopped, the direction says nothing.
+        assertFalse(tracker.hasLeft(match, beside.copy(speedMph = 0.0), 5f))
     }
 }

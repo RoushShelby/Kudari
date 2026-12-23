@@ -1264,10 +1264,8 @@ class KudariViewModel(
         val tracker = routeTracker ?: return
         val match = tracker.match(point.lat, point.lng) ?: return
 
-        val offThreshold = maxOf(45.0, accuracyMeters * 1.5 + 15.0)
-        val clearlyOff = match.offsetMeters > offThreshold && point.speedMph >= 4.0
         offRouteTicks = when {
-            clearlyOff -> offRouteTicks + 1
+            tracker.hasLeft(match, point, accuracyMeters) -> offRouteTicks + 1
             match.offsetMeters < 25.0 -> 0
             else -> offRouteTicks
         }
@@ -2400,9 +2398,12 @@ class KudariViewModel(
         }
 
         // Live crashes and jams near both ends of the trip feed the ETA, not just the map.
-        val liveIncidents = routeLiveIncidents(origin, dest.lat, dest.lng)
+        // Off the route, new directions come first: the traffic lookups took several seconds, with
+        // the old turn still on screen. The alerts already known count, and the next minute's
+        // refresh brings the rest.
+        val liveIncidents = if (isReroute) liveIncidentMarkers else routeLiveIncidents(origin, dest.lat, dest.lng)
         val destKey = String.format(Locale.US, "%.4f_%.4f_%b", dest.lat, dest.lng, stateNow.preferences.avoidTolls)
-        val fetchLiveTimes = liveTrafficTimeService.shouldFetch(destKey, force = !silent || isReroute)
+        val fetchLiveTimes = !isReroute && liveTrafficTimeService.shouldFetch(destKey, force = !silent)
         if (fetchLiveTimes) liveTrafficTimeService.markFetched(destKey)
 
         val result = trafficService.fetchBestRoutes(

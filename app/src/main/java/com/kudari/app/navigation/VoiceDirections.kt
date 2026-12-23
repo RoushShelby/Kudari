@@ -48,6 +48,8 @@ enum class VoiceMode(val label: String, val description: String) {
  *     When another road or entrance on the same side comes first, the call gives the distance
  *     ("In 500 feet, turn right onto Main Street") and "Turn right onto Main Street" follows once
  *     the car is past it, so it can't be taken for the wrong one.
+ *     On faster roads the call comes hundreds of feet early, so it gives the distance as well, and
+ *     the turn is said once more a few seconds before the corner.
  *     A turn first announced this late, just after another one, gets its distance too.
  * A turn made at a traffic light or stop sign says so: "At the light, turn left onto Main Street."
  * Spoken distances are rounded to the usual steps (500 feet, a quarter mile, half a mile, 1 mile,
@@ -59,6 +61,8 @@ class VoicePromptPlanner {
     private var currentKey: String? = null
     /** Highest call stage spoken for the current corner: -1 none, 0 = 2 mi, 1 = half a mile, 2 = 500 ft. */
     private var spokenStage = -1
+    /** The turn call for the current corner gave a distance, so the turn is said again at the corner. */
+    private var distanceSaid = false
     private var wasOffRoute = false
     /** Speed the call points are worked out from: see [approachSpeed]. */
     private var approachMph = 0.0
@@ -118,12 +122,15 @@ class VoicePromptPlanner {
         if (key != currentKey) {
             currentKey = key
             spokenStage = -1
+            distanceSaid = false
         }
 
         val dist = guidance.distanceToTurnMeters
         val calls = callStages(useMetric, approach, timing, rally, arriving = guidance.note.grade == PaceNoteGrade.FINISH)
         // Passed before the turn call is due, another road needs no extra call.
-        val confirm = if (rally) null else confirmPoint(guidance, approach)?.takeIf { it < calls.last().second }
+        val confirm = if (rally) null else confirmPoint(guidance, approach)
+            ?.takeIf { it < calls.last().second }
+            ?: if (distanceSaid) maxOf(speedMph * MPH_TO_MS * AT_TURN_SECONDS, AT_TURN_MIN_METERS) else null
         val stages = if (confirm == null) calls else calls + (CONFIRM_LEVEL to confirm)
         // Deepest call point already reached; earlier ones that were skipped stay unsaid.
         val reached = stages.lastOrNull { dist <= it.second } ?: return null
@@ -147,11 +154,13 @@ class VoicePromptPlanner {
             // With another place to turn the same way still ahead, it needs one after all, worked
             // out for where the car will be when the words are heard.
             val wrongTurnFirst = guidance.otherTurnsBeforeMeters.any { it < dist - PASSED_METERS }
-            val heardAt = (dist - approach * MPH_TO_MS * SPEECH_DELAY_SECONDS).coerceAtLeast(30.0)
+            val heardAt = (dist - speedMph * MPH_TO_MS * SPEECH_DELAY_SECONDS).coerceAtLeast(30.0)
             // A turn right after another one was never announced with a distance. Said alone, "turn
             // right" would sound like right here, even when it is still a short street away.
-            val sayDistance = wrongTurnFirst || (firstMention && dist > CLOSE_METERS)
+            // On a fast road the call comes hundreds of feet early, so it says how many.
+            val sayDistance = wrongTurnFirst || heardAt > TURN_NOW_METERS || (firstMention && dist > CLOSE_METERS)
             val arriving = guidance.note.grade == PaceNoteGrade.FINISH
+            distanceSaid = last && level != CONFIRM_LEVEL && heardAt > TURN_NOW_METERS && !arriving
             modernCall(guidance, if (!last) dist else heardAt.takeIf { sayDistance && !arriving }, useMetric, finalCall = last)
         }
         // A reroute that lands on the same corner must not read the same call twice in a row.
@@ -175,6 +184,11 @@ class VoicePromptPlanner {
         private const val MPH_TO_MS = 0.44704
         /** Nearer than this (about 150 feet), a turn is simply "turn right". */
         private const val CLOSE_METERS = 45.0
+        /** Farther than this (about 350 feet) when the words are heard, "turn right" alone sounds too early. */
+        private const val TURN_NOW_METERS = 105.0
+        /** Driving time left when the turn is said again at the corner on a fast road. */
+        private const val AT_TURN_SECONDS = 4.5
+        private const val AT_TURN_MIN_METERS = 40.0
         private const val NEARLY_DUE = 1.25
         /** Allowance for GPS lagging behind the car. */
         private const val PASSED_METERS = 5.0
