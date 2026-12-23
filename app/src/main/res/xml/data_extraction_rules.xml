@@ -19,5 +19,7 @@
         <exclude domain="file" path="garage/" />
         <exclude domain="sharedpref" path="kudari_garage.xml" />
         <exclude domain="sharedpref" path="kudari_car_start.xml" />
+        <!-- Whole drives from a Drive backup that this version could not read. -->
+        <exclude domain="file" path="drive-backup-unreadable-trips.json" />
     </cloud-backup>
 </data-extraction-rules>

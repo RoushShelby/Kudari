@@ -48,7 +48,7 @@ import kotlin.coroutines.resume
  * - OSRM multi-alternative driving route computation + live crowdsourced incident corridor scoring
  * - Public crowdsourced road markers (speed limits live in the speedlimit package)
  */
-class TrafficAndRoutingService(
+open class TrafficAndRoutingService(
     private val appContext: Context? = null
 ) {
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -1296,7 +1296,7 @@ class TrafficAndRoutingService(
     private val routing = OsrmRoutingProvider(client)
 
     /** Best routes from origin to destination; see [OsrmRoutingProvider]. */
-    suspend fun fetchBestRoutes(
+    open suspend fun fetchBestRoutes(
         originLat: Double,
         originLng: Double,
         destLat: Double,
@@ -1317,7 +1317,7 @@ class TrafficAndRoutingService(
      * Pulls public crowdsourced OpenStreetMap Overpass markers around the driver:
      * speed cameras, road construction/closures, road hazards, and police enforcement zones.
      */
-    suspend fun fetchNearbyOsmMarkers(lat: Double, lng: Double): Result<List<OsmRoadMarker>> =
+    open suspend fun fetchNearbyOsmMarkers(lat: Double, lng: Double): Result<List<OsmRoadMarker>> =
         withContext(Dispatchers.IO) {
             val cellKey = String.format(Locale.US, "%.2f_%.2f", lat, lng)
             osmMarkersCache[cellKey]?.let { return@withContext Result.success(it) }
@@ -1418,7 +1418,7 @@ class TrafficAndRoutingService(
     /** Cached places for the cell at [lat],[lng], or null when it hasn't been fetched yet. */
     fun cachedPois(lat: Double, lng: Double): List<MapPoiItem>? = nearbyPoisCache[poiCellKey(lat, lng)]
 
-    suspend fun fetchNearbyMapPois(lat: Double, lng: Double): Result<List<MapPoiItem>> =
+    open suspend fun fetchNearbyMapPois(lat: Double, lng: Double): Result<List<MapPoiItem>> =
         withContext(Dispatchers.IO) {
             val cellKey = poiCellKey(lat, lng)
             nearbyPoisCache[cellKey]?.let { return@withContext Result.success(it) }

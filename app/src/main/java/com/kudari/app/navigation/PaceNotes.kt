@@ -342,6 +342,7 @@ class RouteProgressTracker(
     private val cumulative = DoubleArray(routePoints.size)
     val totalMeters: Double
     private var lastIndex = 0
+    private var lastAlong: Double? = null
     private val gradedNotes: List<Pair<RouteManeuver, PaceNote>> = run {
         // The router's distances are placed on the line itself, so the countdown ends at the turn.
         val router = snappedToRoute(routePoints, maneuvers).mapNotNull { m -> PaceNoteGrader.grade(m)?.let { m to it } }
@@ -404,32 +405,47 @@ class RouteProgressTracker(
 
     /**
      * True when the car at [point] has clearly left the route: far from it, or some way from it and
-     * driving in another direction, as right after turning off it.
+     * driving in another direction, as right after turning off it, or on it but going back the
+     * way it came.
      */
     fun hasLeft(match: Match, point: GeoPointData, accuracyMeters: Float): Boolean {
         val farMeters = maxOf(45.0, accuracyMeters * 1.5 + 15.0)
         if (match.offsetMeters > farMeters) return point.speedMph >= 4.0
         if (point.speedMph < 8.0 || point.bearing <= 0f) return false
-        val turn = abs(((point.bearing - match.routeBearingDeg) % 360.0 + 540.0) % 360.0 - 180.0)
+        val turn = degreesApart(point.bearing.toDouble(), match.routeBearingDeg)
+        if (point.speedMph >= WRONG_WAY_MPH && turn > WRONG_WAY_DEGREES) return true
         return match.offsetMeters > maxOf(15.0, accuracyMeters.toDouble()) && turn > 60.0
     }
 
-    fun match(lat: Double, lng: Double): Match? {
+    /**
+     * Where on the route the car at [point] is. A route can pass the same place twice, such as out
+     * and back on one road or on both sides of a divided one, so of the pieces nearby the one that
+     * runs the car's way and carries on from the last match wins.
+     */
+    fun match(point: GeoPointData): Match? =
+        match(point.lat, point.lng, point.bearing.toDouble().takeIf { point.speedMph >= HEADING_MIN_MPH && it > 0.0 })
+
+    fun match(lat: Double, lng: Double, headingDeg: Double? = null): Match? {
         if (routePoints.size < 2) return null
         val window = 400
-        var best = locateBest(lat, lng, (lastIndex - 40).coerceAtLeast(0), (lastIndex + window).coerceAtMost(routePoints.lastIndex))
+        var best = locateBest(lat, lng, headingDeg, (lastIndex - 40).coerceAtLeast(0), (lastIndex + window).coerceAtMost(routePoints.lastIndex))
         if (best == null || best.offsetMeters > 60.0) {
             // Lost the local window (GPS jump, reroute, tunnel): search the whole route.
-            val global = locateBest(lat, lng, 0, routePoints.lastIndex)
+            val global = locateBest(lat, lng, headingDeg, 0, routePoints.lastIndex)
             if (global != null && (best == null || global.offsetMeters < best.offsetMeters)) best = global
         }
-        if (best != null) lastIndex = best.segmentIndex
+        if (best != null) {
+            lastIndex = best.segmentIndex
+            lastAlong = best.alongMeters
+        }
         return best
     }
 
-    private fun locateBest(lat: Double, lng: Double, from: Int, to: Int): Match? {
+    private fun locateBest(lat: Double, lng: Double, headingDeg: Double?, from: Int, to: Int): Match? {
         val mPerLat = 111_320.0
         val mPerLng = (111_320.0 * cos(Math.toRadians(lat))).coerceAtLeast(1.0)
+        val last = lastAlong
+        var bestCost = Double.MAX_VALUE
         var bestDist = Double.MAX_VALUE
         var bestAlong = 0.0
         var bestIdx = -1
@@ -445,10 +461,18 @@ class RouteProgressTracker(
             val lenSq = dx * dx + dy * dy
             val t = if (lenSq > 1e-6) ((-ax * dx - ay * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
             val d = hypot(ax + t * dx, ay + t * dy)
-            if (d < bestDist) {
+            if (d >= bestCost) continue
+            val along = cumulative[i] + t * (cumulative[i + 1] - cumulative[i])
+            var cost = d
+            if (headingDeg != null && lenSq > 1e-6 &&
+                degreesApart(headingDeg, Math.toDegrees(kotlin.math.atan2(dx, dy))) > OPPOSITE_DEGREES
+            ) cost += OPPOSITE_COST_METERS
+            if (last != null && abs(along - last) > FAR_ALONG_METERS) cost += FAR_ALONG_COST_METERS
+            if (cost < bestCost) {
+                bestCost = cost
                 bestDist = d
                 bestIdx = i
-                bestAlong = cumulative[i] + t * (cumulative[i + 1] - cumulative[i])
+                bestAlong = along
             }
         }
         if (bestIdx < 0) return null
@@ -504,6 +528,22 @@ class RouteProgressTracker(
     }
 
     companion object {
+        /** Slower than this the GPS direction is noise. */
+        private const val HEADING_MIN_MPH = 8.0
+        /** Pieces of the route running more than this away from the car's direction go the other way... */
+        private const val OPPOSITE_DEGREES = 120.0
+        /** ...and only count when nothing running the car's way is about this much further off. */
+        private const val OPPOSITE_COST_METERS = 30.0
+        /** The car can't have moved this far along the route since the last fix a second ago... */
+        private const val FAR_ALONG_METERS = 300.0
+        /** ...so such a piece has to be clearly closer. */
+        private const val FAR_ALONG_COST_METERS = 15.0
+        /** On the route but driving back along it, after a U-turn. */
+        private const val WRONG_WAY_MPH = 15.0
+        private const val WRONG_WAY_DEGREES = 150.0
+
+        private fun degreesApart(a: Double, b: Double): Double = abs(((a - b) % 360.0 + 540.0) % 360.0 - 180.0)
+
         /**
          * [maneuvers] with their distances measured along [points]. Routers measure a little
          * differently, and over a long route that adds up to a turn that is called late or stays up

@@ -15,6 +15,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -352,8 +353,18 @@ private fun KudariShell(
     val session by viewModel.session.collectAsStateWithLifecycle()
     val tripsState by viewModel.tripsState.collectAsStateWithLifecycle()
 
-    var activeTab by remember { mutableStateOf(DriveTab.DRIVE) }
-    var selectedTrip by remember { mutableStateOf<DriveTrip?>(null) }
+    // Both survive turning the phone, so nobody is thrown back to the map in the middle of something.
+    var activeTab by rememberSaveable { mutableStateOf(DriveTab.DRIVE) }
+    var selectedTripId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickedTrip by remember { mutableStateOf<DriveTrip?>(null) }
+    val selectedTrip = selectedTripId?.let { id ->
+        pickedTrip?.takeIf { it.id == id }
+            ?: (tripsState as? com.kudari.app.ui.viewmodel.UiState.Success)?.data?.firstOrNull { it.id == id }
+    }
+    val selectTrip: (DriveTrip?) -> Unit = { trip ->
+        pickedTrip = trip
+        selectedTripId = trip?.id
+    }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -374,7 +385,12 @@ private fun KudariShell(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        viewModel.onAccountShown()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            // Gone while the screen lives on: the driver signed in or out.
+            if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.DESTROYED) viewModel.onAccountLeft()
+        }
     }
 
     // Ask for location only after first-run setup has explained what it is used for.
@@ -409,6 +425,16 @@ private fun KudariShell(
     // GPS and the drive tick running while it is off.
     val driveActive = session.recordingState != RecordingState.IDLE
     val hostView = LocalView.current
+    // Before Android 12, Back closes the app for good and the drive with it. Screens and dialogs on
+    // top handle Back themselves.
+    BackHandler(enabled = driveActive) {
+        if (activeTab != DriveTab.DRIVE) {
+            selectTrip(null)
+            activeTab = DriveTab.DRIVE
+        } else {
+            (context as? ComponentActivity)?.moveTaskToBack(true)
+        }
+    }
     // One owner for keeping the screen awake (it used to be set in two places that undid each
     // other): a running drive, a route being followed, or moving in the last five minutes.
     val navigatingNow = session.selectedDestination != null && session.routeOptions.isNotEmpty()
@@ -536,7 +562,7 @@ private fun KudariShell(
         if (incomingLink == null) return@LaunchedEffect
         val link = IncomingMapLinks.take() ?: return@LaunchedEffect
         activeTab = DriveTab.DRIVE
-        selectedTrip = null
+        selectTrip(null)
         viewModel.openMapLink(link)
     }
 
@@ -545,7 +571,7 @@ private fun KudariShell(
     LaunchedEffect(incomingCarPicture) {
         if (incomingCarPicture == null) return@LaunchedEffect
         activeTab = DriveTab.GARAGE
-        selectedTrip = null
+        selectTrip(null)
     }
 
     // The driver tapped "Car connected" or "Looks like you're driving".
@@ -554,7 +580,7 @@ private fun KudariShell(
         if (incomingCarStart == null) return@LaunchedEffect
         val cue = IncomingCarStart.take() ?: return@LaunchedEffect
         activeTab = DriveTab.DRIVE
-        selectedTrip = null
+        selectTrip(null)
         viewModel.startDriveFromCar(cue.startedMessage)
     }
 
@@ -613,7 +639,7 @@ private fun KudariShell(
                     onSelect = { index ->
                         val tab = tabs[index]
                         activeTab = tab
-                        if (tab != DriveTab.STATS) selectedTrip = null
+                        if (tab != DriveTab.STATS) selectTrip(null)
                     },
                     markerShape = if (isRallyUi) remember { ChamferedShape(cut = 8.dp, radius = 4.dp) } else CircleShape
                 )
@@ -676,10 +702,10 @@ private fun KudariShell(
                         },
                         onSwitchTab = { activeTab = it },
                         onSelectTrip = { trip ->
-                            selectedTrip = trip
+                            selectTrip(trip)
                             activeTab = DriveTab.STATS
                         },
-                        onClearSelectedTrip = { selectedTrip = null },
+                        onClearSelectedTrip = { selectTrip(null) },
                         modifier = Modifier.padding(innerPadding)
                     )
                 }
@@ -709,7 +735,7 @@ private fun KudariShell(
                                         selected = selected,
                                         onClick = {
                                             activeTab = tab
-                                            if (tab != DriveTab.STATS) selectedTrip = null
+                                            if (tab != DriveTab.STATS) selectTrip(null)
                                         },
                                         icon = {
                                             Icon(
@@ -745,7 +771,7 @@ private fun KudariShell(
                         onSelect = { index ->
                             val tab = tabs[index]
                             activeTab = tab
-                            if (tab != DriveTab.STATS) selectedTrip = null
+                            if (tab != DriveTab.STATS) selectTrip(null)
                         }
                     )
                     }
@@ -800,10 +826,10 @@ private fun KudariShell(
                     },
                     onSwitchTab = { activeTab = it },
                     onSelectTrip = { trip ->
-                        selectedTrip = trip
+                        selectTrip(trip)
                         activeTab = DriveTab.STATS
                     },
-                    onClearSelectedTrip = { selectedTrip = null },
+                    onClearSelectedTrip = { selectTrip(null) },
                     modifier = Modifier.padding(innerPadding)
                 )
             }

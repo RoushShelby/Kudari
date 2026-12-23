@@ -70,11 +70,32 @@ class LocalBackupPreferencesStore(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.preferencesMovedFrom(LEGACY_PREFS_NAME, PREFS_NAME)
 
+    init {
+        askForRestoreAfterReinstall()
+    }
+
     private val _backupSettings = MutableStateFlow(loadBackupSettings())
     val backupSettings: StateFlow<BackupStorageSettings> = _backupSettings.asStateFlow()
 
     private val _localDriverPreferences = MutableStateFlow(loadDriverPreferences())
     val localDriverPreferences: StateFlow<DriverPreferences> = _localDriverPreferences.asStateFlow()
+
+    /**
+     * After a reinstall, Android's own backup brings these settings back, with the Drive folder in
+     * them, but never the drives. The folder then looks ready to use, and the first backup would
+     * replace all the drives in it with this phone's empty list. So on the first start of an install
+     * without drives, what the folder holds has to come back first.
+     */
+    private fun askForRestoreAfterReinstall() {
+        val marker = File(appContext.noBackupFilesDir, INSTALL_MARKER)
+        if (marker.exists()) return
+        val hasDrives = listOf(KudariDatabase.DATABASE_NAME, KudariDatabase.LEGACY_DATABASE_NAME)
+            .any { appContext.getDatabasePath(it).exists() }
+        if (!hasDrives && !prefs.getString(KEY_DRIVE_FOLDER_ID, null).isNullOrBlank() &&
+            !prefs.edit().putBoolean(KEY_DRIVE_RESTORE_PENDING, true).commit()
+        ) return
+        runCatching { marker.createNewFile() }
+    }
 
     private fun loadBackupSettings(): BackupStorageSettings {
         // One-time switch to casual directions: rally pace notes were the old default, and a
@@ -345,6 +366,7 @@ class LocalBackupPreferencesStore(context: Context) {
 
     companion object {
         const val LOCAL_USER_ID = "local_device"
+        private const val INSTALL_MARKER = "kudari-installed"
         private const val PREFS_NAME = "kudari_storage_prefs"
         // Pre-rename file name; settings saved there are moved to PREFS_NAME on first open.
         private const val LEGACY_PREFS_NAME = "drivepulse_storage_prefs"

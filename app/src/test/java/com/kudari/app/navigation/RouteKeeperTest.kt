@@ -110,4 +110,28 @@ class RouteKeeperTest {
         // Stopped, the direction says nothing.
         assertFalse(tracker.hasLeft(match, beside.copy(speedMph = 0.0), 5f))
     }
+
+    @Test fun onARoadDrivenTwiceTheCarStaysOnTheRightPass() {
+        // 2 km north, and back south on the other side of the same road, 12 m to the west.
+        val north = (0..20).map { GeoPointData(30.0 + it * 0.0009, -97.0) }
+        val both = north + north.asReversed().map { it.copy(lng = -97.000125) }
+        val tracker = RouteProgressTracker(both, emptyList())
+        // GPS puts the car nearer the way back, but it is driving north.
+        val out = GeoPointData(30.009, -97.0001, speedMph = 40.0, bearing = 1f)
+        val match = tracker.match(out)!!
+        assertEquals(1_000.0, match.alongMeters, 20.0)
+        assertFalse(tracker.hasLeft(match, out, 5f))
+        // On the way back it is the other pass, even when GPS puts the car nearer the way out.
+        for (step in 11..29) tracker.match(both[step].copy(speedMph = 40.0, bearing = if (step <= 20) 1f else 180f))
+        val back = tracker.match(GeoPointData(30.009, -97.00003, speedMph = 40.0, bearing = 180f))!!
+        assertEquals(3_000.0, back.alongMeters, 40.0)
+    }
+
+    @Test fun turningAroundOnTheRouteCountsAsLeavingIt() {
+        val tracker = RouteProgressTracker(points, listOf(turn(turnAt)))
+        val back = GeoPointData(30.0205, -97.0, speedMph = 30.0, bearing = 180f)
+        assertTrue(tracker.hasLeft(tracker.match(back)!!, back, 5f))
+        // Backing out of a parking spot isn't.
+        assertFalse(tracker.hasLeft(tracker.match(back)!!, back.copy(speedMph = 5.0), 5f))
+    }
 }

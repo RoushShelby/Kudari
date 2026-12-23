@@ -38,13 +38,13 @@ data class GForceSample(
     val magnitudeMs2: Double
 )
 
-class GpsTelemetryManager(context: Context) {
+open class GpsTelemetryManager(context: Context) {
     private val appContext = context.applicationContext
     private val fusedClient = LocationServices.getFusedLocationProviderClient(appContext)
     private val sensorManager = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
 
     @SuppressLint("MissingPermission")
-    fun observeLocationFixes(): Flow<RawGpsFix> = callbackFlow {
+    open fun observeLocationFixes(): Flow<RawGpsFix> = callbackFlow {
         // 1 Hz GNSS fixes delivered immediately (no batching, no waiting for a "better" fix) so they
         // arrive evenly spaced. The UI interpolates between fixes per frame (LiveMotionSmoother).
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)

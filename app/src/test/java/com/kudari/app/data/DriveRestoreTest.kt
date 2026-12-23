@@ -109,6 +109,35 @@ class DriveRestoreTest {
         assertFalse(prefs.backupSettings.value.driveRestorePending)
     }
 
+    @Test fun aReinstallBringsTheDrivesBackBeforeBackingUp() = runTest {
+        // Android's own backup returned the settings, folder included, but not the drives.
+        prefs.setDriveFolder("folder", "My Drive / Kudari")
+        prefs.setDriveRestored("folder")
+        assertFalse(LocalBackupPreferencesStore(context).backupSettings.value.driveRestorePending)
+        context.noBackupFilesDir.listFiles()?.forEach { it.delete() }
+
+        val reinstalled = LocalBackupPreferencesStore(context)
+        assertTrue(reinstalled.backupSettings.value.driveRestorePending)
+        TripRepository(
+            context, db.localTripDao(), reinstalled, drive,
+            garageRepository = GarageRepository(context, db.garageCarDao())
+        ).syncToDrive()
+        assertEquals(listOf("trip_old"), db.localTripDao().getAllTripIds())
+        assertEquals(1, inDrive().getJSONArray("trips").length())
+        assertFalse(LocalBackupPreferencesStore(context).backupSettings.value.driveRestorePending)
+    }
+
+    @Test fun anUpdateOfAPhoneWithDrivesDoesNotRestore() {
+        prefs.setDriveFolder("folder", "My Drive / Kudari")
+        prefs.setDriveRestored("folder")
+        context.noBackupFilesDir.listFiles()?.forEach { it.delete() }
+        val saved = context.getDatabasePath(KudariDatabase.DATABASE_NAME)
+        saved.parentFile?.mkdirs()
+        saved.writeText("")
+        assertFalse(LocalBackupPreferencesStore(context).backupSettings.value.driveRestorePending)
+        saved.delete()
+    }
+
     @Test fun savedDrivesReadTheirSamplesWhenAsked() {
         val samples = listOf(SpeedSample(1, 31.5, 45.0, 0.2), SpeedSample(2, 32.0, 45.0, 0.1))
         val entity = splitOne().copy(speedSamplesJson = encodeSpeedSamplesJson(samples))

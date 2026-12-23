@@ -326,7 +326,8 @@ class TripRepository(
         )
         backUpCarPictures(token, folderId)
         drive.uploadJson(token, folderId, DriveBackupClient.BACKUP_FILE_NAME, json.toString(), knownFileId)
-        localTripDao.markTripsSynced(trips.map { it.id }, snapshotAtMs)
+        // Older Android takes at most 999 values in one query.
+        trips.map { it.id }.chunked(500).forEach { localTripDao.markTripsSynced(it, snapshotAtMs) }
         localPrefsStore.setLastDriveBackupAt(snapshotAtMs)
     }
 
