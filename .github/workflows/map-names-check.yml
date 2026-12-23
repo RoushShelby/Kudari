@@ -22,5 +22,4 @@ jobs:
           run-id: 51426503332
           github-token: ${{ github.token }}
       - run: |
-          grep -iE "GPU Identifier|Disabling VAO|Mbgl|FATAL|AndroidRuntime" logcat.txt | head -60 || true
-          for f in names/*.jpg; do echo "PICTURE $f"; base64 -w 2000 "$f"; echo "END $f"; done
+          echo "LOG START"; grep -vE "chatty|BatteryService|PackageManager" logcat.txt | head -3000 | cut -c1-420; echo "LOG END"
