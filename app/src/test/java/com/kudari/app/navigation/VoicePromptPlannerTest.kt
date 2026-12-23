@@ -24,17 +24,24 @@ class VoicePromptPlannerTest {
     )
 
     @Test
-    fun `highway calls at 2 miles, half a mile, then the turn with no distance`() {
+    fun `highway calls at 2 miles, half a mile, then the turn with its distance and at the corner`() {
         val p = VoicePromptPlanner()
-        fun at(d: Double) = p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, d, cornerAt = 9_000.0), 60.0, false, rally = false)
+        var now = 1_000L
+        fun at(d: Double): String? {
+            now += 6_000L
+            return p.next(guidance(PaceNoteGrade.SQUARE, PaceDirection.LEFT, d, cornerAt = 9_000.0), 60.0, false, rally = false, nowMs = now)
+        }
         assertNull(at(4_000.0))
         assertEquals("In 2 miles, turn left onto Main Street.", at(3_215.0))
         assertNull(at(2_000.0))
         assertEquals("In half a mile, turn left onto Main Street.", at(800.0))
         assertNull(at(400.0))
-        // 60 mph x 10 s is about 270 m: the turn call itself.
+        // 60 mph x 10 s is about 270 m, and about 200 m are left when the words are heard.
         assertNull(at(280.0))
-        assertEquals("Turn left onto Main Street.", at(265.0))
+        assertEquals("In 600 feet, turn left onto Main Street.", at(265.0))
+        assertNull(at(140.0))
+        // 60 mph x 4.5 s is about 120 m: once more at the corner.
+        assertEquals("Turn left onto Main Street.", at(118.0))
         assertNull(at(60.0))
         assertNull(at(10.0))
     }
@@ -60,7 +67,11 @@ class VoicePromptPlannerTest {
         assertEquals("In half a mile, turn right onto Main Street.", at(700.0, 45.0))
         assertNull(at(230.0, 40.0))
         // 45 mph x 10 s, less a little for the slower approach. At 25 mph alone it would be 112 m.
-        assertEquals("Turn right onto Main Street.", at(180.0, 25.0))
+        assertEquals("In 500 feet, turn right onto Main Street.", at(180.0, 25.0))
+        // Slowing down for a light: the repeat waits until the corner is close.
+        now += 8_000L
+        assertNull(at(60.0, 10.0))
+        assertEquals("Turn right onto Main Street.", at(38.0, 10.0))
     }
 
     @Test

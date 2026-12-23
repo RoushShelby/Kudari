@@ -104,7 +104,8 @@ fun PaceNoteBanner(
                         letterSpacing = 0.6.sp
                     ),
                     color = accent,
-                    maxLines = 1,
+                    // "Keep left, then turn left" needs the room; it was cut off after "then".
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(

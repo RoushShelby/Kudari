@@ -67,6 +67,8 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         const val UNNAMED_GAP_METERS = 150.0
         /** How far before and after a maneuver the route's direction is compared. */
         const val SHAPE_REACH_METERS = 40.0
+        /** How far a road may point away from the car's direction and still be the one it is on. */
+        const val HEADING_RANGE_DEG = 50
     }
 
     suspend fun fetchBestRoutes(
@@ -78,7 +80,9 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         viaPoints: List<GeoPointData> = emptyList(),
         avoidTolls: Boolean = false,
         liveIncidents: List<OsmRoadMarker> = emptyList(),
-        liveTrafficTime: (suspend (slot: Int, points: List<GeoPointData>, freeFlowSeconds: Long) -> LiveTrafficTime?)? = null
+        liveTrafficTime: (suspend (slot: Int, points: List<GeoPointData>, freeFlowSeconds: Long) -> LiveTrafficTime?)? = null,
+        /** Direction the car is driving in degrees, so the route starts on its road and its side of it. */
+        originHeading: Int? = null
     ): Result<List<RouteOption>> = withContext(Dispatchers.IO) {
         try {
             val waypoints = buildList {
@@ -95,6 +99,8 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                 "https://router.project-osrm.org/route/v1/driving/$coords" +
                     "?overview=full&geometries=geojson&alternatives=$alternatives&steps=true&annotations=speed"
 
+            val headed = baseUrl + osrmBearings(originHeading, waypoints.size)
+
             val routesArr: JSONArray
             var tollAvoidanceUnavailable = false
             if (avoidTolls) {
@@ -102,9 +108,9 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                 // all use the same tolled main road (e.g. 183A), so filtering them leaves
                 // nothing toll-free. Ask Valhalla first: it routes around tolls and answers
                 // in the same OSRM format. Fall back to OSRM, still checking for toll roads.
-                val valhalla = executeValhalla(waypoints, viaPoints.isEmpty(), avoidTolls = true)
-                val excluded by lazy { executeOsrm("$baseUrl&exclude=toll")?.optJSONArray("routes") }
-                val plain by lazy { executeOsrm(baseUrl)?.optJSONArray("routes") }
+                val valhalla = executeValhalla(waypoints, viaPoints.isEmpty(), avoidTolls = true, originHeading)
+                val excluded by lazy { executeOsrm("$headed&exclude=toll")?.optJSONArray("routes") }
+                val plain by lazy { (executeOsrm(headed) ?: executeOsrm(baseUrl))?.optJSONArray("routes") }
                 val tollFree = valhalla?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
                     ?: excluded?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
                     ?: plain?.let { withoutTolls(it) }?.takeIf { it.length() > 0 }
@@ -117,10 +123,11 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                 }
             } else {
                 // The public OSRM server is busy or rate-limited at times. Try it twice,
-                // then ask Valhalla, before telling the driver no route could be found.
-                routesArr = executeOsrm(baseUrl)?.optJSONArray("routes")?.takeIf { it.length() > 0 }
+                // then ask Valhalla, before telling the driver no route could be found. The second
+                // try leaves the car's direction out, in case no mapped road here runs that way.
+                routesArr = executeOsrm(headed)?.optJSONArray("routes")?.takeIf { it.length() > 0 }
                     ?: executeOsrm(baseUrl)?.optJSONArray("routes")?.takeIf { it.length() > 0 }
-                    ?: executeValhalla(waypoints, viaPoints.isEmpty(), avoidTolls = false)
+                    ?: executeValhalla(waypoints, viaPoints.isEmpty(), avoidTolls = false, originHeading)
                     ?: return@withContext Result.failure(Exception(ROUTING_FAILED_MESSAGE))
             }
             val options = mutableListOf<RouteOption>()
@@ -201,6 +208,10 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         }
     }
 
+    /** OSRM's bearings option: the first waypoint within [HEADING_RANGE_DEG] of [heading], the rest free. */
+    internal fun osrmBearings(heading: Int?, waypointCount: Int): String =
+        if (heading == null) "" else "&bearings=${((heading % 360) + 360) % 360},$HEADING_RANGE_DEG" + ";".repeat(waypointCount - 1)
+
     /** Keeps only the routes that never touch a road OSRM classes as toll. */
     internal fun withoutTolls(routes: JSONArray): JSONArray {
         val out = JSONArray()
@@ -237,9 +248,10 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
     private fun executeValhalla(
         waypoints: List<Pair<Double, Double>>,
         wantAlternatives: Boolean,
-        avoidTolls: Boolean
+        avoidTolls: Boolean,
+        originHeading: Int? = null
     ): JSONArray? {
-        val body = buildValhallaRequest(waypoints, wantAlternatives, avoidTolls).toString()
+        val body = buildValhallaRequest(waypoints, wantAlternatives, avoidTolls, originHeading).toString()
         val request = Request.Builder()
             .url(VALHALLA_ROUTE_URL)
             .header("User-Agent", AppIdentity.USER_AGENT)
@@ -267,11 +279,16 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
     internal fun buildValhallaRequest(
         waypoints: List<Pair<Double, Double>>,
         wantAlternatives: Boolean,
-        avoidTolls: Boolean
+        avoidTolls: Boolean,
+        originHeading: Int? = null
     ): JSONObject {
         val locations = JSONArray()
-        waypoints.forEach { (lng, lat) ->
-            locations.put(JSONObject().put("lat", lat).put("lon", lng).put("type", "break"))
+        waypoints.forEachIndexed { i, (lng, lat) ->
+            val location = JSONObject().put("lat", lat).put("lon", lng).put("type", "break")
+            if (i == 0 && originHeading != null) {
+                location.put("heading", ((originHeading % 360) + 360) % 360).put("heading_tolerance", HEADING_RANGE_DEG)
+            }
+            locations.put(location)
         }
         return JSONObject()
             .put("locations", locations)
@@ -317,6 +334,7 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         val shape = RouteShape()
         var road = RoadLabel(null, null)
         var unnamedMeters = 0.0
+        var onFreeway = false
         for (l in 0 until legs.length()) {
             val leg = legs.optJSONObject(l) ?: continue
             val steps = leg.optJSONArray("steps") ?: continue
@@ -355,7 +373,8 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                             destinations = step.optString("destinations").takeIf { it.isNotBlank() }
                                 ?.replace(";", ", ")?.trim(),
                             otherTurns = otherTurns,
-                            sameRoad = sameRoad
+                            sameRoad = sameRoad,
+                            fromFreeway = onFreeway
                         )
                     )
                     // A short piece with no name (inside a big junction) doesn't end the road.
@@ -368,6 +387,7 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                     }
                 }
                 otherTurns = OtherTurns.beforeEndOf(step)
+                onFreeway = endsOnFreeway(step)
                 shape.add(parseGeoJsonPoints(step.optJSONObject("geometry")), along)
                 along += step.optDouble("distance", 0.0)
             }
@@ -375,6 +395,12 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         // A waypoint's "depart" step repeats the arrive point; drop departs after the first leg.
         return out.filterIndexed { idx, m -> !(m.type == "depart" && idx > 0) }
             .map { it.copy(routeAngleDeg = shape.angleAt(it.distanceFromStartMeters)) }
+    }
+
+    private fun endsOnFreeway(step: JSONObject): Boolean {
+        val intersections = step.optJSONArray("intersections") ?: return false
+        val classes = intersections.optJSONObject(intersections.length() - 1)?.optJSONArray("classes") ?: return false
+        return (0 until classes.length()).any { classes.optString(it) == "motorway" }
     }
 
     /** A road's name and route numbers, to tell whether the route is still on it. */

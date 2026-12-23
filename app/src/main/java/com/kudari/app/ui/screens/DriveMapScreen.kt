@@ -52,6 +52,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import com.kudari.app.ui.components.ChamferedShape
 import com.kudari.app.ui.components.MapInsets
+import com.kudari.app.ui.components.recenterZoom
 import com.kudari.app.ui.components.routePreviewCamera
 import com.kudari.app.ui.components.shortestBearingDelta
 import com.kudari.app.ui.components.RallyLiveryStripes
@@ -311,8 +312,10 @@ fun DriveMapScreen(
     var inPreview by remember { mutableStateOf(false) }
     LaunchedEffect(routePreview, behindCar, destinationPicked) {
         if (routePreview) {
-            if (followGps || !cameraState.followZoom.isFinite()) {
-                cameraState.followZoom = cameraState.zoomLevel.takeIf { it >= 10.0 } ?: 16.6
+            // The driver's own zoom, unless one is already waiting to be returned to: the zoom now
+            // can be the overview of an earlier route.
+            if (!cameraState.followZoom.isFinite()) {
+                cameraState.followZoom = recenterZoom(Double.NaN, cameraState.zoomLevel, behindCar = true) ?: cameraState.zoomLevel
             }
             followGps = false
             inPreview = true

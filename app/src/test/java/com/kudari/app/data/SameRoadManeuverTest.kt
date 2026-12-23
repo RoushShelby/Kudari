@@ -80,6 +80,26 @@ class SameRoadManeuverTest {
         assertEquals("Turn left", PaceNoteGrader.grade(turn)!!.instruction)
     }
 
+    @Test fun freewaysAreKnownFromTheRoadBefore() {
+        fun ramp(roadClass: String): RouteManeuver {
+            val before = JSONObject(first.toString()).put(
+                "intersections", JSONArray().put(JSONObject().put("classes", JSONArray().put(roadClass)))
+            )
+            return parse(before, step("off ramp", "slight left", 270, 255, "", "", 95.8, 30.56 to -97.692, 30.56 to -97.693))[1]
+        }
+        assertTrue(ramp("motorway").fromFreeway)
+        assertFalse(ramp("restricted").fromFreeway)
+    }
+
+    @Test fun theRouterIsToldWhichWayTheCarIsGoing() {
+        assertEquals("&bearings=350,50;", provider.osrmBearings(-10, 2))
+        assertEquals("&bearings=90,50;;", provider.osrmBearings(90, 3))
+        assertEquals("", provider.osrmBearings(null, 2))
+        val body = provider.buildValhallaRequest(listOf(-97.0 to 30.0, -97.1 to 30.1), false, false, 90)
+        assertEquals(90, body.getJSONArray("locations").getJSONObject(0).getInt("heading"))
+        assertFalse(body.getJSONArray("locations").getJSONObject(1).has("heading"))
+    }
+
     @Test fun roadLabelsMatchByNameOrRouteNumber() {
         val road = OsrmRoutingProvider.RoadLabel("University Boulevard", null)
         assertTrue(road.sameAs(OsrmRoutingProvider.RoadLabel("University Boulevard", "RM 1431")))

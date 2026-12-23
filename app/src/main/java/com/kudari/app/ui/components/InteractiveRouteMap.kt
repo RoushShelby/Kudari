@@ -268,6 +268,26 @@ internal fun recenterHeading(travelDeg: Double?, smoothedDeg: Double, fixBearing
     else -> null
 }
 
+/** Zoom used behind the car when the driver's own isn't known. */
+internal const val DEFAULT_FOLLOW_ZOOM = 16.6
+
+/** Further out than this the road ahead can't be read, so it is never kept as the driving view. */
+private const val MIN_FOLLOW_ZOOM = 13.0
+
+/**
+ * Zoom to go back to when the map picks the car up again, or null to leave the zoom alone. [saved]
+ * is the zoom from before the map left the car (NaN when there is none) and [current] the zoom now.
+ * [behindCar] always ends at a zoom to drive by, so a view of a whole route can't get stuck there.
+ */
+internal fun recenterZoom(saved: Double, current: Double, behindCar: Boolean): Double? {
+    val target = if (saved.isFinite()) saved else current
+    return when {
+        behindCar && target < MIN_FOLLOW_ZOOM -> DEFAULT_FOLLOW_ZOOM
+        saved.isFinite() -> saved
+        else -> null
+    }
+}
+
 /** Signed turn in degrees (-180..180] that takes [from] to [to] the short way round. */
 internal fun shortestBearingDelta(from: Double, to: Double): Double {
     var d = (to - from) % 360.0
@@ -447,7 +467,8 @@ fun InteractiveRouteMap(
     val onUserPanState = rememberUpdatedState(onUserPan)
     val onMapTouchState = rememberUpdatedState(onMapTouch)
     val leaveFollow: () -> Unit = {
-        if (followGpsState.value) cameraState.followZoom = cameraState.zoomLevel
+        // A zoom still being returned to is the one to keep, not the halfway point.
+        if (followGpsState.value && !cameraState.followZoom.isFinite()) cameraState.followZoom = cameraState.zoomLevel
         onUserPanState.value()
     }
     val onPoiTappedState = rememberUpdatedState(onPoiTapped)
@@ -513,7 +534,11 @@ fun InteractiveRouteMap(
     val motionSmoother = remember { LiveMotionSmoother() }
     val smoothedLocation = remember { mutableStateOf<GeoPointData?>(null) }
     // Phone compass, for the puck heading cone while parked or slow (spinning the phone turns it).
-    val compassHeading = rememberDeviceHeading { smoothedLocation.value?.let { it.lat to it.lng } }
+    // Not while driving: a phone in a mount beside the car's metal can read any direction, and at a
+    // light the cone then pointed back down the road. There it keeps the way the car was going.
+    val phoneHeading = rememberDeviceHeading { smoothedLocation.value?.let { it.lat to it.lng } }
+    val noHeading = remember { mutableStateOf<Float?>(null) }
+    val compassHeading = if (headingUpFollow) noHeading else phoneHeading
 
     LaunchedEffect(currentLocation) {
         if (currentLocation == null) {
@@ -532,7 +557,8 @@ fun InteractiveRouteMap(
     // Track active fling inertia job so any new touch (or a recenter) cancels inertia instantly
     var flingJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(followGps, recenterNonce) {
+    // Runs again when the first GPS fix arrives, so a drive started without one still gets its view.
+    LaunchedEffect(followGps, recenterNonce, currentLocation != null) {
         if (followGps) {
             // A fling still coasting would drag the map off the car again.
             flingJob?.cancel()
@@ -549,14 +575,15 @@ fun InteractiveRouteMap(
         // stopped at a light: it uses the car's last direction of travel, not the parked phone's
         // GPS bearing. Works the same in 2D and 3D, since tilt comes from the view setting.
         val zoomFrom = cameraState.zoomLevel
-        val zoomTo = cameraState.followZoom.takeIf { it.isFinite() }
-        cameraState.followZoom = Double.NaN
+        val zoomTo = recenterZoom(cameraState.followZoom, zoomFrom, behindCar = headingUpState.value)
         val heading = if (headingUpState.value) {
             recenterHeading(motionSmoother.travelBearingDeg, motionSmoother.bearingDeg, target.bearing)
         } else {
             null
         }
         if (heading == null && zoomTo == null) return@LaunchedEffect
+        // Kept until the camera gets there: this can be cut short and has to finish next time.
+        if (zoomTo != null) cameraState.followZoom = zoomTo
         recenterTurning.value = heading != null
         try {
             val start = cameraState.bearingDeg
@@ -578,6 +605,7 @@ fun InteractiveRouteMap(
                 // Keep the car pinned while the camera turns, so the snap holds mid-animation.
                 motionSmoother.currentPoint()?.let { cameraState.snapTo(it.lat, it.lng) }
             }
+            cameraState.followZoom = Double.NaN
         } finally {
             recenterTurning.value = false
         }

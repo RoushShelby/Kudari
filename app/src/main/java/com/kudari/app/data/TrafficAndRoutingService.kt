@@ -1305,11 +1305,12 @@ class TrafficAndRoutingService(
         viaPoints: List<GeoPointData> = emptyList(),
         avoidTolls: Boolean = false,
         liveIncidents: List<OsmRoadMarker> = emptyList(),
-        liveTrafficTime: (suspend (slot: Int, points: List<GeoPointData>, freeFlowSeconds: Long) -> LiveTrafficTime?)? = null
+        liveTrafficTime: (suspend (slot: Int, points: List<GeoPointData>, freeFlowSeconds: Long) -> LiveTrafficTime?)? = null,
+        originHeading: Int? = null
     ): Result<List<RouteOption>> =
         routing.fetchBestRoutes(
             originLat, originLng, destLat, destLng, activeReports, viaPoints, avoidTolls,
-            liveIncidents, liveTrafficTime
+            liveIncidents, liveTrafficTime, originHeading
         )
 
     /**
