@@ -217,17 +217,7 @@ $namesOnTopLayer
         "symbol-spacing": 320
       },
       "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 2.0 } },
-    { "id": "place-label", "type": "symbol", "source": "openmaptiles", "source-layer": "place",
-      "filter": ["in", ["get", "class"], ["literal", ["city","town","village","suburb","neighbourhood","hamlet"]]],
-      "layout": {
-        "text-field": ["coalesce", ["get", "name:latin"], ["get", "name"]],
-        "text-font": ["Noto Sans Bold"],
-        "text-transform": "uppercase",
-        "text-letter-spacing": 0.1,
-        "text-size": ["match", ["get", "class"], "city", 15, "town", 13, 11],
-        "text-max-width": 8
-      },
-      "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6, "text-opacity": 0.85 } }
+${placeLabels(label, halo, 0.85)}
   ]
 }
 """.trimIndent()
@@ -354,20 +344,39 @@ $namesOnTopLayer
         "symbol-spacing": 360
       },
       "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6 } },
-    { "id": "place-label", "type": "symbol", "source": "openmaptiles", "source-layer": "place",
-      "filter": ["in", ["get", "class"], ["literal", ["city","town","village","suburb","neighbourhood","hamlet"]]],
-      "layout": {
-        "text-field": ["coalesce", ["get", "name:latin"], ["get", "name"]],
-        "text-font": ["Noto Sans Bold"],
-        "text-transform": "uppercase",
-        "text-letter-spacing": 0.1,
-        "text-size": ["match", ["get", "class"], "city", 15, "town", 13, 11],
-        "text-max-width": 8
-      },
-      "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6, "text-opacity": 0.9 } }
+${placeLabels(label, halo, 0.9)}
   ]
 }
 """.trimIndent()
+    }
+
+    /**
+     * Names of places, from neighborhoods up to countries as the map zooms out. The last layers get their
+     * room first. Each kind has its own layer with a size that only depends on the zoom, like the road
+     * names: with one layer that looked the size up per place, a Moto E4 showed road names but no cities.
+     */
+    private fun placeLabels(label: String, halo: String, opacity: Double): String {
+        val localName = """["coalesce", ["get", "name:latin"], ["get", "name"]]"""
+        val englishName = """["coalesce", ["get", "name:en"], ["get", "name:latin"], ["get", "name"]]"""
+        fun layer(id: String, classes: String, zooms: String, size: String, name: String = localName) = """
+    { "id": "$id", "type": "symbol", "source": "openmaptiles", "source-layer": "place", $zooms
+      "filter": ["in", ["get", "class"], ["literal", [$classes]]],
+      "layout": {
+        "text-field": $name,
+        "text-font": ["Noto Sans Bold"],
+        "text-transform": "uppercase",
+        "text-letter-spacing": 0.1,
+        "text-size": ["interpolate", ["linear"], ["zoom"], $size],
+        "text-max-width": 8
+      },
+      "paint": { "text-color": "$label", "text-halo-color": "$halo", "text-halo-width": 1.6, "text-opacity": $opacity } }"""
+        return listOf(
+            layer("place-local", """"village","suburb","neighbourhood","hamlet"""", """"minzoom": 9,""", "9, 10, 16, 12"),
+            layer("place-town", """"town"""", """"minzoom": 6,""", "6, 11, 14, 14"),
+            layer("place-city", """"city"""", "", "3, 11, 8, 14, 14, 16"),
+            layer("place-state", """"state","province"""", """"minzoom": 3, "maxzoom": 8,""", "3, 10, 7, 14", englishName),
+            layer("place-country", """"country"""", """"maxzoom": 7,""", "2, 11, 6, 17", englishName)
+        ).joinToString(",").removePrefix("\n")
     }
 
     private fun lerpColor(a: Color, b: Color, t: Float): Color = Color(
