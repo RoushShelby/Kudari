@@ -1,17 +1,22 @@
 package com.kudari.app.ui
 
 import android.content.Context
-import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.util.DisplayMetrics
 import android.view.Display
-import kotlin.math.roundToInt
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 
 /**
- * Draws the whole app a little smaller on short phones, such as the 5 inch Moto E4 (640 dp tall),
- * so screens laid out for today's taller phones keep their proportions there. It lowers the
- * density the activity sees, so text, buttons, dialogs and the map all shrink together. Phones
- * at least [FULL_SIZE_HEIGHT_DP] tall are left as they are.
+ * Draws the pages around driving (Trips, Garage, Settings) a little smaller on short phones, such
+ * as the 5 inch Moto E4 (640 dp tall), so pages laid out for today's taller phones keep their
+ * proportions there. The drive screen is never scaled, and phones at least [FULL_SIZE_HEIGHT_DP]
+ * tall are left as they are.
  */
 internal object SmallPhoneScale {
     const val FULL_SIZE_HEIGHT_DP = 720f
@@ -25,23 +30,33 @@ internal object SmallPhoneScale {
         return (longSideDp / FULL_SIZE_HEIGHT_DP).coerceIn(SMALLEST, 1f)
     }
 
-    /** What to change for the activity on this phone, or null to leave it alone. */
-    fun overrideFor(context: Context, stockDensityDpi: Int = DisplayMetrics.DENSITY_DEVICE_STABLE): Configuration? {
+    fun scaleFor(context: Context, stockDensityDpi: Int = DisplayMetrics.DENSITY_DEVICE_STABLE): Float {
         val densityDpi = context.resources.configuration.densityDpi
         // Someone who made everything bigger in Android's display settings gets what they asked for.
-        if (densityDpi > stockDensityDpi) return null
+        if (densityDpi > stockDensityDpi) return 1f
         val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
-            ?: return null
+            ?: return 1f
         // The whole screen, not the window: the size must not jump in split screen or when rotated.
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION")
         display.getRealMetrics(metrics)
-        val scale = scaleFor(maxOf(metrics.widthPixels, metrics.heightPixels), densityDpi)
-        if (scale >= 1f) return null
-        return Configuration().apply {
-            // A new Configuration says "normal text size"; 0 keeps the size chosen on the phone.
-            fontScale = 0f
-            this.densityDpi = (densityDpi * scale).roundToInt()
-        }
+        return scaleFor(maxOf(metrics.widthPixels, metrics.heightPixels), densityDpi)
     }
+}
+
+/** The scale for this phone, see [SmallPhoneScale]. */
+@Composable
+internal fun rememberSmallPhoneScale(): Float {
+    val context = LocalContext.current
+    return remember(context, LocalConfiguration.current) { SmallPhoneScale.scaleFor(context) }
+}
+
+/** Draws [content] at [scale]. The text size chosen on the phone still applies on top. */
+@Composable
+internal fun ScaledContent(scale: Float, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides if (scale == 1f) density else Density(density.density * scale, density.fontScale),
+        content = content
+    )
 }

@@ -19,6 +19,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
 import com.kudari.app.model.DriverPreferences
 import com.kudari.app.data.ProfileAvatarMode
+import com.kudari.app.ui.ScaledContent
+import com.kudari.app.ui.SmallPhoneScale
 import com.kudari.app.ui.components.RallyBottomBar
 import com.kudari.app.ui.components.RallyNavItem
 import com.kudari.app.ui.theme.AppThemeSettings
@@ -39,9 +41,9 @@ import org.robolectric.annotation.GraphicsMode
 class SettingsMenuFitTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
-    // 360 x 640 dp less the status bar and the three buttons, seen through SmallPhoneScale.
-    @Config(qualifiers = "w405dp-h639dp-xhdpi")
-    @Test fun fitsAMotoE4() = menuFits("e4")
+    // 360 x 640 dp less the status bar and the three buttons.
+    @Config(qualifiers = "w360dp-h568dp-xhdpi")
+    @Test fun fitsAMotoE4() = menuFits("e4", SmallPhoneScale.scaleFor(1280, 320))
 
     @Config(qualifiers = "w384dp-h760dp-xhdpi")
     @Test fun fitsAGalaxyS25Ultra() = menuFits("s25ultra")
@@ -50,12 +52,12 @@ class SettingsMenuFitTest {
     @Config(qualifiers = "w360dp-h708dp-xhdpi")
     @Test fun fitsASmallerGalaxy() = menuFits("s23")
 
-    private fun menuFits(name: String) {
+    private fun menuFits(name: String, scale: Float = 1f) {
         var style by mutableStateOf(AppUiStyle.RALLY)
         compose.setContent {
             KudariTheme(darkTheme = true, uiStyle = style) {
                 Column {
-                    Box(Modifier.weight(1f)) { Menu(style) }
+                    Box(Modifier.weight(1f)) { ScaledContent(scale) { Menu(style) } }
                     if (style == AppUiStyle.RALLY) {
                         val icon = Icons.Filled.Navigation
                         RallyBottomBar(

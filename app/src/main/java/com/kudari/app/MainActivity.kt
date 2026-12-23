@@ -1,7 +1,8 @@
 package com.kudari.app
 
 import com.kudari.app.data.UpdateCheckWorker
-import com.kudari.app.ui.SmallPhoneScale
+import com.kudari.app.ui.ScaledContent
+import com.kudari.app.ui.rememberSmallPhoneScale
 import com.kudari.app.ui.components.StartupUpdateDialogs
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
@@ -135,11 +136,6 @@ import com.kudari.app.ui.viewmodel.KudariViewModel
 import com.kudari.app.ui.viewmodel.kudariViewModelFactory
 
 class MainActivity : ComponentActivity() {
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(newBase)
-        SmallPhoneScale.overrideFor(newBase)?.let { applyOverrideConfiguration(it) }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Keep map tiles and other caches within about 200 MB.
@@ -884,117 +880,121 @@ private fun DriveTabBody(
 ) {
     val prefsStore = AppContainer.get(LocalContext.current).backupPrefsStore
     val backupSettings by prefsStore.backupSettings.collectAsStateWithLifecycle()
+    // Only the pages around driving shrink on a short phone. The drive screen keeps its size.
+    val scale = if (activeTab == DriveTab.DRIVE) 1f else rememberSmallPhoneScale()
     Box(modifier = modifier.fillMaxSize()) {
-        when (activeTab) {
-            DriveTab.DRIVE -> DriveMapScreen(
-                session = session,
-                tileCache = tileCache,
-                viewModel = viewModel,
-                isDarkThemeActive = isDarkThemeActive,
-                onRequestLocationPermission = onRequestLocation,
-                onInspectSavedTrip = onSelectTrip
-            )
+        ScaledContent(scale) {
+            when (activeTab) {
+                DriveTab.DRIVE -> DriveMapScreen(
+                    session = session,
+                    tileCache = tileCache,
+                    viewModel = viewModel,
+                    isDarkThemeActive = isDarkThemeActive,
+                    onRequestLocationPermission = onRequestLocation,
+                    onInspectSavedTrip = onSelectTrip
+                )
 
-            DriveTab.STATS -> TripStatsScreen(
-                tripsState = tripsState,
-                selectedTrip = selectedTrip,
-                tileCache = tileCache,
-                isDarkThemeActive = isDarkThemeActive,
-                useMetric = session.preferences.useMetricUnits,
-                storageModeLabel = if (session.isSignedIn && session.cloudBackupEnabled && driveFolderName != null) {
-                    "Google Drive Backup"
-                } else {
-                    "Local Device Storage"
-                },
-                onSelectTrip = onSelectTrip,
-                onClearSelectedTrip = onClearSelectedTrip,
-                onRenameTrip = { id, title -> viewModel.renameTrip(id, title) },
-                onDeleteTrip = { id -> viewModel.deleteTrip(id) },
-                routeLineStyle = RouteLineStyle.fromKey(session.preferences.lineStyle),
-                routeLineColor = RouteLineColor.fromKey(session.preferences.lineColorKey)
-            )
+                DriveTab.STATS -> TripStatsScreen(
+                    tripsState = tripsState,
+                    selectedTrip = selectedTrip,
+                    tileCache = tileCache,
+                    isDarkThemeActive = isDarkThemeActive,
+                    useMetric = session.preferences.useMetricUnits,
+                    storageModeLabel = if (session.isSignedIn && session.cloudBackupEnabled && driveFolderName != null) {
+                        "Google Drive Backup"
+                    } else {
+                        "Local Device Storage"
+                    },
+                    onSelectTrip = onSelectTrip,
+                    onClearSelectedTrip = onClearSelectedTrip,
+                    onRenameTrip = { id, title -> viewModel.renameTrip(id, title) },
+                    onDeleteTrip = { id -> viewModel.deleteTrip(id) },
+                    routeLineStyle = RouteLineStyle.fromKey(session.preferences.lineStyle),
+                    routeLineColor = RouteLineColor.fromKey(session.preferences.lineColorKey)
+                )
 
-            DriveTab.GARAGE -> GarageScreen(useMetric = session.preferences.useMetricUnits)
+                DriveTab.GARAGE -> GarageScreen(useMetric = session.preferences.useMetricUnits)
 
-            DriveTab.SETTINGS -> {
-            val voiceSpeaker = AppContainer.get(LocalContext.current).voiceSpeaker
-            // Start the voice engine so the voice list is ready when the Driving page opens.
-            LaunchedEffect(voiceSpeaker) { voiceSpeaker.warmUp() }
-            val voiceChoices by voiceSpeaker.voices.collectAsStateWithLifecycle()
-            SettingsScreen(
-                themeSettings = themeSettings,
-                isDarkThemeActive = isDarkThemeActive,
-                driverPreferences = session.preferences,
-                gpsStatusLabel = session.gpsStatusLabel,
-                hasGpsLock = session.currentLocation != null,
-                activeRoadName = session.activeRoadName,
-                isSignedIn = session.isSignedIn,
-                cloudBackupEnabled = session.cloudBackupEnabled,
-                showCurrentSpeedWhileDriving = session.showCurrentSpeedWhileDriving,
-                unsyncedLocalCount = session.unsyncedLocalCount,
-                backingUpLocalDrives = session.backingUpLocalDrives,
-                userDisplayName = userDisplayName,
-                userEmail = userEmail,
-                userPhotoUrl = userPhotoUrl,
-                avatarMode = avatarMode,
-                customAvatarPath = customAvatarPath,
-                onSelectThemeMode = onSelectThemeMode,
-                onToggleDynamicColor = onToggleDynamicColor,
-                onToggleCloudBackup = onToggleCloudBackup,
-                driveFolderName = driveFolderName,
-                lastDriveBackupAtMs = lastDriveBackupAtMs,
-                onChangeDriveFolder = onChangeDriveFolder,
-                onToggleShowCurrentSpeedWhileDriving = onToggleShowCurrentSpeedWhileDriving,
-                onPickCustomAvatar = onPickCustomAvatar,
-                onUseGoogleAvatar = onUseGoogleAvatar,
-                onUseDefaultRallyWheel = onUseDefaultRallyWheel,
-                onBackupLocalDrivesNow = { viewModel.backupLocalDrivesNow() },
-                onGoogleSignInSuccess = onGoogleSignInSuccess,
-                onSelectMapStyle = { style ->
-                    viewModel.updatePreferences { it.copy(mapStyle = style.name) }
-                },
-                onSelectLineStyle = { style ->
-                    viewModel.updatePreferences { it.copy(lineStyle = style.name) }
-                },
-                onSelectLineColor = { color ->
-                    viewModel.updatePreferences { it.copy(lineColorKey = color.name) }
-                },
-                onLineWidthChanged = { width ->
-                    viewModel.updatePreferences { it.copy(lineWidthDp = width) }
-                },
-                onUnitsChanged = { metric ->
-                    viewModel.updatePreferences { it.copy(useMetricUnits = metric) }
-                },
-                onVibrationChanged = { vib ->
-                    viewModel.updatePreferences { it.copy(vibrationAlertEnabled = vib) }
-                },
-                onAvoidTollsChanged = { avoid ->
-                    viewModel.updatePreferences { it.copy(avoidTolls = avoid) }
-                },
-                timeStagesOverLimit = backupSettings.timeStagesOverLimit,
-                onTimeStagesOverLimitChanged = { on -> prefsStore.setTimeStagesOverLimit(on) },
-                voiceDirectionsEnabled = session.voiceDirectionsEnabled,
-                onVoiceDirectionsChanged = { on -> viewModel.setVoiceDirectionsEnabled(on) },
-                voiceMode = session.voiceMode,
-                onVoiceModeChanged = { mode -> viewModel.setVoiceMode(mode) },
-                voiceDirectionStyle = backupSettings.voiceDirectionStyle,
-                onVoiceDirectionStyleChanged = { style -> prefsStore.setVoiceDirectionStyle(style) },
-                voiceChoices = voiceChoices,
-                voiceName = backupSettings.voiceName,
-                voiceRate = backupSettings.voiceRate,
-                voicePitch = backupSettings.voicePitch,
-                onVoiceNameChanged = { name -> prefsStore.setVoiceName(name) },
-                onVoiceRateChanged = { rate -> prefsStore.setVoiceRate(rate) },
-                onVoicePitchChanged = { pitch -> prefsStore.setVoicePitch(pitch) },
-                onTestVoice = {
-                    val pace = backupSettings.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
-                    voiceSpeaker.speak(
-                        if (pace) "150, 4 left into square right." else "In half a mile, turn left onto Main Street.",
-                        pace
-                    )
-                },
-                onSignOut = onSignOut
-            )
+                DriveTab.SETTINGS -> {
+                val voiceSpeaker = AppContainer.get(LocalContext.current).voiceSpeaker
+                // Start the voice engine so the voice list is ready when the Driving page opens.
+                LaunchedEffect(voiceSpeaker) { voiceSpeaker.warmUp() }
+                val voiceChoices by voiceSpeaker.voices.collectAsStateWithLifecycle()
+                SettingsScreen(
+                    themeSettings = themeSettings,
+                    isDarkThemeActive = isDarkThemeActive,
+                    driverPreferences = session.preferences,
+                    gpsStatusLabel = session.gpsStatusLabel,
+                    hasGpsLock = session.currentLocation != null,
+                    activeRoadName = session.activeRoadName,
+                    isSignedIn = session.isSignedIn,
+                    cloudBackupEnabled = session.cloudBackupEnabled,
+                    showCurrentSpeedWhileDriving = session.showCurrentSpeedWhileDriving,
+                    unsyncedLocalCount = session.unsyncedLocalCount,
+                    backingUpLocalDrives = session.backingUpLocalDrives,
+                    userDisplayName = userDisplayName,
+                    userEmail = userEmail,
+                    userPhotoUrl = userPhotoUrl,
+                    avatarMode = avatarMode,
+                    customAvatarPath = customAvatarPath,
+                    onSelectThemeMode = onSelectThemeMode,
+                    onToggleDynamicColor = onToggleDynamicColor,
+                    onToggleCloudBackup = onToggleCloudBackup,
+                    driveFolderName = driveFolderName,
+                    lastDriveBackupAtMs = lastDriveBackupAtMs,
+                    onChangeDriveFolder = onChangeDriveFolder,
+                    onToggleShowCurrentSpeedWhileDriving = onToggleShowCurrentSpeedWhileDriving,
+                    onPickCustomAvatar = onPickCustomAvatar,
+                    onUseGoogleAvatar = onUseGoogleAvatar,
+                    onUseDefaultRallyWheel = onUseDefaultRallyWheel,
+                    onBackupLocalDrivesNow = { viewModel.backupLocalDrivesNow() },
+                    onGoogleSignInSuccess = onGoogleSignInSuccess,
+                    onSelectMapStyle = { style ->
+                        viewModel.updatePreferences { it.copy(mapStyle = style.name) }
+                    },
+                    onSelectLineStyle = { style ->
+                        viewModel.updatePreferences { it.copy(lineStyle = style.name) }
+                    },
+                    onSelectLineColor = { color ->
+                        viewModel.updatePreferences { it.copy(lineColorKey = color.name) }
+                    },
+                    onLineWidthChanged = { width ->
+                        viewModel.updatePreferences { it.copy(lineWidthDp = width) }
+                    },
+                    onUnitsChanged = { metric ->
+                        viewModel.updatePreferences { it.copy(useMetricUnits = metric) }
+                    },
+                    onVibrationChanged = { vib ->
+                        viewModel.updatePreferences { it.copy(vibrationAlertEnabled = vib) }
+                    },
+                    onAvoidTollsChanged = { avoid ->
+                        viewModel.updatePreferences { it.copy(avoidTolls = avoid) }
+                    },
+                    timeStagesOverLimit = backupSettings.timeStagesOverLimit,
+                    onTimeStagesOverLimitChanged = { on -> prefsStore.setTimeStagesOverLimit(on) },
+                    voiceDirectionsEnabled = session.voiceDirectionsEnabled,
+                    onVoiceDirectionsChanged = { on -> viewModel.setVoiceDirectionsEnabled(on) },
+                    voiceMode = session.voiceMode,
+                    onVoiceModeChanged = { mode -> viewModel.setVoiceMode(mode) },
+                    voiceDirectionStyle = backupSettings.voiceDirectionStyle,
+                    onVoiceDirectionStyleChanged = { style -> prefsStore.setVoiceDirectionStyle(style) },
+                    voiceChoices = voiceChoices,
+                    voiceName = backupSettings.voiceName,
+                    voiceRate = backupSettings.voiceRate,
+                    voicePitch = backupSettings.voicePitch,
+                    onVoiceNameChanged = { name -> prefsStore.setVoiceName(name) },
+                    onVoiceRateChanged = { rate -> prefsStore.setVoiceRate(rate) },
+                    onVoicePitchChanged = { pitch -> prefsStore.setVoicePitch(pitch) },
+                    onTestVoice = {
+                        val pace = backupSettings.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
+                        voiceSpeaker.speak(
+                            if (pace) "150, 4 left into square right." else "In half a mile, turn left onto Main Street.",
+                            pace
+                        )
+                    },
+                    onSignOut = onSignOut
+                )
+                }
             }
         }
     }
