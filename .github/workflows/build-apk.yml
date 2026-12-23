@@ -24,8 +24,20 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          # Keeps Gradle's downloads between runs, so a plugin site being down doesn't fail the build.
-          cache: 'gradle'
+
+      # Keeps Gradle's downloads between runs, so a plugin site being down doesn't fail the build. When a
+      # build file changes, it starts from the newest older cache instead of downloading everything again.
+      # The last key and the full paths match the caches that setup-java saved before this step existed.
+      - name: Keep Gradle's downloads between runs
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/.gradle/caches
+            /home/runner/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-
+            setup-java-Linux-x64-gradle-
 
       # Robolectric downloads whole Android images here, outside Gradle's cache, and Maven Central
       # sometimes refuses them (HTTP 429), which fails every test that needs one.
