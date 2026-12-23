@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -41,6 +42,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kudari.app.data.garage.CodeSwap
 import com.kudari.app.data.garage.GarageCarEntity
@@ -78,6 +81,17 @@ internal class NearbySwap(
             afterAllowed = action
             ask(missing)
         }
+    }
+
+    /** Goes up when the driver allowed it after all, in Android's settings. */
+    var allowedLater by mutableIntStateOf(0)
+        private set
+
+    /** Back in the app, maybe from Android's settings. */
+    internal fun onReturn() {
+        if (!refused || missing().isNotEmpty()) return
+        refused = false
+        allowedLater++
     }
 
     internal fun onAnswer() {
@@ -124,6 +138,7 @@ internal fun rememberNearbySwap(
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { nearby.onAnswer() }
     nearby.ask = { launcher.launch(it.toTypedArray()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { nearby.onReturn() }
     DisposableEffect(nearby) { onDispose { nearby.swap.stop() } }
     return nearby
 }

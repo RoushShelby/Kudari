@@ -46,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -692,15 +693,18 @@ internal fun ScanToSwap(
         }
         CodeSwap.State.Idle -> {
             if (nearby.refused) NearbyRefused()
-            ScanFriend(
-                binder = repo.binder,
-                cars = cars,
-                useMetric = useMetric,
-                onChanged = onChanged,
-                onShowMine = onShowMine,
-                onLink = { code -> nearby.whenAllowed { swap.join(code) { nearby.card(activeCar) } } },
-                camera = camera
-            )
+            // Started over once linking is allowed, or the code seen before would be ignored.
+            key(nearby.allowedLater) {
+                ScanFriend(
+                    binder = repo.binder,
+                    cars = cars,
+                    useMetric = useMetric,
+                    onChanged = onChanged,
+                    onShowMine = onShowMine,
+                    onLink = { code -> nearby.whenAllowed { swap.join(code) { nearby.card(activeCar) } } },
+                    camera = camera
+                )
+            }
         }
         else -> {
             KeepScreenOn()
