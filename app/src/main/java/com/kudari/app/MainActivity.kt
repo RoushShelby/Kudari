@@ -1,6 +1,7 @@
 package com.kudari.app
 
 import com.kudari.app.data.UpdateCheckWorker
+import com.kudari.app.ui.SmallPhoneScale
 import com.kudari.app.ui.components.StartupUpdateDialogs
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.IconButton
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -133,6 +135,11 @@ import com.kudari.app.ui.viewmodel.KudariViewModel
 import com.kudari.app.ui.viewmodel.kudariViewModelFactory
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        SmallPhoneScale.overrideFor(newBase)?.let { applyOverrideConfiguration(it) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Keep map tiles and other caches within about 200 MB.
@@ -831,7 +838,11 @@ private fun KudariShell(
                         activeTab = DriveTab.STATS
                     },
                     onClearSelectedTrip = { selectTrip(null) },
-                    modifier = Modifier.padding(innerPadding)
+                    // The tab bar already keeps clear of the phone's own buttons, so the pages above it
+                    // must not leave that room a second time. The map does its own spacing.
+                    modifier = Modifier
+                        .padding(innerPadding)
+                        .then(if (activeTab == DriveTab.DRIVE) Modifier else Modifier.consumeWindowInsets(innerPadding))
                 )
             }
         }

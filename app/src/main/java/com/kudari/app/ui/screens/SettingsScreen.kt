@@ -231,19 +231,22 @@ fun SettingsScreen(
     var openPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     BackHandler(enabled = openPage != null) { openPage = null }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
+        // On a short phone held upright, the menu closes up so all of it shows without scrolling.
+        val compact = openPage == null && maxHeight > maxWidth && maxHeight < COMPACT_MENU_BELOW
+        val gap = if (compact) 9.dp else 14.dp
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 640.dp)
                 .testTag("settings_list"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = gap),
+            verticalArrangement = Arrangement.spacedBy(gap)
         ) {
             val page = openPage
             if (page == null) {
@@ -298,7 +301,8 @@ fun SettingsScreen(
                                 SettingsPage.FUN -> p.blurb
                             }
                         },
-                        onOpen = { openPage = it }
+                        onOpen = { openPage = it },
+                        compact = compact
                     )
                 }
                 item {
@@ -313,7 +317,8 @@ fun SettingsScreen(
                     SettingsMenu(
                         pages = listOf(SettingsPage.FUN),
                         summaryFor = { it.blurb },
-                        onOpen = { openPage = it }
+                        onOpen = { openPage = it },
+                        compact = compact
                     )
                 }
             } else {
@@ -1897,11 +1902,15 @@ internal enum class SettingsPage(val title: String, val blurb: String, val icon:
     FUN("Fun Settings", "Route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
 }
 
+/** The menu is about 590 dp tall at its normal spacing, and about 520 dp closed up. */
+private val COMPACT_MENU_BELOW = 610.dp
+
 @Composable
 private fun SettingsMenu(
     pages: List<SettingsPage>,
     summaryFor: (SettingsPage) -> String,
-    onOpen: (SettingsPage) -> Unit
+    onOpen: (SettingsPage) -> Unit,
+    compact: Boolean = false
 ) {
     Surface(
         shape = kudariShape(12.dp),
@@ -1916,7 +1925,7 @@ private fun SettingsMenu(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpen(page) }
-                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                        .padding(horizontal = 14.dp, vertical = if (compact) 10.dp else 14.dp)
                         .testTag(page.testTag),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
