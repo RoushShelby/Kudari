@@ -437,6 +437,8 @@ fun DriveMapScreen(
         // (landscape) the buttons wrap into a second column instead of running under the signs,
         // and the turn card keeps clear of however wide the buttons end up.
         var rightButtonsWidthPx by remember { mutableIntStateOf(0) }
+        // The map credit and the trip box, which gets taller when its text needs more lines.
+        var tripColumnHeightPx by remember { mutableIntStateOf(0) }
         var speedClusterHeightPx by remember { mutableIntStateOf(0) }
         val rightButtonsWidth = with(layoutDensity) { rightButtonsWidthPx.toDp() }
         val speedClusterHeight = with(layoutDensity) { speedClusterHeightPx.toDp() }
@@ -616,7 +618,13 @@ fun DriveMapScreen(
                     .align(Alignment.BottomCenter)
                     .zIndex(4f)
                     .navigationBarsPadding()
-                    .padding(bottom = if (showTripBox && !isLandscape) 104.dp else 12.dp)
+                    .padding(
+                        bottom = if (showTripBox && !isLandscape) {
+                            with(layoutDensity) { tripColumnHeightPx.toDp() + DRIVE_EDGE_PADDING + 6.dp }.coerceAtLeast(104.dp)
+                        } else {
+                            12.dp
+                        }
+                    )
             )
         }
 
@@ -832,7 +840,8 @@ fun DriveMapScreen(
                     .align(Alignment.BottomStart)
                     .zIndex(3f)
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING),
+                    .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING)
+                    .onSizeChanged { tripColumnHeightPx = it.height },
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
