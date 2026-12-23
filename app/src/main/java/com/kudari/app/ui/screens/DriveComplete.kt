@@ -7,8 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -50,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -387,7 +388,9 @@ internal fun XpPage(reward: DriveReward?, carName: String?, useMetric: Boolean, 
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(levels) { if (levels > 0 && at < XP_END_MS) haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
 
-    Box(Modifier.clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = "Skip the counting", onClick = onFinish)) {
+    // Only a shortcut, so not a button: a screen reader keeps reading the page line by line.
+    val finish by rememberUpdatedState(onFinish)
+    Box(Modifier.pointerInput(Unit) { detectTapGestures { finish() } }) {
         PageHalves(
             first = { _, _ ->
                 Column(
