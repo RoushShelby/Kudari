@@ -588,8 +588,10 @@ private fun PictureChoices(repo: GarageRepository, car: GarageCarEntity, onChibi
         }
     }
     Text("To change it, tap the pencil on the picture.", color = GarageMuted)
+    val pictures by GarageRepository.pictureRevision.collectAsStateWithLifecycle()
+    val hasPhoto = remember(car.id, pictures) { repo.photoFile(car.id) != null }
     // The card only shows the picture that is picked, so the other one is deleted here.
-    if (!car.photoFirst && rememberCarPhoto(repo, car.id)?.image != null) {
+    if (!car.photoFirst && hasPhoto) {
         TextButton(
             onClick = {
                 scope.launch {

@@ -290,6 +290,14 @@ class GarageRepository(
     fun photoFile(carId: String): File? =
         carDir(carId).listFiles { f -> PHOTO_NAME.matches(f.nameWithoutExtension) && f.extension == "jpg" }?.maxByOrNull { it.name }
 
+    /** Whether a car's photo is higher than it is wide. Only reads its size, so it is quick. */
+    fun isPhotoTall(carId: String): Boolean {
+        val file = photoFile(carId) ?: return false
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, size)
+        return size.outHeight > size.outWidth
+    }
+
     /** Keeps the [crop] of [picture] as the photo of a car, in place of the one before. */
     suspend fun savePhoto(carId: String, picture: Bitmap, crop: SceneCrop): Boolean {
         val saved = keepCrop(picture, crop) {

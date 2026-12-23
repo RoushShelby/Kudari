@@ -148,6 +148,9 @@ internal fun FlipCard(
     badge: @Composable () -> Unit = {}
 ) {
     val photo = if (car.photoFirst) rememberCarPhoto(repo, car.id) else null
+    // Known before the photo is read, so the card doesn't change size while the Garage opens.
+    val tallAtFirst = remember(car.id, car.photoFirst) { car.photoFirst && repo.isPhotoTall(car.id) }
+    val tall = photo?.image?.isTall ?: tallAtFirst
     var flipped by rememberSaveable(car.id, car.photoFirst) { mutableStateOf(false) }
     val still = rememberReduceMotion()
     val turn by animateFloatAsState(if (flipped) 180f else 0f, if (still) snap() else tween(FLIP_MS), label = "flip")
@@ -155,7 +158,7 @@ internal fun FlipCard(
     Box(
         modifier
             .fillMaxWidth()
-            .aspectRatio(if (photo?.image?.isTall == true) TALL_SIDE else 16f / 9f)
+            .aspectRatio(if (tall) TALL_SIDE else 16f / 9f)
             .graphicsLayer {
                 rotationY = turn
                 cameraDistance = 14f * density
