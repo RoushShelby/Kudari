@@ -23,16 +23,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -49,6 +53,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kudari.app.data.garage.CardFinish
+import com.kudari.app.data.garage.CardShine
 import com.kudari.app.data.garage.CardStat
 import com.kudari.app.data.garage.CardStatValue
 import com.kudari.app.data.garage.FriendCard
@@ -57,6 +62,7 @@ import com.kudari.app.ui.theme.RallyFontFamily
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -277,7 +283,7 @@ private fun Modifier.cardShine(finish: CardFinish, tilt: () -> Offset): Modifier
     CardFinish.PLAIN -> this
     CardFinish.FOIL -> drawWithContent {
         drawContent()
-        drawGlare(tilt(), strength = 0.35f)
+        drawSheen(tilt(), CardShine.sheen(finish))
     }
     CardFinish.HOLO -> drawWithContent {
         drawContent()
@@ -294,25 +300,46 @@ private fun Modifier.cardShine(finish: CardFinish, tilt: () -> Offset): Modifier
             alpha = 0.2f,
             blendMode = BlendMode.Screen
         )
-        drawGlare(at, strength = 0.35f)
+        drawSheen(at, CardShine.sheen(finish))
     }
 }
 
-private fun ContentDrawScope.drawGlare(tilt: Offset, strength: Float) {
-    val middle = size.width * (0.35f + tilt.x * 0.8f)
-    val reach = size.width * 0.45f
-    drawRect(
-        Brush.linearGradient(
-            0f to Color.Transparent,
-            0.42f to Color.White.copy(alpha = strength * 0.25f),
-            0.5f to Color.White.copy(alpha = strength),
-            0.58f to Color.White.copy(alpha = strength * 0.25f),
-            1f to Color.Transparent,
-            start = Offset(middle - reach, 0f),
-            end = Offset(middle + reach, size.height * 0.5f)
-        ),
+/** A soft light over the card, brightest on its metal frame, with flecks of foil sparkling in it. */
+private fun ContentDrawScope.drawSheen(tilt: Offset, strength: Float) {
+    val reach = Offset(size.width * 0.95f, size.height * 0.45f)
+    val start = Offset(size.width * (0.35f + tilt.x * 0.8f), size.height * (0.3f + tilt.y * 0.2f)) - reach / 2f
+    fun light(brightness: (Float) -> Float) = Brush.linearGradient(
+        *CardShine.STOPS.map { it to Color.White.copy(alpha = brightness(CardShine.light(it))) }.toTypedArray(),
+        start = start,
+        end = start + reach
+    )
+    drawRect(light { it * strength }, blendMode = BlendMode.Screen)
+
+    val frame = 7.dp.toPx()
+    drawRoundRect(
+        light { it.pow(3) * 0.8f },
+        topLeft = Offset(frame / 2, frame / 2),
+        size = Size(size.width - frame, size.height - frame),
+        cornerRadius = CornerRadius(16.dp.toPx() - frame / 2),
+        style = Stroke(frame),
         blendMode = BlendMode.Screen
     )
+
+    val length = reach.getDistanceSquared()
+    for (fleck in CardShine.flecks) {
+        val at = Offset(fleck.x * size.width, fleck.y * size.height)
+        val from = at - start
+        val alpha = CardShine.light((from.x * reach.x + from.y * reach.y) / length) * fleck.sparkle(tilt.x, tilt.y)
+        if (alpha < 0.05f) continue
+        val color = Color.White.copy(alpha = alpha * (0.4f + fleck.size * 0.55f))
+        drawCircle(color, radius = (0.3f + fleck.size * 0.5f).dp.toPx(), center = at)
+        if (fleck.size > 0.7f) {
+            // The biggest ones glint like a star.
+            val ray = (1.5f + fleck.size * 2.5f).dp.toPx() * alpha
+            drawLine(color, at - Offset(ray, 0f), at + Offset(ray, 0f), strokeWidth = 0.4.dp.toPx(), cap = StrokeCap.Round)
+            drawLine(color, at - Offset(0f, ray), at + Offset(0f, ray), strokeWidth = 0.4.dp.toPx(), cap = StrokeCap.Round)
+        }
+    }
 }
 
 private val HoloColors = listOf(

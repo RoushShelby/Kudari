@@ -68,6 +68,7 @@ import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kudari.app.AppContainer
 import com.kudari.app.data.garage.CardFinish
+import com.kudari.app.data.garage.CardShine
 import com.kudari.app.data.garage.CardScheme
 import com.kudari.app.data.garage.DriveCardBackground
 import com.kudari.app.data.garage.DriveCardCar
@@ -368,18 +369,32 @@ object TripCardRenderer {
             paint.shader = LinearGradient(0f, 0f, w * 0.75f, h * 0.55f, tints, null, Shader.TileMode.REPEAT)
             c.drawRect(0f, 0f, w, h, paint)
         }
+        // The same soft sheen and sparkle as on the Garage cards, with the light standing still.
         val none = if (dark) 0xFF000000.toInt() else white
-        val soft = if (dark) 0xFF1C1C1F.toInt() else 0xFFECECEF.toInt()
-        val strong = if (dark) 0xFF4A4A50.toInt() else 0xFFD3D3DA.toInt()
+        val lit = if (dark) white else 0xFF000000.toInt()
+        val reachX = w * 0.95f
+        val reachY = h * 0.45f
+        val left = w * 0.45f - reachX / 2
+        val top = h * 0.3f - reachY / 2
         paint.shader = LinearGradient(
-            0f, 0f, w, h * 0.6f,
-            intArrayOf(none, soft, strong, soft, none, none, soft, none),
-            floatArrayOf(0.1f, 0.3f, 0.36f, 0.42f, 0.6f, 0.72f, 0.78f, 0.84f),
+            left, top, left + reachX, top + reachY,
+            IntArray(CardShine.STOPS.size) { ColorUtils.blendARGB(none, lit, CardShine.light(CardShine.STOPS[it]) * CardShine.sheen(finish)) },
+            CardShine.STOPS.toFloatArray(),
             Shader.TileMode.CLAMP
         )
         c.drawRect(0f, 0f, w, h, paint)
-
+        paint.shader = null
         paint.xfermode = null
+        // White flecks don't show on a white card.
+        if (dark) for (fleck in CardShine.flecks) {
+            val x = fleck.x * w
+            val y = fleck.y * h
+            val light = CardShine.light(((x - left) * reachX + (y - top) * reachY) / (reachX * reachX + reachY * reachY))
+            paint.color = ColorUtils.setAlphaComponent(white, (light * fleck.sparkle(0f, 0f) * (0.4f + fleck.size * 0.55f) * 255).toInt())
+            c.drawCircle(x, y, w / 300f * (0.3f + fleck.size * 0.5f), paint)
+        }
+        paint.color = white
+
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 14f
         val shine = ColorUtils.blendARGB(p.accent, white, 0.65f)
