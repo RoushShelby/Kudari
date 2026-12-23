@@ -307,6 +307,8 @@ class KudariViewModel(
     private var routeTracker: RouteProgressTracker? = null
     private var trackedRoute: RouteOption? = null
     private var lastRouteAlongMeters: Double? = null
+    /** How far the car is from the route being followed. */
+    private var lastRouteOffsetMeters = 0.0
     private var offRouteTicks = 0
     private var lastRerouteMs = 0L
     private var rerouteJob: Job? = null
@@ -1271,6 +1273,7 @@ class KudariViewModel(
         }
         val offRoute = offRouteTicks >= 3
         if (!offRoute) lastRouteAlongMeters = match.alongMeters
+        lastRouteOffsetMeters = match.offsetMeters
 
         val guidance = tracker.guidanceAt(lastRouteAlongMeters ?: match.alongMeters, offRoute)
         _session.update { it.copy(paceNote = guidance) }
@@ -2497,8 +2500,10 @@ class KudariViewModel(
         val along = lastRouteAlongMeters ?: return null
         val metersToTurn = state.paceNote?.distanceToTurnMeters
         val driverChose = userPickedAlternate
+        val offset = lastRouteOffsetMeters
+        val accuracy = state.gpsAccuracyMeters
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            com.kudari.app.navigation.RouteKeeper.afterRefresh(route, along, metersToTurn, fresh, driverChose)
+            com.kudari.app.navigation.RouteKeeper.afterRefresh(route, along, metersToTurn, fresh, driverChose, offset, accuracy)
         }
     }
 

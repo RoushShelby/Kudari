@@ -13,7 +13,9 @@ import kotlin.math.hypot
  * is at that moment, and in the middle of a junction that can be the wrong road, or a different way
  * round than a minute ago. Taking every answer made the directions change on the driver at the
  * worst moment. So the route being followed stays, with its times brought up to date, and only a
- * clearly faster way replaces it, never close to a turn. Leaving the route is handled elsewhere.
+ * clearly faster way replaces it, never close to a turn. A car that isn't on the route any more, such
+ * as one parked in a lot just past a missed turn, takes the fresh one instead of being sent back.
+ * Leaving the route for good is noticed elsewhere.
  */
 object RouteKeeper {
     /** A new way has to save at least this much... */
@@ -22,6 +24,10 @@ object RouteKeeper {
     const val MIN_SAVING_SHARE = 0.10
     /** No switching this close to the next turn. */
     const val NO_SWITCH_NEAR_TURN_METERS = 800.0
+    /** Farther from the route than this and it isn't kept. Lanes and normal GPS drift stay well inside. */
+    const val ON_ROUTE_METERS = 20.0
+    /** Allowed on top of the GPS accuracy when that is poor. */
+    private const val ACCURACY_MARGIN_METERS = 10.0
     /** The first stretch isn't compared: a fresh route can start on the road beside the car's. */
     private const val SKIP_START_METERS = 200.0
     private const val SAMPLE_EVERY_METERS = 100.0
@@ -31,15 +37,19 @@ object RouteKeeper {
     /**
      * The routes to show after a refresh, the one to follow first, or null to take [fresh] as it is.
      * [alongMeters] is how far along [current] the car is, and [driverChose] is true when the
-     * driver picked this route over the suggested one.
+     * driver picked this route over the suggested one. [offsetMeters] is how far the car is from
+     * [current], by a fix good to [accuracyMeters].
      */
     fun afterRefresh(
         current: RouteOption,
         alongMeters: Double,
         metersToTurn: Double?,
         fresh: List<RouteOption>,
-        driverChose: Boolean
+        driverChose: Boolean,
+        offsetMeters: Double = 0.0,
+        accuracyMeters: Float = 0f
     ): List<RouteOption>? {
+        if (fresh.isNotEmpty() && offsetMeters > maxOf(ON_ROUTE_METERS, accuracyMeters + ACCURACY_MARGIN_METERS)) return null
         val left = remainingOf(current, alongMeters) ?: return null
         if (fresh.isEmpty()) return listOf(left)
         val same = fresh.firstOrNull { sameWay(left.points, it.points) }
