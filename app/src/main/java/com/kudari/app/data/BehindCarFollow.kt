@@ -47,7 +47,7 @@ class BehindCarFollow(
         const val HUD_PEEK_MS = 10_000L
 
         /**
-         * True when the map should show only the speedometer: the car is moving but no drive was
+         * True when the map should show only the speedometer and speed limit: the car is moving but no drive was
          * started, the driver hasn't tapped to bring the controls back, and nothing (search, a
          * sheet, a panel) is open.
          */

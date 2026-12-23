@@ -354,7 +354,7 @@ fun DriveMapScreen(
         searchFocused || showSavedPlaces
     val hasLocation = session.currentLocation != null
 
-    // Driving without pressing Start Drive: hide everything but a big speedometer. Tapping it
+    // Driving without pressing Start Drive: hide everything but a big speedometer and the limit. Tapping it
     // brings the controls back for a few seconds.
     var hudPeek by remember { mutableStateOf(false) }
     LaunchedEffect(hudPeek, overlayOpen) {
@@ -892,7 +892,7 @@ fun DriveMapScreen(
             )
         } else if (speedometerOnly) {
             // =========================================================================
-            // CRUISING WITHOUT A DRIVE: just the speedometer (plus the map credit).
+            // CRUISING WITHOUT A DRIVE: just the speed and the limit (plus the map credit).
             // Tapping anywhere on the screen brings the controls back.
             // =========================================================================
             Box(
@@ -909,16 +909,30 @@ fun DriveMapScreen(
                     .zIndex(2f)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             )
-            CruiseSpeedometer(
-                currentSpeedMph = session.currentSpeedMph,
-                useMetric = useMetric,
-                onTap = { hudPeek = true },
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .zIndex(3f)
                     .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-            )
+            ) {
+                CruiseSpeedometer(
+                    currentSpeedMph = session.currentSpeedMph,
+                    useMetric = useMetric,
+                    onTap = { hudPeek = true }
+                )
+                if (com.kudari.app.model.SpeedLimits.ENABLED) SpeedLimitRoadSign(
+                    speedLimitMph = session.activeSpeedLimitMph,
+                    estimatedLimit = !session.speedLimitFromRoadTag && session.manualSpeedLimitOverride == null,
+                    noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
+                    isViolating = session.speedViolationActive,
+                    useMetric = useMetric,
+                    onClick = { viewModel.recheckSpeedLimit() },
+                    onHold = { showSpeedLimitSheet = true }
+                )
+            }
         } else {
             // =========================================================================
             // IDLE / PRE-DRIVE MODE (Distinct Portrait vs. Landscape shadcn/ui Layouts)
