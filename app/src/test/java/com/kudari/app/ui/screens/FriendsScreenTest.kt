@@ -247,8 +247,17 @@ class FriendsScreenTest {
         compose.runOnIdle { friend.join(code) { listOf(FriendCardCode.encodeCard(card("friend-8"))) } }
         waitFor("friend_code_new_card")
         waitForPhone { received?.id == "mine" }
+        // The friend's card is on screen, but what is shared next is still the driver's own car.
+        compose.onNodeWithText("You got Sam's card").assertExists()
+        compose.onNodeWithText("It's in your binder. They got your WRX.").assertExists()
+        compose.onNodeWithText("Share my WRX again").assertExists()
+        received = null
         compose.onNodeWithTag("swap_again").performScrollTo().performClick()
         waitForPhone { (mine.swap.state.value as? CodeSwap.State.Showing)?.code.let { it != null && it != code } }
+        val next = (mine.swap.state.value as CodeSwap.State.Showing).code
+        compose.runOnIdle { friend.join(next) { listOf(FriendCardCode.encodeCard(card("friend-9"))) } }
+        waitForPhone { received != null }
+        assertEquals("mine", received?.id)
     }
 
     @Test fun phonesThatCannotLinkStillShowTheCard() {
