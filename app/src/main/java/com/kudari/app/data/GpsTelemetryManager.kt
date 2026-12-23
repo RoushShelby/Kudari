@@ -23,7 +23,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.atan2
@@ -58,6 +60,12 @@ internal class PhoneGpsListener(private val onFix: (Location) -> Unit) : Locatio
     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
 }
 
+/** TEMPORARY, for the Moto E4 test: why there is no location yet, shown on the map until there is one. */
+internal object LocationTrace {
+    val lines = MutableStateFlow(emptyList<String>())
+    fun add(line: String) = lines.update { (it + line).takeLast(12) }
+}
+
 /**
  * The phone's own location: GPS, and Wi-Fi or cell towers until GPS has a fix, which indoors can be
  * never. A source that is switched off starts by itself when the driver turns location on.
@@ -73,15 +81,18 @@ internal class PhoneLocationSource(
     fun start() {
         if (manager == null || listeners.isNotEmpty()) return
         val available = manager.allProviders
+        LocationTrace.add("Phone has: ${available.joinToString()}")
         for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
             if (provider !in available) continue
             val listener = PhoneGpsListener { onLocation(provider, it) }
             try {
                 manager.requestLocationUpdates(provider, 1000L, 0f, listener, Looper.getMainLooper())
                 listeners += listener
+                LocationTrace.add("Asked phone $provider, on: ${manager.isProviderEnabled(provider)}")
             } catch (e: Exception) {
                 // GPS needs the precise location permission, the network one doesn't.
                 Log.w("GpsTelemetry", "LocationManager $provider unavailable: ${e.message}")
+                LocationTrace.add("Phone $provider refused: ${e.message}")
             }
         }
     }
@@ -157,6 +168,7 @@ open class GpsTelemetryManager(context: Context) {
         val silence = launch(Dispatchers.Main.immediate) {
             delay(GOOGLE_SILENCE_MS)
             Log.w("GpsTelemetry", "No fix from FusedLocation yet, using LocationManager too")
+            LocationTrace.add("Google: no answer in 6 s")
             phoneFixes.start()
         }
 
@@ -178,6 +190,7 @@ open class GpsTelemetryManager(context: Context) {
             fusedClient.requestLocationUpdates(request, fusedCallback, Looper.getMainLooper())
                 .addOnFailureListener { e ->
                     Log.w("GpsTelemetry", "FusedLocation fallback to LocationManager: ${e.message}")
+                    LocationTrace.add("Google refused: ${e.message}")
                     // The driver may have left the map before the answer came.
                     if (isActive) {
                         silence.cancel()
@@ -186,8 +199,10 @@ open class GpsTelemetryManager(context: Context) {
                 }
         } catch (e: SecurityException) {
             Log.w("GpsTelemetry", "Location permission missing: ${e.message}")
+            LocationTrace.add("No permission: ${e.message}")
         } catch (e: Exception) {
             Log.w("GpsTelemetry", "Location request error: ${e.message}")
+            LocationTrace.add("Request error: ${e.message}")
         }
 
         awaitClose {
