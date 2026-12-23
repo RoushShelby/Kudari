@@ -53,6 +53,34 @@ class RouteKeeperTest {
         assertEquals(before.remainingMeters, after.remainingMeters, 1.0)
     }
 
+    @Test fun aCarParkedJustPastAMissedTurnIsNotSentBack() {
+        // The turn was missed: the car drove straight on into a lot and stopped 42 m past it.
+        val tracker = RouteProgressTracker(points, listOf(turn(turnAt)))
+        tracker.match(30.0499, -97.0)
+        val parked = GeoPointData(30.05 + 42.0 / 111_320.0, -97.0, speedMph = 0.0)
+        val match = tracker.match(parked.lat, parked.lng)!!
+        // Too close to count as off the route...
+        assertFalse(tracker.hasLeft(match, parked, 5f))
+        assertEquals(42.0, match.offsetMeters, 1.0)
+        // ...but the refresh doesn't hold on to the turn behind the car.
+        val fresh = listOf(otherWay(900, fromLat = 30.05))
+        assertNull(RouteKeeper.afterRefresh(current, match.alongMeters, 0.0, fresh, driverChose = false, match.offsetMeters, 5f))
+        assertNull(RouteKeeper.afterRefresh(current, match.alongMeters, 0.0, fresh, driverChose = true, match.offsetMeters, 5f))
+        // With no fresh route to use, the old one stays.
+        assertEquals(1, RouteKeeper.afterRefresh(current, 100.0, 0.0, emptyList(), driverChose = false, match.offsetMeters, 5f)!!.size)
+    }
+
+    @Test fun lanesAndGpsDriftDoNotDropTheRoute() {
+        fun kept(offset: Double, accuracy: Float) =
+            RouteKeeper.afterRefresh(current, 2_224.0, 3_336.0, listOf(otherWay(400)), driverChose = false, offset, accuracy) != null
+        // The far lane of a wide road.
+        assertTrue(kept(15.0, 5f))
+        // Poor GPS between tall buildings.
+        assertTrue(kept(32.0, 25f))
+        assertFalse(kept(32.0, 5f))
+        assertFalse(kept(40.0, 25f))
+    }
+
     @Test fun theSameWayBringsNewTimes() {
         val fresh = route("osrm_0", 512, points.drop(20))
         val kept = RouteKeeper.afterRefresh(current, 2_224.0, 3_336.0, listOf(fresh), driverChose = false)!!
