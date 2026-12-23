@@ -72,12 +72,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withStarted
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.google.zxing.qrcode.encoder.Encoder
 import com.kudari.app.data.garage.BinderCard
 import com.kudari.app.data.garage.CarCardStyle
+import com.kudari.app.data.garage.CodeSwap
 import com.kudari.app.data.garage.FriendBinder
 import com.kudari.app.data.garage.FriendCard
 import com.kudari.app.data.garage.FriendCardCode
@@ -147,7 +150,7 @@ internal fun FriendsSection(
     }
     if (cards.isEmpty()) {
         Text(
-            "Meet another Kudari driver? Swap car cards with a QR code, or a friend code that runs out after 10 minutes. They stay on your phone, in your binder.",
+            "Meet another Kudari driver? One scan swaps your car cards, or type in a friend code. They stay on your phone, in your binder.",
             color = GarageMuted
         )
     } else {
@@ -310,7 +313,7 @@ private fun CardDetail(
                     ) { Text("Copy", color = GarageAccent) }
                 }
             }
-            Text("Scan their code again to see how far the car has come.", color = GarageMuted, textAlign = TextAlign.Center)
+            Text("Swap again to see how far the car has come.", color = GarageMuted, textAlign = TextAlign.Center)
             TextButton(onClick = { removing = true }, modifier = Modifier.testTag("friends_remove_card")) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = GarageMuted)
                 Text("Remove from binder", color = GarageMuted, modifier = Modifier.padding(start = 6.dp))
@@ -367,10 +370,10 @@ private fun SwapCards(
                 .padding(16.dp)
         ) {
             when {
-                way == SwapWay.SCAN -> ScanFriend(repo.binder, cars, useMetric, onChanged, onShowMine = { way = SwapWay.SHOW })
+                way == SwapWay.SCAN -> ScanToSwap(repo, cars, activeCar, progress, useMetric, onChanged, onShowMine = { way = SwapWay.SHOW })
                 way == SwapWay.CODE -> FriendCode(repo, cars, activeCar, progress, useMetric, onChanged)
                 activeCar == null -> Text("Add a car to your Garage first, so there's a card to share.", color = GarageMuted)
-                else -> MyCode(repo, cars, activeCar, progress, onChanged)
+                else -> MyCode(repo, cars, activeCar, progress, useMetric, onChanged)
             }
         }
     }
@@ -403,7 +406,7 @@ internal fun QrCodeView(code: QrCode?, modifier: Modifier = Modifier) {
             .aspectRatio(1f)
             .clip(kudariShape(12.dp))
             .background(Color.White)
-            .semantics { contentDescription = "QR code of your card" }
+            .semantics { contentDescription = "QR code to swap cards" }
     ) {
         if (code == null) return@Canvas
         // Whole pixels per square keep the edges sharp.
@@ -426,14 +429,24 @@ internal fun QrCodeView(code: QrCode?, modifier: Modifier = Modifier) {
 
 private const val QUIET_SQUARES = 4
 
+/**
+ * One scan of this links both phones and swaps both cards. Where phones can't be linked, it shows
+ * the card itself as QR codes, which only go one way.
+ */
 @Composable
-private fun MyCode(
+internal fun MyCode(
     repo: GarageRepository,
     cars: List<GarageCarEntity>,
     activeCar: GarageCarEntity,
     progress: Map<String, GarageCarProgress>?,
-    onChanged: () -> Unit
+    useMetric: Boolean,
+    onChanged: () -> Unit,
+    nearby: NearbySwap = rememberNearbySwap(repo, cars, progress, onChanged)
 ) {
+    val swap = nearby.swap
+    val state by swap.state.collectAsStateWithLifecycle()
+    var oneWay by remember { mutableStateOf(false) }
+    val linking = !oneWay && !nearby.refused && state != CodeSwap.State.Stopped(CodeSwap.Why.UNAVAILABLE)
     var carId by remember { mutableStateOf(activeCar.id) }
     val car = cars.firstOrNull { it.id == carId } ?: activeCar
     var driver by remember { mutableStateOf(repo.store.driverName) }
@@ -445,13 +458,34 @@ private fun MyCode(
         onChanged()
     }
     var sharesPhoto by remember(car.id) { mutableStateOf(repo.sendsPhoto(car)) }
-    val codes by produceState<List<QrCode>?>(null, car, driver, social, progress, sharesPhoto) {
-        if (progress == null) return@produceState
+    val codes by produceState<List<QrCode>?>(null, car, driver, social, progress, sharesPhoto, linking) {
+        if (progress == null || linking) return@produceState
         delay(250) // Waits for a pause in typing.
         value = withContext(Dispatchers.Default) {
             qrCodes(repo.cardCodes(car, progress[car.id] ?: GarageXp.EMPTY))
         }
     }
+    var card by remember { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(car, driver, social, progress, sharesPhoto) {
+        if (card != null) delay(250)
+        card = nearby.card(car)
+    }
+    // A code that ran out is replaced for as long as this is on screen.
+    val needsCode = when (val now = state) {
+        CodeSwap.State.Idle -> true
+        is CodeSwap.State.Stopped -> now.why == CodeSwap.Why.EXPIRED || now.why == CodeSwap.Why.TOO_MANY_WRONG
+        else -> false
+    }
+    val hasCard = card != null
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(linking, needsCode, hasCard) {
+        if (!linking || !needsCode || !hasCard) return@LaunchedEffect
+        lifecycle.withStarted { nearby.whenAllowed { swap.host { card.orEmpty() } } }
+    }
+    val linkCode = (state as? CodeSwap.State.Showing)?.code
+    // The card may have changed while the code was being made.
+    LaunchedEffect(linkCode, card) { card?.let(swap::useCard) }
+    val linkQr = remember(linkCode) { linkCode?.let { qrCodes(listOf(FriendCardCode.encodeLink(it))).first() } }
     var showing by remember { mutableIntStateOf(0) }
     LaunchedEffect(codes) {
         showing = 0
@@ -466,6 +500,23 @@ private fun MyCode(
     }
 
     BrightScreen()
+    when (val now = state) {
+        CodeSwap.State.Swapping -> {
+            Busy("Swapping cards")
+            return
+        }
+        is CodeSwap.State.Done -> {
+            SwapDone(repo, now, useMetric)
+            SwapAgain("Swap with someone else") { swap.stop() }
+            return
+        }
+        CodeSwap.State.Stopped(CodeSwap.Why.FAILED) -> {
+            Text(why(CodeSwap.Why.FAILED), color = GarageText, textAlign = TextAlign.Center)
+            SwapAgain("Show a new code") { swap.stop() }
+            return
+        }
+        else -> Unit
+    }
     if (cars.size > 1) {
         Row(
             modifier = Modifier
@@ -477,18 +528,43 @@ private fun MyCode(
         }
     }
     QrCodeView(
-        codes?.let { it.getOrNull(showing) ?: it.first() },
+        if (linking) linkQr else codes?.let { it.getOrNull(showing) ?: it.first() },
         Modifier
             .widthIn(max = 420.dp)
             .fillMaxWidth()
             .testTag("swap_qr")
     )
     Text(
-        "On your friend's phone: Garage, Swap cards, Scan a friend.",
+        if (linking) "One scan swaps both cards. On your friend's phone: Garage, Swap cards, Scan a friend."
+        else "This code only sends your card. Scan your friend's code after to get theirs.",
         color = GarageText,
         textAlign = TextAlign.Center
     )
-    if ((codes?.size ?: 0) > 1) {
+    if (linking) {
+        Text(
+            "Stay close, with Bluetooth and Wi-Fi on. Your friend's card is the car picked in their Garage.",
+            color = GarageMuted,
+            textAlign = TextAlign.Center
+        )
+    } else if (nearby.refused) {
+        NearbyRefused()
+    } else if (!oneWay) {
+        Text(why(CodeSwap.Why.UNAVAILABLE), color = GarageText, textAlign = TextAlign.Center)
+    }
+    TextButton(
+        onClick = {
+            if (linking) {
+                oneWay = true
+                swap.stop()
+            } else {
+                oneWay = false
+                swap.stop()
+                if (nearby.refused) nearby.whenAllowed {}
+            }
+        },
+        modifier = Modifier.testTag("swap_one_way")
+    ) { Text(if (linking) "Phones won't link? Only send my card" else "Link both phones", color = GarageAccent) }
+    if (!linking && (codes?.size ?: 0) > 1) {
         Text(
             "The code keeps changing because it's sending your own ${ownPictures(car, repo.store.carCardStyle, sharesPhoto)}. Your friend holds their camera on it for a few seconds.",
             color = GarageMuted,
@@ -553,8 +629,8 @@ private fun MyCode(
     Text(
         "Your card has the car, its level and stats, and what you type here" +
             when {
-                sharesPhoto -> ", with a small copy of your real photo. "
-                repo.store.carCardStyle.sendsOwnScene(car) -> ", with a small copy of your own background. "
+                sharesPhoto -> ", with a copy of your real photo. "
+                repo.store.carCardStyle.sendsOwnScene(car) -> ", with a copy of your own background. "
                 else -> ". "
             } +
             "It never has your location, routes or Google account.",
@@ -562,6 +638,18 @@ private fun MyCode(
         fontSize = 13.sp,
         textAlign = TextAlign.Center
     )
+}
+
+@Composable
+private fun SwapAgain(text: String, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
+        shape = kudariShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("swap_again")
+    ) { Text(text, fontWeight = FontWeight.Bold) }
 }
 
 /** What the changing code sends, in words. */
@@ -572,7 +660,61 @@ private fun ownPictures(car: GarageCarEntity, style: CarCardStyle, sharesPhoto: 
     else -> "background"
 }
 
-/** [camera] calls back with the text of every code it sees. */
+/** Scans a friend's code. When it links the phones, the friend gets the card of [activeCar]. */
+@Composable
+internal fun ScanToSwap(
+    repo: GarageRepository,
+    cars: List<GarageCarEntity>,
+    activeCar: GarageCarEntity?,
+    progress: Map<String, GarageCarProgress>?,
+    useMetric: Boolean,
+    onChanged: () -> Unit,
+    onShowMine: () -> Unit,
+    nearby: NearbySwap = rememberNearbySwap(repo, cars, progress, onChanged),
+    camera: @Composable ((String) -> Unit) -> Unit = { CardCamera(onCode = it, modifier = Modifier.fillMaxSize()) }
+) {
+    val swap = nearby.swap
+    val state by swap.state.collectAsStateWithLifecycle()
+    when (val now = state) {
+        is CodeSwap.State.Done -> {
+            SwapDone(repo, now, useMetric)
+            if (activeCar != null) Text("Your ${activeCar.name} is in your friend's.", color = GarageMuted, textAlign = TextAlign.Center)
+            SwapAgain("Scan another") { swap.stop() }
+        }
+        is CodeSwap.State.Stopped -> {
+            Text(why(now.why), color = GarageText, textAlign = TextAlign.Center, modifier = Modifier.testTag("swap_link_problem"))
+            Text(
+                "Still not linking? Your friend can tap \"Only send my card\" under their code.",
+                color = GarageMuted,
+                textAlign = TextAlign.Center
+            )
+            SwapAgain("Scan again") { swap.stop() }
+        }
+        CodeSwap.State.Idle -> {
+            if (nearby.refused) NearbyRefused()
+            ScanFriend(
+                binder = repo.binder,
+                cars = cars,
+                useMetric = useMetric,
+                onChanged = onChanged,
+                onShowMine = onShowMine,
+                onLink = { code -> nearby.whenAllowed { swap.join(code) { nearby.card(activeCar) } } },
+                camera = camera
+            )
+        }
+        else -> {
+            KeepScreenOn()
+            Busy(if (now == CodeSwap.State.Swapping) "Swapping cards" else "Linking to your friend's phone")
+            OutlinedButton(
+                onClick = swap::stop,
+                shape = kudariShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Cancel", color = GarageText) }
+        }
+    }
+}
+
+/** [camera] calls back with the text of every code it sees, and [onLink] with a code that links the phones. */
 @Composable
 internal fun ScanFriend(
     binder: FriendBinder,
@@ -580,6 +722,7 @@ internal fun ScanFriend(
     useMetric: Boolean,
     onChanged: () -> Unit,
     onShowMine: () -> Unit,
+    onLink: (String) -> Unit = {},
     camera: @Composable ((String) -> Unit) -> Unit = { CardCamera(onCode = it, modifier = Modifier.fillMaxSize()) }
 ) {
     val scope = rememberCoroutineScope()
@@ -590,11 +733,21 @@ internal fun ScanFriend(
     var state by remember(round) { mutableStateOf<FriendCardReceiver.State?>(null) }
     var finished by remember(round) { mutableStateOf(false) }
     var message by remember(round) { mutableStateOf<String?>(null) }
+    // The camera sees the same code many times a second.
+    var linked by remember { mutableStateOf<String?>(null) }
     val tilt = rememberCardTilt()
 
     fun onCode(text: String) {
         if (finished) return
         val scan = FriendCardCode.decode(text)
+        if (scan is FriendCardCode.Scan.Link) {
+            if (scan.code != linked) {
+                linked = scan.code
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onLink(scan.code)
+            }
+            return
+        }
         message = when {
             scan is FriendCardCode.Scan.NotACard -> "That isn't a Kudari card."
             scan is FriendCardCode.Scan.NeedsUpdate -> "That card is from a newer Kudari. Update Kudari to scan it."

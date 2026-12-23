@@ -84,6 +84,11 @@ class CodeSwap(
         }
     }
 
+    /** Sends [myCard] from now on, such as after the driver picked another car. The code stays the same. */
+    fun useCard(myCard: List<String>) {
+        round?.myCard = myCard
+    }
+
     /** Looks nearby for the phone that shows [code]. */
     fun join(code: String, myCard: suspend () -> List<String>) {
         stop()
@@ -117,7 +122,7 @@ class CodeSwap(
     }
 
     /** What both sides share: one connection at a time, given up when it goes quiet. */
-    private abstract inner class Round(private val side: SwapSide, private val myCard: List<String>) : SwapLink.Events {
+    private abstract inner class Round(private val side: SwapSide, var myCard: List<String>) : SwapLink.Events {
         protected var phone: String? = null
         private var session: SwapSession? = null
         private var quiet: Job? = null

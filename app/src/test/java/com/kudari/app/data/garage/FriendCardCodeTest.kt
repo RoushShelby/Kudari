@@ -146,8 +146,42 @@ class FriendCardCodeTest {
     }
 
     @Test fun aBackgroundThatIsTooBigIsLeftOut() {
-        val sent = card.copy(scene = CardPicture(5, FriendCardCode.MAX_SCENE_BYTES + 1))
+        val sent = card.copy(scene = CardPicture(5, FriendCardCode.MAX_LINK_SCENE_BYTES + 1))
         assertEquals(card, read(FriendCardCode.encodeCard(sent)))
+    }
+
+    @Test fun aLinkCarriesOnlyItsCode() {
+        val text = FriendCardCode.encodeLink("ABCDEF")
+        assertEquals(FriendCardCode.Scan.Link("ABCDEF"), FriendCardCode.decode(text))
+        assertNull(FriendCardReceiver().accept(FriendCardCode.decode(text)))
+        assertEquals(FriendCardCode.Scan.NotACard, FriendCardCode.decode(FriendCardCode.encodeLink("ABC")))
+    }
+
+    @Test fun sharpPicturesArriveWholeOverALink() {
+        val picture = ByteArray(FriendCardCode.MAX_LINK_PICTURE_BYTES) { (it * 31 / 7).toByte() }
+        val scene = ByteArray(FriendCardCode.MAX_LINK_SCENE_BYTES) { (it * 13 / 5).toByte() }
+        val sent = card.copy(
+            presetKey = "",
+            picture = CardPicture(FriendCardCode.checksum(picture), picture.size),
+            scene = CardPicture(FriendCardCode.checksum(scene), scene.size)
+        )
+        val codes = listOf(FriendCardCode.encodeCard(sent)) + listOf(picture, scene).flatMap(FriendCardCode::encodePicture)
+
+        // The way it really travels: through both ends of a swap.
+        val key = SwapKey.of("ABCDEF", ByteArray(8))
+        val host = SwapSession(SwapSide.HOST, key, ByteArray(32), codes)
+        val guest = SwapSession(SwapSide.GUEST, key, ByteArray(32), emptyList())
+        val messages = host.receive(guest.start().single()).send
+        assertTrue(messages.all { it.size < 32_000 })
+        val arrived = messages.map(guest::receive).firstNotNullOf { it.card }
+        assertEquals(codes, arrived)
+
+        val receiver = FriendCardReceiver()
+        val state = arrived.mapNotNull { receiver.accept(FriendCardCode.decode(it)) }.last()
+        assertTrue(state.done)
+        assertEquals(state.total, state.have)
+        assertArrayEquals(picture, state.picture)
+        assertArrayEquals(scene, state.scene)
     }
 
     @Test fun aDamagedPictureStartsOver() {

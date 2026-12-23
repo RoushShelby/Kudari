@@ -32,8 +32,9 @@ class CodeSwapTest {
         val code get() = (state as State.Showing).code
 
         fun host() = swap.host { card() }
+        fun use(car: String) = swap.useCard(card(car))
         fun join(code: String) = swap.join(code) { card() }
-        private fun card() = listOfNotNull(car).map { FriendCardCode.encodeCard(FriendCard(it, "", it, "coupe-blue", "minimal", 700, emptyList())) }
+        private fun card(car: String? = this.car) = listOfNotNull(car).map { FriendCardCode.encodeCard(FriendCard(it, "", it, "coupe-blue", "minimal", 700, emptyList())) }
     }
 
     private fun TestScope.pass(ms: Long) {
@@ -169,6 +170,20 @@ class CodeSwapTest {
         pass(5_000)
         assertEquals("ann-car", (bob.state as State.Done).card?.id)
         assertEquals("bob-car", (ann.state as State.Done).card?.id)
+    }
+
+    @Test fun anotherCarCanBePickedWhileTheCodeIsShown() = runTest {
+        val air = FakeAir(backgroundScope)
+        val ann = Phone(this, air, "ann-car")
+        val bob = Phone(this, air, "bob-car")
+        ann.host()
+        pass(100)
+        val code = ann.code
+        ann.use("ann-other-car")
+        assertEquals(code, ann.code)
+        bob.join(code)
+        pass(5_000)
+        assertEquals("ann-other-car", (bob.state as State.Done).card?.id)
     }
 
     @Test fun aFriendWhoGoesQuietDoesNotUseUpTheCode() = runTest {

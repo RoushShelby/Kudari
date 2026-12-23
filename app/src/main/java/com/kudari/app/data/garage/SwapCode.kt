@@ -112,6 +112,7 @@ class SwapSession(
 
     private var waiting = Wait.PROOF
     private val lines = mutableListOf<String>()
+    private var received = 0
 
     /** The first messages, right after connecting. */
     fun start(): List<ByteArray> =
@@ -129,7 +130,8 @@ class SwapSession(
             }
             waiting == Wait.CARD && (kind == CARD_PART || kind == CARD_END) -> {
                 if (content.isNotEmpty()) lines += String(content, Charsets.US_ASCII).split('\n')
-                if (lines.size > MAX_LINES) return fail(Problem.BAD_MESSAGE)
+                received += content.size
+                if (lines.size > MAX_LINES || received > MAX_BYTES) return fail(Problem.BAD_MESSAGE)
                 if (kind == CARD_PART) return Step()
                 val card = lines.toList()
                 if (side == SwapSide.HOST) {
@@ -156,7 +158,16 @@ class SwapSession(
 
     /** Split up, because one message between phones holds at most 32 KB. */
     private fun cardMessages(): List<ByteArray> {
-        val parts = myCard.chunked(LINES_PER_MESSAGE).ifEmpty { listOf(emptyList()) }
+        val parts = mutableListOf(mutableListOf<String>())
+        var size = 0
+        for (line in myCard) {
+            if (size > 0 && size + line.length > MESSAGE_BYTES) {
+                parts += mutableListOf<String>()
+                size = 0
+            }
+            parts.last() += line
+            size += line.length + 1
+        }
         return parts.mapIndexed { i, part ->
             message(if (i == parts.lastIndex) CARD_END else CARD_PART, part.joinToString("\n").toByteArray(Charsets.US_ASCII))
         }
@@ -173,7 +184,10 @@ class SwapSession(
         const val CARD_PART = 2
         const val CARD_END = 3
         const val DONE = 4
-        const val LINES_PER_MESSAGE = 30
+        const val MESSAGE_BYTES = 24_000
         const val MAX_LINES = 150
+
+        /** Room for the largest card: both pictures, as text that is half as long again. */
+        const val MAX_BYTES = 300_000
     }
 }

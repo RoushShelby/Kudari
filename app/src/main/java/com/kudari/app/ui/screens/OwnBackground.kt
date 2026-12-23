@@ -98,7 +98,7 @@ internal fun rememberOwnBackground(art: CarArt?, onUse: () -> Unit): OwnBackgrou
         title = "Your background",
         note = "Any picture works: Kudari crops and shrinks it for you. All your cars and drive cards share this one. " +
             "It's kept on this phone and in your own Drive backup, without the photo's location. Friends who scan your " +
-            "car card get a small copy, unless you pick another scene for the card in Customize.",
+            "car card get a copy, unless you pick another scene for the card in Customize.",
         art = art,
         onSave = { picture, crop -> repo.saveOwnScene(picture, crop).also { if (it) onUse() } }
     )

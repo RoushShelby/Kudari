@@ -14,6 +14,8 @@ import kotlin.random.Random
  * - A **picture piece** is the picture's checksum, the piece's number, how many there are, and the
  *   data. The owner's own car picture and background are too big for one QR code, so the phone shows
  *   the pieces one after another and the friend's phone collects them in any order.
+ * - A **link** is a [SwapCode]. It has no card in it: scanning it connects the two phones, and both
+ *   cards are swapped over that connection, with sharper pictures than QR codes have room for.
  *
  * Only raise [FORMAT] when older apps could no longer read a card at all.
  */
@@ -21,18 +23,24 @@ object FriendCardCode {
     const val PREFIX = "KUDARI:"
     const val FORMAT = 1
 
-    /** The largest own picture that is sent. */
+    /** The largest own picture that is sent as QR codes. */
     const val MAX_PICTURE_BYTES = 12_000
 
-    /** The largest own background, or photo of the real car, that is sent. */
+    /** The largest own background, or photo of the real car, that is sent as QR codes. */
     const val MAX_SCENE_BYTES = 9_000
 
     /** Picture bytes per QR code. More makes fewer codes, but each one is finer and harder to scan. */
     const val PIECE_BYTES = 300
+
+    /** The largest pictures that are sent straight from phone to phone, and so the largest a card can have. */
+    const val MAX_LINK_PICTURE_BYTES = 60_000
+    const val MAX_LINK_SCENE_BYTES = 90_000
+    private const val LINK_PIECE_BYTES = 4_000
     private const val MAX_PIECES = 64
 
     private const val KIND_CARD = 1
     private const val KIND_PIECE = 2
+    private const val KIND_LINK = 3
 
     private const val TAG_ID = 1
     private const val TAG_DRIVER = 2
@@ -51,6 +59,8 @@ object FriendCardCode {
     sealed interface Scan {
         data class Card(val card: FriendCard) : Scan
         class Piece(val checksum: Long, val index: Int, val count: Int, val data: ByteArray) : Scan
+        /** Another phone is waiting to swap cards with whoever has this [SwapCode]. */
+        data class Link(val code: String) : Scan
         /** Made by a newer Kudari that this one can't read. */
         data object NeedsUpdate : Scan
         data object NotACard : Scan
@@ -86,11 +96,19 @@ object FriendCardCode {
         return PREFIX + Base45.encode(out.bytes.toByteArray())
     }
 
-    /** The QR codes that carry [picture], in order. */
+    /** The QR code that links two phones. */
+    fun encodeLink(code: String): String =
+        PREFIX + Base45.encode(byteArrayOf(FORMAT.toByte(), KIND_LINK.toByte()) + code.toByteArray(Charsets.US_ASCII))
+
+    /** Big pictures never become QR codes, so their pieces are bigger too. */
+    internal fun pieceBytes(pictureBytes: Int): Int = if (pictureBytes > MAX_PICTURE_BYTES) LINK_PIECE_BYTES else PIECE_BYTES
+
+    /** The codes that carry [picture], in order. They only fit in QR codes up to [MAX_PICTURE_BYTES]. */
     fun encodePicture(picture: ByteArray): List<String> {
-        require(picture.size in 1..MAX_PICTURE_BYTES) { "picture is ${picture.size} bytes" }
+        require(picture.size in 1..MAX_LINK_SCENE_BYTES) { "picture is ${picture.size} bytes" }
         val sum = checksum(picture)
-        val count = (picture.size + PIECE_BYTES - 1) / PIECE_BYTES
+        val pieceBytes = pieceBytes(picture.size)
+        val count = (picture.size + pieceBytes - 1) / pieceBytes
         return List(count) { i ->
             val out = ByteArrayOutputStream()
             out.write(FORMAT)
@@ -98,8 +116,8 @@ object FriendCardCode {
             for (shift in 24 downTo 0 step 8) out.write((sum shr shift).toInt() and 0xFF)
             out.write(i)
             out.write(count)
-            val from = i * PIECE_BYTES
-            out.write(picture, from, minOf(PIECE_BYTES, picture.size - from))
+            val from = i * pieceBytes
+            out.write(picture, from, minOf(pieceBytes, picture.size - from))
             PREFIX + Base45.encode(out.toByteArray())
         }
     }
@@ -123,6 +141,7 @@ object FriendCardCode {
             when (bytes[1].toInt()) {
                 KIND_CARD -> readCard(Reader(bytes, 2, bytes.size))
                 KIND_PIECE -> readPiece(bytes)
+                KIND_LINK -> SwapCode.typed(String(bytes, 2, bytes.size - 2, Charsets.US_ASCII))?.let(Scan::Link) ?: Scan.NotACard
                 else -> Scan.NeedsUpdate
             }
         } catch (_: MalformedCard) {
@@ -137,7 +156,7 @@ object FriendCardCode {
         val index = bytes[6].toInt() and 0xFF
         val count = bytes[7].toInt() and 0xFF
         val data = bytes.copyOfRange(8, bytes.size)
-        if (count !in 1..MAX_PIECES || index >= count || data.size > PIECE_BYTES) throw MalformedCard()
+        if (count !in 1..MAX_PIECES || index >= count || data.size > LINK_PIECE_BYTES) throw MalformedCard()
         return Scan.Piece(sum, index, count, data)
     }
 
@@ -175,8 +194,8 @@ object FriendCardCode {
                     stats = read.distinctBy { it.stat }
                 }
                 TAG_BETA_TESTER -> beta = true
-                TAG_PICTURE -> picture = value.picture(MAX_PICTURE_BYTES)
-                TAG_SCENE -> scene = value.picture(MAX_SCENE_BYTES)
+                TAG_PICTURE -> picture = value.picture(MAX_LINK_PICTURE_BYTES)
+                TAG_SCENE -> scene = value.picture(MAX_LINK_SCENE_BYTES)
                 TAG_FINISH -> finish = value.text().take(MAX_KEY)
                 TAG_SOCIAL -> social = SocialPlatform.fromCode(value.byte())?.let { SocialHandle.read(it, value.text()) }
                 TAG_ACCENT -> accent = (value.number() and 0xFFFFFF).toInt()
@@ -400,7 +419,7 @@ class FriendCardReceiver(
     }
 
     /** How many codes carry it. */
-    private val CardPicture.pieces: Int get() = (bytes + FriendCardCode.PIECE_BYTES - 1) / FriendCardCode.PIECE_BYTES
+    private val CardPicture.pieces: Int get() = FriendCardCode.pieceBytes(bytes).let { (bytes + it - 1) / it }
 
     private companion object {
         const val MAX_PICTURES = 4

@@ -129,16 +129,18 @@ class FriendBinder private constructor(context: Context) {
         }
     }
 
-    /** The binder for the Drive backup, with the small pictures inside it. */
+    /** The binder for the Drive backup, with the pictures inside it, newest cards first, while there is room. */
     suspend fun backupJson(): JSONArray {
         load()
         return withContext(Dispatchers.IO) {
+            var room = MAX_BACKUP_PICTURE_BYTES
             JSONArray().apply {
                 for (entry in state.value) {
                     val json = entry.toJson()
                     // A picture that can't be read never holds up the backup of the drives.
                     for ((key, file) in listOf("picture" to pictureFile(entry.card), SCENE to sceneFile(entry.card))) {
-                        runCatching { file?.takeIf { it.isFile }?.readBytes() }.getOrNull()?.let {
+                        runCatching { file?.takeIf { it.isFile && it.length() <= room }?.readBytes() }.getOrNull()?.let {
+                            room -= it.size
                             json.put(key, Base64.encodeToString(it, Base64.NO_WRAP))
                         }
                     }
@@ -204,6 +206,9 @@ class FriendBinder private constructor(context: Context) {
         private const val TAG = "FriendBinder"
         private const val SCENE = "scene"
         private const val MAX_PICTURE_PX = 1024
+
+        /** Keeps a big binder from making the backup too big to upload. Other pictures come with the next swap. */
+        private const val MAX_BACKUP_PICTURE_BYTES = 6_000_000
 
         @Volatile private var instance: FriendBinder? = null
 
