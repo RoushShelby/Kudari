@@ -1,5 +1,6 @@
 package com.kudari.app.ui.components
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +53,8 @@ import com.kudari.app.data.ReleaseHistory
 import com.kudari.app.data.ReleaseNotes
 import kotlinx.coroutines.Job
 import com.kudari.app.ui.theme.kudariShape
+import com.kudari.app.ui.tutorial.Tutorial
+import com.kudari.app.ui.tutorial.TutorialDialog
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -184,21 +188,25 @@ fun AppUpdateCard(modifier: Modifier = Modifier) {
 
 /**
  * Everything the app shows about updates when it opens: first "What's new" after an update, then
- * the "new update available" pop-up if a newer release exists. One at a time, never stacked.
+ * the tutorial when it was asked for, then the "new update available" pop-up if a newer release
+ * exists. One at a time, never stacked.
  */
 @Composable
 fun StartupUpdateDialogs(driving: Boolean = false) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var whatsNewDone by remember { mutableStateOf(false) }
-    var tourDone by remember { mutableStateOf(QuickTour.seen(context)) }
-    val replay by QuickTour.replay.collectAsState()
+    var whatsNewDone by rememberSaveable { mutableStateOf(false) }
+    val tutorial by Tutorial.asked.collectAsState()
+    LaunchedEffect(Unit) { Tutorial.openIfWaiting(context) }
+    // Never over the map during a drive, whoever asked for it, and not at the next red light either.
+    LaunchedEffect(driving, tutorial) {
+        if (driving && tutorial) {
+            Tutorial.closeForDrive()
+            Toast.makeText(context, "The tutorial waits until you're parked. It's in Settings > About & Updates.", Toast.LENGTH_LONG).show()
+        }
+    }
     when {
         !whatsNewDone -> WhatsNewPrompt(onDone = { whatsNewDone = true })
-        // The quick tour comes next, once, and never while driving. Settings can replay it.
-        (!tourDone || replay) && !driving -> QuickTourDialog(onDone = {
-            QuickTour.markSeen(context)
-            tourDone = true
-        })
+        tutorial && !driving -> TutorialDialog(onClose = { Tutorial.close(context) })
         else -> AppUpdatePrompt()
     }
 }
@@ -337,6 +345,8 @@ fun AppUpdatePrompt() {
 @Composable
 fun WhatsNewPrompt(onDone: () -> Unit) {
     val updater = rememberAppUpdater()
+    val context = LocalContext.current
+    val offerTutorial = remember { !Tutorial.wasOpened(context) }
     var entries by remember { mutableStateOf<List<ReleaseEntry>?>(null) }
     LaunchedEffect(Unit) {
         val current = BuildConfig.VERSION_CODE
@@ -391,6 +401,20 @@ fun WhatsNewPrompt(onDone: () -> Unit) {
         },
         confirmButton = {
             Button(onClick = close, modifier = Modifier.testTag("whats_new_ok")) { Text("Got it") }
+        },
+        // Drivers who update are offered the tutorial, not sent through it.
+        dismissButton = if (offerTutorial) {
+            {
+                TextButton(
+                    onClick = {
+                        close()
+                        Tutorial.open()
+                    },
+                    modifier = Modifier.testTag("whats_new_tutorial")
+                ) { Text("See the tutorial") }
+            }
+        } else {
+            null
         }
     )
 }
