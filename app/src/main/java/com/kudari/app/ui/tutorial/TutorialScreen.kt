@@ -376,9 +376,9 @@ private fun PicturePanel(page: TutorialPage, room: Dp) {
                     .padding(PICTURE_PADDING)
                     .testTag("tutorial_picture")
             ) {
-                // Very large text doesn't fit inside the app's signs and cards. The page's own text still grows.
+                // Larger text doesn't fit inside the app's signs and cards. The page's own text still grows.
                 val density = LocalDensity.current
-                CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.1f))) {
+                CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1f))) {
                     Box(Modifier.shrinkToFit(room)) { TutorialPictureView(page.picture) }
                 }
             }
