@@ -292,12 +292,12 @@ class GarageRepository(
 
     /** Keeps the [crop] of [picture] as the photo of a car, in place of the one before. */
     suspend fun savePhoto(carId: String, picture: Bitmap, crop: SceneCrop): Boolean {
-        val saved = keepCrop(picture, crop) { keepPhoto(carId, newPhotoName(), it) }
-        if (saved) withContext(Dispatchers.IO) {
-            // Sharing was allowed for the photo before. This one may show a plate.
+        val saved = keepCrop(picture, crop) {
+            // Sharing was allowed for the photo before. This one may show a plate, so it is off before the photo is there.
             store.sharedPhotoCars -= carId
-            refreshPhotoMarker(carId)
+            keepPhoto(carId, newPhotoName(), it)
         }
+        if (saved) withContext(Dispatchers.IO) { refreshPhotoMarker(carId) }
         return saved
     }
 

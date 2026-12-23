@@ -80,7 +80,7 @@ class CodeSwap(
             delay(SwapCode.LIFETIME_MS)
             // A swap that has already started may finish.
             hosting.expired = true
-            if (current.value is State.Showing) end(State.Stopped(Why.EXPIRED))
+            if (current.value is State.Showing && !hosting.connecting) end(State.Stopped(Why.EXPIRED))
         }
     }
 
@@ -95,6 +95,8 @@ class CodeSwap(
             // A swap that is under way when the time is up may finish, or go back to looking.
             while (true) {
                 delay(SEARCH_MS)
+                // Found only just in time: connecting gets the time it needs.
+                if (current.value is State.Looking && joining.connecting) delay(QUIET_MS)
                 if (current.value is State.Looking) end(State.Stopped(Why.NOT_FOUND))
             }
         }
@@ -121,6 +123,9 @@ class CodeSwap(
         private var quiet: Job? = null
         private var received: List<String>? = null
         private var finished = false
+
+        /** A phone was found, but hasn't shown yet that it has the code. */
+        open val connecting: Boolean get() = phone != null
 
         protected val active: Boolean get() = round === this && !finished
 
@@ -235,6 +240,8 @@ class CodeSwap(
         private val keys = HashMap<String, SwapKey>()
         private var asked: String? = null
         private var tries = 0
+
+        override val connecting: Boolean get() = asked != null
 
         override fun onFound(phone: String, name: String) {
             val beacon = SwapBeacon.fromName(name) ?: return

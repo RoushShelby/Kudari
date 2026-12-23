@@ -89,6 +89,7 @@ import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageXp
 import com.kudari.app.data.garage.SocialHandle
 import com.kudari.app.data.garage.SocialPlatform
+import com.kudari.app.ui.components.HoldRotation
 import com.kudari.app.ui.theme.kudariShape
 import java.text.DateFormat
 import java.util.Date
@@ -347,6 +348,7 @@ private fun SwapCards(
     onDismiss: () -> Unit
 ) {
     var way by remember { mutableStateOf(if (activeCar == null) SwapWay.SCAN else SwapWay.SHOW) }
+    HoldRotation()
     FullScreen(title = "Swap cards", onDismiss = onDismiss) {
         Row(
             Modifier

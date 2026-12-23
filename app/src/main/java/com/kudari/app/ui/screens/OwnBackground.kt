@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.kudari.app.data.garage.GarageBackground
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.SceneCrop
+import com.kudari.app.ui.components.HoldRotation
 import com.kudari.app.ui.theme.kudariShape
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -170,6 +171,7 @@ internal fun PositionPicture(
     canBeTall: Boolean = false,
     onSave: suspend (SceneCrop) -> Unit
 ) {
+    HoldRotation()
     val scope = rememberCoroutineScope()
     val image = remember(picture) { picture.asImageBitmap() }
     var crop by remember(picture) { mutableStateOf(SceneCrop(tall = canBeTall && picture.height > picture.width)) }

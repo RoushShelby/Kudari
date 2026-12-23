@@ -78,6 +78,8 @@ internal fun FriendCode(
     }
     val state by swap.state.collectAsStateWithLifecycle()
     var typed by remember { mutableStateOf("") }
+    // When each shown code runs out. A try that fails halfway doesn't give the code more time.
+    val ends = remember { HashMap<String, Long>() }
     var refused by remember { mutableStateOf(false) }
     var afterAllowed by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -109,7 +111,10 @@ internal fun FriendCode(
         CodeSwap.State.Preparing -> Busy("Making a code")
         CodeSwap.State.Looking -> Busy("Looking for your friend's phone")
         CodeSwap.State.Swapping -> Busy("Swapping cards")
-        is CodeSwap.State.Showing -> ShownCode(now.code)
+        is CodeSwap.State.Showing -> ShownCode(
+            code = now.code,
+            endsAt = ends.getOrPut(now.code) { SystemClock.elapsedRealtime() + SwapCode.LIFETIME_MS }
+        )
         is CodeSwap.State.Done -> SwapDone(repo, now, useMetric)
         CodeSwap.State.Idle, is CodeSwap.State.Stopped -> {
             if (refused) {
@@ -195,12 +200,12 @@ internal fun FriendCode(
 }
 
 @Composable
-private fun ShownCode(code: String) {
-    val left by produceState(SwapCode.LIFETIME_MS, code) {
-        val end = SystemClock.elapsedRealtime() + SwapCode.LIFETIME_MS
+private fun ShownCode(code: String, endsAt: Long) {
+    fun timeLeft() = (endsAt - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+    val left by produceState(timeLeft(), endsAt) {
         while (value > 0) {
             delay(500)
-            value = (end - SystemClock.elapsedRealtime()).coerceAtLeast(0)
+            value = timeLeft()
         }
     }
     Text(

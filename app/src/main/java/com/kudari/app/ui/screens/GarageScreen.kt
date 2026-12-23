@@ -116,6 +116,7 @@ import com.kudari.app.data.garage.MapMarkerMode
 import com.kudari.app.data.garage.SceneCrop
 import com.kudari.app.data.garage.placeGarageCar
 import com.kudari.app.data.roads.RoadBookRepository
+import com.kudari.app.ui.components.HoldRotation
 import com.kudari.app.ui.components.RankIcon
 import com.kudari.app.ui.theme.GeistFontFamily
 import com.kudari.app.ui.theme.RallyFontFamily
@@ -123,8 +124,10 @@ import com.kudari.app.ui.theme.RallyLabelStyle
 import com.kudari.app.ui.theme.RallyNumberStyle
 import com.kudari.app.ui.theme.isRallyUi
 import com.kudari.app.ui.theme.kudariShape
+import java.lang.ref.WeakReference
 import java.text.DateFormat
 import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -175,12 +178,38 @@ internal fun Bitmap.toCarArt(): CarArt? {
 private fun loadAssetBitmap(context: Context, path: String): Bitmap? =
     runCatching { context.assets.open(path).use { BitmapFactory.decodeStream(it) } }.getOrNull()
 
+/**
+ * Pictures that some screen is showing right now, so a binder full of the same car reads it once.
+ * They are held loosely: a picture nobody shows any more doesn't use memory.
+ */
+private class ShownPictures<T : Any> {
+    private val held = ConcurrentHashMap<String, WeakReference<T>>()
+
+    operator fun get(key: String): T? = held[key]?.get()
+
+    inline fun getOrLoad(key: String, load: () -> T?): T? = get(key) ?: load()?.also { keep(key, it) }
+
+    fun keep(key: String, picture: T) {
+        held[key] = WeakReference(picture)
+    }
+}
+
+private val shownPresets = ShownPictures<CarArt>()
+private val shownScenes = ShownPictures<ImageBitmap>()
+
 @Composable
 internal fun rememberScene(background: GarageBackground): ImageBitmap? {
     val repo = rememberGarage()
     val ownRevision by GarageRepository.pictureRevision.collectAsStateWithLifecycle()
-    val image by produceState<ImageBitmap?>(null, background, if (background == GarageBackground.OWN) ownRevision else 0) {
-        value = withContext(Dispatchers.IO) { repo.scene(background)?.asImageBitmap() }
+    val image by produceState(shownScenes[background.key], background, if (background == GarageBackground.OWN) ownRevision else 0) {
+        value = withContext(Dispatchers.IO) {
+            // The driver's own picture can change, so only the built-in ones are shared.
+            if (background == GarageBackground.OWN) {
+                repo.scene(background)?.asImageBitmap()
+            } else {
+                shownScenes.getOrLoad(background.key) { repo.scene(background)?.asImageBitmap() }
+            }
+        }
     }
     return image
 }
@@ -188,8 +217,10 @@ internal fun rememberScene(background: GarageBackground): ImageBitmap? {
 @Composable
 internal fun rememberPresetArt(preset: GaragePreset): CarArt? {
     val context = LocalContext.current
-    val art by produceState<CarArt?>(null, preset.key) {
-        value = withContext(Dispatchers.Default) { loadAssetBitmap(context, preset.assetPath)?.toCarArt() }
+    val art by produceState(shownPresets[preset.key], preset.key) {
+        value = withContext(Dispatchers.Default) {
+            shownPresets.getOrLoad(preset.key) { loadAssetBitmap(context, preset.assetPath)?.toCarArt() }
+        }
     }
     return art
 }
@@ -1099,6 +1130,7 @@ private fun AddCarDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
+        HoldRotation()
         Surface(color = GarageInk, modifier = Modifier.fillMaxSize()) {
             AddCarForm(repo, sharedPicture, chibiFor, onDone, onDismiss)
         }

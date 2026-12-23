@@ -156,6 +156,21 @@ class CodeSwapTest {
         assertEquals("ann-car", (bob.state as State.Done).card?.id)
     }
 
+    @Test fun aPhoneFoundAtTheLastMomentStillSwaps() = runTest {
+        val air = FakeAir(backgroundScope)
+        val ann = Phone(this, air, "ann-car")
+        ann.host()
+        pass(100)
+        val code = ann.code
+        // The phones are still connecting when the code runs out.
+        pass(SwapCode.LIFETIME_MS - 100 - 35)
+        val bob = Phone(this, air, "bob-car")
+        bob.join(code)
+        pass(5_000)
+        assertEquals("ann-car", (bob.state as State.Done).card?.id)
+        assertEquals("bob-car", (ann.state as State.Done).card?.id)
+    }
+
     @Test fun aFriendWhoGoesQuietDoesNotUseUpTheCode() = runTest {
         val air = FakeAir(backgroundScope)
         val ann = Phone(this, air, "ann-car")

@@ -25,6 +25,12 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+    // Phones have ARM chips. The map library's x86 copies are for emulators and doubled the download.
+    // -Pkudari.allAbis=true keeps them, to run a build in an emulator.
+    if (providers.gradleProperty("kudari.allAbis").orNull != "true") {
+      ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+
     // Free TomTom Traffic API key for live crash/jam/closure reports. CI passes it from the
     // TOMTOM_API_KEY repository secret. Left empty, live incidents are simply turned off.
     val tomtomKey = (System.getenv("TOMTOM_API_KEY") ?: "").replace("\"", "")
