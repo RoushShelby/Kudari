@@ -78,7 +78,7 @@ Kudari is designed by RoushShelby, with ideas from family and friends. The code 
 
 **Updating:** install the newer APK the same way. It installs over the old version and keeps your drives. You can also check for updates in Settings > About & Updates (automatic update checks are off unless you turn them on).
 
-Requires Android 7.0 (API 24) or newer.
+Requires Android 7.0 (API 24) or newer. The map draws with Vulkan, or with OpenGL ES 3.0 on phones that don't have Vulkan.
 
 ### Kudari Lite (older or less powerful phones)
 
