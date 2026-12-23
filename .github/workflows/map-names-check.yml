@@ -1,25 +1,74 @@
 name: Map names check (temporary)
 
-# TEMPORARY: prints the pictures that run 51426503332 took, because only logs can be read from outside.
+# TEMPORARY: draws the map on an Android 9 emulator (names never drew on the 7.1 one) without Vulkan, once with MapLibre's own OpenGL ES
+# library and once with the old-Adreno workaround switched on, to see if names vanish in 2D.
 on:
   push:
     branches: ['claude/project-thread-nq3q6r']
     paths: ['.github/workflows/map-names-check.yml']
 
 permissions:
+  contents: read
   actions: read
 
 jobs:
-  print:
+  pictures:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     strategy:
+      fail-fast: false
       matrix:
         library: [stock, workaround]
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { java-version: '21', distribution: temurin }
+      - uses: actions/cache/restore@v4
         with:
-          name: pictures-${{ matrix.library }}
+          path: |
+            /home/runner/.gradle/caches
+            /home/runner/.gradle/wrapper
+          key: gradle-none
+          restore-keys: |
+            gradle-
+            setup-java-Linux-x64-gradle-
+      - if: matrix.library == 'workaround'
+        uses: actions/download-artifact@v4
+        with:
+          name: x86-library
           run-id: 51426503332
           github-token: ${{ github.token }}
-      - run: |
-          echo "LOG START"; grep -vE "chatty|BatteryService|PackageManager" logcat.txt | head -3000 | cut -c1-420; echo "LOG END"
+          path: app/src/main/jniLibs/x86
+      - name: Build
+        run: |
+          keytool -genkey -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 100 -dname "CN=Android Debug"
+          chmod +x gradlew
+          ./gradlew assembleDebug assembleDebugAndroidTest -Pkudari.allAbis=true
+          sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 28
+          arch: x86
+          profile: pixel
+          force-avd-creation: true
+          emulator-options: -no-window -gpu swiftshader_indirect -feature GLESDynamicVersion -noaudio -no-boot-anim -no-snapshot
+          disable-animations: false
+          script: |
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb logcat -c
+            adb shell am instrument -w -e class com.kudari.app.MapNamesCheck com.kudari.app.test/androidx.test.runner.AndroidJUnitRunner || true
+            adb logcat -d > logcat.txt
+            adb pull /sdcard/Android/data/com.kudari.app/files/names names || true
+      - name: Show what the map library said
+        if: always()
+        run: |
+          grep -iE "GPU Identifier|Disabling VAO|Mbgl|FATAL|bad_alloc" logcat.txt | grep -v HttpRequest | head -40 || true
+          for f in names/*.jpg; do echo "PICTURE $f"; base64 -w 2000 "$f"; echo "END $f"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures-${{ matrix.library }}
+          path: |
+            names
+            logcat.txt

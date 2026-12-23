@@ -37,26 +37,34 @@ object MapLibreStyleBuilder {
     /** Lowest zoom at which the Rally map shows trees and fences. */
     const val RALLY_SCENERY_MIN_ZOOM = 15.0
 
+    /**
+     * An empty 3D layer right below the names, for old phones. On a Moto E4 (Adreno 308) names only showed
+     * while a 3D layer was on the map. MapLibre draws what is above a 3D layer without a depth test, and
+     * that test is the likely reason they vanished. The Rally map always has a 3D layer there.
+     */
+    const val NAMES_ON_TOP = "names-on-top"
+
     /** Layers shown only in 2D. */
     val flatBuildingLayers = listOf(LAYER_BUILDING_FLAT, LAYER_BUILDING_OUTLINE)
 
     /**
      * [accent] and [surface] are the app theme's primary and background colors; when given, the
      * map is tinted to match them (see [tintedWith]). 3D buildings only appear on styles that
-     * have them ([MapStyle.buildings3d]).
+     * have them ([MapStyle.buildings3d]). [oldGraphics] is for phones without Vulkan (see [NAMES_ON_TOP]).
      */
     fun build(
         mapStyle: MapStyle,
         isDarkTheme: Boolean,
         buildings3d: Boolean,
         accent: Color? = null,
-        surface: Color? = null
+        surface: Color? = null,
+        oldGraphics: Boolean = false
     ): String {
         val theme = resolveTheme(mapStyle, isDarkTheme, accent, surface)
         return when {
             theme == null -> satelliteStyle(mapStyle.tileUrlTemplate)
             mapStyle == MapStyle.RALLY -> rallyStyle(theme)
-            else -> vectorStyle(theme, buildings3d && mapStyle.buildings3d)
+            else -> vectorStyle(theme, buildings3d && mapStyle.buildings3d, oldGraphics)
         }
     }
 
@@ -83,7 +91,7 @@ object MapLibreStyleBuilder {
 }
 """.trimIndent()
 
-    private fun vectorStyle(t: VectorMapTheme, buildings3d: Boolean): String {
+    private fun vectorStyle(t: VectorMapTheme, buildings3d: Boolean, oldGraphics: Boolean): String {
         val ground = hex(t.ground)
         val water = hex(t.water)
         val park = hex(t.park)
@@ -106,13 +114,18 @@ object MapLibreStyleBuilder {
         val midClasses = """["secondary","tertiary"]"""
         val majorClasses = """["primary","trunk"]"""
 
+        val emptyGeo = """{ "type": "geojson", "data": { "type": "FeatureCollection", "features": [] } }"""
+        val namesOnTopSource = if (oldGraphics) ", \"$NAMES_ON_TOP\": $emptyGeo" else ""
+        val namesOnTopLayer =
+            if (oldGraphics) """    { "id": "$NAMES_ON_TOP", "type": "fill-extrusion", "source": "$NAMES_ON_TOP" },""" else ""
+
         return """
 {
   "version": 8,
   "name": "Kudari",
   "glyphs": "$OPENFREEMAP_GLYPHS",
   "sources": {
-    "openmaptiles": { "type": "vector", "url": "$OPENFREEMAP_TILEJSON" }
+    "openmaptiles": { "type": "vector", "url": "$OPENFREEMAP_TILEJSON" }$namesOnTopSource
   },
   "layers": [
     { "id": "background", "type": "background", "paint": { "background-color": "$ground" } },
@@ -190,7 +203,7 @@ object MapLibreStyleBuilder {
 
     { "id": "poi-probe", "type": "circle", "source": "openmaptiles", "source-layer": "poi", "minzoom": 13,
       "paint": { "circle-radius": 0, "circle-opacity": 0 } },
-
+$namesOnTopLayer
     { "id": "road-label", "type": "symbol", "source": "openmaptiles", "source-layer": "transportation_name", "minzoom": 13,
       "filter": ["has", "name"],
       "layout": {

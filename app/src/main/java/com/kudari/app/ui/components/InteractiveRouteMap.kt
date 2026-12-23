@@ -1075,7 +1075,8 @@ private fun MapLibreBaseMap(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     // Raised buildings are the slowest part of the map. Old phones get them flat in the tilted view.
-    val raisedBuildings = threeD && mapStyle.buildings3d && remember { canDrawRaisedBuildings(context) }
+    val oldGraphics = remember { !hasVulkan(context) }
+    val raisedBuildings = threeD && mapStyle.buildings3d && !oldGraphics
     val raisedBuildingsState = rememberUpdatedState(raisedBuildings)
     var loadedStyleKey by remember { mutableStateOf<String?>(null) }
     var mapReady by remember { mutableStateOf(false) }
@@ -1166,7 +1167,7 @@ private fun MapLibreBaseMap(
         val map = bridge.map ?: return@LaunchedEffect
         if (loadedStyleKey == styleKey) return@LaunchedEffect
         loadedStyleKey = styleKey
-        val json = MapLibreStyleBuilder.build(mapStyle, isDarkTheme, raisedBuildingsState.value, accent, surface)
+        val json = MapLibreStyleBuilder.build(mapStyle, isDarkTheme, raisedBuildingsState.value, accent, surface, oldGraphics)
         var builder = Style.Builder().fromJson(json)
         if (mapStyle == MapStyle.RALLY) {
             builder = builder
@@ -1220,8 +1221,8 @@ private fun queryTilePois(bridge: MapLibreCameraBridge): List<MapPoiItem> {
     }
 }
 
-/** Phones without Vulkan are old ones, whose graphics chips can't keep up with raised buildings. */
-internal fun canDrawRaisedBuildings(context: Context): Boolean =
+/** Phones without Vulkan are old ones: the map draws with OpenGL ES and raised buildings make it lag. */
+internal fun hasVulkan(context: Context): Boolean =
     context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_1_0_3)
 
 /** The version MapLibre asks for before it draws with Vulkan instead of OpenGL ES. */

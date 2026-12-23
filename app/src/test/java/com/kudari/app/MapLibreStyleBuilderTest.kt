@@ -54,6 +54,17 @@ class MapLibreStyleBuilderTest {
     }
 
     @Test
+    fun `old phones get an empty 3D layer right below the names`() {
+        val old = JSONObject(MapLibreStyleBuilder.build(MapStyle.MODERN, true, buildings3d = false, oldGraphics = true))
+        val ids = old.getJSONArray("layers").let { all -> (0 until all.length()).map { all.getJSONObject(it).getString("id") } }
+        assertEquals(ids.indexOf("road-label") - 1, ids.indexOf(MapLibreStyleBuilder.NAMES_ON_TOP))
+        assertTrue(old.getJSONObject("sources").has(MapLibreStyleBuilder.NAMES_ON_TOP))
+
+        val new = layers(MapLibreStyleBuilder.build(MapStyle.MODERN, true, buildings3d = false))
+        assertEquals(null, new[MapLibreStyleBuilder.NAMES_ON_TOP])
+    }
+
+    @Test
     fun `modern style at night uses the dark navy ground when not tinted`() {
         val bg = layers(MapLibreStyleBuilder.build(MapStyle.MODERN, true, buildings3d = false))["background"]!!
         assertEquals("#0B0E14", bg.getJSONObject("paint").getString("background-color"))
