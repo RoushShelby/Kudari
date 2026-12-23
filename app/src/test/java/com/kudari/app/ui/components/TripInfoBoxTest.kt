@@ -1,9 +1,6 @@
 package com.kudari.app.ui.components
 
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -67,38 +64,6 @@ class TripInfoBoxTest {
                 assertTrue("${all[i].key} covers ${all[j].key}: $case", !overlap(all[i].value, all[j].value))
             }
         }
-    }
-
-    @Test fun pictures() {
-        compose.setContent {
-            Column {
-                for (style in AppUiStyle.entries) for (width in widths) for (trip in trips.take(2)) {
-                    Box(Modifier.padding(3.dp)) { Show(Case(width, 1f, style, trip.first, trip.second, trip.third)) }
-                }
-            }
-        }
-        compose.waitForIdle()
-        shot("normal")
-    }
-
-    @Test fun picturesLarge() {
-        compose.setContent {
-            Column {
-                for (width in widths) for (trip in trips.take(2)) {
-                    Box(Modifier.padding(3.dp)) { Show(Case(width, 1.3f, AppUiStyle.RALLY, trip.first, trip.second, trip.third)) }
-                }
-            }
-        }
-        compose.waitForIdle()
-        shot("large")
-    }
-
-    private fun shot(name: String) = compose.runOnUiThread {
-        val view = compose.activity.window.decorView
-        val picture = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
-        view.draw(android.graphics.Canvas(picture))
-        val file = java.io.File("build/ui-shots/$name.png").apply { parentFile!!.mkdirs() }
-        file.outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private fun overlap(a: DpRect, b: DpRect) =
