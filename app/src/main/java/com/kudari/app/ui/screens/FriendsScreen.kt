@@ -352,15 +352,19 @@ private fun SwapCards(
     onDismiss: () -> Unit
 ) {
     var way by remember { mutableStateOf(if (activeCar == null) SwapWay.SCAN else SwapWay.SHOW) }
+    var showsResult by remember { mutableStateOf(false) }
     HoldRotation()
-    FullScreen(title = "Swap cards", onDismiss = onDismiss) {
-        Row(
-            Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            SwapWay.entries.forEach { w -> GarageChip(w.label, w == way, w.tag) { way = w } }
+    FullScreen(title = if (showsResult) "Swapped" else "Swap cards", onDismiss = onDismiss) {
+        // Under "My QR", a card that just came in would look like the one being shared.
+        if (!showsResult) {
+            Row(
+                Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SwapWay.entries.forEach { w -> GarageChip(w.label, w == way, w.tag) { way = w } }
+            }
         }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -371,10 +375,13 @@ private fun SwapCards(
                 .padding(16.dp)
         ) {
             when {
-                way == SwapWay.SCAN -> ScanToSwap(repo, cars, activeCar, progress, useMetric, onChanged, onShowMine = { way = SwapWay.SHOW })
-                way == SwapWay.CODE -> FriendCode(repo, cars, activeCar, progress, useMetric, onChanged)
+                way == SwapWay.SCAN -> ScanToSwap(
+                    repo, cars, activeCar, progress, useMetric, onChanged,
+                    onShowMine = { way = SwapWay.SHOW }, onResult = { showsResult = it }
+                )
+                way == SwapWay.CODE -> FriendCode(repo, cars, activeCar, progress, useMetric, onChanged, onResult = { showsResult = it })
                 activeCar == null -> Text("Add a car to your Garage first, so there's a card to share.", color = GarageMuted)
-                else -> MyCode(repo, cars, activeCar, progress, useMetric, onChanged)
+                else -> MyCode(repo, cars, activeCar, progress, useMetric, onChanged, onResult = { showsResult = it })
             }
         }
     }
@@ -442,6 +449,7 @@ internal fun MyCode(
     progress: Map<String, GarageCarProgress>?,
     useMetric: Boolean,
     onChanged: () -> Unit,
+    onResult: (Boolean) -> Unit = {},
     nearby: NearbySwap = rememberNearbySwap(repo, cars, progress, onChanged)
 ) {
     val swap = nearby.swap
@@ -507,8 +515,8 @@ internal fun MyCode(
             return
         }
         is CodeSwap.State.Done -> {
-            SwapDone(repo, now, useMetric)
-            SwapAgain("Swap with someone else") { swap.stop() }
+            SwapDone(repo, now, useMetric, sent = car.name, onResult = onResult)
+            SwapAgain(shareAgain(car)) { swap.stop() }
             return
         }
         CodeSwap.State.Stopped(CodeSwap.Why.FAILED) -> {
@@ -536,8 +544,8 @@ internal fun MyCode(
             .testTag("swap_qr")
     )
     Text(
-        if (linking) "One scan swaps both cards. On your friend's phone: Garage, Swap cards, Scan a friend."
-        else "This code only sends your card. Scan your friend's code after to get theirs.",
+        if (linking) "One scan swaps both cards: your friend gets your ${car.name}, and you get theirs. On your friend's phone: Garage, Swap cards, Scan a friend."
+        else "This code only sends your ${car.name}. Scan your friend's code after to get theirs.",
         color = GarageText,
         textAlign = TextAlign.Center
     )
@@ -641,8 +649,11 @@ internal fun MyCode(
     )
 }
 
+/** Always the driver's own car: cards in the binder can't be shared. */
+internal fun shareAgain(car: GarageCarEntity?): String = if (car == null) "Swap again" else "Share my ${car.name} again"
+
 @Composable
-private fun SwapAgain(text: String, onClick: () -> Unit) {
+internal fun SwapAgain(text: String, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
@@ -671,6 +682,7 @@ internal fun ScanToSwap(
     useMetric: Boolean,
     onChanged: () -> Unit,
     onShowMine: () -> Unit,
+    onResult: (Boolean) -> Unit = {},
     nearby: NearbySwap = rememberNearbySwap(repo, cars, progress, onChanged),
     camera: @Composable ((String) -> Unit) -> Unit = { CardCamera(onCode = it, modifier = Modifier.fillMaxSize()) }
 ) {
@@ -678,8 +690,7 @@ internal fun ScanToSwap(
     val state by swap.state.collectAsStateWithLifecycle()
     when (val now = state) {
         is CodeSwap.State.Done -> {
-            SwapDone(repo, now, useMetric)
-            if (activeCar != null) Text("Your ${activeCar.name} is in your friend's.", color = GarageMuted, textAlign = TextAlign.Center)
+            SwapDone(repo, now, useMetric, sent = activeCar?.name, onResult = onResult)
             SwapAgain("Scan another") { swap.stop() }
         }
         is CodeSwap.State.Stopped -> {
@@ -692,6 +703,7 @@ internal fun ScanToSwap(
             SwapAgain("Scan again") { swap.stop() }
         }
         CodeSwap.State.Idle -> {
+            if (activeCar != null) Text("Your friend gets your ${activeCar.name}.", color = GarageText, textAlign = TextAlign.Center)
             if (nearby.refused) NearbyRefused()
             // Started over once linking is allowed, or the code seen before would be ignored.
             key(nearby.allowedLater) {

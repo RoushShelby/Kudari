@@ -171,6 +171,7 @@ internal fun FriendCode(
     progress: Map<String, GarageCarProgress>?,
     useMetric: Boolean,
     onChanged: () -> Unit,
+    onResult: (Boolean) -> Unit = {},
     newLink: (() -> SwapLink)? = null,
     permissions: List<String> = remember { NearbySwapLink.permissions() }
 ) {
@@ -194,7 +195,10 @@ internal fun FriendCode(
             code = now.code,
             endsAt = ends.getOrPut(now.code) { SystemClock.elapsedRealtime() + SwapCode.LIFETIME_MS }
         )
-        is CodeSwap.State.Done -> SwapDone(repo, now, useMetric)
+        is CodeSwap.State.Done -> {
+            SwapDone(repo, now, useMetric, sent = activeCar?.name, onResult = onResult)
+            SwapAgain(shareAgain(activeCar)) { swap.stop() }
+        }
         CodeSwap.State.Idle, is CodeSwap.State.Stopped -> {
             if (nearby.refused) {
                 NearbyRefused()
@@ -213,9 +217,11 @@ internal fun FriendCode(
                     .fillMaxWidth()
                     .testTag("friend_code_cancel")
             ) { Text("Cancel", color = GarageText) }
-        CodeSwap.State.Idle, is CodeSwap.State.Done, is CodeSwap.State.Stopped -> {
+        is CodeSwap.State.Done -> Unit
+        CodeSwap.State.Idle, is CodeSwap.State.Stopped -> {
             Text(
-                "Next to a friend? One of you gets a code and the other types it in. Your cards are swapped straight between the phones, the same way as with a QR code.",
+                "Next to a friend? One of you gets a code and the other types it in. Your cards are swapped straight between the phones, the same way as with a QR code." +
+                    if (activeCar == null) "" else " You share your ${activeCar.name}.",
                 color = GarageMuted,
                 textAlign = TextAlign.Center
             )
@@ -295,14 +301,30 @@ private fun ShownCode(code: String, endsAt: Long) {
     )
 }
 
+/**
+ * How a swap ended. The friend's card is large here, so the words make clear that it was received,
+ * and that what was [sent] is the driver's own car. [onResult] says whether this is on screen.
+ */
 @Composable
-internal fun SwapDone(repo: GarageRepository, done: CodeSwap.State.Done, useMetric: Boolean) {
+internal fun SwapDone(repo: GarageRepository, done: CodeSwap.State.Done, useMetric: Boolean, sent: String?, onResult: (Boolean) -> Unit) {
+    DisposableEffect(Unit) {
+        onResult(true)
+        onDispose { onResult(false) }
+    }
     val cards by repo.binder.cards.collectAsStateWithLifecycle()
     val entry = cards.firstOrNull { it.card.id == done.card?.id }
     if (entry == null) {
-        Text("Your card is in your friend's binder. They don't have a car to share yet.", color = GarageText, textAlign = TextAlign.Center)
+        Text("Your ${sent ?: "card"} is in your friend's binder. They don't have a car to share yet.", color = GarageText, textAlign = TextAlign.Center)
         return
     }
+    Text(
+        if (entry.card.driver.isEmpty()) "You got your friend's card" else "You got ${entry.card.driver}'s card",
+        color = GarageText,
+        fontWeight = FontWeight.Bold,
+        fontSize = 20.sp,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.testTag("swap_received")
+    )
     val tilt = rememberCardTilt()
     FriendCardView(
         card = entry.card,
@@ -314,7 +336,11 @@ internal fun SwapDone(repo: GarageRepository, done: CodeSwap.State.Done, useMetr
             .widthIn(max = 340.dp)
             .testTag("friend_code_new_card")
     )
-    Text("It's in your binder.", color = GarageText, textAlign = TextAlign.Center)
+    Text(
+        "It's in your binder." + if (sent == null) "" else " They got your $sent.",
+        color = GarageText,
+        textAlign = TextAlign.Center
+    )
 }
 
 @Composable
