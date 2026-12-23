@@ -75,21 +75,11 @@ class SettingsMenuFitTest {
         AppUiStyle.entries.forEach { s ->
             style = s
             compose.waitForIdle()
-            shot("$name-$s")
             compose.onNodeWithTag("settings_menu_fun").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
             val scroll = compose.onNodeWithTag("settings_list").fetchSemanticsNode()
                 .config[SemanticsProperties.VerticalScrollAxisRange]
             assertEquals("$name $s still scrolls", 0f, scroll.maxValue(), 0f)
         }
-    }
-
-    // Temporary: pictures to look at while this is being made.
-    private fun shot(name: String) = compose.runOnUiThread {
-        val view = compose.activity.window.decorView
-        val picture = android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)
-        view.draw(android.graphics.Canvas(picture))
-        val file = java.io.File("build/ui-shots/$name.png").apply { parentFile!!.mkdirs() }
-        file.outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     @androidx.compose.runtime.Composable

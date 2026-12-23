@@ -62,10 +62,6 @@ jobs:
           TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
         run: ./gradlew testDebugUnitTest
 
-      - name: Temporary pictures
-        if: always()
-        run: for f in app/build/ui-shots/*.png; do echo "SHOT $f"; base64 -w0 "$f"; echo; done
-
       # lint-baseline.xml holds the issues that existed before lint was turned on; only new ones fail.
       - name: Run lint
         run: ./gradlew lintDebug -Dlint.baselines.continue=true
