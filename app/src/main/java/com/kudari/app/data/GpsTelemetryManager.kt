@@ -9,6 +9,7 @@ import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Bundle
 import android.os.Looper
 import android.util.Log
 import com.kudari.app.model.GeoPointData
@@ -37,6 +38,20 @@ data class GForceSample(
     val totalG: Double,
     val magnitudeMs2: Double
 )
+
+/**
+ * Fixes straight from the phone's GPS, for when Google Play services can't deliver them. Before
+ * Android 11 the system calls all four methods and none has a default, so a lambda, which only has
+ * the first, crashes the app as soon as the GPS reports its status.
+ */
+internal class PhoneGpsListener(private val onFix: (Location) -> Unit) : LocationListener {
+    override fun onLocationChanged(location: Location) = onFix(location)
+    override fun onProviderEnabled(provider: String) = Unit
+    override fun onProviderDisabled(provider: String) = Unit
+
+    @Deprecated("Not called since Android 10")
+    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+}
 
 open class GpsTelemetryManager(context: Context) {
     private val appContext = context.applicationContext
@@ -94,7 +109,7 @@ open class GpsTelemetryManager(context: Context) {
                 .addOnFailureListener { e ->
                     Log.w("GpsTelemetry", "FusedLocation fallback to LocationManager: ${e.message}")
                     if (locationManager != null && fallbackListener == null) {
-                        val listener = LocationListener { loc -> emitLocation(loc) }
+                        val listener = PhoneGpsListener(::emitLocation)
                         fallbackListener = listener
                         try {
                             if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
