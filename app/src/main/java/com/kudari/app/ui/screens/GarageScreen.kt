@@ -762,7 +762,7 @@ private fun levelTrack(bounds: Rect, corner: Float) = Path().apply {
 
 /** The car's level, rank and XP: a ring in the Rally style, a rounded rectangle in Minimal. */
 @Composable
-internal fun LevelBlock(progress: GarageCarProgress) {
+internal fun LevelBlock(progress: GarageCarProgress, showRank: Boolean = true) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -771,7 +771,7 @@ internal fun LevelBlock(progress: GarageCarProgress) {
             .testTag("garage_level")
     ) {
         if (isRallyUi) RallyLevel(progress) else MinimalLevel(progress)
-        RankLine(progress.rank)
+        if (showRank) RankLine(progress.rank)
     }
 }
 

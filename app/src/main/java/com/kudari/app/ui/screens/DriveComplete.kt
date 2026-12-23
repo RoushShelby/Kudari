@@ -418,7 +418,7 @@ internal fun XpPage(reward: DriveReward?, carName: String?, useMetric: Boolean, 
                     }
                 }
             },
-            second = {
+            second = { wide ->
                 if (carName == null) {
                     Text(
                         "This drive wasn't driven with a Garage car. Pick one in the Garage and your next drives level it up.",
@@ -437,7 +437,8 @@ internal fun XpPage(reward: DriveReward?, carName: String?, useMetric: Boolean, 
                             else -> null
                         }
                         RoadTitle(news ?: carName, size = 26, color = if (news != null) GarageAccent else GarageText)
-                        LevelBlock(now)
+                        // Sideways there is only height for the ring.
+                        LevelBlock(now, showRank = !wide)
                     }
                 }
             }
