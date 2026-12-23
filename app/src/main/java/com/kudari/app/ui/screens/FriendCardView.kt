@@ -192,7 +192,7 @@ private fun CardPictureBox(card: FriendCard, art: CarArt?, scene: ImageBitmap?, 
         val waiting = art == null && (card.picture != null || (card.presetKey.isEmpty() && card.scene != null && scene == null))
         if (waiting) {
             Text(
-                "Scan again to get the picture",
+                "Swap again to get the picture",
                 color = CardText,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center,

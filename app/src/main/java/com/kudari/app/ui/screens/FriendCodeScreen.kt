@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -51,7 +52,100 @@ import com.kudari.app.data.garage.SwapCode
 import com.kudari.app.data.garage.SwapLink
 import com.kudari.app.ui.theme.kudariShape
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import java.util.Locale
+
+/** Swapping cards with a phone nearby, for as long as the screen that made it is open. */
+internal class NearbySwap(
+    val swap: CodeSwap,
+    private val missing: () -> List<String>,
+    private val cardOf: suspend (GarageCarEntity) -> List<String>
+) {
+    /** The driver didn't allow finding nearby phones. */
+    var refused by mutableStateOf(false)
+        private set
+    private var afterAllowed: (() -> Unit)? = null
+    internal var ask: (List<String>) -> Unit = {}
+
+    /** Does [action] once Android lets Kudari find phones, asking the driver first if needed. */
+    fun whenAllowed(action: () -> Unit) {
+        val missing = missing()
+        if (missing.isEmpty()) {
+            refused = false
+            action()
+        } else {
+            afterAllowed = action
+            ask(missing)
+        }
+    }
+
+    internal fun onAnswer() {
+        refused = missing().isNotEmpty()
+        val action = afterAllowed
+        afterAllowed = null
+        if (!refused) action?.invoke()
+    }
+
+    /** What a linked phone gets: [car]'s card with sharp pictures, or nothing without a car. */
+    suspend fun card(car: GarageCarEntity?): List<String> = car?.let { cardOf(it) }.orEmpty()
+}
+
+@Composable
+internal fun rememberNearbySwap(
+    repo: GarageRepository,
+    cars: List<GarageCarEntity>,
+    progress: Map<String, GarageCarProgress>?,
+    onChanged: () -> Unit,
+    newLink: (() -> SwapLink)? = null,
+    permissions: List<String> = remember { NearbySwapLink.permissions() }
+): NearbySwap {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val latestOnChanged by rememberUpdatedState(onChanged)
+    val latestCars by rememberUpdatedState(cars)
+    val latestProgress by rememberUpdatedState(progress)
+    val nearby = remember {
+        NearbySwap(
+            swap = CodeSwap(
+                link = newLink?.invoke() ?: NearbySwapLink(context),
+                scope = scope,
+                keep = { codes -> repo.binder.addWhole(codes, latestCars.mapTo(HashSet()) { it.id })?.also { latestOnChanged() } }
+            ),
+            missing = {
+                permissions.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+            },
+            cardOf = { car ->
+                // A card made before the drives are counted would say level 1.
+                val counted = snapshotFlow { latestProgress }.filterNotNull().first()
+                repo.cardCodes(car, counted[car.id] ?: GarageXp.EMPTY, sharp = true)
+            }
+        )
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { nearby.onAnswer() }
+    nearby.ask = { launcher.launch(it.toTypedArray()) }
+    DisposableEffect(nearby) { onDispose { nearby.swap.stop() } }
+    return nearby
+}
+
+/** Shown when [NearbySwap.refused], with the way to change it. */
+@Composable
+internal fun NearbyRefused() {
+    val context = LocalContext.current
+    Text(
+        "Android didn't allow finding nearby phones, so the two phones can't be linked. You can allow it in Kudari's settings, under Permissions.",
+        color = GarageText,
+        textAlign = TextAlign.Center
+    )
+    OutlinedButton(
+        onClick = {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+            )
+        },
+        shape = kudariShape(12.dp)
+    ) { Text("Open settings", color = GarageText) }
+}
 
 /** Adding a friend next to you by reading out a code. It works for as long as this is open. */
 @Composable
@@ -65,46 +159,16 @@ internal fun FriendCode(
     newLink: (() -> SwapLink)? = null,
     permissions: List<String> = remember { NearbySwapLink.permissions() }
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val latestOnChanged by rememberUpdatedState(onChanged)
-    val latestCars by rememberUpdatedState(cars)
-    val swap = remember {
-        CodeSwap(
-            link = newLink?.invoke() ?: NearbySwapLink(context),
-            scope = scope,
-            keep = { codes -> repo.binder.addWhole(codes, latestCars.mapTo(HashSet()) { it.id })?.also { latestOnChanged() } }
-        )
-    }
+    val nearby = rememberNearbySwap(repo, cars, progress, onChanged, newLink, permissions)
+    val swap = nearby.swap
     val state by swap.state.collectAsStateWithLifecycle()
     var typed by remember { mutableStateOf("") }
     // When each shown code runs out. A try that fails halfway doesn't give the code more time.
     val ends = remember { HashMap<String, Long>() }
-    var refused by remember { mutableStateOf(false) }
-    var afterAllowed by remember { mutableStateOf<(() -> Unit)?>(null) }
-
-    fun missing() = permissions.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        refused = missing().isNotEmpty()
-        if (!refused) afterAllowed?.invoke()
-        afterAllowed = null
-    }
-    fun whenAllowed(action: () -> Unit) {
-        val missing = missing()
-        if (missing.isEmpty()) {
-            refused = false
-            action()
-        } else {
-            afterAllowed = action
-            ask.launch(missing.toTypedArray())
-        }
-    }
     // A card made before the drives are counted would say level 1.
     val ready = activeCar == null || progress != null
-    suspend fun myCard(): List<String> =
-        activeCar?.let { repo.cardCodes(it, progress?.get(it.id) ?: GarageXp.EMPTY) }.orEmpty()
+    suspend fun myCard() = nearby.card(activeCar)
 
-    DisposableEffect(swap) { onDispose { swap.stop() } }
     KeepScreenOn()
 
     when (val now = state) {
@@ -117,20 +181,8 @@ internal fun FriendCode(
         )
         is CodeSwap.State.Done -> SwapDone(repo, now, useMetric)
         CodeSwap.State.Idle, is CodeSwap.State.Stopped -> {
-            if (refused) {
-                Text(
-                    "Android didn't allow finding nearby phones, so a code can't work. You can allow it in Kudari's settings, under Permissions, or swap with QR codes instead.",
-                    color = GarageText,
-                    textAlign = TextAlign.Center
-                )
-                OutlinedButton(
-                    onClick = {
-                        context.startActivity(
-                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                        )
-                    },
-                    shape = kudariShape(12.dp)
-                ) { Text("Open settings", color = GarageText) }
+            if (nearby.refused) {
+                NearbyRefused()
             } else if (now is CodeSwap.State.Stopped) {
                 Text(why(now.why), color = GarageText, textAlign = TextAlign.Center, modifier = Modifier.testTag("friend_code_problem"))
             }
@@ -148,12 +200,12 @@ internal fun FriendCode(
             ) { Text("Cancel", color = GarageText) }
         CodeSwap.State.Idle, is CodeSwap.State.Done, is CodeSwap.State.Stopped -> {
             Text(
-                "Next to a friend? One of you gets a code and the other types it in. Your cards are swapped straight between the phones, the same ones your QR codes show.",
+                "Next to a friend? One of you gets a code and the other types it in. Your cards are swapped straight between the phones, the same way as with a QR code.",
                 color = GarageMuted,
                 textAlign = TextAlign.Center
             )
             Button(
-                onClick = { whenAllowed { swap.host(::myCard) } },
+                onClick = { nearby.whenAllowed { swap.host(::myCard) } },
                 enabled = activeCar != null && ready,
                 colors = ButtonDefaults.buttonColors(containerColor = GarageAccent, contentColor = GarageOnAccent),
                 shape = kudariShape(12.dp),
@@ -178,7 +230,7 @@ internal fun FriendCode(
             val code = SwapCode.typed(typed)
             OutlinedButton(
                 onClick = {
-                    if (code != null) whenAllowed {
+                    if (code != null) nearby.whenAllowed {
                         typed = ""
                         swap.join(code, ::myCard)
                     }
@@ -229,7 +281,7 @@ private fun ShownCode(code: String, endsAt: Long) {
 }
 
 @Composable
-private fun SwapDone(repo: GarageRepository, done: CodeSwap.State.Done, useMetric: Boolean) {
+internal fun SwapDone(repo: GarageRepository, done: CodeSwap.State.Done, useMetric: Boolean) {
     val cards by repo.binder.cards.collectAsStateWithLifecycle()
     val entry = cards.firstOrNull { it.card.id == done.card?.id }
     if (entry == null) {
@@ -251,7 +303,7 @@ private fun SwapDone(repo: GarageRepository, done: CodeSwap.State.Done, useMetri
 }
 
 @Composable
-private fun Busy(text: String) {
+internal fun Busy(text: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -262,18 +314,18 @@ private fun Busy(text: String) {
     }
 }
 
-private fun why(why: CodeSwap.Why): String = when (why) {
+internal fun why(why: CodeSwap.Why): String = when (why) {
     CodeSwap.Why.EXPIRED -> "That code has expired. Get a new one."
     CodeSwap.Why.NOT_FOUND ->
         "Kudari couldn't find a phone nearby with that code. Check the code, and that your friend still has it on their screen."
     CodeSwap.Why.TOO_MANY_WRONG -> "Too many wrong codes were tried, so that code was turned off. Get a new one."
     CodeSwap.Why.UNAVAILABLE ->
-        "This phone couldn't look for others nearby. Turn on Bluetooth, Wi-Fi and Location, then try again. QR codes work without them."
+        "This phone couldn't look for others nearby. Turn on Bluetooth, Wi-Fi and Location, then try again."
     CodeSwap.Why.FAILED -> "Your friend's card didn't arrive whole. Try again with a new code."
 }
 
 @Composable
-private fun KeepScreenOn() {
+internal fun KeepScreenOn() {
     val view = LocalView.current
     DisposableEffect(view) {
         view.keepScreenOn = true

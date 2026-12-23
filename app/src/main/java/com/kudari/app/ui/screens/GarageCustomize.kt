@@ -233,7 +233,7 @@ internal fun CarCardOptions(
                 if (own) {
                     Text(
                         if (style.scene == GarageBackground.OWN) {
-                            "Friends get a small copy of your picture. It makes the scan a few seconds longer."
+                            "Friends get a copy of your picture with the card."
                         } else {
                             "Friends see this scene. Your own picture stays in your Garage."
                         },

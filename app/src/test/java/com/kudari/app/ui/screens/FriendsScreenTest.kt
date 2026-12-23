@@ -7,6 +7,7 @@ import android.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
@@ -200,6 +201,64 @@ class FriendsScreenTest {
         waitForPhone { friend.state.value == CodeSwap.State.Done(null) }
     }
 
+    @Composable private fun nearbySwap(cars: List<GarageCarEntity>) =
+        rememberNearbySwap(garage, cars, emptyMap(), {}, newLink = { nearby.link() }, permissions = emptyList())
+
+    @Test fun oneScanSwapsBothCards() {
+        val cars = listOf(GarageCarEntity("mine", "WRX", 1, 1, presetKey = "sedan-red"))
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                ScanToSwap(
+                    garage, cars, cars.first(), emptyMap(), useMetric = false, onChanged = {}, onShowMine = {},
+                    nearby = nearbySwap(cars), camera = { see = it }
+                )
+            }
+        }
+        compose.runOnIdle { friend.host { listOf(FriendCardCode.encodeCard(card("friend-7"))) } }
+        waitForPhone { friend.state.value is CodeSwap.State.Showing }
+        val link = FriendCardCode.encodeLink((friend.state.value as CodeSwap.State.Showing).code)
+        show(link)
+        waitFor("friend_code_new_card")
+        assertEquals(listOf("friend-7"), garage.binder.cards.value.map { it.card.id })
+        waitForPhone { received?.id == "mine" }
+        compose.onNodeWithTag("swap_again").assertExists()
+    }
+
+    private fun myCode() {
+        val cars = listOf(GarageCarEntity("mine", "WRX", 1, 1, presetKey = "sedan-red"))
+        compose.setContent {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                MyCode(garage, cars, cars.first(), emptyMap(), useMetric = false, onChanged = {}, nearby = nearbySwap(cars).also { mine = it })
+            }
+        }
+    }
+    private lateinit var mine: NearbySwap
+
+    @Test fun myCodeGivesMyCardAndGetsTheirs() {
+        myCode()
+        waitForPhone { mine.swap.state.value is CodeSwap.State.Showing }
+        val code = (mine.swap.state.value as CodeSwap.State.Showing).code
+        compose.runOnIdle { friend.join(code) { listOf(FriendCardCode.encodeCard(card("friend-8"))) } }
+        waitFor("friend_code_new_card")
+        waitForPhone { received?.id == "mine" }
+        compose.onNodeWithTag("swap_again").performScrollTo().performClick()
+        waitForPhone { (mine.swap.state.value as? CodeSwap.State.Showing)?.code.let { it != null && it != code } }
+    }
+
+    @Test fun phonesThatCannotLinkStillShowTheCard() {
+        nearby.available = false
+        myCode()
+        waitForPhone { mine.swap.state.value == CodeSwap.State.Stopped(CodeSwap.Why.UNAVAILABLE) }
+        compose.onNodeWithTag("swap_qr").assertExists()
+        compose.onNodeWithText("Link both phones").assertExists()
+        nearby.available = true
+        compose.onNodeWithTag("swap_one_way").performScrollTo().performClick()
+        waitForPhone { mine.swap.state.value is CodeSwap.State.Showing }
+        compose.onNodeWithTag("swap_one_way").performScrollTo().performClick()
+        waitForPhone { mine.swap.state.value == CodeSwap.State.Idle }
+        compose.onNodeWithText("Link both phones").assertExists()
+    }
+
     @Test fun aPhoneThatCannotLookNearbySaysWhy() {
         nearby.available = false
         friendCode(listOf(GarageCarEntity("mine", "WRX", 1, 1, presetKey = "sedan-red")))
@@ -245,6 +304,10 @@ class FriendsScreenTest {
         assertTrue("${shared.size} bytes", shared.size <= FriendCardCode.MAX_PICTURE_BYTES)
         val back = BitmapFactory.decodeByteArray(shared, 0, shared.size)
         assertEquals(1.5f, back.width.toFloat() / back.height, 0.05f)
+        // Linked phones have room for a picture as sharp as the card is shown.
+        val sharp = garage.sharePicture(car, sharp = true)!!
+        assertTrue("${sharp.size} bytes", sharp.size <= FriendCardCode.MAX_LINK_PICTURE_BYTES)
+        assertTrue(BitmapFactory.decodeByteArray(sharp, 0, sharp.size).width > back.width)
         assertTrue(File(garage.artFile("own").path).delete())
     }
 

@@ -247,7 +247,7 @@ internal fun SharePhotoSwitch(shared: Boolean, onChange: (Boolean) -> Unit) {
         Column(Modifier.weight(1f)) {
             Text("Show friends my real photo", color = GarageText, fontWeight = FontWeight.SemiBold)
             Text(
-                if (shared) "They get a small copy and keep it. Check that you're okay with the license plate and anyone in the photo being seen."
+                if (shared) "They get a copy and keep it. Check that you're okay with the license plate and anyone in the photo being seen."
                 else "They see a chibi car instead. Before you turn this on, check the photo for your license plate.",
                 color = GarageMuted,
                 fontSize = 13.sp
