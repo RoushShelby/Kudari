@@ -45,6 +45,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -56,18 +57,23 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class FriendsScreenTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule(order = 1) val compose = createComposeRule()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val db = Room.inMemoryDatabaseBuilder(context, KudariDatabase::class.java)
         .allowMainThreadQueries().build()
+
+    // Closed after the screen is gone: a screen still up could be reading its cars.
+    @get:Rule(order = 0) val closeDb: ExternalResource = object : ExternalResource() {
+        override fun after() = db.close()
+    }
+
     private val garage = GarageRepository(context, db.garageCarDao())
     private lateinit var see: (String) -> Unit
 
     @After fun close() {
         // The binder is shared by the whole app, so it is emptied for the next test.
         runBlocking { garage.binder.cards.value.forEach { garage.binder.remove(it.card.id) } }
-        db.close()
     }
 
     private fun card(id: String, picture: ByteArray? = null) = FriendCard(

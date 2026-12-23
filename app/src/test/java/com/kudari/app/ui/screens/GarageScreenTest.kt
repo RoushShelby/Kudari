@@ -20,9 +20,9 @@ import com.kudari.app.speedlimit.RoadWay
 import com.kudari.app.ui.theme.AppUiStyle
 import com.kudari.app.ui.theme.LocalUiStyle
 import kotlinx.coroutines.flow.flowOf
-import org.junit.After
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -31,11 +31,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class GarageScreenTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule(order = 1) val compose = createComposeRule()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val db = Room.inMemoryDatabaseBuilder(context, KudariDatabase::class.java)
         .allowMainThreadQueries().build()
+
+    // Closed after the screen is gone: a screen still up could be reading its cars.
+    @get:Rule(order = 0) val closeDb: ExternalResource = object : ExternalResource() {
+        override fun after() = db.close()
+    }
+
     private val garage = GarageRepository(context, db.garageCarDao())
     private val offline = object : RoadSource {
         override suspend fun tile(key: String, mayDownload: Boolean) = null
@@ -43,8 +49,6 @@ class GarageScreenTest {
     }
     private val roads = RoadBookRepository(context, offline, flowOf(false), garage)
     private var changes = 0
-
-    @After fun close() = db.close()
 
     @Test fun addACarInTheRallyLook() = addACar(AppUiStyle.RALLY)
 

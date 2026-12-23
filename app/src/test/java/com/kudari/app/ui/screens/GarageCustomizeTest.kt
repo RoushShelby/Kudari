@@ -46,7 +46,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.runBlocking
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -54,6 +53,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -63,14 +63,18 @@ import org.robolectric.annotation.Config
 // Tall enough to see the options under the card: performScrollTo only scrolls the nearest row or column.
 @Config(sdk = [36], qualifiers = "w412dp-h1600dp")
 class GarageCustomizeTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule(order = 1) val compose = createComposeRule()
 
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val db = Room.inMemoryDatabaseBuilder(context, KudariDatabase::class.java)
         .allowMainThreadQueries().build()
-    private val garage = GarageRepository(context, db.garageCarDao())
 
-    @After fun close() = db.close()
+    // Closed after the screen is gone: a screen still up could be reading its cars.
+    @get:Rule(order = 0) val closeDb: ExternalResource = object : ExternalResource() {
+        override fun after() = db.close()
+    }
+
+    private val garage = GarageRepository(context, db.garageCarDao())
 
     private fun tap(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
 
