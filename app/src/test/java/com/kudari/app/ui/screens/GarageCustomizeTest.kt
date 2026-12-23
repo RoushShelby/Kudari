@@ -271,6 +271,22 @@ class GarageCustomizeTest {
         assertNotNull("the photo stays on the back", garage.photoFile(id))
     }
 
+    @Test fun aPlaceholderChibiCanBeChanged() {
+        addCar()
+        val id = garage.store.activeCarId!!
+        compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
+        waitFor("garage_chibi_change")
+        compose.onNodeWithTag("garage_chibi_change").performClick()
+        waitFor("garage_add_save")
+        compose.onNodeWithTag("garage_paint_blue").performScrollTo().performClick()
+        compose.onNodeWithTag("garage_add_save").performScrollTo().performClick()
+        val blue = GaragePreset(GaragePreset.Body.HATCH, GaragePreset.Paint.BLUE).key
+        compose.waitUntil(20_000) { runBlocking { db.garageCarDao().getCars() }.single().presetKey == blue }
+        val car = runBlocking { db.garageCarDao().getCars() }.single()
+        assertEquals("the same car, so its miles and XP stay", id, car.id)
+        assertEquals("Hatch", car.name)
+    }
+
     @Test fun nextWalksThroughEverySetOnceThenIsDone() {
         var tab by mutableStateOf(CardTab.LAYOUT)
         var done = 0

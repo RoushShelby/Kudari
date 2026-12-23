@@ -556,7 +556,7 @@ private fun PictureChoices(repo: GarageRepository, car: GarageCarEntity, onChibi
             if (!car.photoFirst && repo.photoFile(car.id) != null) showPhoto(true) else pickPhoto()
         }
     }
-    Text("Tap ${if (car.photoFirst) "Real photo" else "Chibi car"} again to change it.", color = GarageMuted)
+    Text("To change it, tap the pencil on the picture.", color = GarageMuted)
     // The card only shows the picture that is picked, so the other one is deleted here.
     if (!car.photoFirst && rememberCarPhoto(repo, car.id)?.image != null) {
         TextButton(
@@ -607,7 +607,7 @@ private fun HeroCard(
                 sinceMs = progress?.firstDriveAtMs ?: car.createdAtMs,
                 useMetric = useMetric
             )
-            FlipCard(repo, car, art, backLines, onChanged, Modifier.insetPicture()) {
+            FlipCard(repo, car, art, backLines, onChanged, onChibi, Modifier.insetPicture()) {
                 if (isDriving) {
                     Text(
                         garageCase("Driving"),

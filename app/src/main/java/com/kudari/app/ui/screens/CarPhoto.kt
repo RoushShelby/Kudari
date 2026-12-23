@@ -143,6 +143,7 @@ internal fun FlipCard(
     art: CarArt?,
     backLines: List<String>,
     onChanged: () -> Unit,
+    onChangeChibi: () -> Unit,
     modifier: Modifier = Modifier,
     badge: @Composable () -> Unit = {}
 ) {
@@ -175,6 +176,13 @@ internal fun FlipCard(
                 )
             } else {
                 GarageScene(GarageBackground.fromKey(car.backgroundKey), art)
+                PhotoButton(
+                    Icons.Rounded.Edit,
+                    "Change the chibi car",
+                    "garage_chibi_change",
+                    Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                    onChangeChibi
+                )
             }
             badge()
             CornerIcon(Icons.Rounded.Cached, Modifier.align(Alignment.TopEnd))
