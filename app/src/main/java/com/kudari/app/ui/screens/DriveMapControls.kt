@@ -699,7 +699,8 @@ internal fun OsmAttributionPill(
 }
 
 /**
- * The only thing on screen when the car is moving but no drive was started: a big live speed.
+ * On screen when the car is moving but no drive was started, beside the speed limit sign: a big
+ * live speed, with everything else out of the way.
  * Tapping it brings the rest of the map controls back for a little while.
  */
 @Composable
