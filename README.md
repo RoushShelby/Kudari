@@ -7,7 +7,7 @@
 <p align="center">
   <b>A touge-themed drive tracker for Android.</b><br>
   Live GPS tracking, rally pace notes, speed and g-force telemetry, and trip replays.<br>
-  <b>Designed by me, coded with AI (Claude).</b> <a href="#how-kudari-is-made">How Kudari is made</a>
+  <b>Designed by RoushShelby, coded with AI (Claude).</b> <a href="#how-kudari-is-made">How Kudari is made</a>
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 
 ## How Kudari is made
 
-Kudari is designed by me, with ideas from family and friends. The code is written with AI (Claude), because I don't have the time to learn to build all of this myself. That's why this version of Kudari is free. Map and road data come from OpenStreetMap contributors.
+Kudari is designed by RoushShelby, with ideas from family and friends. The code is written with AI (Claude), because RoushShelby doesn't have the time to learn to build all of it. That's why this version of Kudari is free. Map and road data come from OpenStreetMap contributors.
 
 ## Free, and open to read, but not open source
 

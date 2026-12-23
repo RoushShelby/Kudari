@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -140,6 +141,41 @@ class TutorialTest {
             androidx.compose.runtime.LaunchedEffect(at()) { pager.scrollToPage(at()) }
             TutorialPages(pager, onGo = {}, onChapters = {}, onRead = {}, onClose = {})
         }
+    }
+
+    /** The picture and the title under it are both whole before anything is scrolled, even on a small phone. */
+    @Config(qualifiers = "w360dp-h640dp")
+    @Test fun picturesLeaveRoomForTheTextOnASmallPhone() = picturesLeaveRoomForTheText()
+
+    @Config(qualifiers = "w640dp-h360dp-land")
+    @Test fun picturesFitBesideTheTextOnASmallPhoneSideways() = picturesLeaveRoomForTheText()
+
+    private fun picturesLeaveRoomForTheText() {
+        var at by mutableIntStateOf(0)
+        everyPage({ at }, { AppUiStyle.RALLY })
+        val screen = compose.onNodeWithTag("tutorial_pages").getUnclippedBoundsInRoot()
+        Tutorial.pages.indices.forEach { i ->
+            at = i
+            compose.waitForIdle()
+            val title = Tutorial.pages[i].second.title
+            val picture = compose.onNodeWithTag("tutorial_picture").getUnclippedBoundsInRoot()
+            assertTrue("$title: picture ends at ${picture.bottom} of ${screen.bottom}", picture.bottom <= screen.bottom)
+            compose.onNodeWithText(title, ignoreCase = true).assertIsDisplayed()
+        }
+    }
+
+    @Test fun addingADriveMovesTheLevelBitByBit() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            CompositionLocalProvider(LocalUiStyle provides AppUiStyle.MINIMAL) { TutorialPictureView(TutorialPicture.LEVEL) }
+        }
+        compose.onNodeWithText("0 / 500 XP").assertExists()
+        compose.onNodeWithTag("tutorial_add_drive").performClick()
+        compose.mainClock.advanceTimeBy(700)
+        compose.onNodeWithText("0 / 500 XP").assertDoesNotExist()
+        compose.onNodeWithText("400 / 500 XP").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(1_500)
+        compose.onNodeWithText("400 / 500 XP").assertExists()
     }
 
     @Test fun picturesThatSaySoCanBePlayedWith() {

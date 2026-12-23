@@ -1,6 +1,7 @@
 package com.kudari.app.ui.tutorial
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +40,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,7 +51,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -58,12 +67,16 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kudari.app.ui.components.rememberReduceMotion
 import com.kudari.app.ui.screens.FullScreenDialog
 import com.kudari.app.ui.screens.GarageAccent
 import com.kudari.app.ui.screens.GarageFont
+import com.kudari.app.ui.screens.GarageInk
 import com.kudari.app.ui.screens.GarageLine
 import com.kudari.app.ui.screens.GarageMuted
 import com.kudari.app.ui.screens.GarageOnAccent
@@ -73,6 +86,7 @@ import com.kudari.app.ui.screens.GarageText
 import com.kudari.app.ui.screens.garageCase
 import com.kudari.app.ui.theme.kudariShape
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /** The tutorial over the whole screen: the list of chapters first, then their pages. */
 @Composable
@@ -126,6 +140,7 @@ fun TutorialDialog(onClose: () -> Unit) {
 @Composable
 internal fun TutorialChapters(read: Set<String>, onOpen: (TutorialChapter) -> Unit, onSkip: () -> Unit) {
     val next = Tutorial.nextChapter(read)
+    val scroll = rememberScrollState()
     val startLabel = when {
         read.isEmpty() -> "Start"
         read.size >= Tutorial.chapters.size -> "Start over"
@@ -141,7 +156,8 @@ internal fun TutorialChapters(read: Set<String>, onOpen: (TutorialChapter) -> Un
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .fadeWhenMoreBelow(scroll)
+                .verticalScroll(scroll)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Text(
@@ -272,8 +288,11 @@ private fun ChapterProgress(count: Int, at: Int) {
 }
 
 @Composable
-internal fun TutorialPageBody(page: TutorialPage, wide: Boolean) {
+internal fun TutorialPageBody(page: TutorialPage, wide: Boolean) = BoxWithConstraints {
+    val scroll = rememberScrollState()
     if (wide) {
+        // Whole beside the text, so nothing under the picture has to be looked for.
+        val room = maxHeight - 20.dp - PICTURE_PADDING * 2 - if (page.tryIt != null) 36.dp else 0.dp
         Row(
             horizontalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier
@@ -286,13 +305,14 @@ internal fun TutorialPageBody(page: TutorialPage, wide: Boolean) {
                     .weight(1f)
                     .fillMaxHeight()
                     .verticalScroll(rememberScrollState())
-            ) { PicturePanel(page) }
+            ) { PicturePanel(page, room) }
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
+                    .fadeWhenMoreBelow(scroll)
+                    .verticalScroll(scroll)
             ) { PageText(page) }
         }
     } else {
@@ -300,29 +320,68 @@ internal fun TutorialPageBody(page: TutorialPage, wide: Boolean) {
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .fadeWhenMoreBelow(scroll)
+                .verticalScroll(scroll)
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.widthIn(max = 560.dp)) {
-                PicturePanel(page)
+                PicturePanel(page, this@BoxWithConstraints.maxHeight * PICTURE_SHARE)
                 PageText(page)
             }
         }
     }
 }
 
+private val PICTURE_PADDING = 14.dp
+
+/** The most of an upright page a picture may take, so its text shows without scrolling on small phones too. */
+private const val PICTURE_SHARE = 0.4f
+
+/** Draws the content smaller, all of it, when it is taller than [room] at the width it has. */
+private fun Modifier.shrinkToFit(room: Dp) = layout { measurable, constraints ->
+    val content = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+    val scale = (room.toPx() / content.height).coerceAtMost(1f)
+    layout((content.width * scale).roundToInt(), (content.height * scale).roundToInt()) {
+        content.placeWithLayer(0, 0) {
+            scaleX = scale
+            scaleY = scale
+            transformOrigin = TransformOrigin(0f, 0f)
+        }
+    }
+}
+
+/** Lets the bottom edge fade out while there is more to scroll to, so it doesn't look cut off. */
 @Composable
-private fun PicturePanel(page: TutorialPage) {
+private fun Modifier.fadeWhenMoreBelow(scroll: ScrollState): Modifier {
+    val ink = GarageInk
+    return drawWithContent {
+        drawContent()
+        if (scroll.canScrollForward) {
+            val fade = 36.dp.toPx()
+            val top = size.height - fade
+            drawRect(Brush.verticalGradient(listOf(ink.copy(alpha = 0f), ink), top, size.height), Offset(0f, top), Size(size.width, fade))
+        }
+    }
+}
+
+@Composable
+private fun PicturePanel(page: TutorialPage, room: Dp) {
     Surface(shape = kudariShape(16.dp), color = GaragePanel, border = BorderStroke(1.dp, GarageLine), modifier = Modifier.fillMaxWidth()) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 190.dp)
-                    .padding(14.dp)
+                    .heightIn(min = minOf(190.dp, room + PICTURE_PADDING * 2))
+                    .padding(PICTURE_PADDING)
                     .testTag("tutorial_picture")
-            ) { TutorialPictureView(page.picture) }
+            ) {
+                // Very large text doesn't fit inside the app's signs and cards. The page's own text still grows.
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.1f))) {
+                    Box(Modifier.shrinkToFit(room)) { TutorialPictureView(page.picture) }
+                }
+            }
             page.tryIt?.let { TryIt(it) }
         }
     }

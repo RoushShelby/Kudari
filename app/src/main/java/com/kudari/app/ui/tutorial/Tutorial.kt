@@ -214,7 +214,7 @@ object Tutorial {
                 TutorialPage(
                     TutorialPicture.SPEED_SIGN,
                     "The speed limit sign",
-                    "It sits in the corner of the map, next to your speed while you drive.",
+                    "It sits in the corner of the map, and next to your speed while you drive, even if you didn't tap Start Drive.",
                     listOf(
                         TutorialPoint("EST.", "means nobody has mapped that limit, so it's a guess from the kind of road."),
                         TutorialPoint("Two dashes", "mean there's no limit, like in a parking lot."),
@@ -419,7 +419,7 @@ object Tutorial {
                     "Set things up before you leave, and keep your eyes on the road.",
                     listOf(
                         TutorialPoint("Come back any time:", "the tutorial is in Settings > About & Updates."),
-                        TutorialPoint("Made with AI:", "Kudari is designed by me, with ideas from family and friends. The code is written with AI (Claude), which is why this version is free.")
+                        TutorialPoint("Made with AI:", "Kudari is designed by RoushShelby, with ideas from family and friends. The code is written with AI (Claude), which is why this version is free.")
                     )
                 )
             )

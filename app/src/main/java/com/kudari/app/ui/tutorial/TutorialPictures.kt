@@ -1,5 +1,6 @@
 package com.kudari.app.ui.tutorial
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -135,6 +136,7 @@ import com.kudari.app.ui.screens.StartDrivePrimaryButton
 import com.kudari.app.ui.screens.cardBackLines
 import com.kudari.app.ui.screens.rememberPresetArt
 import com.kudari.app.ui.theme.kudariShape
+import kotlin.math.roundToInt
 
 /**
  * The pictures in the tutorial. They are the app's own buttons, signs and cards filled with made-up
@@ -573,7 +575,6 @@ private fun CarPicture(car: GaragePreset, background: GarageBackground, modifier
 
 @Composable
 private fun Cars() {
-    // Narrow enough to fit whole with the phone sideways.
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.widthIn(max = 320.dp)) {
         CarPicture(HATCH, GarageBackground.RALLY)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -589,8 +590,15 @@ private val DEMO_DRIVE_XP = DriveXp(miles = 20.0, newRoadMiles = 10.0).total
 @Composable
 private fun Level() {
     var drives by rememberSaveable { mutableIntStateOf(0) }
+    val still = rememberReduceMotion()
+    // Counted up, so the marker travels around the track and past each new level.
+    val xp by animateFloatAsState(
+        drives * DEMO_DRIVE_XP.toFloat(),
+        if (still) snap() else tween(1_400, easing = FastOutSlowInEasing),
+        label = "tutorialXp"
+    )
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        LevelBlock(GarageXp.atXp(GarageXp.EMPTY, drives * DEMO_DRIVE_XP), showRank = false)
+        LevelBlock(GarageXp.atXp(GarageXp.EMPTY, xp.roundToInt()), showRank = false)
         OutlinedButton(
             onClick = { drives++ },
             shape = kudariShape(12.dp),
@@ -609,7 +617,7 @@ private fun Ranks() {
         modifier = Modifier.fillMaxWidth()
     ) {
         GarageRank.entries.forEach { rank ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(76.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(70.dp)) {
                 RankIcon(rank, Modifier.size(46.dp))
                 Caption(rank.label, color = GarageText)
                 Caption("Lvl ${rank.fromLevel}")
