@@ -10,6 +10,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -18,6 +20,8 @@ import com.kudari.app.data.garage.DriveReward
 import com.kudari.app.data.garage.GarageDrive
 import com.kudari.app.data.garage.GarageXp
 import com.kudari.app.data.garage.RoadTrace
+import com.kudari.app.data.roads.DriveFinds
+import com.kudari.app.data.roads.RoadLine
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.ui.theme.AppUiStyle
 import com.kudari.app.ui.theme.LocalUiStyle
@@ -58,6 +62,55 @@ class DriveCompleteTest {
         compose.onNodeWithText("Done").performClick()
         assertEquals(1, closed)
     }
+
+    /** The screens as they open: first without the XP and the new roads, then with [reward] and [finds]. */
+    private fun opensAndGoesThrough(reward: DriveReward?, finds: DriveFinds?, titles: List<String>) {
+        var loaded by mutableStateOf(false)
+        var closed = 0
+        val trip = DriveTrip(distanceMeters = 41_102.6, durationSeconds = 1_577)
+        compose.setContent {
+            val now = reward.takeIf { loaded }
+            val found = finds.takeIf { loaded }
+            DriveCompletePages(DrivePage.of(!loaded, now, found), onDismiss = { closed++ }, window = { _, content -> content() }) { page, _ ->
+                when (page) {
+                    DrivePage.SUMMARY -> SummaryPage(trip, false, null, null) { Text("map", it) }
+                    DrivePage.XP -> XpPage(now, now?.vehicleId?.ifEmpty { null }, false, XP_END_MS) {}
+                    DrivePage.RANK -> now?.let { RankPage(it.after.rank, it.after.level) }
+                    DrivePage.ROADS -> RoadsPage(found, now?.xp, RoadLine(DoubleArray(0), DoubleArray(0)), false) {}
+                }
+            }
+        }
+        compose.waitForIdle()
+        loaded = true
+        titles.forEachIndexed { i, title ->
+            compose.waitForIdle()
+            compose.onAllNodesWithText(title, ignoreCase = true).onFirst().assertIsDisplayed()
+            compose.onNodeWithTag("drive_complete_next").assertTextEquals(if (i == titles.lastIndex) "Done" else "Next").performClick()
+        }
+        compose.waitForIdle()
+        assertEquals(1, closed)
+    }
+
+    @Test fun aNewRankCanTurnUpWhileTheScreensAreOpen() =
+        opensAndGoesThrough(reward(6, 100.0), null, listOf("Drive complete", "XP earned", "New rank"))
+
+    @Test fun newRoadsCanTurnUpWhileTheScreensAreOpen() = opensAndGoesThrough(
+        GarageXp.rewardOf(listOf(GarageDrive("a", 1, 41_102.6, street(), "0")), "0"), null,
+        listOf("Drive complete", "XP earned", "New roads")
+    )
+
+    @Test fun aFirstDriveWithNothingInTheGarage() = opensAndGoesThrough(
+        GarageXp.rewardOf(listOf(GarageDrive("", 1, 41_102.6, street(), "0")), "0"), null,
+        listOf("Drive complete", "XP earned", "New roads")
+    )
+
+    @Test fun anOldDriveWithoutARoute() =
+        opensAndGoesThrough(reward(1, 3.0), null, listOf("Drive complete", "XP earned"))
+
+    @Test fun aDriveWhoseXpCantBeWorkedOut() = opensAndGoesThrough(null, null, listOf("Drive complete"))
+
+    /** About 10 km straight north. */
+    private fun street() = RoadTrace.of(DoubleArray(1_000) { 30.0 + it * 0.0001 }, DoubleArray(1_000) { -97.0 })
 
     @Test fun xpIsCountedIntoTheRing() = xpIsCounted(AppUiStyle.RALLY, "2")
 

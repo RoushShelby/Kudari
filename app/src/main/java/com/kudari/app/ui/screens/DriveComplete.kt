@@ -1,5 +1,6 @@
 package com.kudari.app.ui.screens
 
+import android.util.Log
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -88,6 +89,7 @@ import com.kudari.app.ui.components.RecordedTripMapCanvas
 import com.kudari.app.ui.components.rememberReduceMotion
 import com.kudari.app.ui.theme.kudariShape
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** The screens after a drive, in order. Only the first is there for every drive. */
@@ -131,7 +133,15 @@ fun DriveCompleteDialog(
     val cars by remember(garage) { garage.observeCars() }.collectAsStateWithLifecycle(initialValue = emptyList())
     var loading by remember(trip.id) { mutableStateOf(true) }
     val reward by produceState<DriveReward?>(null, trip.id) {
-        value = garage.rewardOf(trip.id)
+        // The drive is saved either way: without its XP, the other screens still show.
+        value = try {
+            garage.rewardOf(trip.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("DriveComplete", "Couldn't work out the XP", e)
+            null
+        }
         loading = false
     }
     val finds = book?.finds?.get(trip.id)
@@ -140,34 +150,58 @@ fun DriveCompleteDialog(
         RoadLine(DoubleArray(points.size) { points[it].lat }, DoubleArray(points.size) { points[it].lng })
     }
     var showBook by rememberSaveable { mutableStateOf(false) }
-    val pages = DrivePage.of(loading, reward, finds)
-    val pager = rememberPagerState { pages.size }
+
+    DriveCompletePages(
+        pages = DrivePage.of(loading, reward, finds),
+        onDismiss = onDismiss,
+        window = { onBack, content -> FullScreenDialog(onBack, content) }
+    ) { page, settled ->
+        when (page) {
+            DrivePage.SUMMARY -> SummaryPage(trip, useMetric, onStats, onShare) { DriveMap(trip, isDark, it) }
+            DrivePage.XP -> {
+                val clock = rememberXpClock(playing = reward != null && settled)
+                XpPage(reward, cars.firstOrNull { it.id == reward?.vehicleId }?.name, useMetric, clock.at, clock.finish)
+            }
+            DrivePage.RANK -> reward?.let { RankPage(it.after.rank, it.after.level) }
+            DrivePage.ROADS -> RoadsPage(finds, reward?.xp, route, useMetric, onRoadBook = { showBook = true })
+        }
+    }
+    if (showBook) RoadBookDialog(roads, cars, useMetric) { showBook = false }
+}
+
+/**
+ * [pages] to go through by swiping or with Next, in a [window]. They can change while they are on
+ * screen: the XP, a new rank and the new roads are only known a moment after the drive is saved.
+ * [page] is told whether the driver has arrived at it.
+ */
+@Composable
+internal fun DriveCompletePages(
+    pages: List<DrivePage>,
+    onDismiss: () -> Unit,
+    window: @Composable (onBack: () -> Unit, content: @Composable () -> Unit) -> Unit,
+    page: @Composable (DrivePage, settled: Boolean) -> Unit
+) {
+    // The pager asks for the number of pages and for each page's key at different moments. Both have
+    // to read this one state, or it looks for a page that was just added in the list from before.
+    val shown by rememberUpdatedState(pages)
+    val pager = rememberPagerState { shown.size }
     val scope = rememberCoroutineScope()
     fun go(to: Int) {
         scope.launch { pager.animateScrollToPage(to) }
     }
 
-    FullScreenDialog(onDismiss = { if (pager.currentPage > 0) go(pager.currentPage - 1) else onDismiss() }) {
+    window({ if (pager.currentPage > 0) go(pager.currentPage - 1) else onDismiss() }) {
         DriveCompleteFrame(
             pages = pages,
             at = pager.currentPage.coerceAtMost(pages.lastIndex),
-            onNext = { if (pager.currentPage < pages.lastIndex) go(pager.currentPage + 1) else onDismiss() },
+            onNext = { if (pager.currentPage < shown.lastIndex) go(pager.currentPage + 1) else onDismiss() },
             onClose = onDismiss
         ) {
-            HorizontalPager(pager, Modifier.fillMaxSize(), key = { pages[it] }) { i ->
-                when (pages[i]) {
-                    DrivePage.SUMMARY -> SummaryPage(trip, useMetric, onStats, onShare) { DriveMap(trip, isDark, it) }
-                    DrivePage.XP -> {
-                        val clock = rememberXpClock(playing = reward != null && pager.settledPage == i)
-                        XpPage(reward, cars.firstOrNull { it.id == reward?.vehicleId }?.name, useMetric, clock.at, clock.finish)
-                    }
-                    DrivePage.RANK -> reward?.let { RankPage(it.after.rank, it.after.level) }
-                    DrivePage.ROADS -> RoadsPage(finds, reward?.xp, route, useMetric, onRoadBook = { showBook = true })
-                }
+            HorizontalPager(pager, Modifier.fillMaxSize(), key = { shown.getOrNull(it) ?: it }) { i ->
+                shown.getOrNull(i)?.let { page(it, pager.settledPage == i) }
             }
         }
     }
-    if (showBook) RoadBookDialog(roads, cars, useMetric) { showBook = false }
 }
 
 /** The title, the dots and the Next button around the pages. In landscape they share one row, so the page has room. */
