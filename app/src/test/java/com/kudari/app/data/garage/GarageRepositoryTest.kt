@@ -93,6 +93,25 @@ class GarageRepositoryTest {
         assertEquals(4.0, progress.getValue(second.id).miles, 0.01)
     }
 
+    @Test fun aDriveCanBeMovedToTheCarThatWasReallyDriven() = runTest {
+        val first = addPreset("First")
+        val second = addPreset("Second")
+        val moved = drive(10.0)
+        drive(4.0)
+        db.localTripDao().markTripsSynced(listOf(moved.id), Long.MAX_VALUE)
+
+        garage.setDriveCar(moved.id, first.id)
+
+        val progress = garage.observeProgress().first()
+        assertEquals(10.0, progress.getValue(first.id).miles, 0.01)
+        assertEquals(150L, progress.getValue(first.id).xp.toLong())
+        assertEquals(4.0, progress.getValue(second.id).miles, 0.01)
+        assertEquals(first.id, garage.rewardOf(moved.id)?.vehicleId)
+        // The backup has to learn about it, and new drives still go to the car being driven.
+        assertEquals(false, db.localTripDao().isTripSynced(moved.id))
+        assertEquals(second.id, garage.store.activeCarId)
+    }
+
     @Test fun aRemovedCarLeavesItsDrives() = runTest {
         val car = addPreset("Gone")
         drive(3.0)

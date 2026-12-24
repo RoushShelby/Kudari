@@ -8,6 +8,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.kudari.app.data.garage.DriveReward
+import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GarageDrive
 import com.kudari.app.data.garage.GarageXp
 import com.kudari.app.data.garage.RoadTrace
@@ -131,6 +134,27 @@ class DriveCompleteTest {
         compose.onNodeWithTag("drive_xp_total").assertTextEquals("+650 XP")
         compose.onNodeWithText(level).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Level up!", ignoreCase = true).assertExists()
+    }
+
+    private fun cars(vararg names: String) = names.map { GarageCarEntity(it, it, createdAtMs = 0, updatedAtMs = 0) }
+
+    @Test fun theSummaryAsksWhichCarWasDriven() {
+        var carId by mutableStateOf("Red")
+        val picked = mutableListOf<String>()
+        compose.setContent {
+            SummaryPage(DriveTrip(), false, null, null, cars("Blue", "Red"), carId, { picked += it; carId = it }) { Text("map", it) }
+        }
+        compose.onNodeWithTag("drive_car_Red").assertIsSelected().performClick()
+        assertEquals(emptyList<String>(), picked)
+        compose.onNodeWithTag("drive_car_Blue").assertIsNotSelected().performClick()
+        compose.onNodeWithTag("drive_car_Blue").assertIsSelected()
+        compose.onNodeWithTag("drive_car_Red").assertIsNotSelected()
+        assertEquals(listOf("Blue"), picked)
+    }
+
+    @Test fun oneCarIsNeverAskedAbout() {
+        compose.setContent { SummaryPage(DriveTrip(), false, null, null, cars("Blue"), "Blue") { Text("map", it) } }
+        compose.onNodeWithTag("drive_which_car").assertDoesNotExist()
     }
 
     @Test @Config(qualifiers = "w891dp-h411dp-land") fun theSummaryFitsSideways() {
