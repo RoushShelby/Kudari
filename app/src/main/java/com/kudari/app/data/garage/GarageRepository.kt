@@ -634,6 +634,11 @@ class GarageRepository(
         GarageMarker.reload(appContext)
     }
 
+    /** Logs a saved drive to another car. Its miles and XP go with it, as both are worked out from the drives. */
+    suspend fun setDriveCar(tripId: String, id: String) = withContext(Dispatchers.IO) {
+        dao.setDriveCar(tripId, id, System.currentTimeMillis())
+    }
+
     suspend fun setActiveCar(id: String?) = withContext(Dispatchers.IO) {
         store.activeCarId = id
         GarageMarker.reload(appContext)

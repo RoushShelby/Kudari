@@ -1653,12 +1653,13 @@ fun DriveMapScreen(
             trip = trip,
             useMetric = useMetric,
             isDark = isDarkThemeActive,
+            justDriven = true,
             onStats = {
                 viewModel.clearLastSavedTripNotice()
                 onInspectSavedTrip(trip)
             },
             onShare = {
-                shareTrip = trip
+                shareTrip = it
                 viewModel.clearLastSavedTripNotice()
             },
             onDismiss = viewModel::clearLastSavedTripNotice
