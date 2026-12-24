@@ -271,6 +271,7 @@ object Tutorial {
                     "When you stop, Kudari walks you through the drive.",
                     listOf(
                         TutorialPoint("First:", "your route, distance, time, average speed and most g-force."),
+                        TutorialPoint("More than one car?", "Check it picked the one you drove, so the right car gets the XP."),
                         TutorialPoint("Then:", "the XP your car earned, filling up its level."),
                         TutorialPoint("Sometimes:", "a new rank, or roads you'd never driven before."),
                         TutorialPoint("Closed it too soon?", "Open it again from the drive in Trip Stats.")
