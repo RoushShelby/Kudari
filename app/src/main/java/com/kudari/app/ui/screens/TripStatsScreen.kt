@@ -533,6 +533,8 @@ private fun TripDetailScreen(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showShareDialog by remember { mutableStateOf(false) }
+    var showFinds by remember(trip.id) { mutableStateOf(false) }
+    if (showFinds) DriveCompleteDialog(trip, useMetric, isDarkThemeActive, onDismiss = { showFinds = false })
     val context = androidx.compose.ui.platform.LocalContext.current
     var renameText by remember(trip.title) { mutableStateOf(trip.title) }
     val previewLineStyle = remember(trip.lineStyle) {
@@ -704,6 +706,8 @@ private fun TripDetailScreen(
                     ) {
                         TripMetricGrid(trip = trip, useMetric = useMetric, compact = true)
 
+                        TripFindsRow(trip, useMetric, onOpen = { showFinds = true })
+
                         if (trip.trafficSummary.isNotBlank()) {
                             TrafficSummaryStrip(summary = trip.trafficSummary)
                         }
@@ -761,6 +765,8 @@ private fun TripDetailScreen(
                     )
 
                     TripMetricGrid(trip = trip, useMetric = useMetric, compact = false)
+
+                    TripFindsRow(trip, useMetric, onOpen = { showFinds = true })
 
                     if (trip.trafficSummary.isNotBlank()) {
                         TrafficSummaryStrip(summary = trip.trafficSummary)

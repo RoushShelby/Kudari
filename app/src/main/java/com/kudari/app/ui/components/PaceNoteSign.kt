@@ -104,7 +104,8 @@ fun PaceNoteBanner(
                         letterSpacing = 0.6.sp
                     ),
                     color = accent,
-                    maxLines = 1,
+                    // "Keep left, then turn left" needs the room; it was cut off after "then".
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
@@ -201,6 +202,18 @@ fun PaceNoteSign(
                                 radius = r * boxSize,
                                 center = map(cx to cy),
                                 style = Stroke(width = stroke * 0.85f)
+                            )
+                        }
+                        if (shape.otherBranch.isNotEmpty()) {
+                            val other = Path()
+                            shape.otherBranch.forEachIndexed { i, p ->
+                                val o = map(p)
+                                if (i == 0) other.moveTo(o.x, o.y) else other.lineTo(o.x, o.y)
+                            }
+                            drawPath(
+                                path = other,
+                                color = Color(PaceSignGeometry.OTHER_BRANCH_ARGB),
+                                style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
                             )
                         }
                         val path = Path()

@@ -6,10 +6,12 @@ import com.kudari.app.data.AppIdentity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -24,9 +26,10 @@ import kotlin.math.floor
 
 /**
  * Road data for the speed limit system, in fixed tiles of about 2 km. Tiles are fetched once from
- * OpenStreetMap (Overpass, with backup mirrors) and kept compressed on the phone for 30 days, so
- * roads driven before need no network at all. The disk cache is capped at [DISK_CAP_BYTES]; the
- * least recently used tiles are dropped first.
+ * OpenStreetMap (Overpass, with backup mirrors) and kept compressed on the phone, so roads driven
+ * before need no network at all. A tile older than [REFRESH_AFTER_MS] is still used straight away
+ * and a fresh copy is fetched behind it, so changed limits reach roads driven every day. The disk
+ * cache is capped at [DISK_CAP_BYTES]; the tiles fetched longest ago are dropped first.
  */
 class RoadTileStore(context: Context?) {
     private val dir: File? = context?.let { File(it.applicationContext.cacheDir, "road-tiles").apply { mkdirs() } }
@@ -41,6 +44,8 @@ class RoadTileStore(context: Context?) {
     private val failedUntil = ConcurrentHashMap<String, Long>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val trimLock = Mutex()
+    private val oldTilesLock = Any()
+    private var oldTilesChecked = false
     // One Overpass request at a time: the public servers allow only a couple of parallel requests
     // per phone and answer the rest with "too many requests", which used to fail every tile.
     private val fetchLock = Mutex()
@@ -69,14 +74,18 @@ class RoadTileStore(context: Context?) {
         if (!inFlight.add(key)) return
         scope.launch {
             try {
-                val tile = readDisk(key) ?: fetchLock.withLock {
-                    // Another fix may have loaded it while this one waited its turn.
-                    synchronized(memory) { memory[key] } ?: fetch(key)?.also { writeDisk(key, it.second) }?.first
-                }
+                val tile = readDisk(key) ?: download(key)
                 if (tile != null) {
                     synchronized(memory) { memory[key] = tile }
                 } else {
                     failedUntil[key] = System.currentTimeMillis() + RETRY_MS
+                }
+                if (tile != null && needsRefresh(tile.fetchedAtMs, System.currentTimeMillis())) {
+                    // No signal or a busy server: the saved copy simply stays in use.
+                    fetchLock.withLock { fetch(key) }?.let { (fresh, json) ->
+                        synchronized(memory) { memory[key] = fresh }
+                        writeDisk(key, json)
+                    }
                 }
             } catch (e: Exception) {
                 Log.d(TAG, "Road tile $key skipped: ${e.message}")
@@ -87,13 +96,66 @@ class RoadTileStore(context: Context?) {
         }
     }
 
-    private fun readDisk(key: String): RoadTile? {
-        val f = dir?.let { File(it, "$key.json.gz") } ?: return null
-        if (!f.exists()) return null
-        if (System.currentTimeMillis() - f.lastModified() > DISK_TTL_MS) {
-            f.delete()
-            return null
+    private suspend fun download(key: String): RoadTile? {
+        // The car needs this one now, so whatever the Road Book is downloading can wait.
+        historyCall?.cancel()
+        return fetchLock.withLock {
+            // Another fix may have loaded it while this one waited its turn.
+            synchronized(memory) { memory[key] } ?: fetch(key)?.also { writeDisk(key, it.second) }?.first
         }
+    }
+
+    @Volatile private var historyCall: Call? = null
+    private val historyLock = Mutex()
+    private var nextHistoryFetchMs = 0L
+
+    /**
+     * A tile for looking up the roads of a saved drive: from memory or disk, or downloaded when
+     * [mayDownload]. Downloads go one at a time with a pause between them, ask only one server,
+     * and give way to the speed limits of the drive going on now.
+     */
+    suspend fun tileForHistory(key: String, mayDownload: Boolean): RoadTile? = withContext(Dispatchers.IO) {
+        synchronized(memory) { memory[key] }?.let { return@withContext it }
+        readDisk(key)?.let { return@withContext it }
+        if (!mayDownload) return@withContext null
+        val (south, west) = tileOrigin(key)
+        val body = historyQuery(tileQuery(south, west)) ?: return@withContext null
+        writeDisk(key, body)
+        RoadTile(key, RoadData.parseOverpassWays(body), System.currentTimeMillis())
+    }
+
+    /** Asks for a whole road by name or number, with the same manners as [tileForHistory]. */
+    suspend fun waysForHistory(query: String): List<RoadWay>? = withContext(Dispatchers.IO) {
+        historyQuery(query)?.let(RoadData::parseOverpassWays)
+    }
+
+    private suspend fun historyQuery(ql: String): String? = historyLock.withLock {
+        delay((nextHistoryFetchMs - System.currentTimeMillis()).coerceIn(0L, HISTORY_GAP_MS))
+        val now = System.currentTimeMillis()
+        val base = MIRRORS.firstOrNull { (mirrorRestUntil[it] ?: 0L) <= now } ?: return@withLock null
+        try {
+            fetchLock.withLock {
+                try {
+                    ask(base, ql) { historyCall = it }
+                } finally {
+                    historyCall = null
+                }
+            }
+        } finally {
+            nextHistoryFetchMs = System.currentTimeMillis() + HISTORY_GAP_MS
+        }
+    }
+
+    private fun readDisk(key: String): RoadTile? {
+        val d = dir ?: return null
+        synchronized(oldTilesLock) {
+            if (!oldTilesChecked) {
+                oldTilesChecked = true
+                markOldTiles(d)
+            }
+        }
+        val f = File(d, "$key.json.gz")
+        if (!f.exists()) return null
         return try {
             val json = GZIPInputStream(f.inputStream()).bufferedReader().use { it.readText() }
             if (!isUsableAnswer(json)) {
@@ -101,7 +163,8 @@ class RoadTileStore(context: Context?) {
                 f.delete()
                 return null
             }
-            f.setLastModified(System.currentTimeMillis())
+            // The file's date is when it was fetched. It must not be touched here: doing so used to
+            // keep the roads driven most often on their first copy forever.
             RoadTile(key, RoadData.parseOverpassWays(json), f.lastModified())
         } catch (e: Exception) {
             f.delete()
@@ -118,7 +181,7 @@ class RoadTileStore(context: Context?) {
     }
 
     private fun trimDisk(d: File) {
-        val files = d.listFiles()?.sortedBy { it.lastModified() } ?: return
+        val files = d.listFiles()?.filter { it.name.endsWith(".json.gz") }?.sortedBy { it.lastModified() } ?: return
         var total = files.sumOf { it.length() }
         for (f in files) {
             if (total <= DISK_CAP_BYTES) break
@@ -129,37 +192,45 @@ class RoadTileStore(context: Context?) {
 
     private fun fetch(key: String): Pair<RoadTile, String>? {
         val (south, west) = tileOrigin(key)
-        val north = south + TILE_DEG
-        val east = west + TILE_DEG
-        val ql = String.format(
-            Locale.US,
-            "[out:json][timeout:25];way[\"highway\"~\"^(%s)$\"](%.5f,%.5f,%.5f,%.5f);out body geom qt;",
-            RoadData.DRIVABLE.joinToString("|"), south, west, north, east
-        )
+        val ql = tileQuery(south, west)
         val now = System.currentTimeMillis()
         // Healthy mirrors first, then any resting ones as a last try.
         val order = MIRRORS.sortedBy { if ((mirrorRestUntil[it] ?: 0L) > now) 1 else 0 }
         for (base in order) {
-            val request = Request.Builder()
-                .url(base)
-                .post(FormBody.Builder().add("data", ql).build())
-                .header("User-Agent", AppIdentity.USER_AGENT)
-                .build()
-            try {
-                client.newCall(request).execute().use { response ->
-                    val body = if (response.isSuccessful) response.body?.string().orEmpty() else ""
-                    if (isUsableAnswer(body)) {
-                        mirrorRestUntil.remove(base)
-                        val ways = RoadData.parseOverpassWays(body)
-                        return RoadTile(key, ways, System.currentTimeMillis()) to body
-                    }
-                    Log.d(TAG, "Overpass mirror $base gave HTTP ${response.code}, no road data")
-                }
-            } catch (e: Exception) {
-                Log.d(TAG, "Overpass mirror $base failed: ${e.message}")
-            }
-            mirrorRestUntil[base] = System.currentTimeMillis() + MIRROR_REST_MS
+            val body = ask(base, ql) ?: continue
+            return RoadTile(key, RoadData.parseOverpassWays(body), System.currentTimeMillis()) to body
         }
+        return null
+    }
+
+    private fun tileQuery(south: Double, west: Double): String = String.format(
+        Locale.US,
+        "[out:json][timeout:25];way[\"highway\"~\"^(%s)$\"](%.5f,%.5f,%.5f,%.5f);out body geom qt;",
+        RoadData.DRIVABLE.joinToString("|"), south, west, south + TILE_DEG, west + TILE_DEG
+    )
+
+    /** One request to one server. Null when it gave no usable answer; it then rests a while. */
+    private fun ask(base: String, ql: String, onCall: (Call) -> Unit = {}): String? {
+        val request = Request.Builder()
+            .url(base)
+            .post(FormBody.Builder().add("data", ql).build())
+            .header("User-Agent", AppIdentity.USER_AGENT)
+            .build()
+        val call = client.newCall(request).also(onCall)
+        try {
+            call.execute().use { response ->
+                val body = if (response.isSuccessful) response.body?.string().orEmpty() else ""
+                if (isUsableAnswer(body)) {
+                    mirrorRestUntil.remove(base)
+                    return body
+                }
+                Log.d(TAG, "Overpass mirror $base gave HTTP ${response.code}, no road data")
+            }
+        } catch (e: Exception) {
+            if (call.isCanceled()) return null
+            Log.d(TAG, "Overpass mirror $base failed: ${e.message}")
+        }
+        mirrorRestUntil[base] = System.currentTimeMillis() + MIRROR_REST_MS
         return null
     }
 
@@ -187,10 +258,28 @@ class RoadTileStore(context: Context?) {
         const val TILE_DEG = 0.02
         const val MEMORY_TILES = 12
         const val DISK_CAP_BYTES = 30L * 1024 * 1024
-        const val DISK_TTL_MS = 30L * 24 * 60 * 60 * 1000
+        /** A saved tile older than this is fetched again the next time it is used. */
+        const val REFRESH_AFTER_MS = 14L * 24 * 60 * 60 * 1000
+        private const val DATES_MARKER = "dates-are-fetch-times"
+
+        fun needsRefresh(fetchedAtMs: Long, nowMs: Long): Boolean = nowMs - fetchedAtMs > REFRESH_AFTER_MS
+
+        /**
+         * Tiles saved by versions that moved a file's date on every read have no usable fetch time.
+         * Marks them all as old, once, so each is fetched again when it is next used.
+         */
+        internal fun markOldTiles(dir: File) {
+            val marker = File(dir, DATES_MARKER)
+            if (marker.exists()) return
+            dir.listFiles()?.filter { it.name.endsWith(".json.gz") }?.forEach { it.setLastModified(1_000L) }
+            runCatching { marker.createNewFile() }
+        }
+
         const val RETRY_MS = 30_000L
         /** A mirror that failed is tried last for this long. */
         const val MIRROR_REST_MS = 5L * 60 * 1000
+        /** Pause between two downloads for the Road Book. */
+        const val HISTORY_GAP_MS = 4_000L
         val MIRRORS = listOf(
             "https://overpass-api.de/api/interpreter",
             "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
@@ -243,7 +332,8 @@ class SpeedLimitEngine(
     context: Context?,
     private val tomTom: TomTomSpeedLimits? = null
 ) {
-    private val store = RoadTileStore(context)
+    /** Shared with the Road Book, so roads just driven need no second download. */
+    val store = RoadTileStore(context)
     private val fixes = SpeedLimitFixStore(context)
     private val tracker = SpeedLimitTracker()
     private val lock = Any()
@@ -322,6 +412,8 @@ class SpeedLimitEngine(
         val wayId = osm.wayId ?: return osm
         val osmPosted = osm.mph.takeIf { osm.source == LimitSource.POSTED }
         val fix = fixes.get(wayId, osmPosted, nowMs) ?: return osm
+        // Saved before small raises stopped counting.
+        if (isDoubtfulRaise(osmPosted, fix.mph)) return osm
         return osm.copy(mph = fix.mph, source = LimitSource.POSTED)
     }
 
@@ -334,10 +426,11 @@ class SpeedLimitEngine(
             // asked inside this same signed stretch (so a limit change just passed can't be undone
             // by an answer from before it); and the two differ by no more than
             // [MAX_POSTED_CORRECTION_MPH], since a bigger gap usually means TomTom matched a
-            // different road, such as the freeway beside a frontage road.
+            // different road, such as the freeway beside a frontage road. A raise of only 5 mph is
+            // not taken either: see [isDoubtfulRaise].
             val oldMph = osm.mph ?: return osm
             val gap = kotlin.math.abs(mph - oldMph)
-            if (gap == 0 || gap > MAX_POSTED_CORRECTION_MPH) return osm
+            if (gap == 0 || gap > MAX_POSTED_CORRECTION_MPH || isDoubtfulRaise(oldMph, mph)) return osm
             if (answer.osmMphAtAsk != oldMph || !sameStreet(osm.roadName, answer.street)) return osm
             return osm.copy(mph = mph)
         }
@@ -357,6 +450,14 @@ class SpeedLimitEngine(
         }
         return SpeedLimitReading(mph, LimitSource.POSTED, osm.roadName ?: answer.street, osm.wayId, osm.highway)
     }
+
+    /**
+     * TomTom gives a limit just one step above the one signed in OpenStreetMap. The two then simply
+     * disagree and either may be right, so the lower one stays: a limit shown too high is the worse
+     * mistake (45 is posted on Westinghouse Road west of FM 1460, where 50 was shown).
+     */
+    private fun isDoubtfulRaise(osmPostedMph: Int?, tomTomMph: Int): Boolean =
+        osmPostedMph != null && tomTomMph - osmPostedMph in 1..5
 
     /** "Westinghouse Road" and "Westinghouse Rd" are the same street; a missing name never matches. */
     internal fun sameStreet(a: String?, b: String?): Boolean {

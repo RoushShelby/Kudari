@@ -97,11 +97,13 @@ object AreaSearch {
         places: List<String>,
         userLat: Double?,
         userLng: Double?,
-        maxMeters: Double = AREA_RADIUS_METERS
+        maxMeters: Double = AREA_RADIUS_METERS,
+        /** For a type of place ("gas in georgetown"): every result fits, whatever its name. */
+        anyName: Boolean = false
     ): List<DestinationSuggestion> =
         results.asSequence()
             .map { item ->
-                val tier = places.map { matchTier(it, item.shortName) }.filter { it >= 0 }.minOrNull() ?: -1
+                val tier = if (anyName) 0 else places.map { matchTier(it, item.shortName) }.filter { it >= 0 }.minOrNull() ?: -1
                 Triple(item, tier, NearbyAlerts.distanceMeters(area.lat, area.lng, item.lat, item.lng))
             }
             .filter { it.second >= 0 && it.third <= maxMeters }

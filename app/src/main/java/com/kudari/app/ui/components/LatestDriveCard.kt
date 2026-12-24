@@ -510,7 +510,9 @@ private fun rememberRouteSnapshot(frame: RouteSnapshotFrame?, mapStyle: MapStyle
         var snapshotter: MapSnapshotter? = null
         try {
             MapLibre.getInstance(context.applicationContext)
-            val json = MapLibreStyleBuilder.build(mapStyle, isDarkTheme, buildings3d = false, accent = accent, surface = surface)
+            val json = MapLibreStyleBuilder.build(
+                mapStyle, isDarkTheme, buildings3d = false, accent = accent, surface = surface, oldGraphics = !hasVulkan(context)
+            )
             var builder = Style.Builder().fromJson(json)
             if (mapStyle == MapStyle.RALLY) {
                 builder = builder

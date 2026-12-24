@@ -22,15 +22,17 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 /**
- * Lets the user fling or drag [content] to the right to dismiss it. Dragging left does nothing.
+ * Lets the user fling or drag [content] to the left or right to dismiss it.
  * Past [thresholdFraction] of its width (or on a quick fling) it slides off and [onDismissed]
  * runs; otherwise it springs back. [resetKey] restarts the state when a new item is shown.
  */
 @Composable
-fun SwipeRightToDismiss(
+fun SwipeToDismiss(
     resetKey: Any?,
     onDismissed: () -> Unit,
     modifier: Modifier = Modifier,
@@ -51,19 +53,19 @@ fun SwipeRightToDismiss(
             }
             .offset { IntOffset(offsetX.value.roundToInt(), 0) }
             .graphicsLayer {
-                val progress = if (widthPx > 0) (offsetX.value / widthPx).coerceIn(0f, 1f) else 0f
+                val progress = if (widthPx > 0) (abs(offsetX.value) / widthPx).coerceIn(0f, 1f) else 0f
                 alpha = 1f - progress * 0.8f
             }
             .draggable(
                 orientation = Orientation.Horizontal,
                 state = rememberDraggableState { delta ->
-                    scope.launch { offsetX.snapTo((offsetX.value + delta).coerceAtLeast(0f)) }
+                    scope.launch { offsetX.snapTo(offsetX.value + delta) }
                 },
                 onDragStopped = { velocity ->
                     val width = widthPx.toFloat().coerceAtLeast(1f)
-                    val dismiss = offsetX.value > width * thresholdFraction || velocity > 1800f
-                    if (dismiss) {
-                        offsetX.animateTo(width * 1.2f, tween(180))
+                    val side = dismissSide(offsetX.value, velocity, width * thresholdFraction)
+                    if (side != 0) {
+                        offsetX.animateTo(side * width * 1.2f, tween(180))
                         latestOnDismissed()
                     } else {
                         offsetX.animateTo(0f, tween(200))
@@ -74,3 +76,15 @@ fun SwipeRightToDismiss(
         content()
     }
 }
+
+/**
+ * Which side the content leaves on: -1 left, 1 right, or 0 to spring back. A quick fling counts
+ * only in the direction it was dragged, so flicking it back keeps it.
+ */
+internal fun dismissSide(offset: Float, velocity: Float, threshold: Float): Int {
+    val side = sign(offset)
+    val fling = velocity * side
+    return if (fling > FLING_PX_PER_SECOND || (abs(offset) > threshold && fling > -FLING_PX_PER_SECOND)) side.toInt() else 0
+}
+
+private const val FLING_PX_PER_SECOND = 1800f

@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
@@ -84,6 +85,7 @@ class VoiceDirectionsSpeaker(
     // The direction being read now; an older one finishing late is thrown away.
     private var latestId: String? = null
     private var latestText: String? = null
+    private var latestRally = false
     private var player: MediaPlayer? = null
     private val clipDir: File by lazy { File(appContext.cacheDir, "voice-directions").apply { mkdirs() } }
 
@@ -139,6 +141,9 @@ class VoiceDirectionsSpeaker(
         val engine = tts
         if (status != TextToSpeech.SUCCESS || engine == null) {
             Log.w(TAG, "Text-to-speech failed to start: $status")
+            // Let go of it, so the next direction tries again instead of staying silent. Posted,
+            // because a phone without any speech engine reports this before the engine is kept.
+            mainHandler.post { if (!ready) dropEngine() }
             return
         }
         engine.setAudioAttributes(attributes)
@@ -195,6 +200,7 @@ class VoiceDirectionsSpeaker(
         val id = "kudari-dir-${++utteranceId}"
         latestId = id
         latestText = text
+        latestRally = rally
         val made = try {
             engine.synthesizeToFile(text, Bundle(), clipFile(id), id) == TextToSpeech.SUCCESS
         } catch (e: Exception) {
@@ -306,7 +312,24 @@ class VoiceDirectionsSpeaker(
         val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f) }
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, DIRECT_PREFIX + id) != TextToSpeech.SUCCESS) {
             abandonFocus()
+            // The speech engine went away, such as when Android updates or closes it. Without a new
+            // one every direction for the rest of the drive would be silent.
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastRestartMs < RESTART_GAP_MS && lastRestartMs > 0L) return
+            lastRestartMs = now
+            dropEngine()
+            pending = text to latestRally
+            engine()
         }
+    }
+
+    private var lastRestartMs = 0L
+
+    private fun dropEngine() {
+        runCatching { tts?.shutdown() }
+        tts = null
+        ready = false
+        appliedVoiceName = null
     }
 
     private fun directFinished() {
@@ -382,6 +405,8 @@ class VoiceDirectionsSpeaker(
     private companion object {
         const val TAG = "VoiceDirections"
         const val DIRECT_PREFIX = "direct-"
+        /** Shortest time between two tries at getting a new speech engine. */
+        const val RESTART_GAP_MS = 30_000L
         /** About +9 dB on the voice clip, on top of the ducked music. */
         const val VOICE_BOOST_MB = 900
         /** Wait before speaking when nothing else is playing. */

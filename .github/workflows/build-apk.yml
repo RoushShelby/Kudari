@@ -25,6 +25,29 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      # Keeps Gradle's downloads between runs, so a plugin site being down doesn't fail the build. When a
+      # build file changes, it starts from the newest older cache instead of downloading everything again.
+      # The last key and the full paths match the caches that setup-java saved before this step existed.
+      - name: Keep Gradle's downloads between runs
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/.gradle/caches
+            /home/runner/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-
+            setup-java-Linux-x64-gradle-
+
+      # Robolectric downloads whole Android images here, outside Gradle's cache, and Maven Central
+      # sometimes refuses them (HTTP 429), which fails every test that needs one.
+      - name: Keep Robolectric's Android images between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
+
       # Google sign-in / Drive access is tied to the signing certificate's SHA-1, and Android only
       # installs an update signed with the same key. The key lives base64-encoded in the
       # DEBUG_KEYSTORE_BASE64 secret. A build that will be released stops if it is missing; only a
@@ -44,6 +67,12 @@ jobs:
           fi
           # Public certificate fingerprints only; these are what the Google OAuth client must list.
           keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android | grep -E "SHA1:|SHA256:"
+
+      # What people see (1.5.0) and the release tag (v1.5.<run number>) are not the same: see the script.
+      - name: Read the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/version.sh
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -68,8 +97,30 @@ jobs:
             app/lint-baseline.xml
           if-no-files-found: ignore
 
+      # MapLibre's OpenGL ES library with a fix for old Adreno chips, in place of the one in its package.
+      # Built once by build-maplibre.yml; third_party/maplibre explains why.
+      - name: Get the patched map library
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/maplibre"
+          gh release download maplibre-13.8.0-adreno --repo "$GITHUB_REPOSITORY" --pattern '*.so' --dir "$RUNNER_TEMP/maplibre"
+          (cd "$RUNNER_TEMP/maplibre" && sha256sum --check --strict "$GITHUB_WORKSPACE/third_party/maplibre/SHA256SUMS")
+          for abi in armeabi-v7a arm64-v8a; do
+            install -D -m 644 "$RUNNER_TEMP/maplibre/libmaplibre-opengl-$abi.so" "app/src/main/jniLibs/$abi/libmaplibre-opengl.so"
+          done
+
+      # A pull request labelled "checks only" is compiled, tested, linted and shrunk, but no APK is
+      # built or published. Take the label off to get a test APK from the next push.
+      - name: Compile and shrink the release code (no APK)
+        if: contains(github.event.pull_request.labels.*.name, 'checks only')
+        env:
+          TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
+        run: ./gradlew minifyReleaseWithR8
+
       # A release build is not debuggable. The AAB is the file Google Play takes; the APK is what testers sideload.
       - name: Build release APK and AAB
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'checks only') }}
         env:
           TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
           KEYSTORE_PATH: ${{ github.workspace }}/debug.keystore
@@ -78,12 +129,21 @@ jobs:
           KEY_PASSWORD: android
         run: ./gradlew assembleRelease bundleRelease
 
+      - name: Check that the APK has the patched map library
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'checks only') }}
+        run: |
+          for abi in armeabi-v7a arm64-v8a; do
+            unzip -p app/build/outputs/apk/release/app-release.apk "lib/$abi/libmaplibre-opengl.so" | grep -q "Disabling VAO on GPU"
+          done
+
       # Room writes the database schema during the build. A new or changed schema file must be committed,
       # so a database change can never ship without its migration being reviewable.
       - name: Check Room schema is committed
         run: |
           if [ -n "$(git status --porcelain app/schemas)" ]; then
             git status --porcelain app/schemas
+            # Print the new schema too, for anyone who can read the log but not download artifacts.
+            git ls-files --others --modified app/schemas | while read -r f; do echo "----- $f"; cat "$f"; done
             echo "::error::Room schema changed. Download the room-schema artifact and commit app/schemas."
             exit 1
           fi
@@ -97,35 +157,37 @@ jobs:
           if-no-files-found: ignore
 
       - name: Name release files
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'checks only') }}
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk "dist/Kudari-Ver.1.0.${{ github.run_number }}.apk"
-          cp app/build/outputs/bundle/release/app-release.aab "dist/Kudari-1.0.${{ github.run_number }}-play-upload.aab"
+          cp app/build/outputs/apk/release/app-release.apk "dist/Kudari-${{ env.KUDARI_VERSION }}.apk"
+          cp app/build/outputs/bundle/release/app-release.aab "dist/Kudari-${{ env.KUDARI_VERSION }}-play-upload.aab"
           # R8 mapping: decodes obfuscated crash stack traces for this exact build.
-          cp app/build/outputs/mapping/release/mapping.txt "dist/Kudari-1.0.${{ github.run_number }}-mapping.txt"
+          cp app/build/outputs/mapping/release/mapping.txt "dist/Kudari-${{ env.KUDARI_VERSION }}-mapping.txt"
 
       - name: Upload build files
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'checks only') }}
         uses: actions/upload-artifact@v4
         with:
-          name: kudari-1.0.${{ github.run_number }}
+          name: kudari-${{ env.KUDARI_VERSION }}
           path: dist/
 
       # Pull request builds also go up as a pre-release (tag pr<number>-test) with a fixed file name,
       # so a tester can install them from a phone with a direct link and no GitHub sign-in:
       # releases/download/pr<number>-test/kudari-pr<number>-test.apk. Each new build replaces it.
-      # The app's updater and release notes ignore pre-releases and non-v1.0 tags.
+      # The app's updater and release notes ignore pre-releases and tags that are not v<version>.<run number>.
       - name: Publish pull request test APK (direct download)
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'checks only')
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           tag="pr${PR}-test"
-          cp "dist/Kudari-Ver.1.0.${{ github.run_number }}.apk" "dist/kudari-pr${PR}-test.apk"
+          cp "dist/Kudari-${{ env.KUDARI_VERSION }}.apk" "dist/kudari-pr${PR}-test.apk"
           gh release delete "$tag" --cleanup-tag --yes 2>/dev/null || true
           gh release create "$tag" "dist/kudari-pr${PR}-test.apk" --prerelease --target "$SHA" \
-            --title "Test build for PR #${PR} (1.0.${{ github.run_number }})" \
+            --title "Test build for PR #${PR} (${{ env.KUDARI_VERSION }})" \
             --notes "Test build of pull request #${PR}, commit ${SHA:0:7}. Not a release."
 
       # "New features" and "Bug fixes" since the last release. The app shows them in its update
@@ -139,9 +201,9 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Kudari v1.0.${{ github.run_number }}
+          tag_name: ${{ env.KUDARI_TAG }}
+          name: Kudari v${{ env.KUDARI_VERSION }}${{ env.KUDARI_VERSION_TITLE }}
           body_path: release-notes.md
           files: |
-            dist/Kudari-Ver.1.0.${{ github.run_number }}.apk
-            dist/Kudari-1.0.${{ github.run_number }}-play-upload.aab
+            dist/Kudari-${{ env.KUDARI_VERSION }}.apk
+            dist/Kudari-${{ env.KUDARI_VERSION }}-play-upload.aab

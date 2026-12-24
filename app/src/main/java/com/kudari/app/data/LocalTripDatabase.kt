@@ -1,6 +1,8 @@
 package com.kudari.app.data
 
 import android.content.Context
+import androidx.room.AutoMigration
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -10,6 +12,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import com.kudari.app.data.garage.GarageCarDao
+import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.RoutePointSample
 import com.kudari.app.model.SpeedSample
@@ -18,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.lang.ref.SoftReference
 import java.util.Date
 
 @Entity(tableName = "local_trips")
@@ -43,7 +48,10 @@ data class LocalTripEntity(
     val routePointsJson: String,
     val createdAtMs: Long,
     val updatedAtMs: Long,
-    val syncedToCloud: Boolean
+    val syncedToCloud: Boolean,
+    /** The Garage car this drive was driven in, or empty when none was picked. */
+    @ColumnInfo(defaultValue = "")
+    val vehicleId: String = ""
 )
 
 @Dao
@@ -53,9 +61,6 @@ interface LocalTripDao {
 
     @Query("SELECT COUNT(*) FROM local_trips WHERE syncedToCloud = 0")
     fun observeUnsyncedCount(): Flow<Int>
-
-    @Query("SELECT * FROM local_trips WHERE syncedToCloud = 0 ORDER BY createdAtMs DESC")
-    suspend fun getUnsyncedTrips(): List<LocalTripEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTrip(trip: LocalTripEntity)
@@ -82,9 +87,22 @@ interface LocalTripDao {
     suspend fun deleteTripById(tripId: String)
 }
 
-@Database(entities = [LocalTripEntity::class], version = 1, exportSchema = true)
+@Database(
+    entities = [LocalTripEntity::class, GarageCarEntity::class],
+    version = 4,
+    exportSchema = true,
+    // 1 -> 2: the Garage (garage_cars table) and local_trips.vehicleId. Existing drives keep an empty vehicleId.
+    // 2 -> 3: garage_cars.presetKey and backgroundKey (version 2 only ever shipped in a PR test build).
+    // 3 -> 4: garage_cars.photoFirst (version 3 only ever shipped in PR test builds).
+    autoMigrations = [
+        AutoMigration(from = 1, to = 2),
+        AutoMigration(from = 2, to = 3),
+        AutoMigration(from = 3, to = 4)
+    ]
+)
 abstract class KudariDatabase : RoomDatabase() {
     abstract fun localTripDao(): LocalTripDao
+    abstract fun garageCarDao(): GarageCarDao
 
     companion object {
         @Volatile
@@ -133,9 +151,26 @@ abstract class KudariDatabase : RoomDatabase() {
     }
 }
 
+/**
+ * The samples or route of a saved drive, read from their saved text only when something shows them.
+ * The list of drives holds every drive there is, and an hour of samples takes megabytes once read.
+ */
+private class SavedList<T : Any>(private val json: String, private val parse: (String) -> List<T>) : AbstractList<T>() {
+    // Given back when memory runs low, and then read again.
+    @Volatile private var read = SoftReference<List<T>>(null)
+
+    private fun items(): List<T> = read.get() ?: parse(json).also { read = SoftReference(it) }
+
+    override val size: Int get() = items().size
+    override fun get(index: Int): T = items()[index]
+    override fun iterator(): Iterator<T> = items().iterator()
+
+    /** Comparing two lists of drives must not read them all. */
+    override fun equals(other: Any?): Boolean = if (other is SavedList<*>) json == other.json else super.equals(other)
+    override fun hashCode(): Int = super.hashCode()
+}
+
 fun LocalTripEntity.toDriveTrip(): DriveTrip {
-    val speedMaps = parseSpeedSamplesJson(speedSamplesJson).map { it.toFirestoreMap() }
-    val routeMaps = parseRoutePointsJson(routePointsJson).map { it.toFirestoreMap() }
     return DriveTrip(
         id = id,
         userId = userId,
@@ -154,10 +189,11 @@ fun LocalTripEntity.toDriveTrip(): DriveTrip {
         lineStyle = lineStyle,
         lineColorKey = lineColorKey,
         trafficSummary = trafficSummary,
-        speedSamples = speedMaps,
-        routePoints = routeMaps,
+        speedSamples = SavedList(speedSamplesJson) { json -> parseSpeedSamplesJson(json).map { it.toFirestoreMap() } },
+        routePoints = SavedList(routePointsJson) { json -> parseRoutePointsJson(json).map { it.toFirestoreMap() } },
         createdAt = Timestamp(Date(createdAtMs)),
-        updatedAt = Timestamp(Date(updatedAtMs))
+        updatedAt = Timestamp(Date(updatedAtMs)),
+        vehicleId = vehicleId
     )
 }
 
@@ -189,7 +225,8 @@ fun DriveTrip.toLocalEntity(
         routePointsJson = encodeRoutePointsJson(parsedRoutePoints()),
         createdAtMs = createdMs,
         updatedAtMs = updatedMs,
-        syncedToCloud = syncedToCloud
+        syncedToCloud = syncedToCloud,
+        vehicleId = vehicleId
     )
 }
 

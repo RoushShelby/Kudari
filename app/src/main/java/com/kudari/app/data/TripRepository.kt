@@ -1,7 +1,12 @@
 package com.kudari.app.data
 
 import android.content.Context
+import android.util.Base64
 import android.util.Log
+import com.kudari.app.data.garage.GarageBackup
+import com.kudari.app.data.garage.GarageRepository
+import com.kudari.app.data.garage.GarageStore
+import com.kudari.app.ui.theme.ThemePreferencesStore
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.DriverPreferences
 import com.kudari.app.model.MapStyle
@@ -20,6 +25,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -27,6 +33,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -41,9 +48,12 @@ class TripRepository(
     context: Context,
     private val localTripDao: LocalTripDao,
     private val localPrefsStore: LocalBackupPreferencesStore,
-    private val drive: DriveBackupClient = DriveBackupClient(context)
+    private val drive: DriveBackupClient = DriveBackupClient(context),
+    private val theme: ThemePreferencesStore = ThemePreferencesStore(context),
+    garageRepository: GarageRepository? = null
 ) {
     private val appContext = context.applicationContext
+    private val garage by lazy { garageRepository ?: GarageRepository(appContext) }
     private val unreadableTrips = UnreadableBackupTrips(appContext.filesDir)
 
     constructor(context: Context) : this(
@@ -71,8 +81,6 @@ class TripRepository(
         userId: String?,
         cloudBackupEnabled: Boolean
     ): Flow<DriverPreferences> = localPrefsStore.localDriverPreferences
-
-    suspend fun isTripBackedUp(tripId: String): Boolean = localTripDao.isTripSynced(tripId) == true
 
     suspend fun saveTrip(
         userId: String?,
@@ -123,17 +131,15 @@ class TripRepository(
                 speedSamples = downsample(speedSamples, MAX_SAVED_SPEED_SAMPLES).map { it.toFirestoreMap() },
                 routePoints = downsample(routePoints, MAX_SAVED_ROUTE_POINTS).map { it.toFirestoreMap() },
                 createdAt = nowTs,
-                updatedAt = nowTs
+                updatedAt = nowTs,
+                // Logged to the Garage car picked as the one being driven, if any.
+                vehicleId = GarageStore(appContext).activeCarId.orEmpty()
             )
             localTripDao.upsertTrip(trip.toLocalEntity(syncedToCloud = false, nowMs = nowMs))
 
-            if (isCloudSessionReady(userId, cloudBackupEnabled)) {
-                // Best effort: if Drive is unreachable the trip stays queued as "not backed up".
-                runCatching { syncToDrive() }.onFailure { e ->
-                    if (e is CancellationException) throw e
-                    Log.w(TAG, "Drive backup after save failed: ${e.message}")
-                }
-            }
+            // The drive is safe on the phone now. The upload runs on its own, so a slow connection
+            // never holds up the next drive; a failed one stays queued as "not backed up".
+            if (isCloudSessionReady(userId, cloudBackupEnabled)) scheduleDriveSync()
             Result.success(trip)
         } catch (e: CancellationException) {
             throw e
@@ -151,7 +157,7 @@ class TripRepository(
             check(!localPrefsStore.backupSettings.value.driveFolderId.isNullOrBlank()) {
                 "Pick a Google Drive folder for backups first."
             }
-            val pending = localTripDao.getUnsyncedTrips().size
+            val pending = localTripDao.observeUnsyncedCount().first()
             syncToDrive()
             Result.success(pending)
         } catch (e: CancellationException) {
@@ -226,7 +232,11 @@ class TripRepository(
                 if (fileId != null) {
                     val snapshot = JSONObject(drive.downloadText(token, fileId))
                     outcome = mergeSnapshot(snapshot, applyRemotePreferences)
+                    garage.restore(snapshot.optJSONObject("garage")) { carId ->
+                        downloadCarPicture(token, folderId, carId)
+                    }
                 }
+                localPrefsStore.setDriveRestored(folderId)
                 // Everything in the new folder must be re-uploaded. Drives this version could not
                 // read are kept and written back as they were, so the upload never deletes them.
                 localTripDao.markAllTripsUnsynced()
@@ -239,16 +249,37 @@ class TripRepository(
         } catch (e: Exception) {
             Log.w(TAG, "Drive restore failed", e)
             Result.failure(e)
+        } catch (e: OutOfMemoryError) {
+            Result.failure(tooBig(e))
         }
     }
 
-    /** Uploads the full snapshot to the picked folder now. */
+    /**
+     * Uploads the full snapshot to the picked folder now. When bringing back what that folder holds
+     * was cut off (no signal, the app closed), that is finished first: this phone's snapshot would
+     * otherwise replace the only copy of those drives and cars.
+     */
     suspend fun syncToDrive() {
-        val folderId = localPrefsStore.backupSettings.value.driveFolderId ?: return
-        syncMutex.withLock {
-            val token = drive.requireAccessToken()
-            uploadSnapshotLocked(token, folderId, null)
+        val settings = localPrefsStore.backupSettings.value
+        val folderId = settings.driveFolderId ?: return
+        if (settings.driveRestorePending) {
+            restoreFromDriveAndSync(applyRemotePreferences = true).getOrThrow()
+            return
         }
+        try {
+            syncMutex.withLock {
+                val token = drive.requireAccessToken()
+                uploadSnapshotLocked(token, folderId, null)
+            }
+        } catch (e: OutOfMemoryError) {
+            throw tooBig(e)
+        }
+    }
+
+    /** Running out of memory fails the backup, never the app. The drives are still on the phone. */
+    private fun tooBig(e: OutOfMemoryError): IOException {
+        Log.w(TAG, "Backup is too big for this phone's memory")
+        return IOException("Not enough memory on this phone", e)
     }
 
     /**
@@ -260,8 +291,8 @@ class TripRepository(
     suspend fun retryPendingBackups(userId: String?, cloudBackupEnabled: Boolean): Result<Int> {
         if (!isCloudSessionReady(userId, cloudBackupEnabled)) return Result.success(0)
         return try {
-            val pending = localTripDao.getUnsyncedTrips().size
-            if (pending > 0) syncToDrive()
+            val pending = localTripDao.observeUnsyncedCount().first()
+            if (pending > 0 || localPrefsStore.backupSettings.value.driveRestorePending) syncToDrive()
             Result.success(pending)
         } catch (e: CancellationException) {
             throw e
@@ -271,7 +302,7 @@ class TripRepository(
         }
     }
 
-    /** Debounced background sync, used after small edits like renames and settings changes. */
+    /** Debounced background sync, used after a drive is saved and after small edits like renames. */
     private fun scheduleDriveSync() {
         pendingSyncJob?.cancel()
         pendingSyncJob = backgroundScope.launch {
@@ -289,11 +320,50 @@ class TripRepository(
             trips,
             localPrefsStore.localDriverPreferences.value,
             snapshotAtMs,
-            preservedTrips = unreadableTrips.load()
+            preservedTrips = unreadableTrips.load(),
+            garage = garage.backupJson(),
+            theme = theme.backupJson()
         )
+        backUpCarPictures(token, folderId)
         drive.uploadJson(token, folderId, DriveBackupClient.BACKUP_FILE_NAME, json.toString(), knownFileId)
-        localTripDao.markTripsSynced(trips.map { it.id }, snapshotAtMs)
+        // Older Android takes at most 999 values in one query.
+        trips.map { it.id }.chunked(500).forEach { localTripDao.markTripsSynced(it, snapshotAtMs) }
         localPrefsStore.setLastDriveBackupAt(snapshotAtMs)
+    }
+
+    /** Sends each own car and background picture once. A failure here never holds up the drives. */
+    private suspend fun backUpCarPictures(token: String, folderId: String) {
+        for ((id, file) in garage.ownPictures()) {
+            val key = "$folderId/$id"
+            if (key in garage.store.backedUpArt) continue
+            try {
+                val png = Base64.encodeToString(file.readBytes(), Base64.NO_WRAP)
+                val json = JSONObject().put("id", id).put("png", png)
+                drive.uploadJson(token, folderId, GarageBackup.pictureFileName(id), json.toString())
+                garage.store.backedUpArt += key
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Car picture backup failed: ${e.message}")
+            }
+        }
+    }
+
+    private suspend fun downloadCarPicture(token: String, folderId: String, carId: String): ByteArray? {
+        val fileId = drive.findFileId(token, folderId, GarageBackup.pictureFileName(carId)) ?: return null
+        val text = drive.downloadText(token, fileId)
+        return runCatching { Base64.decode(JSONObject(text).getString("png"), Base64.DEFAULT) }.getOrNull()
+    }
+
+    /** Backs up a new look or color palette, when Drive backup is on. */
+    fun onThemeChanged() = scheduleDriveSyncIfOn()
+
+    /** Backs up a change made in the Garage, when Drive backup is on. */
+    fun onGarageChanged() = scheduleDriveSyncIfOn()
+
+    private fun scheduleDriveSyncIfOn() {
+        val settings = localPrefsStore.backupSettings.value
+        if (isCloudSessionReady(GoogleAccountStore.current(appContext)?.id, settings.cloudBackupEnabled)) scheduleDriveSync()
     }
 
     private suspend fun mergeSnapshot(snapshot: JSONObject, applyRemotePreferences: Boolean): RestoreOutcome {
@@ -307,6 +377,7 @@ class TripRepository(
         }
         unreadableTrips.save(split.unreadable)
         if (applyRemotePreferences) {
+            theme.restore(snapshot.optJSONObject("theme"))
             snapshot.optJSONObject("preferences")?.let { p ->
                 val current = localPrefsStore.localDriverPreferences.value
                 localPrefsStore.saveDriverPreferences(
@@ -412,7 +483,9 @@ class TripRepository(
             trips: List<LocalTripEntity>,
             prefs: DriverPreferences,
             exportedAtMs: Long,
-            preservedTrips: List<JSONObject> = emptyList()
+            preservedTrips: List<JSONObject> = emptyList(),
+            garage: JSONObject? = null,
+            theme: JSONObject? = null
         ): JSONObject {
             val tripArray = JSONArray()
             trips.forEach { tripArray.put(it.toSnapshotJson()) }
@@ -437,6 +510,10 @@ class TripRepository(
                         .put("vibrationAlertEnabled", prefs.vibrationAlertEnabled)
                 )
                 .put("trips", tripArray)
+                .also {
+                    if (garage != null) it.put("garage", garage)
+                    if (theme != null) it.put("theme", theme)
+                }
         }
 
         private fun LocalTripEntity.toSnapshotJson(): JSONObject = JSONObject()
@@ -461,6 +538,7 @@ class TripRepository(
             .put("routePoints", runCatching { JSONArray(routePointsJson) }.getOrElse { JSONArray() })
             .put("createdAtMs", createdAtMs)
             .put("updatedAtMs", updatedAtMs)
+            .put("vehicleId", vehicleId)
 
         fun JSONObject.toLocalTripEntity(): LocalTripEntity {
             val id = getString("id")
@@ -487,7 +565,8 @@ class TripRepository(
                 routePointsJson = optJSONArray("routePoints")?.toString() ?: "[]",
                 createdAtMs = optLong("createdAtMs", System.currentTimeMillis()),
                 updatedAtMs = optLong("updatedAtMs", System.currentTimeMillis()),
-                syncedToCloud = true
+                syncedToCloud = true,
+                vehicleId = sanitizePlainText(optString("vehicleId"), 64).trim()
             )
         }
 

@@ -124,6 +124,39 @@ class SpeedLimitBackupTest {
         assertEquals(60, engine.combine(frontage, freeway.copy(mph = 60)).mph)
     }
 
+    @Test fun aSignedLimitIsNotRaisedByOneStep() {
+        val engine = SpeedLimitEngine(null)
+        // Westinghouse Road west of FM 1460: 45 is posted and in OpenStreetMap, and 50 was shown.
+        val posted = SpeedLimitReading(45, LimitSource.POSTED, "Westinghouse Road", 21L, "secondary")
+        val answer = TomTomSpeedLimits.Answer(50, "Westinghouse Rd", 30.59, -97.66, 250.0, 0L, osmMphAtAsk = 45)
+        assertEquals(posted, engine.combine(posted, answer))
+        // One step lower is still taken.
+        assertEquals(40, engine.combine(posted, answer.copy(mph = 40)).mph)
+        // A raise saved by an earlier version no longer shows.
+        engine.remember(posted, answer, posted.copy(mph = 50), 1_000L)
+        assertEquals(45, engine.withSavedFix(posted, 2_000L).mph)
+    }
+
+    @Test fun savedRoadDataIsRefreshedByItsFetchDate() {
+        val now = 100L * 24 * 60 * 60 * 1000
+        assertFalse(RoadTileStore.needsRefresh(now - RoadTileStore.REFRESH_AFTER_MS + 1, now))
+        assertTrue(RoadTileStore.needsRefresh(now - RoadTileStore.REFRESH_AFTER_MS - 1, now))
+
+        val dir = java.nio.file.Files.createTempDirectory("tiles").toFile()
+        try {
+            val tile = java.io.File(dir, "1_2.json.gz").apply { writeText("x") }
+            // Tiles from before the change have no real fetch date, so they all count as old, once.
+            RoadTileStore.markOldTiles(dir)
+            assertTrue(RoadTileStore.needsRefresh(tile.lastModified(), System.currentTimeMillis()))
+            tile.writeText("y")
+            tile.setLastModified(System.currentTimeMillis())
+            RoadTileStore.markOldTiles(dir)
+            assertFalse(RoadTileStore.needsRefresh(tile.lastModified(), System.currentTimeMillis()))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun tomTomFixIsRememberedForTheNextDrive() {
         val engine = SpeedLimitEngine(null)
         val posted = SpeedLimitReading(35, LimitSource.POSTED, "Westinghouse Road", 11L, "secondary")

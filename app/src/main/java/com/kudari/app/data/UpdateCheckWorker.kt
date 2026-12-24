@@ -43,7 +43,8 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
     companion object {
         private const val WORK_NAME = "kudari_update_check"
         const val CHANNEL_ID = "app_updates"
-        private const val NOTIFICATION_ID = 4107
+        /** 4107 is the running drive and 4108 the car start. */
+        private const val NOTIFICATION_ID = 4109
 
         /** Notify once per version, and not for a version the driver chose "Later" on. */
         fun shouldNotify(versionCode: Int, lastNotified: Int, dismissed: Boolean): Boolean =

@@ -7,7 +7,7 @@
 <p align="center">
   <b>A touge-themed drive tracker for Android.</b><br>
   Live GPS tracking, rally pace notes, speed and g-force telemetry, and trip replays.<br>
-  <b>Designed by me, coded with AI (Claude).</b> <a href="#how-kudari-is-made">How Kudari is made</a>
+  <b>Designed by RoushShelby, coded with AI (Claude).</b> <a href="#how-kudari-is-made">How Kudari is made</a>
 </p>
 
 <p align="center">
@@ -23,7 +23,7 @@ Kudari records your drives with live speed, g-force and route telemetry, calls o
 
 ## How Kudari is made
 
-Kudari is designed by me, with ideas from family and friends. The code is written with AI (Claude), because I don't have the time to learn to build all of this myself. That's why this version of Kudari is free. Map and road data come from OpenStreetMap contributors.
+Kudari is designed by RoushShelby, with ideas from family and friends. The code is written with AI (Claude), because RoushShelby doesn't have the time to learn to build all of it. That's why this version of Kudari is free. Map and road data come from OpenStreetMap contributors.
 
 ## Free, and open to read, but not open source
 
@@ -42,20 +42,23 @@ Kudari is designed by me, with ideas from family and friends. The code is writte
 - **Map looks**: Minimal (clean screens and a neutral grey map), Rally (stage styling with a dirt-road 3D world map) and Modern (a themed map with 3D buildings), plus satellite imagery.
 - **Interchangeable route lines**: Neon Glow, Speed Heat (green to red by speed), Tactical Dash, Pulse Dots and Twin Rail, in your choice of color and thickness.
 - **Rally pace notes** that turn your route into stage-style callouts for the corners ahead.
-- **Speed limits** from OpenStreetMap, matched to the road you're on by position, heading and continuity. Untagged pieces of a road take its posted limit; anything else is marked EST as a guess from the road type. Can be turned off in Settings.
+- **Speed limits** from OpenStreetMap, matched to the road you're on by position, heading and continuity. Untagged pieces of a road take its posted limit; anything else is marked EST as a guess from the road type. Saved road data refreshes itself after two weeks, so changed limits reach roads you drive every day. Tap the sign to check the limit again, or hold it to pick your own. The limit also shows while you drive with the map open and no drive started. Can be turned off in Settings.
 - **Rally stages**: long-press a start and a finish, save the stage, and every corner is called like real pace notes. Callouts can come Very early, Early, Normal or Late. Each run is timed against a ghost of your best, and going 3 mph over a posted limit for 20 seconds ends the run.
-- **Auto start and stop**: a drive starts once you're clearly driving and saves after five minutes parked.
+- **Auto start and stop**: a drive starts once you're clearly driving, or as soon as you set off with a destination picked, and saves after five minutes parked. Turn on **Start when my car's Bluetooth connects** or **Start when driving is sensed** in Settings > Driving and it works with Kudari closed too (both are off by default).
 - **Imperial or metric** units (mph or km/h).
 - **G meter** showing lateral and longitudinal g-force in real time.
-- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. Typos are forgiven ("McDonnalds" finds McDonald's).
-- **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute.
+- **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. The route you're following stays put while its times refresh every minute, unless another way is clearly faster. Typos are forgiven ("McDonnalds" finds McDonald's). A general search such as "gas station", "food" or "coffee near me" finds the closest places of that type, whatever their name. While moving, say a place or tap a saved or recent one; typing is only for a passenger.
+- **Route preview**: pick a place and the whole route shows from above in 2D. The card counts the alerts on your route, and their icons come back once you drive. Setting off goes back behind the car in your own 2D or 3D view.
+- **Traffic lights and stop signs** from OpenStreetMap along your route, on the map and in the spoken turns ("At the light, turn left"). When another road or entrance on the same side comes just before your turn, the call gives the distance and repeats once you are past it.
+- **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute. Zoomed out, bunched-up alerts share one marker with a count.
 - **Background recording** that keeps tracking with the screen off.
 
 ### After the drive
 - **Trip stats**: distance, elapsed time, max and average speed, and speeding graphs.
 - **Replays** that redraw a trip on the map, with a scrubber you can drag to any point.
 - **Rename and delete** any trip.
-- **Share card**: save or share a picture of a trip in four styles, light or dark.
+- **Share card**: save or share a picture of a trip in four styles, light or dark. Pick its stats, background and colors, and show your Garage car on it. Foil and holofoil finishes unlock as the car levels up.
+- **Customize the Garage**: choose what it shows and in which order, and style the card your friends get. Put your car in front of a built-in scene or a picture of your own, and tap it to flip to a photo of the real one.
 - **GPX export and import** for trips and rally stages.
 - Drives under 10 seconds or 50 m aren't saved.
 
@@ -68,14 +71,14 @@ Kudari is designed by me, with ideas from family and friends. The code is writte
 ## Install
 
 1. On your Android phone, open the [**latest release**](../../releases/latest).
-2. Under **Assets**, download **`Kudari-Ver.1.0.N.apk`** (for example `Kudari-Ver.1.0.359.apk`).
-   Skip the `Kudari-1.0.N-play-upload.aab` file next to it: that one is only for uploading to Google Play and can't be installed on a phone.
+2. Under **Assets**, download the **`Kudari-….apk`** file (for example `Kudari-1.5.0.apk`).
+   Skip the `…-play-upload.aab` file next to it: that one is only for uploading to Google Play and can't be installed on a phone.
 3. Open the downloaded APK. If Android asks, allow your browser or file manager to **install unknown apps**.
-4. Open Kudari and follow the short setup: pick a look (Minimal, Rally or Modern), pick Kudari's colors or your phone's, pick how directions sound (Standard or Rally pace notes), then allow **precise location** so it can track your drive. A quick tour follows, and you can replay it from Settings > About & Updates.
+4. Open Kudari and follow the short setup: pick a look (Minimal, Rally or Modern), pick Kudari's colors or your phone's, pick how directions sound (Standard or Rally pace notes), then allow **precise location** so it can track your drive. A tutorial follows, in short chapters. You can skip it, and open it any time from Settings > About & Updates.
 
 **Updating:** install the newer APK the same way. It installs over the old version and keeps your drives. You can also check for updates in Settings > About & Updates (automatic update checks are off unless you turn them on).
 
-Requires Android 7.0 (API 24) or newer.
+Requires Android 7.0 (API 24) or newer. The map draws with Vulkan, or with OpenGL ES 3.0 on phones that don't have Vulkan.
 
 ### Kudari Lite (older or less powerful phones)
 
@@ -114,7 +117,7 @@ No API keys are needed for maps, search or routing. Live traffic incidents use T
 
 ### Releases
 
-GitHub Actions ([`build-apk.yml`](.github/workflows/build-apk.yml)) runs the tests and lint on every pull request and push. Each push to `main` builds the sideload APK and the Play AAB and publishes them as a new GitHub release, versioned `1.0.<run number>`.
+GitHub Actions ([`build-apk.yml`](.github/workflows/build-apk.yml)) runs the tests and lint on every pull request and push. Each push to `main` builds the sideload APK and the Play AAB and publishes them as a new GitHub release, versioned from `gradle.properties` (`1.5.0`, then `1.5.1` and so on by itself). The release tag ends in the build number instead (`v1.5.<run number>`), because installed apps read it from there.
 
 ## Privacy
 

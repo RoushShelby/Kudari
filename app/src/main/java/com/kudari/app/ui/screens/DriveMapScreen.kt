@@ -13,7 +13,6 @@ import com.kudari.app.ui.theme.kudariShape
 import com.kudari.app.ui.theme.kudariIconShape
 import com.kudari.app.ui.theme.isRallyUi
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -22,8 +21,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,15 +28,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -55,12 +51,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import com.kudari.app.ui.components.ChamferedShape
+import com.kudari.app.ui.components.MapInsets
+import com.kudari.app.ui.components.recenterZoom
+import com.kudari.app.ui.components.routePreviewCamera
+import com.kudari.app.ui.components.shortestBearingDelta
 import com.kudari.app.ui.components.RallyLiveryStripes
 import com.kudari.app.ui.components.RallyPrimaryButton
 import com.kudari.app.ui.theme.RallyLabelStyle
 import com.kudari.app.ui.viewmodel.PlannerField
 import com.kudari.app.ui.components.SavedPlacesSidebar
-import com.kudari.app.ui.components.SwipeRightToDismiss
 import com.kudari.app.ui.components.RoutePlannerBox
 import com.kudari.app.ui.components.RouteChoicesSection
 import com.kudari.app.ui.components.RecentPlacesPopup
@@ -71,7 +70,6 @@ import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.AddAlert
 import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Directions
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Hotel
@@ -93,15 +91,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
@@ -117,7 +112,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
@@ -151,8 +145,9 @@ import com.kudari.app.model.RecordingState
 import com.kudari.app.model.RoadReportType
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
-import com.kudari.app.model.UnitFormatter
 import com.kudari.app.ui.components.InteractiveRouteMap
+import com.kudari.app.ui.components.LocationOffCard
+import com.kudari.app.ui.components.rememberLocationTurnedOn
 import com.kudari.app.ui.components.TripInfoBox
 import com.kudari.app.navigation.TripInfo
 import com.kudari.app.ui.components.MapCameraState
@@ -162,7 +157,6 @@ import com.kudari.app.ui.components.hint
 import com.kudari.app.ui.components.icon
 import com.kudari.app.ui.components.SpeedLimitAlertSheet
 import com.kudari.app.ui.components.PaceNoteBanner
-import com.kudari.app.ui.theme.HyperMint
 import com.kudari.app.ui.theme.InkPrimary
 import com.kudari.app.ui.theme.SignalCrimson
 import com.kudari.app.ui.theme.SolarAmber
@@ -243,10 +237,6 @@ fun DriveMapScreen(
         showPlaces = show
         mapViewPrefs.edit().putBoolean("show_poi", show).apply()
     }
-    val toggleMap3d: () -> Unit = {
-        map3d = !map3d
-        mapViewPrefs.edit().putBoolean("three_d", map3d).apply()
-    }
     var recenterNonce by remember { mutableIntStateOf(0) }
     var showLayersPanel by rememberSaveable { mutableStateOf(false) }
     // Portrait layout guard: the right-edge map buttons slide up so they never sit under the
@@ -261,7 +251,8 @@ fun DriveMapScreen(
     // passenger is typing; saved and recent places can be picked any time.
     var driveSearchRequested by remember { mutableStateOf(false) }
     var passengerMode by remember { mutableStateOf(false) }
-    var askPassenger by remember { mutableStateOf(false) }
+    // Saveable so a rotation while the phone listens doesn't lose the sheet the answer goes to.
+    var askPassenger by rememberSaveable { mutableStateOf(false) }
     var shareTrip by remember { mutableStateOf<DriveTrip?>(null) }
     var tappedPoi by remember { mutableStateOf<MapPoiItem?>(null) }
     var searchFocused by remember { mutableStateOf(false) }
@@ -293,6 +284,55 @@ fun DriveMapScreen(
     }
     val behindCar = isDriving || carMoving
 
+    // Looking over a route before setting off: the whole of it, flat and from above, whatever view
+    // the driver normally uses. Driving off goes back behind the car in their own 2D or 3D view.
+    val routePreview = !behindCar && session.routeReady
+    // Lasts until the driver asks for 3D during the preview; the next destination starts flat again.
+    var previewFlat by remember(session.selectedDestination) { mutableStateOf(true) }
+    // The driver moved the map during the preview: leave it where they put it.
+    var previewMoved by remember(session.selectedDestination) { mutableStateOf(false) }
+    val destinationPicked = session.selectedDestination != null
+    val shown3d = map3d && !(destinationPicked && !behindCar && previewFlat)
+    val toggleMap3d: () -> Unit = {
+        map3d = !shown3d
+        previewFlat = false
+        mapViewPrefs.edit().putBoolean("three_d", map3d).apply()
+    }
+    val alertsCounted = destinationPicked && !behindCar
+    val routeAlertCount by androidx.compose.runtime.produceState(
+        0, session.routeOptions, session.selectedRouteIndex, session.osmMarkers, session.roadReports, alertsCounted
+    ) {
+        val route = session.routeOptions.getOrNull(session.selectedRouteIndex)
+        value = if (!alertsCounted || route == null) {
+            0
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                com.kudari.app.model.RouteAlerts.count(route, session.osmMarkers, session.roadReports)
+            }
+        }
+    }
+    var inPreview by remember { mutableStateOf(false) }
+    LaunchedEffect(routePreview, behindCar, destinationPicked) {
+        if (routePreview) {
+            // The driver's own zoom, unless one is already waiting to be returned to: the zoom now
+            // can be the overview of an earlier route.
+            if (!cameraState.followZoom.isFinite()) {
+                cameraState.followZoom = recenterZoom(Double.NaN, cameraState.zoomLevel, behindCar = true) ?: cameraState.zoomLevel
+            }
+            followGps = false
+            inPreview = true
+        } else if (inPreview && behindCar) {
+            // Setting off: the effect below puts the map back behind the car.
+            inPreview = false
+        } else if (inPreview && !destinationPicked) {
+            // Route closed without driving: back to the car. While another place's route is still
+            // loading the map stays where it is.
+            inPreview = false
+            followGps = true
+            recenterNonce += 1
+        }
+    }
+
     // Follow behind the car (heading-up). When that ends, turn the map back to north and pick the
     // car back up.
     LaunchedEffect(behindCar) {
@@ -316,7 +356,7 @@ fun DriveMapScreen(
         searchFocused || showSavedPlaces
     val hasLocation = session.currentLocation != null
 
-    // Driving without pressing Start Drive: hide everything but a big speedometer. Tapping it
+    // Driving without pressing Start Drive: hide everything but a big speedometer and the limit. Tapping it
     // brings the controls back for a few seconds.
     var hudPeek by remember { mutableStateOf(false) }
     LaunchedEffect(hudPeek, overlayOpen) {
@@ -357,6 +397,27 @@ fun DriveMapScreen(
         }
     }
 
+    // Spoken search. Moving, the results are a few large rows; otherwise they fill the search bar.
+    val speakPlace = com.kudari.app.ui.components.rememberVoicePlaceSearch(
+        onSpoken = { spoken ->
+            if (askPassenger) {
+                viewModel.searchByVoice(spoken)
+            } else {
+                viewModel.onDestinationQueryChanged(spoken)
+                viewModel.searchDestinations(
+                    fallbackLat = cameraState.centerLat,
+                    fallbackLng = cameraState.centerLng,
+                    viewRadiusMeters = searchViewRadius()
+                )
+            }
+        },
+        onUnavailable = { viewModel.showMessage("This phone has no voice input app") }
+    )
+    val closeQuickSearch: () -> Unit = {
+        askPassenger = false
+        viewModel.clearVoiceSearch()
+    }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isLandscape = maxWidth > maxHeight && (maxWidth >= 560.dp || maxHeight < 500.dp)
         val screenWidth = maxWidth
@@ -376,12 +437,54 @@ fun DriveMapScreen(
         // (landscape) the buttons wrap into a second column instead of running under the signs,
         // and the turn card keeps clear of however wide the buttons end up.
         var rightButtonsWidthPx by remember { mutableIntStateOf(0) }
+        // The map credit and the trip box, which gets taller when its text needs more lines.
+        var tripColumnHeightPx by remember { mutableIntStateOf(0) }
         var speedClusterHeightPx by remember { mutableIntStateOf(0) }
         val rightButtonsWidth = with(layoutDensity) { rightButtonsWidthPx.toDp() }
         val speedClusterHeight = with(layoutDensity) { speedClusterHeightPx.toDp() }
         val topCardEnd = maxOf(DRIVE_RIGHT_COLUMN_CLEARANCE, rightButtonsWidth + 12.dp + DRIVE_GAP)
         var paceBannerHeightPx by remember { mutableIntStateOf(0) }
         val paceBannerHeight = with(layoutDensity) { paceBannerHeightPx.toDp() }
+
+        // Route preview: fit every route on offer between the search bar, the map buttons and the
+        // Start Drive card. Runs again when the card changes height as the routes come in.
+        val statusBarPx = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(layoutDensity)
+        val previewInsets = with(layoutDensity) {
+            val searchBottom = statusBarPx + (if (session.routePlannerOpen) 150.dp else 72.dp).toPx()
+            if (isLandscape) {
+                MapInsets(left = 322.dp.toPx(), top = searchBottom, right = 24.dp.toPx(), bottom = 24.dp.toPx())
+            } else {
+                val cardTop = dockTopPx.takeIf { it < constraints.maxHeight } ?: (constraints.maxHeight * 0.6f)
+                MapInsets(
+                    left = 8.dp.toPx(),
+                    top = searchBottom,
+                    right = 64.dp.toPx(),
+                    bottom = constraints.maxHeight - cardTop
+                )
+            }
+        }
+        val previewRoutes = session.routeOptions
+        LaunchedEffect(routePreview, previewRoutes, previewInsets, constraints, cameraState.pixelScale) {
+            if (!routePreview || previewMoved) return@LaunchedEffect
+            val target = routePreviewCamera(
+                points = previewRoutes.flatMap { it.points },
+                widthPx = constraints.maxWidth.toFloat(),
+                heightPx = constraints.maxHeight.toFloat(),
+                insets = previewInsets,
+                pixelScale = cameraState.pixelScale
+            ) ?: return@LaunchedEffect
+            val lat = cameraState.centerLat
+            val lng = cameraState.centerLng
+            val zoom = cameraState.zoomLevel
+            val bearing = cameraState.bearingDeg
+            val turn = shortestBearingDelta(bearing, 0.0)
+            Animatable(0f).animateTo(1f, tween(durationMillis = 700)) {
+                if (previewMoved) return@animateTo
+                cameraState.snapTo(lat + (target.lat - lat) * value, lng + (target.lng - lng) * value)
+                cameraState.zoomLevel = zoom + (target.zoom - zoom) * value
+                cameraState.bearingDeg = ((bearing + turn * value) % 360.0 + 360.0) % 360.0
+            }
+        }
 
         // 1. Full-bleed Interactive Map Canvas
         InteractiveRouteMap(
@@ -397,8 +500,10 @@ fun DriveMapScreen(
             routeOptions = session.routeOptions,
             selectedRouteIndex = session.selectedRouteIndex,
             selectedDestination = session.selectedDestination,
-            roadReports = session.roadReports,
-            osmMarkers = session.osmMarkers,
+            // Before the drive the route card counts the alerts instead; driving shows them again.
+            roadReports = if (alertsCounted) emptyList() else session.roadReports,
+            osmMarkers = if (alertsCounted) emptyList() else session.osmMarkers,
+            routeControls = session.routeControls,
             nearbyPois = session.nearbyPois,
             showPois = showPlaces,
             hiddenPoiCategories = hiddenPoiCategories,
@@ -408,6 +513,7 @@ fun DriveMapScreen(
             onUserPan = {
                 mapTouch.lastTouchMs = SystemClock.uptimeMillis()
                 followGps = false
+                if (routePreview) previewMoved = true
             },
             onMapTouch = { down -> mapTouch.onTouch(down, SystemClock.uptimeMillis()) },
             onPoiTapped = { poi ->
@@ -425,7 +531,7 @@ fun DriveMapScreen(
                 focusManager.clearFocus()
                 keyboardController?.hide()
             },
-            threeD = map3d,
+            threeD = shown3d,
             headingUpFollow = behindCar,
             modifier = Modifier.fillMaxSize()
         )
@@ -512,7 +618,13 @@ fun DriveMapScreen(
                     .align(Alignment.BottomCenter)
                     .zIndex(4f)
                     .navigationBarsPadding()
-                    .padding(bottom = if (showTripBox && !isLandscape) 104.dp else 12.dp)
+                    .padding(
+                        bottom = if (showTripBox && !isLandscape) {
+                            with(layoutDensity) { tripColumnHeightPx.toDp() + DRIVE_EDGE_PADDING + 6.dp }.coerceAtLeast(104.dp)
+                        } else {
+                            12.dp
+                        }
+                    )
             )
         }
 
@@ -583,7 +695,8 @@ fun DriveMapScreen(
                             keyboardController?.hide()
                         },
                         onFocusChange = { searchFocused = it },
-                        onOpenDirections = { }
+                        onOpenDirections = { },
+                        onSpeak = speakPlace
                     )
                     if (session.destinationSuggestions.isEmpty() &&
                         (session.favoritePlaces.isNotEmpty() || session.homePlace != null)
@@ -658,7 +771,7 @@ fun DriveMapScreen(
                         recenterNonce += 1
                     }
                 )
-                MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
+                MapViewModeButton(is3d = shown3d, size = 44.dp, onClick = toggleMap3d)
                 // Road alerts are reported while driving, so the button only shows then.
                 ShadcnMapIconButton(
                     icon = Icons.Rounded.AddAlert,
@@ -727,7 +840,8 @@ fun DriveMapScreen(
                     .align(Alignment.BottomStart)
                     .zIndex(3f)
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING),
+                    .padding(horizontal = 12.dp, vertical = DRIVE_EDGE_PADDING)
+                    .onSizeChanged { tripColumnHeightPx = it.height },
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OsmAttributionPill(isSatellite = mapStyle == MapStyle.SATELLITE)
@@ -778,11 +892,8 @@ fun DriveMapScreen(
                 upcomingLimitMph = session.upcomingSpeedLimitMph,
                 isViolating = session.speedViolationActive,
                 useMetric = useMetric,
-                onTapSpeedLimit = {
-                    // Tapping the sign looks the limit up again and opens the limit options.
-                    viewModel.recheckSpeedLimit()
-                    showSpeedLimitSheet = true
-                },
+                onTapSpeedLimit = { viewModel.recheckSpeedLimit() },
+                onHoldSpeedLimit = { showSpeedLimitSheet = true },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .zIndex(3f)
@@ -792,7 +903,7 @@ fun DriveMapScreen(
             )
         } else if (speedometerOnly) {
             // =========================================================================
-            // CRUISING WITHOUT A DRIVE: just the speedometer (plus the map credit).
+            // CRUISING WITHOUT A DRIVE: just the speed and the limit (plus the map credit).
             // Tapping anywhere on the screen brings the controls back.
             // =========================================================================
             Box(
@@ -809,16 +920,30 @@ fun DriveMapScreen(
                     .zIndex(2f)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             )
-            CruiseSpeedometer(
-                currentSpeedMph = session.currentSpeedMph,
-                useMetric = useMetric,
-                onTap = { hudPeek = true },
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.Bottom,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .zIndex(3f)
                     .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
-            )
+            ) {
+                CruiseSpeedometer(
+                    currentSpeedMph = session.currentSpeedMph,
+                    useMetric = useMetric,
+                    onTap = { hudPeek = true }
+                )
+                if (com.kudari.app.model.SpeedLimits.ENABLED) SpeedLimitRoadSign(
+                    speedLimitMph = session.activeSpeedLimitMph,
+                    estimatedLimit = !session.speedLimitFromRoadTag && session.manualSpeedLimitOverride == null,
+                    noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
+                    isViolating = session.speedViolationActive,
+                    useMetric = useMetric,
+                    onClick = { viewModel.recheckSpeedLimit() },
+                    onHold = { showSpeedLimitSheet = true }
+                )
+            }
         } else {
             // =========================================================================
             // IDLE / PRE-DRIVE MODE (Distinct Portrait vs. Landscape shadcn/ui Layouts)
@@ -826,7 +951,8 @@ fun DriveMapScreen(
             val searchWidthModifier = if (isLandscape) {
                 Modifier
                     .align(Alignment.TopStart)
-                    .widthIn(max = 340.dp)
+                    // Wide enough for its hint, but never under the row of map buttons.
+                    .widthIn(max = (screenWidth - LANDSCAPE_MAP_BUTTONS_WIDTH).coerceIn(280.dp, 400.dp))
             } else {
                 Modifier
                     .align(Alignment.TopCenter)
@@ -906,6 +1032,7 @@ fun DriveMapScreen(
                                     keyboardController?.hide()
                                 },
                                 onFocusChange = { searchFocused = it },
+                                onSpeak = speakPlace,
                                 onOpenDirections = {
                                     viewModel.openRoutePlanner(
                                         if (session.selectedDestination != null) PlannerField.START else PlannerField.DESTINATION
@@ -1047,119 +1174,8 @@ fun DriveMapScreen(
                             }
                         }
                     }
-                }
-
-                // Post-Save Quick Jump Banner
-                val savedTrip = session.lastSavedTrip
-                // The card hides itself after a few seconds (a thin bar along its bottom shows the
-                // time left); the trip stays in Trip Stats. Keyed on the save, not the trip id, which
-                // can change once the database writes it, so the timer never starts over.
-                val savedCardLeft = remember { Animatable(1f) }
-                LaunchedEffect(savedTrip != null) {
-                    if (savedTrip != null) {
-                        savedCardLeft.snapTo(1f)
-                        savedCardLeft.animateTo(
-                            0f,
-                            tween(
-                                durationMillis = com.kudari.app.model.DriveRules.SAVED_CARD_MS.toInt(),
-                                easing = androidx.compose.animation.core.LinearEasing
-                            )
-                        )
-                        viewModel.clearLastSavedTripNotice()
-                    }
-                }
-                if (savedTrip != null) {
-                    // Swipe right to dismiss the banner.
-                    SwipeRightToDismiss(
-                        resetKey = savedTrip.id,
-                        onDismissed = { viewModel.clearLastSavedTripNotice() },
-                        modifier = Modifier.fillMaxWidth().testTag("saved_trip_banner")
-                    ) {
-                        Surface(
-                            shape = kudariShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-                            border = BorderStroke(1.dp, HyperMint),
-                            shadowElevation = kudariShadow(3.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                          Column {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Drive saved",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = HyperMint,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${UnitFormatter.formatDistance(savedTrip.distanceMeters, useMetric)} • Max ${
-                                            UnitFormatter.formatSpeedDecimal(savedTrip.maxSpeedMph, useMetric)
-                                        }",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                TextButton(
-                                    onClick = {
-                                        viewModel.clearLastSavedTripNotice()
-                                        onInspectSavedTrip(savedTrip)
-                                    },
-                                    modifier = Modifier.testTag("view_saved_trip_stats_button")
-                                ) {
-                                    Text("Stats", color = HyperMint, fontWeight = FontWeight.Bold)
-                                }
-                                // The share card is the main thing to do here, so it's a filled
-                                // button with an icon instead of a bare word.
-                                androidx.compose.material3.Button(
-                                    onClick = {
-                                        shareTrip = savedTrip
-                                        viewModel.clearLastSavedTripNotice()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = HyperMint,
-                                        contentColor = Color(0xFF0B0F17)
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.testTag("share_saved_trip_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Share,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Share card", fontWeight = FontWeight.Bold)
-                                }
-                                // A visible way to close it, for drivers who can't swipe.
-                                IconButton(
-                                    onClick = { viewModel.clearLastSavedTripNotice() },
-                                    modifier = Modifier.testTag("saved_trip_banner_close")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "Close",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            // Time left before the card hides itself.
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(savedCardLeft.value)
-                                    .height(3.dp)
-                                    .background(HyperMint.copy(alpha = 0.7f))
-                                    .testTag("saved_trip_banner_timer")
-                            )
-                          }
-                        }
-                    }
+                } else if (!rememberLocationTurnedOn()) {
+                    LocationOffCard()
                 }
             }
 
@@ -1181,7 +1197,7 @@ fun DriveMapScreen(
                         testTag = "customize_map_line_button",
                         onClick = { showLayersPanel = !showLayersPanel }
                     )
-                    MapViewModeButton(is3d = map3d, size = 42.dp, onClick = toggleMap3d)
+                    MapViewModeButton(is3d = shown3d, size = 42.dp, onClick = toggleMap3d)
                     MapLocateButton(
                         cameraState = cameraState,
                         following = followGps,
@@ -1190,6 +1206,7 @@ fun DriveMapScreen(
                         onRecenter = {
                             followGps = true
                             recenterNonce += 1
+                            if (routePreview) previewMoved = true
                         }
                     )
                     ShadcnMapIconButton(
@@ -1239,7 +1256,7 @@ fun DriveMapScreen(
                         testTag = "customize_map_line_button",
                         onClick = { showLayersPanel = !showLayersPanel }
                     )
-                    MapViewModeButton(is3d = map3d, size = 44.dp, onClick = toggleMap3d)
+                    MapViewModeButton(is3d = shown3d, size = 44.dp, onClick = toggleMap3d)
                     MapLocateButton(
                         cameraState = cameraState,
                         following = followGps,
@@ -1248,6 +1265,7 @@ fun DriveMapScreen(
                         onRecenter = {
                             followGps = true
                             recenterNonce += 1
+                            if (routePreview) previewMoved = true
                         }
                     )
                     ShadcnMapIconButton(
@@ -1291,6 +1309,7 @@ fun DriveMapScreen(
                         session.selectedDestination?.let { dest ->
                             RouteChoicesSection(
                                 destination = dest,
+                                alertCount = routeAlertCount,
                                 isFavorite = session.favoritePlaces.any { SavedPlacesStore.samePlace(it, dest) },
                                 isHome = SavedPlacesStore.isHome(session.homePlace, dest),
                                 routes = session.routeOptions,
@@ -1337,11 +1356,8 @@ fun DriveMapScreen(
                     noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
                     isViolating = session.speedViolationActive,
                     useMetric = useMetric,
-                    onTapSpeedLimit = {
-                    // Tapping the sign looks the limit up again and opens the limit options.
-                    viewModel.recheckSpeedLimit()
-                    showSpeedLimitSheet = true
-                },
+                    onTapSpeedLimit = { viewModel.recheckSpeedLimit() },
+                    onHoldSpeedLimit = { showSpeedLimitSheet = true },
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .zIndex(2f)
@@ -1372,10 +1388,8 @@ fun DriveMapScreen(
                             noLimit = session.speedLimitOffRoad && session.manualSpeedLimitOverride == null,
                             isViolating = session.speedViolationActive,
                             useMetric = useMetric,
-                            onClick = {
-                                viewModel.recheckSpeedLimit()
-                                showSpeedLimitSheet = true
-                            }
+                            onClick = { viewModel.recheckSpeedLimit() },
+                            onHold = { showSpeedLimitSheet = true }
                         )
                     }
 
@@ -1417,6 +1431,7 @@ fun DriveMapScreen(
                                 session.selectedDestination?.let { dest ->
                                     RouteChoicesSection(
                                         destination = dest,
+                                        alertCount = routeAlertCount,
                                         isFavorite = session.favoritePlaces.any { SavedPlacesStore.samePlace(it, dest) },
                                         isHome = SavedPlacesStore.isHome(session.homePlace, dest),
                                         routes = session.routeOptions,
@@ -1486,6 +1501,7 @@ fun DriveMapScreen(
                                 session.selectedDestination?.let { dest ->
                                     RouteChoicesSection(
                                         destination = dest,
+                                        alertCount = routeAlertCount,
                                         isFavorite = session.favoritePlaces.any { SavedPlacesStore.samePlace(it, dest) },
                                         isHome = SavedPlacesStore.isHome(session.homePlace, dest),
                                         routes = session.routeOptions,
@@ -1560,11 +1576,11 @@ fun DriveMapScreen(
             MapLayersPanel(
                 selectedMap = mapStyle,
                 lineColor = lineColor,
-                is3d = map3d,
+                is3d = shown3d,
                 onSelectMapStyle = { style ->
                     viewModel.updatePreferences { it.copy(mapStyle = style.name) }
                 },
-                onSet3d = { want -> if (want != map3d) toggleMap3d() },
+                onSet3d = { want -> if (want != shown3d) toggleMap3d() },
                 onDismiss = { showLayersPanel = false },
                 isDarkTheme = isDarkThemeActive,
                 hiddenPoiCategories = hiddenPoiCategories,
@@ -1597,26 +1613,22 @@ fun DriveMapScreen(
         )
     }
 
+    // New directions while moving: say a place or tap a saved or recent one. Typing is for a passenger.
     if (askPassenger) {
-        AlertDialog(
-            onDismissRequest = { askPassenger = false },
-            title = { Text("Typing while moving") },
-            text = {
-                Text("Search opens while moving only for a passenger. The driver can pick a saved or recent place, or search once stopped.")
+        com.kudari.app.ui.components.DriveQuickSearchSheet(
+            session = session,
+            useMetric = useMetric,
+            onSpeak = speakPlace,
+            onSelect = { place ->
+                closeQuickSearch()
+                viewModel.selectPlace(place)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    passengerMode = true
-                    driveSearchRequested = true
-                    askPassenger = false
-                }) { Text("I'm a passenger") }
+            onPassengerTyping = {
+                closeQuickSearch()
+                passengerMode = true
+                driveSearchRequested = true
             },
-            dismissButton = {
-                TextButton(onClick = {
-                    askPassenger = false
-                    showSavedPlaces = true
-                }) { Text("Saved places") }
-            }
+            onDismiss = closeQuickSearch
         )
     }
 
@@ -1634,6 +1646,23 @@ fun DriveMapScreen(
                 onClose = { showStagesSheet = false }
             )
         }
+    }
+
+    session.lastSavedTrip?.let { trip ->
+        DriveCompleteDialog(
+            trip = trip,
+            useMetric = useMetric,
+            isDark = isDarkThemeActive,
+            onStats = {
+                viewModel.clearLastSavedTripNotice()
+                onInspectSavedTrip(trip)
+            },
+            onShare = {
+                shareTrip = trip
+                viewModel.clearLastSavedTripNotice()
+            },
+            onDismiss = viewModel::clearLastSavedTripNotice
+        )
     }
 
     shareTrip?.let { trip ->
@@ -1666,6 +1695,8 @@ private const val STOPPED_FOR_SEARCH_MPH = 3.0
 /** Drive screen spacing: from the screen edges, and between neighbouring boxes. */
 private val DRIVE_EDGE_PADDING = 10.dp
 private val DRIVE_GAP = 8.dp
+/** The five map buttons across the top in landscape before a drive, with their margins. */
+private val LANDSCAPE_MAP_BUTTONS_WIDTH = 258.dp
 /** Room for the map button column on the right: 44 dp buttons with 12 dp on each side. */
 private val DRIVE_RIGHT_COLUMN_CLEARANCE = 68.dp
 

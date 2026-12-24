@@ -106,6 +106,34 @@ object LocalPlaceIndex {
             }
     }
 
+    /** Places of [kind] seen on the map, whatever their name, nearest first. */
+    fun searchKind(
+        kind: GeneralSearch.Kind,
+        nearLat: Double,
+        nearLng: Double,
+        maxMeters: Double = 40_000.0,
+        limit: Int = 12
+    ): List<DestinationSuggestion> {
+        val snapshot = synchronized(entries) { entries.values.map { it.poi } }
+        return snapshot.asSequence()
+            .filter { kind.includes(it) }
+            .map { it to NearbyAlerts.distanceMeters(nearLat, nearLng, it.lat, it.lng) }
+            .filter { it.second <= maxMeters }
+            .sortedBy { it.second }
+            .take(limit)
+            .map { (poi, meters) ->
+                DestinationSuggestion(
+                    displayName = "${poi.name} · ${poi.category.displayName}",
+                    shortName = poi.name,
+                    lat = poi.lat,
+                    lng = poi.lng,
+                    distanceMeters = meters,
+                    category = poi.category.displayName
+                )
+            }
+            .toList()
+    }
+
     /** Reads the index saved by [save]. Unreadable lines are skipped. */
     fun load(file: File) {
         if (!file.exists()) return

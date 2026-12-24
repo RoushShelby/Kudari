@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +40,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +53,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,6 +77,7 @@ import com.kudari.app.ui.theme.InkPrimary
 import com.kudari.app.ui.theme.SignalCrimson
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -141,6 +145,49 @@ private fun computeRouteBearingDeg(lat1: Double, lng1: Double, lat2: Double, lng
     return (((Math.toDegrees(atan2(y, x)) + 360.0) % 360.0)).toFloat()
 }
 
+/** What the replay map shows: its middle, zoom, and the compass direction at the top. */
+internal data class ReplayCamera(
+    val lat: Double,
+    val lng: Double,
+    val zoom: Double,
+    val bearingDeg: Double
+) {
+    /**
+     * The camera after one step of a gesture. The spot that was under the fingers stays under them
+     * while the map pans, zooms and turns. [touchX] and [touchY] are the fingers' new position in
+     * pixels from the middle of the map, and [rotateDeg] is added to the bearing.
+     */
+    fun afterGesture(
+        touchX: Double,
+        touchY: Double,
+        panX: Double,
+        panY: Double,
+        zoomDelta: Double,
+        rotateDeg: Double
+    ): ReplayCamera {
+        val newZoom = (zoom + zoomDelta).coerceIn(3.5, 18.0)
+        val newBearing = ((bearingDeg + rotateDeg) % 360.0 + 360.0) % 360.0
+        val worldOld = REPLAY_TILE_PX * 2.0.pow(zoom)
+        val worldNew = REPLAY_TILE_PX * 2.0.pow(newZoom)
+        val (fromX, fromY) = screenToWorldOffset(touchX - panX, touchY - panY, bearingDeg)
+        val (toX, toY) = screenToWorldOffset(touchX, touchY, newBearing)
+        val growth = worldNew / worldOld
+        val newCenterX = (replayLngToWorldX(lng, worldOld) + fromX) * growth - toX
+        val newCenterY = (replayLatToWorldY(lat, worldOld) + fromY) * growth - toY
+        return ReplayCamera(
+            lat = replayWorldYToLat(newCenterY, worldNew).coerceIn(-84.5, 84.5),
+            lng = replayWrapLng(replayWorldXToLng(newCenterX, worldNew)),
+            zoom = newZoom,
+            bearingDeg = newBearing
+        )
+    }
+
+    private fun screenToWorldOffset(x: Double, y: Double, bearing: Double): Pair<Double, Double> {
+        val rad = Math.toRadians(bearing)
+        return (x * cos(rad) - y * sin(rad)) to (x * sin(rad) + y * cos(rad))
+    }
+}
+
 private data class FitCameraParams(
     val centerLat: Double,
     val centerLng: Double,
@@ -200,7 +247,7 @@ private fun computeFitRouteCamera(points: List<RoutePointSample>): FitCameraPara
 
 /**
  * Renders the saved drive's recorded route directly on real OpenFreeMap vector tiles (or Satellite
- * imagery) with pinch-to-zoom, panning, continuous Speed Heatmap gradient support, and synchronized
+ * imagery) with pinch-to-zoom, two-finger rotation, panning, continuous Speed Heatmap gradient support, and synchronized
  * moving-car Drive Replay.
  */
 @Composable
@@ -215,20 +262,32 @@ fun RecordedTripMapCanvas(
     progressFraction: Float,
     isReplaying: Boolean,
     mapHeight: Dp? = 270.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Roads drawn under the route, or on their own when there is no route. */
+    roads: List<MapRoad> = emptyList(),
+    /** A tap on the map, with how many meters a finger's width is there. */
+    onTap: ((lat: Double, lng: Double, reachMeters: Double) -> Unit)? = null
 ) {
-    val fitCamera = remember(routePoints) { computeFitRouteCamera(routePoints) }
-    var centerLat by remember(routePoints) { mutableDoubleStateOf(fitCamera.centerLat) }
-    var centerLng by remember(routePoints) { mutableDoubleStateOf(fitCamera.centerLng) }
-    var zoomLevel by remember(routePoints) { mutableDoubleStateOf(fitCamera.zoom) }
+    val fitPoints = remember(routePoints, roads) {
+        routePoints.ifEmpty {
+            roads.flatMap { road -> road.lats.indices.map { RoutePointSample(road.lats[it], road.lngs[it], 0.0) } }
+        }
+    }
+    val fitCamera = remember(fitPoints) { computeFitRouteCamera(fitPoints) }
+    var centerLat by remember(fitPoints) { mutableDoubleStateOf(fitCamera.centerLat) }
+    var centerLng by remember(fitPoints) { mutableDoubleStateOf(fitCamera.centerLng) }
+    var zoomLevel by remember(fitPoints) { mutableDoubleStateOf(fitCamera.zoom) }
+    // Compass direction at the top of the map, turned with two fingers. Playback never changes it.
+    var mapBearing by remember(fitPoints) { mutableDoubleStateOf(0.0) }
+    val currentOnTap by rememberUpdatedState(onTap)
     var followCar by remember { mutableStateOf(false) }
     // Fit the route to the real size of the map once it is measured (and again after rotation).
     var boxSizePx by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val rightInsetPx = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.toPx() }
     fun fitToBox(): Boolean {
         val fit = fitRouteCameraForSize(
-            routePoints.map { it.lat },
-            routePoints.map { it.lng },
+            fitPoints.map { it.lat },
+            fitPoints.map { it.lng },
             boxSizePx.width.toFloat(),
             boxSizePx.height.toFloat(),
             rightInsetPx
@@ -236,9 +295,11 @@ fun RecordedTripMapCanvas(
         centerLat = fit.first
         centerLng = fit.second
         zoomLevel = fit.third
+        // The fit is worked out north-up, so it also turns the map back to north.
+        mapBearing = 0.0
         return true
     }
-    LaunchedEffect(routePoints, boxSizePx) {
+    LaunchedEffect(fitPoints, boxSizePx) {
         if (!followCar) fitToBox()
     }
     var useSatellite by remember(initialMapStyle) { mutableStateOf(initialMapStyle == MapStyle.SATELLITE) }
@@ -301,37 +362,62 @@ fun RecordedTripMapCanvas(
                 .fillMaxSize()
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var wandered = 0f
+                        var lifted = down.uptimeMillis
+                        val lock = TwoFingerGestureLock()
                         do {
                             val event = awaitPointerEvent()
-                            val zoomChange = event.calculateZoom()
                             val pan = event.calculatePan()
-                            val centroid = event.calculateCentroid(useCurrent = true)
-                            if (pan != Offset.Zero || zoomChange != 1f) {
-                                followCar = false
-                                val oldZoom = zoomLevel
-                                val newZoom = (oldZoom + kotlin.math.log2(zoomChange.toDouble())).coerceIn(3.5, 18.0)
-                                val worldOld = REPLAY_TILE_PX * 2.0.pow(oldZoom)
-                                val worldNew = REPLAY_TILE_PX * 2.0.pow(newZoom)
-
-                                val centerWorldX = replayLngToWorldX(centerLng, worldOld)
-                                val centerWorldY = replayLatToWorldY(centerLat, worldOld)
-                                val centroidWorldX = centerWorldX - size.width / 2.0 + centroid.x
-                                val centroidWorldY = centerWorldY - size.height / 2.0 + centroid.y
-                                val anchorLng = replayWorldXToLng(centroidWorldX, worldOld)
-                                val anchorLat = replayWorldYToLat(centroidWorldY, worldOld)
-
-                                val newAnchorX = replayLngToWorldX(anchorLng, worldNew)
-                                val newAnchorY = replayLatToWorldY(anchorLat, worldNew)
-                                val newCenterX = newAnchorX - (centroid.x - size.width / 2.0) - pan.x
-                                val newCenterY = newAnchorY - (centroid.y - size.height / 2.0) - pan.y
-
-                                zoomLevel = newZoom
-                                centerLat = replayWorldYToLat(newCenterY, worldNew).coerceIn(-84.5, 84.5)
-                                centerLng = replayWrapLng(replayWorldXToLng(newCenterX, worldNew))
+                            wandered += pan.getDistance() + if (event.changes.size > 1) viewConfiguration.touchSlop else 0f
+                            lifted = event.changes.maxOf { it.uptimeMillis }
+                            val twoFingers = event.changes.count { it.pressed } >= 2
+                            // Same feel as the drive map: a twist doesn't zoom, a pinch doesn't spin.
+                            val step = if (twoFingers) {
+                                lock.update(event.calculateZoom(), event.calculateRotation())
+                            } else {
+                                null
+                            }
+                            val zoomDelta = step?.zoomLevels ?: 0.0
+                            val rotateDeg = step?.rotateDeg ?: 0.0
+                            // Twisting while following the car turns the map around the car and
+                            // keeps following. A pan or pinch lets go of it.
+                            val turnAroundCar = followCar && twoFingers && zoomDelta == 0.0
+                            if (pan != Offset.Zero || zoomDelta != 0.0 || rotateDeg != 0.0) {
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                val anchored = !turnAroundCar && centroid != Offset.Unspecified
+                                if (!turnAroundCar) followCar = false
+                                val next = ReplayCamera(centerLat, centerLng, zoomLevel, mapBearing).afterGesture(
+                                    touchX = if (anchored) centroid.x - size.width / 2.0 else 0.0,
+                                    touchY = if (anchored) centroid.y - size.height / 2.0 else 0.0,
+                                    panX = if (turnAroundCar) 0.0 else pan.x.toDouble(),
+                                    panY = if (turnAroundCar) 0.0 else pan.y.toDouble(),
+                                    zoomDelta = zoomDelta,
+                                    rotateDeg = rotateDeg
+                                )
+                                zoomLevel = next.zoom
+                                mapBearing = next.bearingDeg
+                                centerLat = next.lat
+                                centerLng = next.lng
                                 event.changes.forEach { it.consume() }
                             }
                         } while (event.changes.any { it.pressed })
+                        val tapped = currentOnTap
+                        if (tapped != null && wandered < viewConfiguration.touchSlop &&
+                            lifted - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis
+                        ) {
+                            // Where the map would be centered if the tapped spot were dragged to its middle.
+                            val spot = ReplayCamera(centerLat, centerLng, zoomLevel, mapBearing).afterGesture(
+                                touchX = 0.0,
+                                touchY = 0.0,
+                                panX = size.width / 2.0 - down.position.x,
+                                panY = size.height / 2.0 - down.position.y,
+                                zoomDelta = 0.0,
+                                rotateDeg = 0.0
+                            )
+                            val metersPerPx = 40_075_017.0 * cos(Math.toRadians(centerLat)) / (REPLAY_TILE_PX * 2.0.pow(zoomLevel))
+                            tapped(spot.lat, spot.lng, metersPerPx * 24.dp.toPx())
+                        }
                     }
                 }
         ) {
@@ -353,11 +439,28 @@ fun RecordedTripMapCanvas(
             val topLeftWorldX = centerWorldX - size.width / 2.0
             val topLeftWorldY = centerWorldY - size.height / 2.0
 
+            // Turned, the box's corners reach past its unturned edges, so load tiles out to there.
+            val turnDeg = -mapBearing
+            val turnCos = cos(Math.toRadians(turnDeg))
+            val turnSin = sin(Math.toRadians(turnDeg))
+            val reachX = (size.width * abs(turnCos) + size.height * abs(turnSin)) / 2.0
+            val reachY = (size.width * abs(turnSin) + size.height * abs(turnCos)) / 2.0
+
+            /** Where a point of the north-up map lands on the turned map. */
+            fun turned(x: Double, y: Double): Offset {
+                val dx = x - size.width / 2.0
+                val dy = y - size.height / 2.0
+                return Offset(
+                    (size.width / 2.0 + dx * turnCos - dy * turnSin).toFloat(),
+                    (size.height / 2.0 + dx * turnSin + dy * turnCos).toFloat()
+                )
+            }
+
             val maxTileIndex = (1 shl zInt)
-            val minTileX = floor(topLeftWorldX / tileDrawPx).toInt()
-            val maxTileX = floor((topLeftWorldX + size.width) / tileDrawPx).toInt()
-            val minTileY = floor(topLeftWorldY / tileDrawPx).toInt().coerceAtLeast(0)
-            val maxTileY = floor((topLeftWorldY + size.height) / tileDrawPx).toInt().coerceAtMost(maxTileIndex - 1)
+            val minTileX = floor((centerWorldX - reachX) / tileDrawPx).toInt()
+            val maxTileX = floor((centerWorldX + reachX) / tileDrawPx).toInt()
+            val minTileY = floor((centerWorldY - reachY) / tileDrawPx).toInt().coerceAtLeast(0)
+            val maxTileY = floor((centerWorldY + reachY) / tileDrawPx).toInt().coerceAtMost(maxTileIndex - 1)
 
             val visibleRoadLabelTiles = ArrayList<Triple<DecodedVectorTile, Float, Float>>()
 
@@ -370,6 +473,8 @@ fun RecordedTripMapCanvas(
                     val engine = tileCache.vectorTileEngine
                     val styleKey = "${activeMapStyle.name}_${if (isDarkTheme) "dark" else "light"}"
 
+                    nc.save()
+                    nc.rotate(turnDeg.toFloat(), size.width / 2f, size.height / 2f)
                     for (tx in minTileX..maxTileX) {
                         val wrappedX = ((tx % maxTileIndex) + maxTileIndex) % maxTileIndex
                         val originX = (tx * tileDrawPx - topLeftWorldX).toFloat()
@@ -407,7 +512,10 @@ fun RecordedTripMapCanvas(
                         }
                     }
 
-                    // Draw crisp major road names over the vector tiles so the driver sees exact streets
+                    nc.restore()
+
+                    // Draw crisp major road names over the vector tiles so the driver sees exact streets.
+                    // They stay upright when the map is turned.
                     if (visibleRoadLabelTiles.isNotEmpty()) {
                         val textPx = 10.dp.toPx()
                         labelTextPaint.textSize = textPx
@@ -426,8 +534,10 @@ fun RecordedTripMapCanvas(
                                 if (placedBoxes.size >= 10) break
                                 val name = lbl.text.trim()
                                 if (name.length < 2 || !placedNames.add(name)) continue
-                                val sx = ox + lbl.anchorX * tileScale
-                                val sy = oy + lbl.anchorY * tileScale
+                                val (sx, sy) = turned(
+                                    (ox + lbl.anchorX * tileScale).toDouble(),
+                                    (oy + lbl.anchorY * tileScale).toDouble()
+                                )
                                 if (sx < 36f || sx > size.width - 36f || sy < 36f || sy > size.height - 32f) continue
                                 val halfW = labelTextPaint.measureText(name) * 0.5f + 8f
                                 val halfH = textPx * 0.8f
@@ -455,29 +565,31 @@ fun RecordedTripMapCanvas(
                 }
             } else {
                 drawRect(color = activeMapStyle.fallbackBgColor)
-                for (tx in minTileX..maxTileX) {
-                    val wrappedX = ((tx % maxTileIndex) + maxTileIndex) % maxTileIndex
-                    for (ty in minTileY..maxTileY) {
-                        val cached = tileCache.getCachedTile(activeMapStyle, zInt, wrappedX, ty)
-                        if (cached != null) {
-                            val left = (tx * tileDrawPx - topLeftWorldX).roundToInt()
-                            val top = (ty * tileDrawPx - topLeftWorldY).roundToInt()
-                            val dim = tileDrawPx.roundToInt() + 1
-                            drawImage(
-                                image = cached,
-                                dstOffset = IntOffset(left, top),
-                                dstSize = IntSize(dim, dim)
-                            )
-                        } else {
-                            val reqKey = "rp_r_${activeMapStyle.name}_${zInt}_${wrappedX}_${ty}"
-                            if (!tileCache.isTilePending(activeMapStyle, zInt, wrappedX, ty) && pendingKeys.add(reqKey)) {
-                                scope.launch {
-                                    try {
-                                        if (tileCache.fetchTile(activeMapStyle, zInt, wrappedX, ty) != null) {
-                                            tileRevision += 1
+                rotate(turnDeg.toFloat()) {
+                    for (tx in minTileX..maxTileX) {
+                        val wrappedX = ((tx % maxTileIndex) + maxTileIndex) % maxTileIndex
+                        for (ty in minTileY..maxTileY) {
+                            val cached = tileCache.getCachedTile(activeMapStyle, zInt, wrappedX, ty)
+                            if (cached != null) {
+                                val left = (tx * tileDrawPx - topLeftWorldX).roundToInt()
+                                val top = (ty * tileDrawPx - topLeftWorldY).roundToInt()
+                                val dim = tileDrawPx.roundToInt() + 1
+                                drawImage(
+                                    image = cached,
+                                    dstOffset = IntOffset(left, top),
+                                    dstSize = IntSize(dim, dim)
+                                )
+                            } else {
+                                val reqKey = "rp_r_${activeMapStyle.name}_${zInt}_${wrappedX}_${ty}"
+                                if (!tileCache.isTilePending(activeMapStyle, zInt, wrappedX, ty) && pendingKeys.add(reqKey)) {
+                                    scope.launch {
+                                        try {
+                                            if (tileCache.fetchTile(activeMapStyle, zInt, wrappedX, ty) != null) {
+                                                tileRevision += 1
+                                            }
+                                        } finally {
+                                            pendingKeys.remove(reqKey)
                                         }
-                                    } finally {
-                                        pendingKeys.remove(reqKey)
                                     }
                                 }
                             }
@@ -489,8 +601,10 @@ fun RecordedTripMapCanvas(
             fun toScreen(lat: Double, lng: Double): Offset {
                 val wx = replayLngToWorldX(lng, worldSize)
                 val wy = replayLatToWorldY(lat, worldSize)
-                return Offset((wx - topLeftWorldX).toFloat(), (wy - topLeftWorldY).toFloat())
+                return turned(wx - topLeftWorldX, wy - topLeftWorldY)
             }
+
+            drawRoads(roads, ::toScreen)
 
             // 2. Recorded Route Polyline Directly on the Real Map
             if (routePoints.size >= 2) {
@@ -555,7 +669,7 @@ fun RecordedTripMapCanvas(
             // 3. Animated / Scrubbed Replay Car Position Puck
             if (replayPose != null) {
                 val carOff = toScreen(replayPose.lat, replayPose.lng)
-                val bearingRad = Math.toRadians((replayPose.bearingDeg - 90f).toDouble())
+                val bearingRad = Math.toRadians(replayPose.bearingDeg - mapBearing - 90.0)
                 val coneLen = 26.dp.toPx()
                 val coneSpread = 0.44
                 reusableConePath.rewind()
@@ -603,10 +717,11 @@ fun RecordedTripMapCanvas(
                         centerLat = fitCamera.centerLat
                         centerLng = fitCamera.centerLng
                         zoomLevel = fitCamera.zoom
+                        mapBearing = 0.0
                     }
                 }
             )
-            MiniMapActionButton(
+            if (routePoints.isNotEmpty()) MiniMapActionButton(
                 icon = Icons.Rounded.MyLocation,
                 contentDescription = "Follow car during replay",
                 active = followCar,
@@ -640,7 +755,7 @@ fun RecordedTripMapCanvas(
         }
 
         // Bottom-right Start / Finish / Replay legend pill
-        Surface(
+        if (routePoints.isNotEmpty()) Surface(
             shape = kudariShape(6.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),

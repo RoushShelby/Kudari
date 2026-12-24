@@ -3,7 +3,7 @@
 # The app's built-in updater reads these sections for its update pop-up, "What's new" and
 # Settings > About > Past updates.
 #
-# It lists every commit since the previous release tag (v1.0.*). For a commit that came from a
+# It lists every commit since the previous release tag (v1.5.400; Lite's tags have a suffix). For a commit that came from a
 # pull request (its subject ends in "(#N)") it reads the pull request too:
 #   - label "bug", "bugfix" or "fix", or a title starting with "Fix", "Fixes", "Fixed", "Bug" or
 #     "Hotfix" (or "fix:"): listed under Bug fixes. Everything else: New features.
@@ -29,7 +29,7 @@ notes_for="${NOTES_FOR:-app}"
 if [ "$notes_for" = "lite" ]; then
   range="${NOTES_RANGE:?NOTES_RANGE is needed for Lite notes}"
 else
-  prev="$(git describe --tags --abbrev=0 --match 'v1.0.*' HEAD^ 2>/dev/null || true)"
+  prev="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' HEAD^ 2>/dev/null || true)"
   if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD~1..HEAD"; fi
 fi
 echo "Release notes for $range" >&2

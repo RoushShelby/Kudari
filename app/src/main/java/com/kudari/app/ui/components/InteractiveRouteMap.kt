@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import android.app.Activity
 import android.content.Context
+import android.content.pm.PackageManager
 import android.content.ContextWrapper
 import android.view.WindowManager
 import android.graphics.Paint
@@ -49,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +66,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.painter.Painter
@@ -85,8 +88,12 @@ import androidx.compose.ui.unit.dp
 import com.kudari.app.data.GpsTelemetryManager
 import com.kudari.app.data.LiveMotionSmoother
 import com.kudari.app.data.MapTileCache
+import com.kudari.app.data.garage.MarkerPicture
+import com.kudari.app.data.garage.markerFacesRight
+import com.kudari.app.data.garage.rememberGarageMarker
 import com.kudari.app.model.CongestionLevel
 import com.kudari.app.model.DestinationSuggestion
+import com.kudari.app.model.AlertGroups
 import com.kudari.app.model.GeoPointData
 import com.kudari.app.data.LocalPlaceIndex
 import com.kudari.app.model.MapPlaces
@@ -117,6 +124,7 @@ import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.pow
@@ -143,7 +151,7 @@ private fun maxDisplayRefreshHz(context: Context): Int {
     return best.roundToInt().coerceAtLeast(60)
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
@@ -174,6 +182,9 @@ class MapCameraState(
     var centerLng by mutableDoubleStateOf(initialLng)
     var zoomLevel by mutableDoubleStateOf(initialZoom.coerceIn(MIN_ZOOM, MAX_ZOOM))
     var pixelScale by mutableDoubleStateOf(1.0)
+
+    /** Zoom the map followed the car at before it was moved off it; recentering goes back to it. */
+    internal var followZoom: Double = Double.NaN
 
     /** Map rotation in degrees clockwise from north (the compass direction at the top of the screen). */
     var bearingDeg by mutableDoubleStateOf(0.0)
@@ -256,6 +267,26 @@ internal fun recenterHeading(travelDeg: Double?, smoothedDeg: Double, fixBearing
     smoothedDeg.isFinite() && smoothedDeg != 0.0 -> ((smoothedDeg % 360.0) + 360.0) % 360.0
     fixBearing.isFinite() && fixBearing > 0f -> fixBearing.toDouble() % 360.0
     else -> null
+}
+
+/** Zoom used behind the car when the driver's own isn't known. */
+internal const val DEFAULT_FOLLOW_ZOOM = 16.6
+
+/** Further out than this the road ahead can't be read, so it is never kept as the driving view. */
+private const val MIN_FOLLOW_ZOOM = 13.0
+
+/**
+ * Zoom to go back to when the map picks the car up again, or null to leave the zoom alone. [saved]
+ * is the zoom from before the map left the car (NaN when there is none) and [current] the zoom now.
+ * [behindCar] always ends at a zoom to drive by, so a view of a whole route can't get stuck there.
+ */
+internal fun recenterZoom(saved: Double, current: Double, behindCar: Boolean): Double? {
+    val target = if (saved.isFinite()) saved else current
+    return when {
+        behindCar && target < MIN_FOLLOW_ZOOM -> DEFAULT_FOLLOW_ZOOM
+        saved.isFinite() -> saved
+        else -> null
+    }
 }
 
 /** Signed turn in degrees (-180..180] that takes [from] to [to] the short way round. */
@@ -408,6 +439,8 @@ fun InteractiveRouteMap(
     selectedDestination: DestinationSuggestion?,
     roadReports: List<RoadReport> = emptyList(),
     osmMarkers: List<OsmRoadMarker> = emptyList(),
+    /** Traffic lights and stop signs on the selected route. */
+    routeControls: List<com.kudari.app.navigation.RouteControl> = emptyList(),
     nearbyPois: List<MapPoiItem> = emptyList(),
     showPois: Boolean = true,
     hiddenPoiCategories: Set<PoiCategory> = emptySet(),
@@ -434,10 +467,9 @@ fun InteractiveRouteMap(
     val followGpsState = rememberUpdatedState(followGps)
     val onUserPanState = rememberUpdatedState(onUserPan)
     val onMapTouchState = rememberUpdatedState(onMapTouch)
-    // Zoom the map was following at when a gesture took it off the car; recenter goes back to it.
-    val followZoom = remember { mutableDoubleStateOf(Double.NaN) }
     val leaveFollow: () -> Unit = {
-        if (followGpsState.value) followZoom.doubleValue = cameraState.zoomLevel
+        // A zoom still being returned to is the one to keep, not the halfway point.
+        if (followGpsState.value && !cameraState.followZoom.isFinite()) cameraState.followZoom = cameraState.zoomLevel
         onUserPanState.value()
     }
     val onPoiTappedState = rememberUpdatedState(onPoiTapped)
@@ -503,7 +535,11 @@ fun InteractiveRouteMap(
     val motionSmoother = remember { LiveMotionSmoother() }
     val smoothedLocation = remember { mutableStateOf<GeoPointData?>(null) }
     // Phone compass, for the puck heading cone while parked or slow (spinning the phone turns it).
-    val compassHeading = rememberDeviceHeading { smoothedLocation.value?.let { it.lat to it.lng } }
+    // Not while driving: a phone in a mount beside the car's metal can read any direction, and at a
+    // light the cone then pointed back down the road. There it keeps the way the car was going.
+    val phoneHeading = rememberDeviceHeading { smoothedLocation.value?.let { it.lat to it.lng } }
+    val noHeading = remember { mutableStateOf<Float?>(null) }
+    val compassHeading = if (headingUpFollow) noHeading else phoneHeading
 
     LaunchedEffect(currentLocation) {
         if (currentLocation == null) {
@@ -522,7 +558,8 @@ fun InteractiveRouteMap(
     // Track active fling inertia job so any new touch (or a recenter) cancels inertia instantly
     var flingJob by remember { mutableStateOf<Job?>(null) }
 
-    LaunchedEffect(followGps, recenterNonce) {
+    // Runs again when the first GPS fix arrives, so a drive started without one still gets its view.
+    LaunchedEffect(followGps, recenterNonce, currentLocation != null) {
         if (followGps) {
             // A fling still coasting would drag the map off the car again.
             flingJob?.cancel()
@@ -539,14 +576,15 @@ fun InteractiveRouteMap(
         // stopped at a light: it uses the car's last direction of travel, not the parked phone's
         // GPS bearing. Works the same in 2D and 3D, since tilt comes from the view setting.
         val zoomFrom = cameraState.zoomLevel
-        val zoomTo = followZoom.doubleValue.takeIf { it.isFinite() }
-        followZoom.doubleValue = Double.NaN
+        val zoomTo = recenterZoom(cameraState.followZoom, zoomFrom, behindCar = headingUpState.value)
         val heading = if (headingUpState.value) {
             recenterHeading(motionSmoother.travelBearingDeg, motionSmoother.bearingDeg, target.bearing)
         } else {
             null
         }
         if (heading == null && zoomTo == null) return@LaunchedEffect
+        // Kept until the camera gets there: this can be cut short and has to finish next time.
+        if (zoomTo != null) cameraState.followZoom = zoomTo
         recenterTurning.value = heading != null
         try {
             val start = cameraState.bearingDeg
@@ -568,6 +606,7 @@ fun InteractiveRouteMap(
                 // Keep the car pinned while the camera turns, so the snap holds mid-animation.
                 motionSmoother.currentPoint()?.let { cameraState.snapTo(it.lat, it.lng) }
             }
+            cameraState.followZoom = Double.NaN
         } finally {
             recenterTurning.value = false
         }
@@ -676,6 +715,8 @@ fun InteractiveRouteMap(
             places = shownPois
         )
 
+        val junctionControls = remember(routeControls) { com.kudari.app.navigation.RouteControls.perJunction(routeControls) }
+
         // Layer 2: route lines and the driven trail, under the place pins so a line never cuts
         // through a name like "McDonald's".
         LiveMapOverlayCanvas(
@@ -696,6 +737,7 @@ fun InteractiveRouteMap(
             selectedDestination = selectedDestination,
             roadReports = roadReports,
             osmMarkers = osmMarkers,
+            routeControls = junctionControls,
             customStart = customStart,
             customFinish = customFinish,
             modifier = Modifier.fillMaxSize()
@@ -733,6 +775,7 @@ fun InteractiveRouteMap(
             selectedDestination = selectedDestination,
             roadReports = roadReports,
             osmMarkers = osmMarkers,
+            routeControls = junctionControls,
             customStart = customStart,
             customFinish = customFinish,
             modifier = Modifier.fillMaxSize()
@@ -1031,7 +1074,10 @@ private fun MapLibreBaseMap(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val threeDState = rememberUpdatedState(threeD)
+    // Raised buildings are the slowest part of the map. Old phones get them flat in the tilted view.
+    val oldGraphics = remember { !hasVulkan(context) }
+    val raisedBuildings = threeD && mapStyle.buildings3d && !oldGraphics
+    val raisedBuildingsState = rememberUpdatedState(raisedBuildings)
     var loadedStyleKey by remember { mutableStateOf<String?>(null) }
     var mapReady by remember { mutableStateOf(false) }
 
@@ -1121,7 +1167,7 @@ private fun MapLibreBaseMap(
         val map = bridge.map ?: return@LaunchedEffect
         if (loadedStyleKey == styleKey) return@LaunchedEffect
         loadedStyleKey = styleKey
-        val json = MapLibreStyleBuilder.build(mapStyle, isDarkTheme, threeDState.value, accent, surface)
+        val json = MapLibreStyleBuilder.build(mapStyle, isDarkTheme, raisedBuildingsState.value, accent, surface, oldGraphics)
         var builder = Style.Builder().fromJson(json)
         if (mapStyle == MapStyle.RALLY) {
             builder = builder
@@ -1129,14 +1175,14 @@ private fun MapLibreBaseMap(
                 .withImage(MapLibreStyleBuilder.IMAGE_RALLY_GRASS, RallyTextures.grass(isDarkTheme))
         }
         map.setStyle(builder) { style ->
-            applyBuildingMode(style, threeDState.value && mapStyle.buildings3d)
+            applyBuildingMode(style, raisedBuildingsState.value)
             bridge.styleVersion += 1
         }
     }
 
-    LaunchedEffect(mapReady, threeD) {
+    LaunchedEffect(mapReady, raisedBuildings) {
         val style = bridge.map?.style ?: return@LaunchedEffect
-        if (style.isFullyLoaded) applyBuildingMode(style, threeD && mapStyle.buildings3d)
+        if (style.isFullyLoaded) applyBuildingMode(style, raisedBuildings)
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)
@@ -1175,9 +1221,16 @@ private fun queryTilePois(bridge: MapLibreCameraBridge): List<MapPoiItem> {
     }
 }
 
-private fun applyBuildingMode(style: Style, threeD: Boolean) {
-    val flat = if (threeD) Property.NONE else Property.VISIBLE
-    val extruded = if (threeD) Property.VISIBLE else Property.NONE
+/** Phones without Vulkan are old ones: the map draws with OpenGL ES and raised buildings make it lag. */
+internal fun hasVulkan(context: Context): Boolean =
+    context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_1_0_3)
+
+/** The version MapLibre asks for before it draws with Vulkan instead of OpenGL ES. */
+private const val VULKAN_1_0_3 = 0x400003
+
+private fun applyBuildingMode(style: Style, raised: Boolean) {
+    val flat = if (raised) Property.NONE else Property.VISIBLE
+    val extruded = if (raised) Property.VISIBLE else Property.NONE
     MapLibreStyleBuilder.flatBuildingLayers.forEach { id ->
         style.getLayer(id)?.setProperties(PropertyFactory.visibility(flat))
     }
@@ -1319,6 +1372,7 @@ private fun LiveMapOverlayCanvas(
     selectedDestination: DestinationSuggestion?,
     roadReports: List<RoadReport>,
     osmMarkers: List<OsmRoadMarker>,
+    routeControls: List<com.kudari.app.navigation.RouteControl>,
     customStart: GeoPointData? = null,
     customFinish: GeoPointData? = null,
     modifier: Modifier = Modifier
@@ -1330,6 +1384,9 @@ private fun LiveMapOverlayCanvas(
     val dashPhaseState = remember { mutableFloatStateOf(0f) }
     // "Remove animations" in Android settings: the pulse and dashes stay still.
     val reduceMotion = rememberReduceMotion()
+    // The Garage car picked as the map marker, or null for the classic dot.
+    val garageMarkerState = rememberGarageMarker()
+    val markerFacing = remember { booleanArrayOf(false) }
     // Parked with no route on screen, nothing needs to move: the loop idles without touching
     // state, so the overlay stops redrawing until the car moves or a route appears.
     val hasRouteState = rememberUpdatedState(routeOptions.isNotEmpty())
@@ -1355,6 +1412,16 @@ private fun LiveMapOverlayCanvas(
     val reusableTrackPath = remember { Path() }
     val reusableConePath = remember { Path() }
     val reusableAlertPath = remember { Path() }
+    // Regrouped only when the zoom crosses a half level, not on every frame of a pinch.
+    val alertZoom = remember(cameraState) { derivedStateOf { floor(cameraState.zoomLevel * 2.0) / 2.0 } }
+    val alertGroups = remember(osmMarkers) { derivedStateOf { AlertGroups.of(osmMarkers, alertZoom.value) } }
+    val alertCountPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        }
+    }
     val alertPainters: Map<RoadReportType, Painter> =
         RoadReportType.entries.associateWith { rememberVectorPainter(it.icon) }
 
@@ -1511,6 +1578,20 @@ private fun LiveMapOverlayCanvas(
         }
         if (part == OverlayPart.LINES) return@Canvas
 
+        // 2b. Traffic lights and stop signs on the route. Zoomed out, ones that would overlap are left
+        // out, so a long city route still shows its line.
+        val controlHalf = routeControlHalfDp(cameraState.zoomLevel).dp.toPx()
+        var lastControl: Offset? = null
+        routeControls.forEach { control ->
+            if (!inFront(control.lat, control.lng)) return@forEach
+            val off = toScreenOffset(control.lat, control.lng)
+            if (off.x !in -40f..(w + 40f) || off.y !in -40f..(h + 40f)) return@forEach
+            val last = lastControl
+            if (last != null && (off - last).getDistance() < controlHalf * 2.6f) return@forEach
+            lastControl = off
+            drawRouteControl(control.type, off, controlHalf, reusableAlertPath)
+        }
+
         // 3. Road alerts (driver reports + mapped speed cameras etc.): a colored badge with a white
         // icon on a small pointer whose tip sits on the spot. Driver reports also get a soft
         // pulsing halo so fresh alerts catch the eye.
@@ -1575,11 +1656,40 @@ private fun LiveMapOverlayCanvas(
             }
         }
 
-        osmMarkers.forEach { marker ->
+        /** A round marker with the number of alerts in it. */
+        fun drawAlertCount(at: Offset, count: Int, color: Color, radius: Float) {
+            drawCircle(Color.Black.copy(alpha = 0.28f), radius + 1.5.dp.toPx(), Offset(at.x, at.y + 1.5.dp.toPx()))
+            drawCircle(Color.White, radius + 1.5.dp.toPx(), at)
+            drawCircle(color, radius, at)
+            alertCountPaint.textSize = radius * 1.25f
+            drawContext.canvas.nativeCanvas.drawText(
+                if (count > 99) "99" else count.toString(),
+                at.x,
+                at.y - (alertCountPaint.ascent() + alertCountPaint.descent()) / 2f,
+                alertCountPaint
+            )
+        }
+
+        val dotsOnly = alertZoom.value < AlertGroups.DOT_ZOOM
+        alertGroups.value.forEach { group ->
+            val marker = group.lead
             if (!inFront(marker.lat, marker.lng)) return@forEach
             val off = toScreenOffset(marker.lat, marker.lng)
-            if (off.x in -40f..(size.width + 40f) && off.y in -10f..(size.height + 60f)) {
-                drawAlertBadge(off, marker.type, live = false, scale = 0.8f)
+            if (off.x !in -40f..(size.width + 40f) || off.y !in -10f..(size.height + 60f)) return@forEach
+            when {
+                group.serious -> {
+                    drawAlertBadge(off, marker.type, live = false, scale = 0.8f)
+                    if (group.count > 1) {
+                        val corner = Offset(off.x + 11.dp.toPx(), off.y - 26.dp.toPx())
+                        drawAlertCount(corner, group.count, Color(0xFF1B1D22), 7.dp.toPx())
+                    }
+                }
+                group.count > 1 -> drawAlertCount(off, group.count, marker.type.color, 10.dp.toPx())
+                dotsOnly -> {
+                    drawCircle(Color.White, 5.5.dp.toPx(), off)
+                    drawCircle(marker.type.color, 4.dp.toPx(), off)
+                }
+                else -> drawAlertBadge(off, marker.type, live = false, scale = 0.8f)
             }
         }
 
@@ -1674,16 +1784,49 @@ private fun LiveMapOverlayCanvas(
             reusableConePath.close()
             drawPath(path = reusableConePath, color = ElectricCyan.copy(alpha = 0.28f))
 
-            drawCircle(
-                color = InkPrimary.copy(alpha = 0.2f),
-                radius = 12.dp.toPx(),
-                center = Offset(gpsOff.x, gpsOff.y + 1.5.dp.toPx())
-            )
-            drawCircle(color = Color.White, radius = 10.dp.toPx(), center = gpsOff)
-            drawCircle(color = ElectricCyan, radius = 6.5.dp.toPx(), center = gpsOff)
+            val garageMarker = garageMarkerState.value
+            if (garageMarker != null) {
+                drawGarageMarker(garageMarker, gpsOff, heading - mapBearing, markerFacing)
+            } else {
+                drawCircle(
+                    color = InkPrimary.copy(alpha = 0.2f),
+                    radius = 12.dp.toPx(),
+                    center = Offset(gpsOff.x, gpsOff.y + 1.5.dp.toPx())
+                )
+                drawCircle(color = Color.White, radius = 10.dp.toPx(), center = gpsOff)
+                drawCircle(color = ElectricCyan, radius = 6.5.dp.toPx(), center = gpsOff)
+            }
         }
     }
 }
+
+/**
+ * The Garage car drawn upright at the driver's position, mirrored to face the way it is moving
+ * on screen. A photo is drawn as it is. The heading cone under it still shows the exact direction.
+ */
+private fun DrawScope.drawGarageMarker(
+    marker: MarkerPicture,
+    center: Offset,
+    screenHeadingDeg: Double,
+    facing: BooleanArray
+) {
+    facing[0] = markerFacesRight(screenHeadingDeg, facing[0])
+    val side = GARAGE_MARKER_DP.dp.toPx()
+    val half = side / 2f
+    val dstOffset = androidx.compose.ui.unit.IntOffset((center.x - half).roundToInt(), (center.y - half).roundToInt())
+    val dstSize = androidx.compose.ui.unit.IntSize(side.roundToInt(), side.roundToInt())
+    scale(scaleX = if (facing[0] && !marker.isPhoto) -1f else 1f, scaleY = 1f, pivot = center) {
+        drawImage(
+            image = marker.image,
+            dstOffset = dstOffset,
+            dstSize = dstSize,
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
+        )
+    }
+}
+
+/** Width of the Garage car marker on the map. */
+private const val GARAGE_MARKER_DP = 52f
 
 private fun DrawScope.drawPoiOverlayPass(
     nc: android.graphics.Canvas,

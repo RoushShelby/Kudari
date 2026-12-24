@@ -481,7 +481,7 @@ fun RouteLineCustomizationSection(
 }
 
 /**
- * Speed limit alert override, opened by tapping the speed limit sign on the map.
+ * Speed limit alert override, opened by holding the speed limit sign on the map.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

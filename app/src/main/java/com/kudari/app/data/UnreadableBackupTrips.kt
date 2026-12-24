@@ -39,7 +39,13 @@ class UnreadableBackupTrips(private val dir: File) {
         }
         val arr = JSONArray()
         trips.forEach { arr.put(it) }
-        f.writeText(arr.toString())
+        // Written aside first, so a full phone or a crash never leaves half a file.
+        val tmp = File(dir, "$FILE_NAME.tmp")
+        tmp.writeText(arr.toString())
+        if (!tmp.renameTo(f)) {
+            tmp.delete()
+            throw java.io.IOException("Could not keep drives from the backup")
+        }
     }
 
     companion object {

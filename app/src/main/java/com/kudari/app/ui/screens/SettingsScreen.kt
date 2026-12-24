@@ -231,19 +231,23 @@ fun SettingsScreen(
     var openPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     BackHandler(enabled = openPage != null) { openPage = null }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding(),
         contentAlignment = Alignment.TopCenter
     ) {
+        val uprightPhone = maxHeight > maxWidth && maxWidth < 480.dp
+        // On a short phone held upright, the menu closes up so all of it shows without scrolling.
+        val compact = openPage == null && uprightPhone && maxHeight < COMPACT_MENU_BELOW
+        val gap = if (compact) 8.dp else 14.dp
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 640.dp)
                 .testTag("settings_list"),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = gap),
+            verticalArrangement = Arrangement.spacedBy(gap)
         ) {
             val page = openPage
             if (page == null) {
@@ -298,11 +302,10 @@ fun SettingsScreen(
                                 SettingsPage.FUN -> p.blurb
                             }
                         },
-                        onOpen = { openPage = it }
+                        onOpen = { openPage = it },
+                        compact = compact
                     )
                 }
-                // Up front on the main Settings page, not tucked away: how the app is made.
-                item { HowKudariIsMadeCard() }
                 item {
                     Text(
                         text = "MORE",
@@ -315,7 +318,8 @@ fun SettingsScreen(
                     SettingsMenu(
                         pages = listOf(SettingsPage.FUN),
                         summaryFor = { it.blurb },
-                        onOpen = { openPage = it }
+                        onOpen = { openPage = it },
+                        compact = compact
                     )
                 }
             } else {
@@ -390,19 +394,19 @@ fun SettingsScreen(
                     SettingsPage.ABOUT -> {
                         item {
                             androidx.compose.material3.OutlinedButton(
-                                onClick = { com.kudari.app.ui.components.QuickTour.requestReplay() },
+                                onClick = { com.kudari.app.ui.tutorial.Tutorial.open() },
                                 shape = kudariShape(10.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("replay_quick_tour_button")
-                            ) { Text("Replay quick tour") }
+                                    .testTag("open_tutorial_button")
+                            ) { Text("Tutorial") }
                         }
-                        item { HowKudariIsMadeCard() }
                         item { SafetyPrivacyCreditsCard() }
                         item { DeleteAllDataCard() }
                         item { AppVersionCard() }
                         item { AppUpdateCard() }
                         item { PastUpdatesCard() }
+                        item { HowKudariIsMadeCard() }
                     }
                     SettingsPage.FUN -> {
                         item {
@@ -422,7 +426,9 @@ fun SettingsScreen(
                     }
                 }
             }
-            item { Spacer(modifier = Modifier.navigationBarsPadding().height(8.dp)) }
+            // Sideways the tabs are on the left, so the end of the list has to clear the phone's own
+            // buttons. Upright, the tab bar under the list already does.
+            if (!uprightPhone) item { Spacer(modifier = Modifier.navigationBarsPadding().height(8.dp)) }
         }
     }
 
@@ -617,11 +623,14 @@ private fun DrivingTelemetryCard(
             SettingsToggleRow(
                 icon = Icons.Rounded.AutoMode,
                 title = "Auto start and stop drives",
-                description = "Start recording once you're clearly driving, and save after 5 minutes parked",
+                description = "Start recording once you're clearly driving, or as soon as you set off with a destination picked, and save after 5 minutes parked",
                 checked = driveSettings.autoDriveDetection,
                 onCheckedChange = { drivePrefs.setAutoDriveDetection(it) },
                 testTag = "settings_auto_drive_switch"
             )
+
+            // Starting with the app closed relies on auto stop to end the drive once parked.
+            if (driveSettings.autoDriveDetection) com.kudari.app.ui.components.CarStartSettingsSection()
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -1892,15 +1901,19 @@ internal enum class SettingsPage(val title: String, val blurb: String, val icon:
     DRIVING("Driving", "Speed display, units, alerts and tolls", Icons.Rounded.Speed, "settings_menu_driving"),
     APPEARANCE("Appearance", "Light or dark, map style, UI style and colors", Icons.Rounded.Palette, "settings_menu_appearance"),
     BACKUP("Backup & Account", "Google sign-in and Drive backup", Icons.Rounded.CloudDone, "settings_menu_backup"),
-    ABOUT("About & Updates", "Safety, privacy, map credits and version", Icons.Rounded.Info, "settings_menu_about"),
+    ABOUT("About & Updates", "Tutorial, safety, privacy and version", Icons.Rounded.Info, "settings_menu_about"),
     FUN("Fun Settings", "Route line and stage timing", Icons.Rounded.SportsScore, "settings_menu_fun")
 }
+
+/** The menu is about 625 dp tall at its normal spacing, and about 535 dp closed up. */
+private val COMPACT_MENU_BELOW = 630.dp
 
 @Composable
 private fun SettingsMenu(
     pages: List<SettingsPage>,
     summaryFor: (SettingsPage) -> String,
-    onOpen: (SettingsPage) -> Unit
+    onOpen: (SettingsPage) -> Unit,
+    compact: Boolean = false
 ) {
     Surface(
         shape = kudariShape(12.dp),
@@ -1915,7 +1928,7 @@ private fun SettingsMenu(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onOpen(page) }
-                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                        .padding(horizontal = 14.dp, vertical = if (compact) 9.dp else 14.dp)
                         .testTag(page.testTag),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)

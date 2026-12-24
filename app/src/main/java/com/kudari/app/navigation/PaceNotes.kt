@@ -27,7 +27,18 @@ data class RouteManeuver(
     /** Highway exit number from the road signs ("261"), when OSRM has one. */
     val exitNumber: String? = null,
     /** Where the ramp or fork leads, from the road signs ("I 35 North: Georgetown"). */
-    val destinations: String? = null
+    val destinations: String? = null,
+    /** Side roads and entrances passed shortly before this maneuver. */
+    val otherTurns: List<OtherTurn> = emptyList(),
+    /** True when the road keeps its name or route number through this maneuver. */
+    val sameRoad: Boolean = false,
+    /** True when the road before this maneuver is a freeway. */
+    val fromFreeway: Boolean = false,
+    /**
+     * How far the route itself turns here in degrees, negative for left, measured between a little
+     * before and a little after the maneuver. Null when the route's shape isn't known.
+     */
+    val routeAngleDeg: Int? = null
 )
 
 enum class PaceDirection { LEFT, RIGHT, STRAIGHT }
@@ -56,8 +67,10 @@ enum class PaceNoteGrade(val label: String) {
     val colorArgb: Long
         get() = when (this) {
             SIX, FIVE, STRAIGHT -> 0xFF22E06B
-            // Keeps and exits are lane choices, not corners: their own colour and a diagonal arrow.
-            KEEP, EXIT -> 0xFFB48CFF
+            // Keeps and exits are lane choices, not corners. Each has its own colour and sign, so
+            // staying on the road is never mistaken for leaving it.
+            KEEP -> 0xFF60A5FA
+            EXIT -> 0xFFB48CFF
             FOUR -> 0xFFC6E01F
             THREE -> 0xFFFFC21A
             SQUARE, TWO -> 0xFFFF7A1A
@@ -148,8 +161,20 @@ data class PaceNoteGuidance(
     /** A second corner close behind the first ("6 Left into Sq Right"). */
     val intoNote: PaceNote? = null,
     val remainingMeters: Double = 0.0,
-    val offRoute: Boolean = false
-)
+    val offRoute: Boolean = false,
+    /** The traffic light or stop sign the turn is made at, when the map has one there. */
+    val control: RoadControlType? = null,
+    /** False while the car still has to pass another light (or stop sign) before that one. */
+    val controlIsNext: Boolean = true,
+    /** How far before the corner there are other places to turn the same way, nearest to it first. */
+    val otherTurnsBeforeMeters: List<Double> = emptyList(),
+    /** True when the car stays on the road it is already on ("to stay on", not "onto"). */
+    val sameRoad: Boolean = false
+) {
+    /** The words between the call and the road's name. */
+    val ontoWords: String
+        get() = if (sameRoad && note.grade != PaceNoteGrade.HAIRPIN && note.grade != PaceNoteGrade.FINISH) "to stay on" else "onto"
+}
 
 object PaceNoteGrader {
 
@@ -180,6 +205,32 @@ object PaceNoteGrader {
         // bend (or a keep) and "slight right" is never called as a square.
         val absAngle = adjustedAngleForModifier(abs(angle), modifier)
 
+        if (modifierDir != null && maneuver.type in LANE_CHOICE_TYPES) {
+            // "Sharp" is sometimes said of a mere split, where the first few meters of a lane point
+            // oddly. There the turn has to show in the junction and in the route's own shape too.
+            val shown = if (modifier.startsWith("sharp")) {
+                minOf(abs(angle), maneuver.routeAngleDeg?.let { abs(it) } ?: 180)
+            } else if (modifier.startsWith("slight")) {
+                abs(angle)
+            } else {
+                // A turn lane can leave the junction gently and still lead round a full corner.
+                maxOf(abs(angle), maneuver.routeAngleDeg?.let { abs(it) } ?: 0)
+            }
+            if (maneuver.sameRoad) {
+                if (shown < REAL_TURN_DEG) {
+                    // Following the road you are on is never a turn: a lane choice at most.
+                    val gentleBend = maneuver.type in BEND_TYPES && modifier.startsWith("slight") && shown < 30
+                    return if (gentleBend) null else PaceNote(PaceNoteGrade.KEEP, direction, angle)
+                }
+                // The road itself turns at the junction. Call the turn it makes, not a sharper one.
+                val turn = if (modifier.startsWith("sharp")) shown else absAngle
+                return PaceNote(gradeForAngle(turn, atJunction = maneuver.type !in BEND_TYPES, modifier = modifier), direction, angle)
+            }
+            if (maneuver.type == "fork" && modifier.startsWith("sharp") && shown < REAL_TURN_DEG) {
+                return PaceNote(PaceNoteGrade.KEEP, direction, angle)
+            }
+        }
+
         return when (maneuver.type) {
             "depart" -> null
             "arrive" -> PaceNote(
@@ -195,7 +246,11 @@ object PaceNoteGrader {
                 }
             "off ramp" ->
                 // Leaving the highway: "Take the exit on the right", unless OSRM says it is a real turn.
-                if (absAngle < 35 && !isRealTurnModifier(modifier)) {
+                if (absAngle < 35 && direction == PaceDirection.LEFT && !maneuver.fromFreeway && maneuver.exitNumber == null) {
+                    // A left turn lane at an interchange on an ordinary road. "Take the exit" means
+                    // leaving a freeway, so there it only confused.
+                    PaceNote(PaceNoteGrade.KEEP, direction, angle)
+                } else if (absAngle < 35 && !isRealTurnModifier(modifier)) {
                     PaceNote(
                         PaceNoteGrade.EXIT,
                         if (direction == PaceDirection.STRAIGHT) PaceDirection.RIGHT else direction,
@@ -224,6 +279,11 @@ object PaceNoteGrader {
             }
         }
     }
+
+    /** Less than this and staying on the same road is a lane choice, not a turn. */
+    private const val REAL_TURN_DEG = 45
+    private val BEND_TYPES = setOf("new name", "continue", "notification")
+    private val LANE_CHOICE_TYPES = BEND_TYPES + setOf("turn", "end of road", "fork", "on ramp", "merge")
 
     /** "left", "right", "sharp left", "sharp right", "uturn": the driver really turns, not just bears. */
     private fun isRealTurnModifier(modifier: String): Boolean =
@@ -277,13 +337,15 @@ class RouteProgressTracker(
      * Rally stage mode: also call every corner found in the road's shape ([StageCorners]), not only
      * the router's junction turns.
      */
-    stageCorners: Boolean = false
+    private val stageCorners: Boolean = false
 ) {
     private val cumulative = DoubleArray(routePoints.size)
     val totalMeters: Double
     private var lastIndex = 0
+    private var lastAlong: Double? = null
     private val gradedNotes: List<Pair<RouteManeuver, PaceNote>> = run {
-        val router = maneuvers.mapNotNull { m -> PaceNoteGrader.grade(m)?.let { m to it } }
+        // The router's distances are placed on the line itself, so the countdown ends at the turn.
+        val router = snappedToRoute(routePoints, maneuvers).mapNotNull { m -> PaceNoteGrader.grade(m)?.let { m to it } }
         if (!stageCorners) {
             router
         } else {
@@ -306,24 +368,84 @@ class RouteProgressTracker(
         totalMeters = acc
     }
 
-    data class Match(val alongMeters: Double, val offsetMeters: Double, val segmentIndex: Int)
+    /** Lights and stop signs on this route; they arrive a moment after the route itself. */
+    var controls: List<RouteControl> = emptyList()
+        set(value) {
+            field = value
+            junctionControls = RouteControls.perJunction(value)
+            turnControls = gradedNotes.map { (maneuver, note) ->
+                if (value.isEmpty() || note.grade !in TURN_GRADES) return@map null
+                val at = alongAt(maneuver) ?: return@map null
+                RouteControls.atTurn(value, at)?.let { it to at }
+            }
+        }
+    private var junctionControls: List<RouteControl> = emptyList()
+    /** For each graded note, the control its turn is made at and how far along the route that is. */
+    private var turnControls: List<Pair<RoadControlType, Double>?> = emptyList()
 
-    fun match(lat: Double, lng: Double): Match? {
+    /** Where a turn sits on this polyline; the router's own distances drift a little on long routes. */
+    private fun alongAt(maneuver: RouteManeuver): Double? {
+        val expected = maneuver.distanceFromStartMeters
+        val slack = 60.0 + expected * 0.02
+        return cumulative.indices
+            .filter { abs(cumulative[it] - expected) <= slack }
+            .map { cumulative[it] to GpsTelemetryManager.haversineMeters(routePoints[it].lat, routePoints[it].lng, maneuver.lat, maneuver.lng) }
+            .minByOrNull { it.second }
+            ?.takeIf { it.second <= 30.0 }
+            ?.first
+    }
+
+    data class Match(
+        val alongMeters: Double,
+        val offsetMeters: Double,
+        val segmentIndex: Int,
+        /** Which way the route runs here, in degrees. */
+        val routeBearingDeg: Double = 0.0
+    )
+
+    /**
+     * True when the car at [point] has clearly left the route: far from it, or some way from it and
+     * driving in another direction, as right after turning off it, or on it but going back the
+     * way it came.
+     */
+    fun hasLeft(match: Match, point: GeoPointData, accuracyMeters: Float): Boolean {
+        val farMeters = maxOf(45.0, accuracyMeters * 1.5 + 15.0)
+        if (match.offsetMeters > farMeters) return point.speedMph >= 4.0
+        if (point.speedMph < 8.0 || point.bearing <= 0f) return false
+        val turn = degreesApart(point.bearing.toDouble(), match.routeBearingDeg)
+        if (point.speedMph >= WRONG_WAY_MPH && turn > WRONG_WAY_DEGREES) return true
+        return match.offsetMeters > maxOf(15.0, accuracyMeters.toDouble()) && turn > 60.0
+    }
+
+    /**
+     * Where on the route the car at [point] is. A route can pass the same place twice, such as out
+     * and back on one road or on both sides of a divided one, so of the pieces nearby the one that
+     * runs the car's way and carries on from the last match wins.
+     */
+    fun match(point: GeoPointData): Match? =
+        match(point.lat, point.lng, point.bearing.toDouble().takeIf { point.speedMph >= HEADING_MIN_MPH && it > 0.0 })
+
+    fun match(lat: Double, lng: Double, headingDeg: Double? = null): Match? {
         if (routePoints.size < 2) return null
         val window = 400
-        var best = locateBest(lat, lng, (lastIndex - 40).coerceAtLeast(0), (lastIndex + window).coerceAtMost(routePoints.lastIndex))
+        var best = locateBest(lat, lng, headingDeg, (lastIndex - 40).coerceAtLeast(0), (lastIndex + window).coerceAtMost(routePoints.lastIndex))
         if (best == null || best.offsetMeters > 60.0) {
             // Lost the local window (GPS jump, reroute, tunnel): search the whole route.
-            val global = locateBest(lat, lng, 0, routePoints.lastIndex)
+            val global = locateBest(lat, lng, headingDeg, 0, routePoints.lastIndex)
             if (global != null && (best == null || global.offsetMeters < best.offsetMeters)) best = global
         }
-        if (best != null) lastIndex = best.segmentIndex
+        if (best != null) {
+            lastIndex = best.segmentIndex
+            lastAlong = best.alongMeters
+        }
         return best
     }
 
-    private fun locateBest(lat: Double, lng: Double, from: Int, to: Int): Match? {
+    private fun locateBest(lat: Double, lng: Double, headingDeg: Double?, from: Int, to: Int): Match? {
         val mPerLat = 111_320.0
         val mPerLng = (111_320.0 * cos(Math.toRadians(lat))).coerceAtLeast(1.0)
+        val last = lastAlong
+        var bestCost = Double.MAX_VALUE
         var bestDist = Double.MAX_VALUE
         var bestAlong = 0.0
         var bestIdx = -1
@@ -339,13 +461,25 @@ class RouteProgressTracker(
             val lenSq = dx * dx + dy * dy
             val t = if (lenSq > 1e-6) ((-ax * dx - ay * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
             val d = hypot(ax + t * dx, ay + t * dy)
-            if (d < bestDist) {
+            if (d >= bestCost) continue
+            val along = cumulative[i] + t * (cumulative[i + 1] - cumulative[i])
+            var cost = d
+            if (headingDeg != null && lenSq > 1e-6 &&
+                degreesApart(headingDeg, Math.toDegrees(kotlin.math.atan2(dx, dy))) > OPPOSITE_DEGREES
+            ) cost += OPPOSITE_COST_METERS
+            if (last != null && abs(along - last) > FAR_ALONG_METERS) cost += FAR_ALONG_COST_METERS
+            if (cost < bestCost) {
+                bestCost = cost
                 bestDist = d
                 bestIdx = i
-                bestAlong = cumulative[i] + t * (cumulative[i + 1] - cumulative[i])
+                bestAlong = along
             }
         }
-        return if (bestIdx >= 0) Match(bestAlong, bestDist, bestIdx) else null
+        if (bestIdx < 0) return null
+        val a = routePoints[bestIdx]
+        val b = routePoints[bestIdx + 1]
+        val bearing = Math.toDegrees(kotlin.math.atan2((b.lng - a.lng) * mPerLng, (b.lat - a.lat) * mPerLat))
+        return Match(bestAlong, bestDist, bestIdx, (bearing + 360.0) % 360.0)
     }
 
     fun guidanceAt(alongMeters: Double, offRoute: Boolean): PaceNoteGuidance? {
@@ -355,9 +489,14 @@ class RouteProgressTracker(
         val (maneuver, note) = gradedNotes[idx]
         val dist = (maneuver.distanceFromStartMeters - alongMeters).coerceAtLeast(0.0)
         val into = gradedNotes.getOrNull(idx + 1)?.takeIf {
-            it.first.distanceFromStartMeters - maneuver.distanceFromStartMeters <= 120.0 &&
+            it.first.distanceFromStartMeters - maneuver.distanceFromStartMeters <= (if (stageCorners) 120.0 else 200.0) &&
                 it.second.grade != PaceNoteGrade.STRAIGHT
         }?.second
+        val turnControl = turnControls.getOrNull(idx)
+        val controlIsNext = turnControl == null || junctionControls.none {
+            it.type == turnControl.first && it.alongMeters > alongMeters + 5.0 &&
+                it.alongMeters < turnControl.second - RouteControls.reachBefore(it.type)
+        }
         return PaceNoteGuidance(
             note = note,
             distanceToTurnMeters = dist,
@@ -365,7 +504,13 @@ class RouteProgressTracker(
             destinations = maneuver.destinations,
             intoNote = into,
             remainingMeters = (totalMeters - alongMeters).coerceAtLeast(0.0),
-            offRoute = offRoute
+            offRoute = offRoute,
+            control = turnControl?.first,
+            controlIsNext = controlIsNext,
+            otherTurnsBeforeMeters = if (note.grade !in TURN_GRADES) emptyList() else {
+                maneuver.otherTurns.filter { it.direction == note.direction }.map { it.beforeMeters }.sorted()
+            },
+            sameRoad = maneuver.sameRoad
         )
     }
 
@@ -380,6 +525,57 @@ class RouteProgressTracker(
         val a = routePoints[i]
         val b = routePoints[i + 1]
         return GeoPointData(lat = a.lat + (b.lat - a.lat) * t, lng = a.lng + (b.lng - a.lng) * t)
+    }
+
+    companion object {
+        /** Slower than this the GPS direction is noise. */
+        private const val HEADING_MIN_MPH = 8.0
+        /** Pieces of the route running more than this away from the car's direction go the other way... */
+        private const val OPPOSITE_DEGREES = 120.0
+        /** ...and only count when nothing running the car's way is about this much further off. */
+        private const val OPPOSITE_COST_METERS = 30.0
+        /** The car can't have moved this far along the route since the last fix a second ago... */
+        private const val FAR_ALONG_METERS = 300.0
+        /** ...so such a piece has to be clearly closer. */
+        private const val FAR_ALONG_COST_METERS = 15.0
+        /** On the route but driving back along it, after a U-turn. */
+        private const val WRONG_WAY_MPH = 15.0
+        private const val WRONG_WAY_DEGREES = 150.0
+
+        private fun degreesApart(a: Double, b: Double): Double = abs(((a - b) % 360.0 + 540.0) % 360.0 - 180.0)
+
+        /**
+         * [maneuvers] with their distances measured along [points]. Routers measure a little
+         * differently, and over a long route that adds up to a turn that is called late or stays up
+         * after it is made. One that isn't found on the line keeps the router's distance.
+         */
+        fun snappedToRoute(points: List<GeoPointData>, maneuvers: List<RouteManeuver>): List<RouteManeuver> {
+            if (points.size < 2 || maneuvers.isEmpty()) return maneuvers
+            val along = DoubleArray(points.size)
+            for (i in 1 until points.size) {
+                along[i] = along[i - 1] + GpsTelemetryManager.haversineMeters(points[i - 1].lat, points[i - 1].lng, points[i].lat, points[i].lng)
+            }
+            return maneuvers.map { m ->
+                val slack = 60.0 + m.distanceFromStartMeters * 0.02
+                var best = -1
+                var bestOff = 15.0
+                for (i in points.indices) {
+                    if (abs(along[i] - m.distanceFromStartMeters) > slack) continue
+                    val off = GpsTelemetryManager.haversineMeters(points[i].lat, points[i].lng, m.lat, m.lng)
+                    if (off < bestOff) {
+                        bestOff = off
+                        best = i
+                    }
+                }
+                if (best < 0) m else m.copy(distanceFromStartMeters = along[best])
+            }
+        }
+
+        /** Real corners, where "at the light" helps: not lane choices, exits, roundabouts or the finish. */
+        private val TURN_GRADES = setOf(
+            PaceNoteGrade.SIX, PaceNoteGrade.FIVE, PaceNoteGrade.FOUR, PaceNoteGrade.THREE, PaceNoteGrade.TWO,
+            PaceNoteGrade.ONE, PaceNoteGrade.SQUARE, PaceNoteGrade.HAIRPIN
+        )
     }
 }
 
@@ -397,12 +593,17 @@ fun formatStageTime(ms: Long): String {
  * the Android Auto surface so both draw the same sign.
  */
 object PaceSignGeometry {
+    /** Grey for the branch of a split that isn't taken. */
+    const val OTHER_BRANCH_ARGB = 0xFF71717A
+
     data class Shape(
         val arrow: List<Pair<Float, Float>>,
         val headLeft: Pair<Float, Float>?,
         val headTip: Pair<Float, Float>?,
         val headRight: Pair<Float, Float>?,
-        val roundaboutCircle: Triple<Float, Float, Float>? = null
+        val roundaboutCircle: Triple<Float, Float, Float>? = null,
+        /** The branch not taken, drawn dimmed behind the arrow. */
+        val otherBranch: List<Pair<Float, Float>> = emptyList()
     )
 
     fun shapeFor(note: PaceNote): Shape {
@@ -414,8 +615,10 @@ object PaceSignGeometry {
         return when (note.grade) {
             PaceNoteGrade.START, PaceNoteGrade.FINISH -> Shape(emptyList(), null, null, null)
             PaceNoteGrade.STRAIGHT -> build(0.5f, 0.86f, 0.66f, 0f, 0f, 0f)
-            // Lane choice: one straight diagonal arrow, like the ↗ / ↖ on a road sign.
-            PaceNoteGrade.KEEP, PaceNoteGrade.EXIT ->
+            // The road splits in two and the arrow follows one side, still pointing ahead.
+            PaceNoteGrade.KEEP -> keepShape(if (dir == 0f) 1f else dir)
+            // Leaving the road: one straight diagonal arrow, like the ↗ / ↖ on an exit sign.
+            PaceNoteGrade.EXIT ->
                 build(0.5f - dir * 0.2f, 0.78f, 0.56f, 0f, 0f, 0f, initialHeading = dir * 45f)
             PaceNoteGrade.HAIRPIN -> build(0.5f - dir * 0.15f, 0.86f, 0.32f, dir * 180f, 0.47f, 0.12f)
             PaceNoteGrade.SQUARE -> build(0.5f - dir * 0.16f, 0.86f, 0.42f, dir * 90f, 0.02f, 0.30f)
@@ -452,6 +655,28 @@ object PaceSignGeometry {
                 build(0.5f - dir * shift, 0.86f, 0.30f, dir * theta, 0.24f, 0.12f)
             }
         }
+    }
+
+    private fun keepShape(dir: Float): Shape {
+        fun branch(side: Float, topY: Float): List<Pair<Float, Float>> {
+            val spread = 0.21f
+            // An S-bend from the stem out to the lane, then straight ahead.
+            val bend = (0..8).map { k ->
+                val t = k / 8f
+                val ease = t * t * (3f - 2f * t)
+                (0.5f + side * spread * ease) to (0.66f - 0.26f * t)
+            }
+            return bend + ((0.5f + side * spread) to topY)
+        }
+        val arrow = listOf(0.5f to 0.86f) + branch(dir, 0.17f)
+        val (x, y) = arrow.last()
+        return Shape(
+            arrow = arrow,
+            headLeft = (x - 0.10f) to (y + 0.11f),
+            headTip = x to y,
+            headRight = (x + 0.10f) to (y + 0.11f),
+            otherBranch = branch(-dir, 0.24f)
+        )
     }
 
     private fun build(

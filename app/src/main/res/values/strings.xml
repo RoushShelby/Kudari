@@ -3,6 +3,8 @@
     <string name="nav_drive">Live Drive</string>
     <string name="nav_traffic">Traffic</string>
     <string name="nav_stats">Trip Stats</string>
+    <string name="nav_garage">Garage</string>
+    <string name="share_to_garage">Add to Kudari Garage</string>
     <string name="nav_settings">Settings</string>
     <string name="settings_title">Settings</string>
     <string name="settings_theme_section">Theme</string>
@@ -22,6 +24,9 @@
     <string name="gps_permission_title">Real-Time GPS Required</string>
     <string name="gps_permission_body">Grant precise location access to plot your live route, measure speed &amp; acceleration, detect speed limit violations, and compute live traffic routes.</string>
     <string name="gps_permission_grant">Enable Live GPS</string>
+    <string name="location_off_title">Location is off</string>
+    <string name="location_off_body">Turn on location on your phone so Kudari can show where you are.</string>
+    <string name="location_off_open">Open location settings</string>
     <string name="action_start_drive">Start Drive</string>
     <string name="action_stop_save">Stop &amp; Save</string>
     <string name="action_pause_drive">Pause</string>
@@ -34,7 +39,7 @@
     <string name="empty_trips_subtitle">Start a live GPS drive on the map tab, then tap Stop &amp; Save to inspect total distance, elapsed time, max speed, and speeding graphs here.</string>
     <string name="cd_driver_banner">Driver cockpit emblem</string>
     <string name="how_made_title">How Kudari is made</string>
-    <string name="how_made_body">Kudari is designed by me, with ideas from family and friends. The code is written with AI (Claude), because I don\'t have the time to learn to build all of this myself. That\'s why this version of Kudari is free. Map and road data come from OpenStreetMap contributors.</string>
+    <string name="how_made_body">Kudari is designed by RoushShelby, with ideas from family and friends. The code is written with AI (Claude), because RoushShelby doesn\'t have the time to learn to build all of it. That\'s why this version of Kudari is free. Map and road data come from OpenStreetMap contributors.</string>
     <string name="cd_racetrack_banner">Rally car powersliding through a floodlit dusk hairpin with orange and crimson light trails</string>
     <string name="cd_recenter_gps">Recenter map on live GPS position</string>
     <string name="cd_customize_layers">Customize map style and route line</string>
@@ -61,6 +66,10 @@
     <string name="avatar_option_use_rally_wheel">Use Default Rally Wheel</string>
     <string name="drive_tracking_channel_name">Drive tracking</string>
     <string name="drive_tracking_channel_description">Shown while a drive is being recorded</string>
+    <string name="drive_tracking_stop_action">Stop &amp; save</string>
+    <string name="drive_start_channel_name">Start a drive</string>
+    <string name="drive_start_channel_description">Asks to start a drive when your car connects or driving is sensed</string>
+    <string name="drive_start_notification_text">Tap to start recording this drive</string>
     <string name="drive_tracking_notification_title">Drive in progress</string>
     <string name="drive_tracking_notification_text">Kudari is recording your drive</string>
 </resources>
