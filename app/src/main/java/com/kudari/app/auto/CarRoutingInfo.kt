@@ -1,5 +1,6 @@
 package com.kudari.app.auto
 
+import android.content.Context
 import androidx.car.app.CarContext
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.Distance
@@ -21,25 +22,68 @@ object CarRoutingInfo {
 
     fun build(carContext: CarContext, guidance: PaceNoteGuidance, metric: Boolean, rerouting: Boolean): RoutingInfo {
         if (rerouting || guidance.offRoute) return RoutingInfo.Builder().setLoading(true).build()
+        return RoutingInfo.Builder()
+            .setCurrentStep(buildStep(carContext, guidance), distance(guidance.distanceToTurnMeters, metric))
+            .apply {
+                guidance.intoNote?.let { next ->
+                    setNextStep(buildIntoStep(carContext, next))
+                }
+            }
+            .build()
+    }
+
+    internal fun buildStep(context: Context, guidance: PaceNoteGuidance): Step {
         val note = guidance.note
-        val maneuver = Maneuver.Builder(maneuverType(note)).apply {
+        val maneuver = buildManeuver(context, note)
+        val cue = rallyCue(guidance)
+        return Step.Builder(cue).setManeuver(maneuver).apply {
+            guidance.roadName?.takeIf { it.isNotBlank() }?.let { setRoad(it) }
+        }.build()
+    }
+
+    internal fun rallyCue(guidance: PaceNoteGuidance): String {
+        val note = guidance.note
+        val lead = if (note.grade in RALLY_GRADED_CORNERS) {
+            "${note.callout} · ${note.spokenInstruction}"
+        } else {
+            note.spokenInstruction
+        }
+        val roadPart = guidance.roadName?.takeIf { it.isNotBlank() }?.let { " ${guidance.ontoWords} $it" }
+            ?: guidance.destinations?.takeIf { it.isNotBlank() }?.let { " toward $it" }
+            ?: ""
+        val intoPart = guidance.intoNote?.let { ", into ${it.callout}" }.orEmpty()
+        return "$lead$roadPart$intoPart"
+    }
+
+    private fun buildIntoStep(context: Context, note: PaceNote): Step {
+        val cue = if (note.grade in RALLY_GRADED_CORNERS) {
+            "Into ${note.callout}"
+        } else {
+            "Then ${note.shortInstruction.replaceFirstChar { it.lowercase() }}"
+        }
+        return Step.Builder(cue)
+            .setManeuver(buildManeuver(context, note))
+            .build()
+    }
+
+    private fun buildManeuver(context: Context, note: PaceNote): Maneuver =
+        Maneuver.Builder(maneuverType(note)).apply {
             if (note.grade == PaceNoteGrade.ROUNDABOUT && note.roundaboutExit != null) {
                 setRoundaboutExitNumber(note.roundaboutExit)
             }
-            setIcon(CarIcon.Builder(IconCompat.createWithResource(carContext, iconFor(note))).build())
+            setIcon(CarIcon.Builder(IconCompat.createWithResource(context, iconFor(note))).build())
         }.build()
-        val cue = note.spokenInstruction + (
-            guidance.roadName?.takeIf { it.isNotBlank() }?.let { " ${guidance.ontoWords} $it" }
-                ?: guidance.destinations?.takeIf { it.isNotBlank() }?.let { " toward $it" }
-                ?: ""
-            )
-        val step = Step.Builder(cue).setManeuver(maneuver).apply {
-            guidance.roadName?.takeIf { it.isNotBlank() }?.let { setRoad(it) }
-        }.build()
-        return RoutingInfo.Builder()
-            .setCurrentStep(step, distance(guidance.distanceToTurnMeters, metric))
-            .build()
-    }
+
+    private val RALLY_GRADED_CORNERS = setOf(
+        PaceNoteGrade.SIX,
+        PaceNoteGrade.FIVE,
+        PaceNoteGrade.FOUR,
+        PaceNoteGrade.THREE,
+        PaceNoteGrade.TWO,
+        PaceNoteGrade.ONE,
+        PaceNoteGrade.SQUARE,
+        PaceNoteGrade.HAIRPIN
+    )
 
     /** Pace-note grade and direction to Android Auto's maneuver type. US roundabouts run counterclockwise. */
     fun maneuverType(note: PaceNote): Int {
@@ -78,7 +122,7 @@ object CarRoutingInfo {
         else -> R.drawable.ic_turn_straight
     }
 
-    private fun distance(meters: Double, metric: Boolean): Distance {
+    internal fun distance(meters: Double, metric: Boolean): Distance {
         val m = meters.coerceAtLeast(0.0)
         return if (metric) {
             if (m >= 1000) Distance.create(m / 1000.0, Distance.UNIT_KILOMETERS)

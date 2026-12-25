@@ -495,10 +495,8 @@ class KudariCarSurfaceRenderer(
             canvas.drawCircle(gx, gy, 7f * density, fillPaint)
         }
 
-        // 7b. Rally pace note for the next corner (top centre, clear of the action strip)
-        snap.paceNote?.let { drawPaceNoteCard(canvas, safeRect, density, snap, it) }
-
-        // 8. ALWAYS-VISIBLE BOTTOM-LEFT HUD: Trip Time & Miles to Destination / Trip
+        // 8. ALWAYS-VISIBLE BOTTOM-LEFT HUD: Recording time & recorded trip distance
+        // (Turn directions and destination ETA/distance are shown natively on NavigationTemplate per NF-2.)
         drawBottomLeftTripCard(canvas, safeRect, density, isDark, snap)
 
         // 9. ALWAYS-VISIBLE BOTTOM-RIGHT HUD: Speed Limit Road Sign + Live Speed
@@ -522,131 +520,6 @@ class KudariCarSurfaceRenderer(
         }
     }
 
-    private val paceArrowPath = Path()
-
-    private fun drawPaceNoteCard(
-        canvas: Canvas,
-        safeRect: Rect,
-        density: Float,
-        snap: AutoTelemetrySnapshot,
-        guidance: com.kudari.app.navigation.PaceNoteGuidance
-    ) {
-        val note = guidance.note
-        val accent = note.grade.colorArgb.toInt()
-        val signSize = 64f * density
-        val pad = 10f * density
-        val distText = if (snap.rerouting || guidance.offRoute) {
-            "Rerouting…"
-        } else {
-            com.kudari.app.navigation.PaceNoteGrader.formatDistance(guidance.distanceToTurnMeters, snap.useMetricUnits)
-        }
-        val callText = buildString {
-            append(note.instruction.uppercase(Locale.US))
-            guidance.intoNote?.let { append(", THEN ").append(it.shortInstruction.uppercase(Locale.US)) }
-        }
-        val roadText = com.kudari.app.ui.components.roadLine(guidance).let { if (it.length > 28) it.take(27) + "…" else it }
-
-        textPaint.textAlign = Paint.Align.LEFT
-        textPaint.textSkewX = -0.18f
-        textPaint.textSize = 26f * density
-        val distW = textPaint.measureText(distText)
-        textPaint.textSize = 13f * density
-        val callW = textPaint.measureText(callText)
-        textPaint.textSkewX = 0f
-        textPaint.textSize = 13f * density
-        val roadW = textPaint.measureText(roadText)
-        val textW = maxOf(distW, callW, roadW)
-
-        val cardW = pad + signSize + pad + textW + pad * 1.6f
-        val cardH = signSize + pad * 1.4f
-        val cx = (safeRect.left + safeRect.right) * 0.5f
-        val top = safeRect.top + 10f * density
-        cardRectF.set(cx - cardW * 0.5f, top, cx + cardW * 0.5f, top + cardH)
-        bgPaint.color = 0xF20B0F17.toInt()
-        canvas.drawRoundRect(cardRectF, 14f * density, 14f * density, bgPaint)
-        strokePaint.color = (accent and 0x00FFFFFF) or (0x8C shl 24)
-        strokePaint.strokeWidth = 1.5f * density
-        canvas.drawRoundRect(cardRectF, 14f * density, 14f * density, strokePaint)
-
-        // Sign: tilted rounded square with the corner arrow
-        val sx = cardRectF.left + pad
-        val sy = cardRectF.top + pad * 0.7f
-        val inset = signSize * 0.1f
-        val box = signSize - inset * 2
-        canvas.save()
-        canvas.rotate(-5f, sx + signSize * 0.5f, sy + signSize * 0.5f)
-        signRectF.set(sx + inset, sy + inset, sx + inset + box, sy + inset + box)
-        fillPaint.color = 0xEB2A1618.toInt()
-        canvas.drawRoundRect(signRectF, box * 0.2f, box * 0.2f, fillPaint)
-        strokePaint.color = accent
-        strokePaint.strokeWidth = signSize * 0.065f
-        canvas.drawRoundRect(signRectF, box * 0.2f, box * 0.2f, strokePaint)
-        val shape = com.kudari.app.navigation.PaceSignGeometry.shapeFor(note)
-        fun px(x: Float) = sx + inset + x * box
-        fun py(y: Float) = sy + inset + y * box
-        shape.roundaboutCircle?.let { (rx, ry, rr) ->
-            canvas.drawCircle(px(rx), py(ry), rr * box, strokePaint)
-        }
-        if (shape.otherBranch.isNotEmpty()) {
-            paceArrowPath.rewind()
-            shape.otherBranch.forEachIndexed { i, (x, y) ->
-                if (i == 0) paceArrowPath.moveTo(px(x), py(y)) else paceArrowPath.lineTo(px(x), py(y))
-            }
-            strokePaint.color = com.kudari.app.navigation.PaceSignGeometry.OTHER_BRANCH_ARGB.toInt()
-            canvas.drawPath(paceArrowPath, strokePaint)
-            strokePaint.color = accent
-        }
-        paceArrowPath.rewind()
-        var penUp = true
-        for ((x, y) in shape.arrow) {
-            if (x.isNaN()) { penUp = true; continue }
-            if (penUp) paceArrowPath.moveTo(px(x), py(y)) else paceArrowPath.lineTo(px(x), py(y))
-            penUp = false
-        }
-        val tip = shape.headTip
-        val hl = shape.headLeft
-        val hr = shape.headRight
-        if (tip != null && hl != null && hr != null) {
-            paceArrowPath.moveTo(px(hl.first), py(hl.second))
-            paceArrowPath.lineTo(px(tip.first), py(tip.second))
-            paceArrowPath.lineTo(px(hr.first), py(hr.second))
-        }
-        canvas.drawPath(paceArrowPath, strokePaint)
-        canvas.restore()
-
-        // Grade call in the sign's corner (6, Sq, Hp, Start, Fin)
-        val label = when (note.grade) {
-            com.kudari.app.navigation.PaceNoteGrade.START -> "START"
-            com.kudari.app.navigation.PaceNoteGrade.FINISH -> "FIN"
-            com.kudari.app.navigation.PaceNoteGrade.STRAIGHT,
-            com.kudari.app.navigation.PaceNoteGrade.KEEP -> ""
-            com.kudari.app.navigation.PaceNoteGrade.EXIT -> ""
-            com.kudari.app.navigation.PaceNoteGrade.ROUNDABOUT -> note.roundaboutExit?.let { "R$it" } ?: "Rb"
-            else -> note.grade.label
-        }
-        if (label.isNotEmpty()) {
-            textPaint.textSkewX = -0.2f
-            textPaint.textSize = if (label.length > 2) 13f * density else 24f * density
-            textPaint.setShadowLayer(3f * density, 1.5f * density, 1.5f * density, Color.BLACK)
-            textPaint.color = Color.WHITE
-            canvas.drawText(label, sx, sy + signSize - 2f * density, textPaint)
-            textPaint.clearShadowLayer()
-        }
-
-        // Distance, call and road name
-        val tx = sx + signSize + pad
-        textPaint.textSkewX = -0.18f
-        textPaint.textSize = 26f * density
-        textPaint.color = if (snap.rerouting || guidance.offRoute) 0xFFFFC21A.toInt() else Color.WHITE
-        canvas.drawText(distText, tx, cardRectF.top + pad + 22f * density, textPaint)
-        textPaint.textSize = 13f * density
-        textPaint.color = accent
-        canvas.drawText(callText, tx, cardRectF.top + pad + 40f * density, textPaint)
-        textPaint.textSkewX = 0f
-        textPaint.color = 0xFFD4D4D8.toInt()
-        canvas.drawText(roadText, tx, cardRectF.top + pad + 57f * density, textPaint)
-    }
-
     private fun drawBottomLeftTripCard(
         canvas: Canvas,
         safeRect: Rect,
@@ -660,47 +533,16 @@ class KudariCarSurfaceRenderer(
         val corner = 14f * density
 
         val useMetric = snap.useMetricUnits
-        val dest = snap.selectedDestination
-        val activeRoute = snap.activeRoute
-
-        val headerText: String
-        val primaryTimeLabel: String
-        val primaryDistLabel: String
-        val subLine: String?
-
-        if (dest != null) {
-            headerText = "TO ${dest.title.take(18).uppercase(Locale.US)}"
-            val liveDistMeters = if (activeRoute != null && activeRoute.distanceMeters > 0.0) {
-                activeRoute.distanceMeters
-            } else {
-                snap.currentLocation?.let { loc ->
-                    GpsTelemetryManager.haversineMeters(loc.lat, loc.lng, dest.lat, dest.lng)
-                } ?: 0.0
-            }
-            val etaSeconds = activeRoute?.durationSeconds ?: ((liveDistMeters / 15.0).toLong().coerceAtLeast(60L))
-            primaryTimeLabel = UnitFormatter.formatEta(etaSeconds)
-            primaryDistLabel = UnitFormatter.formatDistance(liveDistMeters, useMetric)
-            subLine = if (snap.recordingState != RecordingState.IDLE) {
-                "TRIP ${UnitFormatter.formatDuration(snap.elapsedSeconds)} • ${
-                    UnitFormatter.formatDistance(snap.distanceMeters, useMetric)
-                }"
-            } else {
-                null
-            }
-        } else {
-            headerText = when (snap.recordingState) {
-                RecordingState.RECORDING -> "TRIP RECORDING"
-                RecordingState.PAUSED -> "TRIP PAUSED"
-                RecordingState.IDLE -> "TRIP TELEMETRY"
-            }
-            primaryTimeLabel = UnitFormatter.formatDuration(snap.elapsedSeconds)
-            primaryDistLabel = UnitFormatter.formatDistance(snap.distanceMeters, useMetric)
-            subLine = null
+        val headerText = when (snap.recordingState) {
+            RecordingState.RECORDING -> "TRIP RECORDING"
+            RecordingState.PAUSED -> "TRIP PAUSED"
+            RecordingState.IDLE -> "TRIP TELEMETRY"
         }
+        val primaryTimeLabel = UnitFormatter.formatDuration(snap.elapsedSeconds)
+        val primaryDistLabel = UnitFormatter.formatDistance(snap.distanceMeters, useMetric)
 
         val headerSize = 10.5f * density
         val valueSize = 21f * density
-        val subSize = 11.5f * density
         val dotGap = 14f * density
 
         textPaint.textAlign = Paint.Align.LEFT
@@ -712,15 +554,8 @@ class KudariCarSurfaceRenderer(
         val mainMetricsText = "$primaryTimeLabel  •  $primaryDistLabel"
         val mainW = monoPaint.measureText(mainMetricsText)
 
-        var subW = 0f
-        if (subLine != null) {
-            textPaint.textSize = subSize
-            subW = textPaint.measureText(subLine)
-        }
-
-        val cardW = maxOf(headerW, mainW, subW, 175f * density) + padH * 2f
-        val cardH = padV * 2f + headerSize + 6f * density + valueSize +
-            if (subLine != null) (6f * density + subSize) else 0f
+        val cardW = maxOf(headerW, mainW, 175f * density) + padH * 2f
+        val cardH = padV * 2f + headerSize + 6f * density + valueSize
 
         val left = safeRect.left + margin
         val bottom = safeRect.bottom - margin
@@ -765,19 +600,11 @@ class KudariCarSurfaceRenderer(
         }
         canvas.drawText(headerText, cursorX, headerBaseline, textPaint)
 
-        // Main Trip Time & Miles readout
+        // Main recording time & trip distance readout
         val valueBaseline = headerBaseline + 6f * density + valueSize * 0.9f
         monoPaint.textSize = valueSize
         monoPaint.color = if (isDark) 0xFFF8FAFC.toInt() else 0xFF09090B.toInt()
         canvas.drawText(mainMetricsText, left + padH, valueBaseline, monoPaint)
-
-        // Optional secondary active trip line when routing to destination
-        if (subLine != null) {
-            val subBaseline = valueBaseline + 6f * density + subSize * 0.9f
-            textPaint.textSize = subSize
-            textPaint.color = if (isDark) 0xFF38BDF8.toInt() else 0xFF0284C7.toInt()
-            canvas.drawText(subLine, left + padH, subBaseline, textPaint)
-        }
     }
 
     private fun drawBottomRightSpeedLimitHud(

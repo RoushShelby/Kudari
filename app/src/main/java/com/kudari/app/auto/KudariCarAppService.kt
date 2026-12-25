@@ -20,6 +20,7 @@ import androidx.car.app.model.Template
 import androidx.car.app.navigation.NavigationManager
 import androidx.car.app.navigation.NavigationManagerCallback
 import androidx.car.app.navigation.model.NavigationTemplate
+import androidx.car.app.navigation.model.RoutingInfo
 import androidx.car.app.validation.HostValidator
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -143,10 +144,12 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
     private var activelyNavigating = false
     // Android Auto handed navigation to another app; stay quiet until this route ends.
     private var navigationHandedOff = false
+    private val tripUpdateThrottle = CarTripUpdateThrottle()
 
     private fun hostStoppedNavigation() {
         activelyNavigating = false
         navigationHandedOff = true
+        tripUpdateThrottle.reset()
         AppContainer.get(carContext).voiceSpeaker.suppressed = true
     }
 
@@ -166,7 +169,17 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
             val nav = carContext.getCarService(NavigationManager::class.java)
             if (navigating) nav.navigationStarted() else nav.navigationEnded()
             activelyNavigating = navigating
+            tripUpdateThrottle.reset()
         }.onFailure { e -> Log.w("KudariCarSession", "Navigation state update failed: ${e.message}") }
+    }
+
+    private fun updateCarTripIfDue(snap: AutoTelemetrySnapshot, nowMs: Long) {
+        if (!activelyNavigating || navigationHandedOff) return
+        if (!tripUpdateThrottle.shouldSend(nowMs)) return
+        runCatching {
+            val trip = CarTripBuilder.buildTrip(carContext, snap)
+            carContext.getCarService(NavigationManager::class.java).updateTrip(trip)
+        }.onFailure { e -> Log.w("KudariCarSession", "Trip update failed: ${e.message}") }
     }
 
     private val turnNotifier by lazy { CarTurnNotifier(carContext) }
@@ -181,16 +194,20 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 if (::surfaceRenderer.isInitialized) {
                     surfaceRenderer.updateSnapshot(snap)
                 }
-                val guiding = snap.paceNote != null && snap.recordingState != RecordingState.IDLE
+                val guiding = snap.recordingState != RecordingState.IDLE &&
+                    (snap.paceNote != null || (snap.rerouting && (activelyNavigating || snap.selectedDestination != null)))
                 setActivelyNavigating(guiding)
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                if (guiding) {
+                    updateCarTripIfDue(snap, nowMs)
+                }
                 // Pop the next turn up on the car screen ~0.1 mi out (0.5 mi on freeways).
                 turnNotifier.onGuidance(if (guiding) snap.paceNote else null, snap.currentSpeedMph, snap.useMetricUnits)
-                // Refresh the turn-by-turn card when the next turn changes or gets ~25 m closer,
-                // at most once a second so the host is not flooded with templates.
+                // Refresh the turn-by-turn card and destination estimate when the next turn or
+                // remaining distance changes, at most once a second so the host is not flooded.
                 val turnKey = snap.paceNote?.let {
-                    "${it.note.callout}|${it.roadName}|${(it.distanceToTurnMeters / 25).toInt()}|${it.offRoute}|${snap.rerouting}"
-                }
-                val nowMs = android.os.SystemClock.elapsedRealtime()
+                    "${it.note.callout}|${it.roadName}|${(it.distanceToTurnMeters / 25).toInt()}|${(it.remainingMeters / 100).toInt()}|${it.offRoute}|${snap.rerouting}"
+                } ?: if (snap.rerouting && guiding) "rerouting" else null
                 val turnChanged = turnKey != lastTurnKey && nowMs - lastTurnRefreshMs >= 1000L
                 if (turnChanged) {
                     lastTurnKey = turnKey
@@ -539,14 +556,26 @@ class KudariCarScreen(
         val builder = NavigationTemplate.Builder()
             .setActionStrip(actionStrip)
 
-        // Turn-by-turn card from the live pace note, shown natively by Android Auto.
+        // Turn-by-turn card and destination estimate from the live pace note, shown natively by Android Auto.
         val snap = DriveAutoBridge.snapshot.value
-        snap.paceNote?.let { guidance ->
+        val guidance = snap.paceNote
+        if (guidance != null) {
             runCatching {
                 builder.setNavigationInfo(
                     CarRoutingInfo.build(carContext, guidance, snap.useMetricUnits, snap.rerouting)
                 )
             }.onFailure { e -> Log.w("KudariCarScreen", "Turn-by-turn card skipped: ${e.message}") }
+            if (!snap.rerouting && !guidance.offRoute) {
+                runCatching {
+                    builder.setDestinationTravelEstimate(
+                        CarTripBuilder.destinationEstimate(snap, guidance)
+                    )
+                }.onFailure { e -> Log.w("KudariCarScreen", "Destination estimate skipped: ${e.message}") }
+            }
+        } else if (snap.rerouting && snap.recordingState != RecordingState.IDLE) {
+            runCatching {
+                builder.setNavigationInfo(RoutingInfo.Builder().setLoading(true).build())
+            }.onFailure { e -> Log.w("KudariCarScreen", "Rerouting card skipped: ${e.message}") }
         }
 
         if (carContext.carAppApiLevel >= 2) {

@@ -1,0 +1,91 @@
+package com.kudari.app.auto
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.kudari.app.navigation.PaceDirection
+import com.kudari.app.navigation.PaceNote
+import com.kudari.app.navigation.PaceNoteGrade
+import com.kudari.app.navigation.PaceNoteGuidance
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class CarRoutingRallyWordingTest {
+
+    private val context: Context
+        get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun gradedCornerIncludesRallyCalloutAndRoadName() {
+        val guidance = PaceNoteGuidance(
+            note = PaceNote(PaceNoteGrade.THREE, PaceDirection.LEFT, turnAngleDeg = -70),
+            distanceToTurnMeters = 250.0,
+            roadName = "Lime Creek Rd",
+            remainingMeters = 4_000.0
+        )
+
+        val cue = CarRoutingInfo.rallyCue(guidance)
+
+        assertEquals("3 Left · Turn left onto Lime Creek Rd", cue)
+    }
+
+    @Test
+    fun compoundCornerIncludesIntoFollowUpInCueAndStep() {
+        val guidance = PaceNoteGuidance(
+            note = PaceNote(PaceNoteGrade.FOUR, PaceDirection.LEFT, turnAngleDeg = -55),
+            distanceToTurnMeters = 180.0,
+            roadName = "Volente Rd",
+            intoNote = PaceNote(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, turnAngleDeg = 90),
+            remainingMeters = 3_000.0
+        )
+
+        val step = CarRoutingInfo.buildStep(context, guidance)
+
+        assertEquals("4 Left · Turn left onto Volente Rd, into Sq Right", step.cue?.toString())
+        assertEquals("Volente Rd", step.road?.toString())
+    }
+
+    @Test
+    fun hairpinAndSquareKeepRallyCalloutPrefix() {
+        val square = PaceNoteGuidance(
+            note = PaceNote(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, turnAngleDeg = 90),
+            distanceToTurnMeters = 100.0,
+            roadName = "Main St",
+            remainingMeters = 1_000.0
+        )
+        val hairpin = PaceNoteGuidance(
+            note = PaceNote(PaceNoteGrade.HAIRPIN, PaceDirection.LEFT, turnAngleDeg = -175),
+            distanceToTurnMeters = 100.0,
+            roadName = null,
+            remainingMeters = 1_000.0
+        )
+
+        assertTrue(CarRoutingInfo.rallyCue(square).startsWith("Sq Right · "))
+        assertTrue(CarRoutingInfo.rallyCue(hairpin).startsWith("Hp Left · "))
+    }
+
+    @Test
+    fun nonCornerGradesUseSpokenInstructionCleanly() {
+        val exit = PaceNoteGuidance(
+            note = PaceNote(PaceNoteGrade.EXIT, PaceDirection.RIGHT, turnAngleDeg = 20, exitNumber = "261"),
+            distanceToTurnMeters = 600.0,
+            roadName = null,
+            destinations = "Georgetown",
+            remainingMeters = 8_000.0
+        )
+        val finish = PaceNoteGuidance(
+            note = PaceNote(PaceNoteGrade.FINISH, PaceDirection.STRAIGHT, turnAngleDeg = 0),
+            distanceToTurnMeters = 80.0,
+            roadName = null,
+            remainingMeters = 80.0
+        )
+
+        assertEquals("Take exit 261 on the right toward Georgetown", CarRoutingInfo.rallyCue(exit))
+        assertEquals("Arrive at your destination", CarRoutingInfo.rallyCue(finish))
+    }
+}
