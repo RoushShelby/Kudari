@@ -104,15 +104,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         )
     }
 
-    private var prevStandaloneFix: RawGpsFix? = null
-    private var standaloneSpeedSum = 0.0
-    private var standaloneSpeedCount = 0L
-    private var standaloneMaxSpeed = 0.0
-    private var standaloneViolations = 0L
-    private var standaloneMaxExcess = 0.0
-    private var standaloneSpeedingSecs = 0L
-    private var standaloneWasViolating = false
-    private val standaloneSamples = mutableListOf<SpeedSample>()
+    private val standaloneTracker = CarStandaloneDriveTracker()
 
     override fun onCreateScreen(intent: Intent): Screen {
         lifecycle.addObserver(this)
@@ -174,6 +166,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         CarStartSession.onCarSessionEnded(carContext.applicationContext)
         bridgeObserverJob?.cancel()
         phoneAttachedObserverJob?.cancel()
+        turnKeepaliveJob?.cancel()
         runCatching { turnNotifier.clear() }
         standaloneGpsJob?.cancel()
         standaloneTimerJob?.cancel()
@@ -187,12 +180,14 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
 
     private val navigationHandover = CarNavigationHandover()
     private val tripUpdateThrottle = CarTripUpdateThrottle()
+    private var turnKeepaliveJob: Job? = null
 
     private fun hostStoppedNavigation() {
         navigationHandover.onHostStoppedNavigation { suppressed ->
             runCatching { AppContainer.get(carContext).voiceSpeaker.suppressed = suppressed }
         }
         tripUpdateThrottle.reset()
+        runCatching { turnNotifier.clear() }
     }
 
     /**
@@ -235,8 +230,24 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
 
     private val turnNotifier by lazy { CarTurnNotifier(carContext) }
 
+    private fun syncTurnNotification(snap: AutoTelemetrySnapshot, guiding: Boolean, nowElapsedMs: Long) {
+        turnNotifier.update(
+            guiding = guiding,
+            handedOff = navigationHandover.navigationHandedOff,
+            guidance = snap.paceNote,
+            speedMph = snap.currentSpeedMph,
+            useMetric = snap.useMetricUnits,
+            rerouting = snap.rerouting,
+            routeLoading = CarTripBuilder.isRouteLoading(snap),
+            destinationName = snap.selectedDestination?.title,
+            isTestDrive = snap.isTestDrive,
+            nowMs = nowElapsedMs
+        )
+    }
+
     private fun startBridgeSync() {
         bridgeObserverJob?.cancel()
+        turnKeepaliveJob?.cancel()
         var lastRecordingState: RecordingState = DriveAutoBridge.snapshot.value.recordingState
         var lastHasDestination: Boolean = DriveAutoBridge.snapshot.value.selectedDestination != null
         var lastPhoneDrivesCar: Boolean = DriveAutoBridge.phoneDrivesCar()
@@ -267,8 +278,8 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 } else {
                     lastRouteErrorShown = null
                 }
-                // Pop the next turn up on the car screen ~0.1 mi out (0.5 mi on freeways).
-                turnNotifier.onGuidance(if (guiding) snap.paceNote else null, snap.currentSpeedMph, snap.useMetricUnits)
+                // Keep one ongoing navigation notification updated and pop turns ~0.1 mi / 0.5 mi out.
+                syncTurnNotification(snap, guiding, nowElapsedMs)
                 // Refresh the turn-by-turn card and destination estimate when the turn, remaining
                 // distance, route preview, loading state, or arrival minute changes, at most once a second.
                 val hasDestination = snap.selectedDestination != null
@@ -309,6 +320,12 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 }
             }
         }
+        turnKeepaliveJob = sessionScope.launch {
+            while (isActive) {
+                delay(CarTurnNotifier.KEEPALIVE_CHECK_MS)
+                turnNotifier.refreshIfDue(android.os.SystemClock.elapsedRealtime())
+            }
+        }
     }
 
     private fun startStandaloneTelemetryIfNeeded() {
@@ -328,27 +345,16 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         standaloneGpsJob?.cancel()
         standaloneGpsJob = sessionScope.launch {
             gpsManager.observeLocationFixes().collect { fix ->
-                // If the phone ViewModel is actively feeding the bridge, defer to it
-                if (DriveAutoBridge.phoneDrivesCar()) return@collect
-
-                val prev = prevStandaloneFix
-                var speedMph = fix.point.speedMph
-                var deltaMeters = 0.0
-                if (prev != null) {
-                    val dtSec = ((fix.point.timestampMs - prev.point.timestampMs) / 1000.0).coerceAtLeast(0.25)
-                    val dist = GpsTelemetryManager.haversineMeters(
-                        prev.point.lat, prev.point.lng,
-                        fix.point.lat, fix.point.lng
-                    )
-                    if (dist >= 1.5 && dist < 500.0) {
-                        deltaMeters = dist
-                        if (!fix.hasHardwareSpeed) {
-                            speedMph = ((dist / dtSec) * 2.23693629).coerceIn(0.0, 220.0)
-                        }
-                    }
+                // If the phone ViewModel is actively feeding the bridge, defer to it and drop any stale fix
+                if (DriveAutoBridge.phoneDrivesCar()) {
+                    standaloneTracker.clearPreviousFix()
+                    return@collect
                 }
-                val enriched = fix.point.copy(speedMph = speedMph)
-                prevStandaloneFix = fix.copy(point = enriched)
+
+                val step = standaloneTracker.onFix(fix) ?: return@collect
+                val enriched = step.point
+                val speedMph = step.speedMph
+                val deltaMeters = step.deltaMeters
 
                 if (com.kudari.app.model.SpeedLimits.ENABLED && standaloneLimitJob?.isActive != true) {
                     standaloneLimitJob = launch {
@@ -395,16 +401,9 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                         if (newPath.isEmpty() || deltaMeters >= 2.0) {
                             newPath = (newPath + enriched).takeLast(7_200)
                         }
-                        standaloneSpeedSum += speedMph
-                        standaloneSpeedCount += 1L
-                        standaloneMaxSpeed = maxOf(standaloneMaxSpeed, speedMph)
-                        if (violating) {
-                            standaloneMaxExcess = maxOf(standaloneMaxExcess, excess)
-                            if (!standaloneWasViolating) standaloneViolations += 1L
-                        }
-                        standaloneWasViolating = violating
+                        standaloneTracker.recordSample(speedMph, violating, excess)
                     } else {
-                        standaloneWasViolating = false
+                        standaloneTracker.onIdleFix()
                     }
                     snap.copy(
                         hasLocationPermission = true,
@@ -431,21 +430,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 val snap = DriveAutoBridge.snapshot.value
                 if (snap.recordingState == RecordingState.RECORDING) {
                     val nextElapsed = snap.elapsedSeconds + 1L
-                    if (snap.speedViolationActive) standaloneSpeedingSecs += 1L
-                    standaloneSamples.add(
-                        SpeedSample(
-                            elapsedSeconds = nextElapsed,
-                            speedMph = snap.currentSpeedMph,
-                            speedLimitMph = snap.activeSpeedLimitMph.toDouble(),
-                            accelerationMs2 = 0.0,
-                            limitKnown = com.kudari.app.model.SpeedLimits.isKnown(
-                                fromRoadTag = snap.speedLimitFromRoadTag,
-                                offRoad = snap.speedLimitOffRoad,
-                                manualOverride = false
-                            )
-                        )
-                    )
-                    if (standaloneSamples.size > 14_400) standaloneSamples.removeAt(0)
+                    standaloneTracker.onTimerTick(nextElapsed, snap)
                     DriveAutoBridge.updateStandalone { it.copy(elapsedSeconds = nextElapsed) }
                 }
             }
@@ -484,14 +469,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         // 2. Otherwise handle Start / Stop standalone directly inside Android Auto
         val snap = DriveAutoBridge.snapshot.value
         if (snap.recordingState == RecordingState.IDLE) {
-            standaloneSpeedSum = 0.0
-            standaloneSpeedCount = 0L
-            standaloneMaxSpeed = snap.currentSpeedMph
-            standaloneViolations = 0L
-            standaloneMaxExcess = 0.0
-            standaloneSpeedingSecs = 0L
-            standaloneWasViolating = false
-            standaloneSamples.clear()
+            standaloneTracker.onStartDrive(snap.currentSpeedMph)
             DriveAutoBridge.setStandaloneDriveActive(true)
             DriveAutoBridge.updateStandalone {
                 it.copy(
@@ -505,11 +483,15 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 CarToast.makeText(carContext, "Drive recording started", CarToast.LENGTH_SHORT).show()
             }
         } else {
-            stopStandaloneDrive()
-            // Standalone drive is finished and saved; a headless ViewModel can now take over if ready.
+            val saved = stopStandaloneDrive()
+            // Standalone drive is finished; a headless ViewModel can now take over if ready.
             CarStartSession.ensureHostForActiveCar()
             runCatching {
-                CarToast.makeText(carContext, "Drive stopped & saved", CarToast.LENGTH_SHORT).show()
+                CarToast.makeText(
+                    carContext,
+                    if (saved) "Drive stopped & saved" else "Drive too short to save",
+                    CarToast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -577,7 +559,9 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
             )
             if (started) {
                 tripUpdateThrottle.reset()
-                updateCarTripIfDue(snap, android.os.SystemClock.elapsedRealtime())
+                val nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+                updateCarTripIfDue(snap, nowElapsedMs)
+                syncTurnNotification(snap, guiding = true, nowElapsedMs = nowElapsedMs)
             }
         }
         if (::mainScreen.isInitialized) {
@@ -592,32 +576,36 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
 
     private fun handleClearRoute() {
         if (DriveAutoBridge.dispatchClearDestinationRoute()) {
+            runCatching { turnNotifier.clear() }
             runCatching {
                 CarToast.makeText(carContext, "Route ended", CarToast.LENGTH_SHORT).show()
             }
         }
     }
 
-    /** Ends the car's own drive and saves it (app-scoped, so it survives the session closing). */
-    private fun stopStandaloneDrive() {
+    /**
+     * Ends the car's own drive and saves it (app-scoped, so it survives the session closing).
+     * Returns `true` when the drive met the minimum duration/distance and was queued to save.
+     */
+    private fun stopStandaloneDrive(): Boolean {
         val finishedSnap = DriveAutoBridge.snapshot.value
-        val capturedSamples = standaloneSamples.toList()
+        val totals = standaloneTracker.snapshotTotals(finishedSnap.currentSpeedMph)
         DriveAutoBridge.setStandaloneDriveActive(false)
         // The save uses finishedSnap, so clear the finished drive's trail from the car map now.
         DriveAutoBridge.updateStandalone {
             it.copy(recordingState = RecordingState.IDLE, trackedPath = emptyList())
         }
-        saveStandaloneTrip(finishedSnap, capturedSamples)
+        return saveStandaloneTrip(finishedSnap, totals)
     }
 
     private fun saveStandaloneTrip(
         snap: AutoTelemetrySnapshot,
-        samples: List<SpeedSample>
-    ) {
+        totals: StandaloneDriveTotals
+    ): Boolean {
         val appCtx = carContext.applicationContext
         val container = com.kudari.app.AppContainer.get(appCtx)
         // App scope, not sessionScope: unplugging the car ends the session and must not cancel the save.
-        container.appScope.launch {
+        return launchStandaloneTripSave(container.appScope, snap, totals) { capturedSnap, capturedTotals ->
             try {
                 val localPrefsStore = container.backupPrefsStore
                 val repo = container.tripRepository
@@ -625,42 +613,41 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 val userId = GoogleAccountStore.current(appCtx)?.id
                 val backupActive = !userId.isNullOrBlank() && localPrefsStore.backupSettings.value.cloudBackupEnabled
                 val timeLabel = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date())
-                val avgSpeed = if (standaloneSpeedCount > 0L) standaloneSpeedSum / standaloneSpeedCount else snap.currentSpeedMph
 
                 repo.saveTrip(
                     userId = userId,
                     cloudBackupEnabled = backupActive,
                     title = "Auto Drive — $timeLabel",
-                    destinationLabel = snap.selectedDestination?.shortName.orEmpty(),
-                    distanceMeters = snap.distanceMeters,
-                    durationSeconds = snap.elapsedSeconds,
-                    maxSpeedMph = standaloneMaxSpeed,
-                    avgSpeedMph = avgSpeed,
+                    destinationLabel = capturedSnap.selectedDestination?.shortName.orEmpty(),
+                    distanceMeters = capturedSnap.distanceMeters,
+                    durationSeconds = capturedSnap.elapsedSeconds,
+                    maxSpeedMph = capturedTotals.maxSpeedMph,
+                    avgSpeedMph = capturedTotals.avgSpeedMph,
                     avgAccelerationMs2 = 0.0,
                     maxAccelerationMs2 = 0.0,
-                    speedLimitViolations = standaloneViolations,
-                    maxExcessSpeedMph = standaloneMaxExcess,
-                    speedingDurationSeconds = standaloneSpeedingSecs,
+                    speedLimitViolations = capturedTotals.violations,
+                    maxExcessSpeedMph = capturedTotals.maxExcessMph,
+                    speedingDurationSeconds = capturedTotals.speedingSeconds,
                     mapStyle = MapStyle.MODERN,
                     lineStyle = RouteLineStyle.NEON_SOLID,
                     lineColor = RouteLineColor.AMBER,
                     trafficSummary = "Android Auto Live GPS Drive",
-                    speedSamples = samples.ifEmpty {
+                    speedSamples = capturedTotals.samples.ifEmpty {
                         listOf(
                             SpeedSample(
-                                elapsedSeconds = snap.elapsedSeconds.coerceAtLeast(1L),
-                                speedMph = snap.currentSpeedMph,
-                                speedLimitMph = snap.activeSpeedLimitMph.toDouble(),
+                                elapsedSeconds = capturedSnap.elapsedSeconds.coerceAtLeast(1L),
+                                speedMph = capturedSnap.currentSpeedMph,
+                                speedLimitMph = capturedSnap.activeSpeedLimitMph.toDouble(),
                                 accelerationMs2 = 0.0,
                                 limitKnown = com.kudari.app.model.SpeedLimits.isKnown(
-                                    fromRoadTag = snap.speedLimitFromRoadTag,
-                                    offRoad = snap.speedLimitOffRoad,
+                                    fromRoadTag = capturedSnap.speedLimitFromRoadTag,
+                                    offRoad = capturedSnap.speedLimitOffRoad,
                                     manualOverride = false
                                 )
                             )
                         )
                     },
-                    routePoints = snap.trackedPath.map { RoutePointSample(it.lat, it.lng, it.speedMph) }
+                    routePoints = capturedSnap.trackedPath.map { RoutePointSample(it.lat, it.lng, it.speedMph) }
                 )
             } catch (e: Exception) {
                 e.rethrowIfCancellation()
