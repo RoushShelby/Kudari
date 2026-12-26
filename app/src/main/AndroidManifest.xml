@@ -83,6 +83,14 @@
 
                 <data android:scheme="google.navigation" />
             </intent-filter>
+            <!-- Android Auto navigation intents from voice assistant and other car apps. -->
+            <intent-filter>
+                <action android:name="androidx.car.app.action.NAVIGATE" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+
+                <data android:scheme="geo" />
+            </intent-filter>
             <!-- A finished car picture shared from Gemini, Photos and so on goes to the Garage. -->
             <intent-filter android:label="@string/share_to_garage">
                 <action android:name="android.intent.action.SEND" />

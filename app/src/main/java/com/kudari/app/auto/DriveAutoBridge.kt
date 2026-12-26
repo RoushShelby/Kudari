@@ -10,9 +10,11 @@ import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.model.RouteOption
 import com.kudari.app.navigation.PaceNoteGuidance
 import com.kudari.app.ui.viewmodel.DriveSessionUiState
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,7 +45,17 @@ data class AutoTelemetrySnapshot(
     val selectedDestination: DestinationSuggestion? = null,
     val nearbyPois: List<MapPoiItem> = emptyList(),
     val paceNote: PaceNoteGuidance? = null,
-    val rerouting: Boolean = false
+    val rerouting: Boolean = false,
+    val routeLoading: Boolean = false,
+    val routeError: String? = null,
+    val isTestDrive: Boolean = false
+)
+
+/** Saved places read from the phone ViewModel's single [com.kudari.app.data.SavedPlacesStore]. */
+data class CarSavedPlaces(
+    val home: DestinationSuggestion? = null,
+    val favorites: List<DestinationSuggestion> = emptyList(),
+    val recents: List<DestinationSuggestion> = emptyList()
 )
 
 interface AutoDriveCommandHandler {
@@ -61,6 +73,35 @@ interface AutoDriveCommandHandler {
 
     /** A drive ended while the app wasn't showing: GPS and motion sensors can stop. */
     fun onDriveEndedInBackground() {}
+
+    /** Home, favorites and recent places owned by the phone ViewModel's single SavedPlacesStore. */
+    fun getSavedPlaces(): CarSavedPlaces = CarSavedPlaces()
+
+    /**
+     * Searches places for Android Auto without changing the phone's search box, suggestions,
+     * or voice search. Emits progressive result lists as sources answer.
+     */
+    fun searchDestinationsForCar(
+        query: String,
+        fullSearch: Boolean,
+        nearLat: Double? = null,
+        nearLng: Double? = null
+    ): Flow<List<DestinationSuggestion>> = emptyFlow()
+
+    /** True when the phone reports an internet connection for online search. */
+    fun isOnlineForCarSearch(): Boolean = true
+
+    /** Sets the destination from the car, starting a drive only if none is running. */
+    fun onAutoSelectDestination(destination: DestinationSuggestion) {}
+
+    /** Ends the active route from the car without stopping the running drive. */
+    fun onAutoClearDestinationRoute() {}
+
+    /** Starts Android Auto's simulated test drive (only called from onAutoDriveEnabled). */
+    fun onAutoStartTestDrive() {}
+
+    /** Stops Android Auto's simulated test drive without saving anything. */
+    fun onAutoStopTestDrive() {}
 }
 
 /**
@@ -120,12 +161,25 @@ object DriveAutoBridge {
     /** True when the phone ViewModel feeds the car; false while the car runs its own drive. */
     fun phoneDrivesCar(): Boolean = hasPhoneSession() && !standaloneDriveActive.get()
 
+    private val _phoneSessionAttached = MutableStateFlow(false)
+    val phoneSessionAttached: StateFlow<Boolean> = _phoneSessionAttached.asStateFlow()
+
+    private val onPhoneHandlerDetached = AtomicReference<(() -> Unit)?>(null)
+
+    fun setOnPhoneHandlerDetachedListener(listener: (() -> Unit)?) {
+        onPhoneHandlerDetached.set(listener)
+    }
+
     fun attachPhoneHandler(handler: AutoDriveCommandHandler) {
         activeCommandHandler.set(handler)
+        _phoneSessionAttached.value = true
     }
 
     fun detachPhoneHandler(handler: AutoDriveCommandHandler) {
-        activeCommandHandler.compareAndSet(handler, null)
+        if (activeCommandHandler.compareAndSet(handler, null)) {
+            _phoneSessionAttached.value = false
+            onPhoneHandlerDetached.get()?.invoke()
+        }
     }
 
     fun publishFromPhoneSession(state: DriveSessionUiState) {
@@ -152,12 +206,67 @@ object DriveAutoBridge {
             selectedDestination = state.selectedDestination,
             nearbyPois = state.nearbyPois,
             paceNote = state.paceNote?.takeIf { state.selectedDestination != null },
-            rerouting = state.rerouting
+            rerouting = state.rerouting,
+            routeLoading = state.trafficLoading,
+            routeError = state.routeError?.takeIf { state.selectedDestination != null },
+            isTestDrive = state.isTestDrive
         )
     }
 
     fun updateStandalone(transform: (AutoTelemetrySnapshot) -> AutoTelemetrySnapshot) {
         _snapshot.update(transform)
+    }
+
+    fun getSavedPlaces(): CarSavedPlaces {
+        if (!phoneDrivesCar()) return CarSavedPlaces()
+        return activeCommandHandler.get()?.getSavedPlaces() ?: CarSavedPlaces()
+    }
+
+    fun searchDestinationsForCar(
+        query: String,
+        fullSearch: Boolean,
+        nearLat: Double? = null,
+        nearLng: Double? = null
+    ): Flow<List<DestinationSuggestion>> {
+        if (!phoneDrivesCar()) return emptyFlow()
+        return activeCommandHandler.get()?.searchDestinationsForCar(query, fullSearch, nearLat, nearLng)
+            ?: emptyFlow()
+    }
+
+    fun isOnlineForCarSearch(): Boolean {
+        if (!phoneDrivesCar()) return false
+        return activeCommandHandler.get()?.isOnlineForCarSearch() ?: false
+    }
+
+    /** Picks a destination through the phone ViewModel. Returns false when the phone isn't driving the car. */
+    fun dispatchSelectDestination(destination: DestinationSuggestion): Boolean {
+        if (!phoneDrivesCar()) return false
+        val handler = activeCommandHandler.get() ?: return false
+        handler.onAutoSelectDestination(destination)
+        return true
+    }
+
+    /** Clears the active route without stopping the drive. Returns false when the phone isn't driving the car. */
+    fun dispatchClearDestinationRoute(): Boolean {
+        if (!phoneDrivesCar()) return false
+        val handler = activeCommandHandler.get() ?: return false
+        handler.onAutoClearDestinationRoute()
+        return true
+    }
+
+    /** Starts simulated test drive mode (only invoked from onAutoDriveEnabled). */
+    fun dispatchStartTestDrive(): Boolean {
+        if (!phoneDrivesCar()) return false
+        val handler = activeCommandHandler.get() ?: return false
+        handler.onAutoStartTestDrive()
+        return true
+    }
+
+    /** Stops simulated test drive mode cleanly without saving anything. */
+    fun dispatchStopTestDrive(): Boolean {
+        val handler = activeCommandHandler.get() ?: return false
+        handler.onAutoStopTestDrive()
+        return true
     }
 
     /**
@@ -167,8 +276,8 @@ object DriveAutoBridge {
     fun dispatchToggleDrive(): Boolean {
         if (standaloneDriveActive.get()) return false
         val handler = activeCommandHandler.get() ?: return false
-        val recording = _snapshot.value.recordingState
-        if (recording == RecordingState.IDLE) {
+        val snap = _snapshot.value
+        if (snap.recordingState == RecordingState.IDLE && !snap.isTestDrive) {
             handler.onAutoStartDrive()
         } else {
             handler.onAutoStopAndSaveDrive()
