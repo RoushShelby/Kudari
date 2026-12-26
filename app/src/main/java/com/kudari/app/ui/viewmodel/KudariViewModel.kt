@@ -193,7 +193,9 @@ data class DriveSessionUiState(
     /** True while the drive was started automatically (auto start and stop). */
     val autoStartedDrive: Boolean = false,
     /** The last place asked for out loud while moving, and what was found. */
-    val voiceSearch: VoiceSearchState? = null
+    val voiceSearch: VoiceSearchState? = null,
+    /** True while Android Auto's reviewer test drive (`onAutoDriveEnabled`) is active. */
+    val isTestDrive: Boolean = false
 ) {
     /** A rally stage is set: both a start line and a finish line. */
     val stageMode: Boolean get() = customStart != null && customFinish != null
@@ -326,7 +328,12 @@ class KudariViewModel(
     private var shownRouteRequest: RouteRequest? = null
     private var routeRequestCount = 0
     private var shownRouteRequestNumber = 0
-    private val travelHeading = com.kudari.app.navigation.TravelHeading()
+    private var travelHeading = com.kudari.app.navigation.TravelHeading()
+
+    // Android Auto reviewer test drive mode (only started by onAutoDriveEnabled, never saved).
+    @Volatile private var testDriveModeEnabled = false
+    @Volatile private var testDriveRecording = false
+    private var testDriveJob: Job? = null
 
     // Destination picked before GPS lock arrived: retry its route once on the first good fix.
     private var pendingRouteWaitingForGps: DestinationSuggestion? = null
@@ -378,20 +385,24 @@ class KudariViewModel(
 
         override fun searchDestinationsForCar(
             query: String,
-            fullSearch: Boolean
+            fullSearch: Boolean,
+            nearLat: Double?,
+            nearLng: Double?
         ): Flow<List<DestinationSuggestion>> {
             val trimmed = query.trim()
             if (trimmed.length < 2) return emptyFlow()
             val home = savedPlacesStore?.home?.value ?: _session.value.homePlace
             val favorites = savedPlacesStore?.favorites?.value ?: _session.value.favoritePlaces
             val loc = _session.value.currentLocation
+            val searchNearLat = if (nearLat != null && nearLng != null) nearLat else loc?.lat
+            val searchNearLng = if (nearLat != null && nearLng != null) nearLng else loc?.lng
             val savedHits = SavedPlacesStore.withSaved(trimmed, home, favorites, emptyList())
             return flow {
                 if (savedHits.isNotEmpty()) emit(savedHits)
                 trafficService.searchDestinationsProgressive(
                     query = trimmed,
-                    nearLat = loc?.lat,
-                    nearLng = loc?.lng,
+                    nearLat = searchNearLat,
+                    nearLng = searchNearLng,
                     fullSearch = fullSearch,
                     userLat = loc?.lat,
                     userLng = loc?.lng
@@ -406,13 +417,21 @@ class KudariViewModel(
         override fun onAutoSelectDestination(destination: DestinationSuggestion) {
             val wasIdle = _session.value.recordingState == RecordingState.IDLE
             selectDestination(destination)
-            if (wasIdle) {
+            if (wasIdle && !testDriveModeEnabled) {
                 startDrive()
             }
         }
 
         override fun onAutoClearDestinationRoute() {
             clearDestinationRoute()
+        }
+
+        override fun onAutoStartTestDrive() {
+            startAutoTestDrive()
+        }
+
+        override fun onAutoStopTestDrive() {
+            stopTestDrive(statusMessage = "Test drive ended")
         }
     }
 
@@ -924,13 +943,16 @@ class KudariViewModel(
         if (gpsJob?.isActive != true) {
             gpsJob = viewModelScope.launch {
                 gpsManager.observeLocationFixes().collect { fix ->
-                    handleNewGpsFix(fix)
+                    if (!testDriveRecording) {
+                        handleNewGpsFix(fix)
+                    }
                 }
             }
         }
         if (sensorJob?.isActive != true) {
             sensorJob = viewModelScope.launch {
                 gpsManager.observeGForce().collect { sample ->
+                    if (testDriveRecording) return@collect
                     hardwareAccelAvailable = true
                     // Blend GPS kinematic G-vector lightly with hardware sensor so Traction Circle stays accurate regardless of phone mount tilt
                     val blendedLatG = if (abs(lastGpsLatG) > 0.06) {
@@ -1003,8 +1025,10 @@ class KudariViewModel(
         }
     }
 
-    private fun handleNewGpsFix(fix: RawGpsFix) {
-        if (checkFirstFixAge) {
+    private fun handleNewGpsFix(fix: RawGpsFix, fromTestDrive: Boolean = false) {
+        if (testDriveRecording && !fromTestDrive) return
+        if (!testDriveRecording && fromTestDrive) return
+        if (!fromTestDrive && checkFirstFixAge) {
             checkFirstFixAge = false
             if (isOldFix(fix.point.timestampMs)) return
         }
@@ -1136,14 +1160,14 @@ class KudariViewModel(
                 val res = trafficService.fetchNearbyMapPois(enrichedPoint.lat, enrichedPoint.lng)
                 res.getOrNull()?.let { pois ->
                     lastPoiCellKey = poiCell
-                    com.kudari.app.data.LocalPlaceIndex.remember(pois)
+                    if (!fromTestDrive) com.kudari.app.data.LocalPlaceIndex.remember(pois)
                     _session.update { it.copy(nearbyPois = pois) }
                 }
                 if (computedSpeedMph >= 10.0 && computedBearing > 0f) {
                     val ahead = pointAheadOf(enrichedPoint, computedBearing, 2_500.0, true)
                     if (trafficService.cachedPois(ahead.lat, ahead.lng) == null) {
                         trafficService.fetchNearbyMapPois(ahead.lat, ahead.lng).getOrNull()?.let {
-                            com.kudari.app.data.LocalPlaceIndex.remember(it)
+                            if (!fromTestDrive) com.kudari.app.data.LocalPlaceIndex.remember(it)
                         }
                     }
                 }
@@ -1151,7 +1175,10 @@ class KudariViewModel(
         }
 
         // Auto start and stop: begin a drive once the car is clearly driving, end it after a long stop.
-        if (localPrefsStore.backupSettings.value.autoDriveDetection && _session.value.hasLocationPermission) {
+        if (localPrefsStore.backupSettings.value.autoDriveDetection &&
+            _session.value.hasLocationPermission &&
+            (!testDriveModeEnabled || fromTestDrive)
+        ) {
             val rs = _session.value.recordingState
             when (autoDrive.onFix(
                 speedMph = computedSpeedMph,
@@ -1162,10 +1189,12 @@ class KudariViewModel(
                 routeReady = _session.value.routeReady
             )) {
                 com.kudari.app.model.AutoDriveDetector.Action.START -> {
-                    val goingTo = _session.value.selectedDestination?.title?.takeIf { _session.value.routeReady }
-                    startDrive()
-                    val started = goingTo?.let { "On the way to $it: drive started" } ?: "Driving detected: drive started"
-                    _session.update { it.copy(autoStartedDrive = true, statusMessage = started) }
+                    if (!fromTestDrive) {
+                        val goingTo = _session.value.selectedDestination?.title?.takeIf { _session.value.routeReady }
+                        startDrive()
+                        val started = goingTo?.let { "On the way to $it: drive started" } ?: "Driving detected: drive started"
+                        _session.update { it.copy(autoStartedDrive = true, statusMessage = started) }
+                    }
                 }
                 com.kudari.app.model.AutoDriveDetector.Action.STOP -> {
                     stopAndSaveDrive(auto = true)
@@ -1177,7 +1206,7 @@ class KudariViewModel(
         // Ghost: distance along the running stage, and the live gap to the best run.
         val stageStartedAt = _session.value.stageStartedAtMs
         val ghostRun = ghost
-        if (stageStartedAt != null && ghostRun != null) {
+        if (!fromTestDrive && stageStartedAt != null && ghostRun != null) {
             val delta = ghostRun.onProgress(deltaMeters, System.currentTimeMillis() - stageStartedAt)
             if (delta != _session.value.ghostDeltaMs) _session.update { it.copy(ghostDeltaMs = delta) }
         }
@@ -1423,6 +1452,7 @@ class KudariViewModel(
     private val stageTrace = ArrayList<com.kudari.app.data.TracePoint>()
 
     private fun updateStageTimer(point: GeoPointData, state: DriveSessionUiState) {
+        if (state.isTestDrive || testDriveRecording) return
         val start = state.customStart ?: return
         val now = System.currentTimeMillis()
         val dStart = GpsTelemetryManager.haversineMeters(point.lat, point.lng, start.lat, start.lng)
@@ -1724,6 +1754,10 @@ class KudariViewModel(
 
     fun startDrive() {
         if (_session.value.recordingState != RecordingState.IDLE) return
+        if (testDriveModeEnabled) {
+            startTestDriveRecording()
+            return
+        }
         if (pendingSave != null) {
             retryPendingSave()
             return
@@ -1749,6 +1783,7 @@ class KudariViewModel(
         _session.update {
             it.copy(
                 recordingState = RecordingState.RECORDING,
+                isTestDrive = false,
                 avgSpeedMph = 0.0,
                 maxSpeedMph = it.currentSpeedMph,
                 avgAccelMs2 = 0.0,
@@ -1790,6 +1825,10 @@ class KudariViewModel(
      */
     fun stopAndSaveDrive(auto: Boolean = false) {
         val state = _session.value
+        if (testDriveModeEnabled || testDriveRecording || state.isTestDrive) {
+            stopTestDrive(statusMessage = if (auto) "Test drive ended" else "Test drive stopped")
+            return
+        }
         if (state.recordingState == RecordingState.IDLE) return
         val driveId = activeDriveId
         if (!auto) autoDrive.onManualStop(state.currentSpeedMph)
@@ -1837,7 +1876,7 @@ class KudariViewModel(
                 return@launch
             }
 
-            val (save, backupActive) = driveSave(state, driveId, checkpoint = false)
+            val (save, backupActive) = driveSave(state, driveId, checkpoint = false) ?: return@launch
             saveMutex.withLock {
                 finishSave(retryOnce { save() }, save, backupActive)
                 if (activeDriveId == driveId) activeDriveId = null
@@ -1846,12 +1885,224 @@ class KudariViewModel(
         }
     }
 
+    /**
+     * Starts Android Auto's reviewer test drive (`onAutoDriveEnabled`). If a real drive is running,
+     * ends and saves that real drive first with only its real points, then drives along the route
+     * with simulated 1 Hz fixes without ever saving a trip, checkpoint, stage run, or report.
+     */
+    private fun startAutoTestDrive() {
+        if (testDriveModeEnabled) return
+        val before = _session.value
+        val hadRealDrive = before.recordingState != RecordingState.IDLE && !before.isTestDrive
+        val carryDest = before.selectedDestination
+        val carryRoutes = before.routeOptions
+        val carryRouteIdx = before.selectedRouteIndex
+        if (hadRealDrive) {
+            stopAndSaveDrive()
+        }
+        testDriveModeEnabled = true
+        _session.update { st ->
+            st.copy(
+                isTestDrive = true,
+                selectedDestination = if (hadRealDrive) carryDest else st.selectedDestination,
+                routeOptions = if (hadRealDrive) carryRoutes else st.routeOptions,
+                selectedRouteIndex = if (hadRealDrive) carryRouteIdx else st.selectedRouteIndex,
+                routeError = null,
+                statusMessage = if (carryDest != null) "Test drive starting" else "Test drive: pick a destination"
+            )
+        }
+        if (hadRealDrive && carryDest != null && carryRoutes.isEmpty()) {
+            viewModelScope.launch { refreshTrafficRoutesInternal(silent = false) }
+        }
+        testDriveJob?.cancel()
+        testDriveJob = viewModelScope.launch {
+            var simulator: com.kudari.app.auto.CarAutoDriveSimulator? = null
+            var simulatedRoute: RouteOption? = null
+            var simTimeMs = 0L
+            while (isActive && testDriveModeEnabled) {
+                val readyState = _session.first { st ->
+                    !testDriveModeEnabled || (
+                        st.selectedDestination != null &&
+                            (st.routeOptions.getOrNull(st.selectedRouteIndex) ?: st.routeOptions.firstOrNull())
+                                ?.points?.size?.let { it >= 2 } == true
+                    )
+                }
+                if (!testDriveModeEnabled) break
+                val activeRoute = readyState.routeOptions.getOrNull(readyState.selectedRouteIndex)
+                    ?: readyState.routeOptions.firstOrNull()
+                if (activeRoute == null || activeRoute.points.size < 2) continue
+
+                if (simulator == null) {
+                    simulator = com.kudari.app.auto.CarAutoDriveSimulator(activeRoute.points)
+                    simulatedRoute = activeRoute
+                    startTestDriveRecording()
+                    simTimeMs = maxOf(
+                        System.currentTimeMillis(),
+                        (previousFix?.point?.timestampMs ?: 0L) + 1_000L
+                    )
+                    val firstStep = simulator.nextFix(simTimeMs)
+                    handleNewGpsFix(firstStep.fix, fromTestDrive = true)
+                    if (firstStep.arrived) {
+                        stopTestDrive(statusMessage = "Test drive finished")
+                        break
+                    }
+                } else if (activeRoute !== simulatedRoute) {
+                    simulator.updateRoute(activeRoute.points)
+                    simulatedRoute = activeRoute
+                }
+
+                delay(1_000L)
+                if (!testDriveModeEnabled) break
+
+                val latest = _session.value
+                if (latest.selectedDestination == null) {
+                    simulator = null
+                    simulatedRoute = null
+                    continue
+                }
+                val latestRoute = latest.routeOptions.getOrNull(latest.selectedRouteIndex)
+                    ?: latest.routeOptions.firstOrNull()
+                if (latestRoute == null || latestRoute.points.size < 2) continue
+                if (latestRoute !== simulatedRoute) {
+                    simulator.updateRoute(latestRoute.points)
+                    simulatedRoute = latestRoute
+                }
+
+                simTimeMs += 1_000L
+                val step = simulator.nextFix(simTimeMs)
+                handleNewGpsFix(step.fix, fromTestDrive = true)
+                if (step.arrived) {
+                    stopTestDrive(statusMessage = "Test drive finished")
+                    break
+                }
+            }
+        }
+    }
+
+    private fun startTestDriveRecording() {
+        testDriveRecording = true
+        activeDriveId = null
+        previousFix = null
+        travelHeading = com.kudari.app.navigation.TravelHeading()
+        lastGpsLatG = 0.0
+        lastGpsLonG = 0.0
+        autoDrive.reset()
+        speedSum = 0.0
+        speedCount = 0L
+        accelSum = 0.0
+        accelCount = 0L
+        consecutiveViolationTicks = 0
+        wasViolatingLastTick = false
+        minuteCounter = 0
+        minuteWindowStartDistance = 0.0
+        minuteWindowSpeedSum = 0.0
+        minuteWindowSpeedCount = 0
+        minuteWindowAccelSum = 0.0
+        minuteWindowAccelCount = 0
+        minuteWindowViolations = 0
+
+        _session.update {
+            it.copy(
+                recordingState = RecordingState.RECORDING,
+                isTestDrive = true,
+                currentLocation = null,
+                currentSpeedMph = 0.0,
+                avgSpeedMph = 0.0,
+                maxSpeedMph = 0.0,
+                avgAccelMs2 = 0.0,
+                maxAccelMs2 = 0.0,
+                avgGForce = 0.0,
+                maxGForce = 0.0,
+                currentAccelMs2 = 0.0,
+                currentLateralG = 0.0,
+                currentLongitudinalG = 0.0,
+                currentGForce = 0.0,
+                distanceMeters = 0.0,
+                elapsedSeconds = 0L,
+                violationCount = 0L,
+                maxExcessSpeedMph = 0.0,
+                speedingDurationSeconds = 0L,
+                trackedPath = emptyList(),
+                speedSamples = emptyList(),
+                secondsUntilNextUpdate = 60,
+                lastSavedTrip = null,
+                autoStartedDrive = false,
+                statusMessage = "Test drive"
+            )
+        }
+    }
+
+    /** Ends a test drive without saving anything, forgets pretend GPS state, and returns to real GPS. */
+    private fun stopTestDrive(statusMessage: String) {
+        if (!testDriveModeEnabled && !testDriveRecording && !_session.value.isTestDrive) return
+        val jobToCancel = testDriveJob
+        testDriveJob = null
+        testDriveModeEnabled = false
+        testDriveRecording = false
+
+        previousFix = null
+        travelHeading = com.kudari.app.navigation.TravelHeading()
+        lastGpsLatG = 0.0
+        lastGpsLonG = 0.0
+        autoDrive.reset()
+        stageVia = emptyList()
+        ghost = null
+        pendingRouteWaitingForGps = null
+        voiceAnnouncer?.stop()
+
+        clearDestinationRoute()
+        _session.update {
+            it.copy(
+                recordingState = RecordingState.IDLE,
+                isTestDrive = false,
+                currentLocation = null,
+                currentSpeedMph = 0.0,
+                avgSpeedMph = 0.0,
+                maxSpeedMph = 0.0,
+                avgAccelMs2 = 0.0,
+                maxAccelMs2 = 0.0,
+                avgGForce = 0.0,
+                maxGForce = 0.0,
+                currentAccelMs2 = 0.0,
+                currentLateralG = 0.0,
+                currentLongitudinalG = 0.0,
+                currentGForce = 0.0,
+                distanceMeters = 0.0,
+                elapsedSeconds = 0L,
+                violationCount = 0L,
+                maxExcessSpeedMph = 0.0,
+                speedingDurationSeconds = 0L,
+                trackedPath = emptyList(),
+                speedSamples = emptyList(),
+                paceNote = null,
+                rerouting = false,
+                routeError = null,
+                autoStartedDrive = false,
+                routePlannerOpen = false,
+                startQuery = "",
+                customStart = null,
+                customStartLabel = null,
+                customFinish = null,
+                stageStartedAtMs = null,
+                ghostDeltaMs = null,
+                activeStageId = null,
+                stageBestMs = null,
+                statusMessage = statusMessage
+            )
+        }
+        if (_session.value.hasLocationPermission) {
+            startLiveSensors()
+        }
+        jobToCancel?.cancel()
+    }
+
     /** Builds the save for [state]. Same [tripId] = same trip row, so checkpoints and the final save overwrite each other. */
     private fun driveSave(
         state: DriveSessionUiState,
         tripId: String?,
         checkpoint: Boolean
-    ): Pair<suspend () -> Result<DriveTrip>, Boolean> {
+    ): Pair<suspend () -> Result<DriveTrip>, Boolean>? {
+        if (state.isTestDrive) return null
         val timeStampLabel = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date())
         val baseTitle = if (state.selectedDestination != null) {
             "Drive to ${state.selectedDestination.shortName}".take(90)
@@ -1915,12 +2166,13 @@ class KudariViewModel(
 
     /** Saves the drive so far, so a crash or a swipe-away loses at most the last few seconds. */
     private fun checkpointDrive() {
+        if (testDriveRecording || _session.value.isTestDrive) return
         val id = activeDriveId ?: return
         (saveScope ?: viewModelScope).launch {
             saveMutex.withLock {
                 val state = _session.value
-                if (state.recordingState == RecordingState.IDLE || activeDriveId != id) return@withLock
-                driveSave(state, id, checkpoint = true).first()
+                if (state.recordingState == RecordingState.IDLE || state.isTestDrive || activeDriveId != id) return@withLock
+                driveSave(state, id, checkpoint = true)?.first?.invoke()
             }
         }
     }
@@ -2672,6 +2924,10 @@ class KudariViewModel(
     // --- Live Community Road Reports (Police, Accidents, Hazards, Jams, Speed Cams) ---
 
     fun submitRoadReport(type: RoadReportType, note: String) {
+        if (testDriveRecording || _session.value.isTestDrive) {
+            _session.update { it.copy(statusMessage = "Road reports are off during a test drive") }
+            return
+        }
         // Never pin a report at a made-up spot: without a GPS fix there is nowhere true to put it.
         val loc = _session.value.currentLocation
         if (loc == null) {
@@ -2806,6 +3062,10 @@ class KudariViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        testDriveModeEnabled = false
+        testDriveRecording = false
+        testDriveJob?.cancel()
+        testDriveJob = null
         placeIndexFile?.let { f -> (saveScope ?: viewModelScope).launch(kotlinx.coroutines.Dispatchers.IO) { com.kudari.app.data.LocalPlaceIndex.save(f) } }
         DriveAutoBridge.detachPhoneHandler(autoCommandHandler)
         gpsJob?.cancel()

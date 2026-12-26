@@ -91,6 +91,10 @@ class CarNavigateIntentTest {
         var searchResults: List<DestinationSuggestion> = emptyList()
         var lastFullSearch: Boolean? = null
         var lastQuery: String? = null
+        var lastNearLat: Double? = null
+        var lastNearLng: Double? = null
+        var lastUserLat: Double? = null
+        var lastUserLng: Double? = null
 
         override fun searchDestinationsProgressive(
             query: String,
@@ -104,6 +108,10 @@ class CarNavigateIntentTest {
         ): Flow<List<DestinationSuggestion>> = flow {
             lastQuery = query
             lastFullSearch = fullSearch
+            lastNearLat = nearLat
+            lastNearLng = nearLng
+            lastUserLat = userLat
+            lastUserLng = userLng
             emit(searchResults)
         }
 
@@ -170,7 +178,7 @@ class CarNavigateIntentTest {
         DriveAutoBridge.updateStandalone { AutoTelemetrySnapshot() }
     }
 
-    private fun createViewModel(routing: FakeRouting = FakeRouting()): KudariViewModel {
+    private fun createViewModelWithGps(routing: FakeRouting = FakeRouting()): Pair<KudariViewModel, FakeGps> {
         val database = Room.inMemoryDatabaseBuilder(app, KudariDatabase::class.java)
             .allowMainThreadQueries()
             .build()
@@ -196,8 +204,11 @@ class CarNavigateIntentTest {
             }
         )[KudariViewModel::class.java]
         shadowOf(Looper.getMainLooper()).idle()
-        return vm
+        return vm to gps
     }
+
+    private fun createViewModel(routing: FakeRouting = FakeRouting()): KudariViewModel =
+        createViewModelWithGps(routing).first
 
     @Test
     fun coordinatesLinkSetsDestinationStartsDriveAndIgnoresExtraParams() {
@@ -210,7 +221,7 @@ class CarNavigateIntentTest {
             needsPhoneSetup = { false },
             isStandaloneDriveActive = { false },
             hasActiveRoute = { false },
-            searchProvider = { _, _ -> emptyFlow() },
+            searchProvider = { _, _, _, _ -> emptyFlow() },
             isOnlineProvider = { true },
             onSelectDestination = { selected += it },
             onOpenSearchResults = {},
@@ -240,6 +251,7 @@ class CarNavigateIntentTest {
         val scope = TestScope(StandardTestDispatcher())
         val selected = mutableListOf<DestinationSuggestion>()
         val openedLists = mutableListOf<CarSearchUiState>()
+        val messages = mutableListOf<String>()
         val requested = mutableListOf<Pair<String, Boolean>>()
         val exact = place("8557 Research Blvd", "8557 Research Blvd Ste 130, Austin TX 78758", 30.36, -97.72)
         val other = place("Research Blvd", "1000 Research Blvd, Austin TX", 30.35, -97.71)
@@ -250,7 +262,7 @@ class CarNavigateIntentTest {
             needsPhoneSetup = { false },
             isStandaloneDriveActive = { false },
             hasActiveRoute = { false },
-            searchProvider = { q, full ->
+            searchProvider = { q, full, _, _ ->
                 requested += q to full
                 flow {
                     // Progressive batches: MapLinkSearch.pick must inspect the FINAL batch.
@@ -261,10 +273,11 @@ class CarNavigateIntentTest {
             isOnlineProvider = { true },
             onSelectDestination = { selected += it },
             onOpenSearchResults = { openedLists += it },
-            onShowMessage = {}
+            onShowMessage = { messages += it }
         )
 
         assertTrue(handler.handleIntent(navIntent("geo:0,0?q=8557+Research+Blvd,+Austin&intent=navigation")))
+        assertEquals(listOf(CAR_NAVIGATE_SEARCHING_MESSAGE), messages)
         scope.advanceUntilIdle()
 
         assertEquals(listOf("8557 Research Blvd, Austin" to true), requested)
@@ -287,7 +300,7 @@ class CarNavigateIntentTest {
             needsPhoneSetup = { false },
             isStandaloneDriveActive = { false },
             hasActiveRoute = { false },
-            searchProvider = { q, _ ->
+            searchProvider = { q, _, _, _ ->
                 flow {
                     when (q) {
                         "coffee" -> emit(listOf(coffeeA, coffeeB))
@@ -321,7 +334,9 @@ class CarNavigateIntentTest {
             listLimit = 6,
             onQueryChanged = {},
             onQuerySubmitted = {},
-            onDestinationPicked = {}
+            onDestinationPicked = {},
+            initialSearchText = listState.query,
+            showKeyboardByDefault = false
         ) as SearchTemplate
         assertEquals("coffee", template.initialSearchText)
         assertFalse(template.isShowKeyboardByDefault)
@@ -355,7 +370,7 @@ class CarNavigateIntentTest {
             needsPhoneSetup = { false },
             isStandaloneDriveActive = { false },
             hasActiveRoute = { routeActive },
-            searchProvider = { _, _ ->
+            searchProvider = { _, _, _, _ ->
                 searchCalls++
                 flow { emit(listOf(place("Shell Gas", "100 Main St"))) }
             },
@@ -393,7 +408,7 @@ class CarNavigateIntentTest {
             needsPhoneSetup = { false },
             isStandaloneDriveActive = { false },
             hasActiveRoute = { false },
-            searchProvider = { _, _ -> emptyFlow() },
+            searchProvider = { _, _, _, _ -> emptyFlow() },
             isOnlineProvider = { true },
             onSelectDestination = { selected += it },
             onOpenSearchResults = {},
@@ -442,7 +457,7 @@ class CarNavigateIntentTest {
             needsPhoneSetup = { false },
             isStandaloneDriveActive = { false },
             hasActiveRoute = { false },
-            searchProvider = { q, _ ->
+            searchProvider = { q, _, _, _ ->
                 when (q) {
                     "slow diner" -> flow {
                         slowFirstGate.await()
@@ -484,7 +499,7 @@ class CarNavigateIntentTest {
             needsPhoneSetup = { false },
             isStandaloneDriveActive = { false },
             hasActiveRoute = { false },
-            searchProvider = { _, _ ->
+            searchProvider = { _, _, _, _ ->
                 flow {
                     gate2.await()
                     emit(listOf(slowPlace))
@@ -518,7 +533,7 @@ class CarNavigateIntentTest {
             needsPhoneSetup = { setupMissing },
             isStandaloneDriveActive = { standalone },
             hasActiveRoute = { false },
-            searchProvider = { _, _ -> emptyFlow() },
+            searchProvider = { _, _, _, _ -> emptyFlow() },
             isOnlineProvider = { true },
             onSelectDestination = { selected += it },
             onOpenSearchResults = { opened += it },
@@ -577,7 +592,9 @@ class CarNavigateIntentTest {
             needsPhoneSetup = { false },
             isStandaloneDriveActive = { false },
             hasActiveRoute = { false },
-            searchProvider = { q, full -> DriveAutoBridge.searchDestinationsForCar(q, full) },
+            searchProvider = { q, full, nearLat, nearLng ->
+                DriveAutoBridge.searchDestinationsForCar(q, full, nearLat, nearLng)
+            },
             isOnlineProvider = { DriveAutoBridge.isOnlineForCarSearch() },
             onSelectDestination = { DriveAutoBridge.dispatchSelectDestination(it) },
             onOpenSearchResults = { opened += it },
@@ -609,6 +626,108 @@ class CarNavigateIntentTest {
         assertEquals(fakeRoast, vm.session.value.selectedDestination)
         assertEquals(RecordingState.RECORDING, vm.session.value.recordingState)
         assertEquals(beforeVoice, vm.session.value.voiceSearch)
+    }
+
+    @Test
+    fun wordsLinkWithSpotUsesSpotAsSearchCenterWhileKeepingCarLocationForDistances() {
+        val starbucks = place("Starbucks", "500 Congress Ave, Austin, TX", 30.201, -97.701)
+        val routing = FakeRouting().apply { searchResults = listOf(starbucks) }
+        val (vm, gps) = createViewModelWithGps(routing = routing)
+        vm.onLocationPermissionResult(true)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Car is at (30.30, -97.75); the link asks for Starbucks near (30.20, -97.70)
+        gps.fixes.tryEmit(
+            RawGpsFix(
+                GeoPointData(lat = 30.30, lng = -97.75, timestampMs = System.currentTimeMillis()),
+                accuracyMeters = 5f,
+                hasHardwareSpeed = true
+            )
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val scope = TestScope(StandardTestDispatcher())
+        val handler = CarNavigateIntentHandler(
+            scope = scope,
+            isPhoneReady = { DriveAutoBridge.phoneDrivesCar() },
+            needsPhoneSetup = { false },
+            isStandaloneDriveActive = { false },
+            hasActiveRoute = { false },
+            searchProvider = { q, full, nearLat, nearLng ->
+                DriveAutoBridge.searchDestinationsForCar(q, full, nearLat, nearLng)
+            },
+            isOnlineProvider = { DriveAutoBridge.isOnlineForCarSearch() },
+            onSelectDestination = { DriveAutoBridge.dispatchSelectDestination(it) },
+            onOpenSearchResults = {},
+            onShowMessage = {}
+        )
+
+        assertTrue(handler.handleIntent(navIntent("geo:30.20,-97.70?q=Starbucks")))
+        scope.advanceUntilIdle()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Search center is the link's spot, while userLat/userLng stay the car's location for distances
+        assertEquals(30.20, routing.lastNearLat!!, 1e-6)
+        assertEquals(-97.70, routing.lastNearLng!!, 1e-6)
+        assertEquals(30.30, routing.lastUserLat!!, 1e-6)
+        assertEquals(-97.75, routing.lastUserLng!!, 1e-6)
+
+        // Normal car search (without link spot) still searches around the car
+        kotlinx.coroutines.runBlocking {
+            DriveAutoBridge.searchDestinationsForCar("Starbucks", fullSearch = false).collect {}
+        }
+        assertEquals(30.30, routing.lastNearLat!!, 1e-6)
+        assertEquals(-97.75, routing.lastNearLng!!, 1e-6)
+        assertEquals(30.30, routing.lastUserLat!!, 1e-6)
+        assertEquals(-97.75, routing.lastUserLng!!, 1e-6)
+    }
+
+    @Test
+    fun carSearchScreenKeepsInitialSearchTextAndKeyboardSettingFixedAcrossRefreshes() {
+        val coffeeA = place("Joe's Coffee", "242 W 2nd St, Austin, TX", 30.265, -97.745)
+        val routing = FakeRouting().apply { searchResults = listOf(coffeeA) }
+        createViewModel(routing = routing)
+
+        val session = KudariCarSession()
+        val attachMethod = android.content.ContextWrapper::class.java
+            .getDeclaredMethod("attachBaseContext", Context::class.java)
+        attachMethod.isAccessible = true
+        attachMethod.invoke(session.carContext, app)
+
+        val noOpDone = object : androidx.car.app.OnDoneCallback {}
+
+        // 1. Opened empty for typing: initialSearchText stays null and keyboard stays enabled even after results arrive
+        val typingScreen = CarSearchScreen(
+            carContext = session.carContext,
+            onDestinationPicked = {}
+        )
+        val initialTemplate = typingScreen.onGetTemplate() as SearchTemplate
+        assertNull(initialTemplate.initialSearchText)
+        assertTrue(initialTemplate.isShowKeyboardByDefault)
+
+        // Driver submits a query and results arrive -> refresh MUST NOT set initialSearchText or hide keyboard
+        initialTemplate.searchCallbackDelegate.sendSearchSubmitted("coffee", noOpDone)
+        shadowOf(Looper.getMainLooper()).idle()
+        val refreshedTemplate = typingScreen.onGetTemplate() as SearchTemplate
+        assertNull(refreshedTemplate.initialSearchText)
+        assertTrue(refreshedTemplate.isShowKeyboardByDefault)
+        assertEquals(1, refreshedTemplate.itemList!!.items.size)
+
+        // 2. Opened prefilled from a voice/app intent: keeps initialSearchText and keyboard=false across refreshes
+        val prefilledScreen = CarSearchScreen(
+            carContext = session.carContext,
+            onDestinationPicked = {},
+            initialState = CarSearchUiState(query = "coffee", loading = false, results = listOf(coffeeA))
+        )
+        val prefilledFirst = prefilledScreen.onGetTemplate() as SearchTemplate
+        assertEquals("coffee", prefilledFirst.initialSearchText)
+        assertFalse(prefilledFirst.isShowKeyboardByDefault)
+
+        prefilledFirst.searchCallbackDelegate.sendSearchSubmitted("tacos", noOpDone)
+        shadowOf(Looper.getMainLooper()).idle()
+        val prefilledAfter = prefilledScreen.onGetTemplate() as SearchTemplate
+        assertEquals("coffee", prefilledAfter.initialSearchText)
+        assertFalse(prefilledAfter.isShowKeyboardByDefault)
     }
 
     @Test

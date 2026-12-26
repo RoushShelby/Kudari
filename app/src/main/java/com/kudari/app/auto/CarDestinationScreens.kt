@@ -44,7 +44,8 @@ internal const val CAR_MAX_SCREEN_STACK_DEPTH = 5
 internal object CarListConstraints {
 
     fun listLimit(carContext: CarContext): Int {
-        if (carContext.carAppApiLevel < 2) return QuickPlaces.MAX
+        val apiLevel = runCatching { carContext.carAppApiLevel }.getOrDefault(1)
+        if (apiLevel < 2) return QuickPlaces.MAX
         val limit = runCatching {
             carContext.getCarService(ConstraintManager::class.java)
                 .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
@@ -345,6 +346,11 @@ internal class CarSearchScreen(
     initialState: CarSearchUiState = CarSearchUiState()
 ) : Screen(carContext), DefaultLifecycleObserver {
 
+    // Decided once from the state the screen opened with so typing/results refreshes never
+    // overwrite the driver's input or dismiss the keyboard mid-search.
+    private val initialSearchText: String? = initialState.query.takeIf { it.isNotEmpty() }
+    private val showKeyboardByDefault: Boolean = initialState.results.isEmpty() && initialState.message == null
+
     private val screenScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val controller = CarDestinationSearchController(
         scope = screenScope,
@@ -384,7 +390,9 @@ internal class CarSearchScreen(
             CAR_SETUP_REQUIRED_MESSAGE
         } else {
             CAR_PHONE_REQUIRED_MESSAGE
-        }
+        },
+        initialSearchText = initialSearchText,
+        showKeyboardByDefault = showKeyboardByDefault
     )
 
     internal companion object {
@@ -396,7 +404,9 @@ internal class CarSearchScreen(
             onQueryChanged: (String) -> Unit,
             onQuerySubmitted: (String) -> Unit,
             onDestinationPicked: (DestinationSuggestion) -> Unit,
-            unavailableMessage: String = CAR_PHONE_REQUIRED_MESSAGE
+            unavailableMessage: String = CAR_PHONE_REQUIRED_MESSAGE,
+            initialSearchText: String? = null,
+            showKeyboardByDefault: Boolean = true
         ): Template {
             if (!phoneAvailable || state.phoneUnavailable) {
                 return MessageTemplate.Builder(unavailableMessage)
@@ -418,9 +428,9 @@ internal class CarSearchScreen(
             val builder = SearchTemplate.Builder(callback)
                 .setHeaderAction(Action.BACK)
                 .setSearchHint("Search destination")
-                .setShowKeyboardByDefault(state.results.isEmpty() && state.message == null)
-            if (state.query.isNotEmpty()) {
-                builder.setInitialSearchText(state.query)
+                .setShowKeyboardByDefault(showKeyboardByDefault)
+            if (!initialSearchText.isNullOrEmpty()) {
+                builder.setInitialSearchText(initialSearchText)
             }
 
             if (state.loading && state.results.isEmpty()) {

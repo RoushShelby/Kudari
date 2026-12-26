@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 internal const val CAR_ADD_STOP_UNSUPPORTED_MESSAGE = "Kudari can't add stops yet"
+internal const val CAR_NAVIGATE_SEARCHING_MESSAGE = "Searching..."
 
 internal data class CarNavigateRequest(
     val link: MapLink,
@@ -85,7 +86,7 @@ internal class CarNavigateIntentHandler(
     private val needsPhoneSetup: () -> Boolean,
     private val isStandaloneDriveActive: () -> Boolean,
     private val hasActiveRoute: () -> Boolean,
-    private val searchProvider: (query: String, fullSearch: Boolean) -> Flow<List<DestinationSuggestion>>,
+    private val searchProvider: (query: String, fullSearch: Boolean, nearLat: Double?, nearLng: Double?) -> Flow<List<DestinationSuggestion>>,
     private val isOnlineProvider: () -> Boolean,
     private val onSelectDestination: (DestinationSuggestion) -> Unit,
     private val onOpenSearchResults: (CarSearchUiState) -> Unit,
@@ -182,11 +183,12 @@ internal class CarNavigateIntentHandler(
                 )
             }
             is MapLink.Search -> {
+                onShowMessage(CAR_NAVIGATE_SEARCHING_MESSAGE)
                 searchJob = scope.launch {
                     var latest: List<DestinationSuggestion> = emptyList()
                     var failed = false
                     try {
-                        searchProvider(link.query, true).collect { batch ->
+                        searchProvider(link.query, true, link.nearLat, link.nearLng).collect { batch ->
                             if (myGen != generation) return@collect
                             latest = batch
                         }

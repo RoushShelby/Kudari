@@ -533,10 +533,11 @@ class KudariCarSurfaceRenderer(
         val corner = 14f * density
 
         val useMetric = snap.useMetricUnits
-        val headerText = when (snap.recordingState) {
-            RecordingState.RECORDING -> "TRIP RECORDING"
-            RecordingState.PAUSED -> "TRIP PAUSED"
-            RecordingState.IDLE -> "TRIP TELEMETRY"
+        val headerText = when {
+            snap.isTestDrive -> "Test drive"
+            snap.recordingState == RecordingState.RECORDING -> "TRIP RECORDING"
+            snap.recordingState == RecordingState.PAUSED -> "TRIP PAUSED"
+            else -> "TRIP TELEMETRY"
         }
         val primaryTimeLabel = UnitFormatter.formatDuration(snap.elapsedSeconds)
         val primaryDistLabel = UnitFormatter.formatDistance(snap.distanceMeters, useMetric)
@@ -571,7 +572,8 @@ class KudariCarSurfaceRenderer(
         bgPaint.color = if (isDark) 0xEB11151E.toInt() else 0xF5FFFFFF.toInt()
         canvas.drawRoundRect(cardRectF, corner, corner, bgPaint)
 
-        val borderColor = if (snap.recordingState == RecordingState.RECORDING) {
+        val activeHud = snap.recordingState == RecordingState.RECORDING || snap.isTestDrive
+        val borderColor = if (activeHud) {
             0xFFEA580C.toInt()
         } else if (isDark) {
             0xFF2D3648.toInt()
@@ -585,13 +587,13 @@ class KudariCarSurfaceRenderer(
         // Header line (with live orange recording dot when active)
         var cursorX = left + padH
         val headerBaseline = top + padV + headerSize * 0.9f
-        if (snap.recordingState == RecordingState.RECORDING) {
+        if (activeHud) {
             fillPaint.color = 0xFFEA580C.toInt()
             canvas.drawCircle(cursorX + 4f * density, headerBaseline - headerSize * 0.35f, 4f * density, fillPaint)
             cursorX += dotGap
         }
         textPaint.textSize = headerSize
-        textPaint.color = if (snap.recordingState == RecordingState.RECORDING) {
+        textPaint.color = if (activeHud) {
             0xFFEA580C.toInt()
         } else if (isDark) {
             0xFF94A3B8.toInt()

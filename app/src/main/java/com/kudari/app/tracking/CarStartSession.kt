@@ -171,7 +171,8 @@ object CarStartSession {
         if (uiAttached) return
 
         val recording = vm.session.value.recordingState != RecordingState.IDLE
-        val shouldEndRunningDrive = recording && hostedForCarAuto && !phoneOpenedForHosted
+        val shouldEndRunningDrive = recording &&
+            ((hostedForCarAuto && !phoneOpenedForHosted) || vm.session.value.isTestDrive)
 
         if (recording && !shouldEndRunningDrive) {
             // A phone, Bluetooth, or motion drive is still running: keep it going and ensure

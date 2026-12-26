@@ -47,7 +47,8 @@ data class AutoTelemetrySnapshot(
     val paceNote: PaceNoteGuidance? = null,
     val rerouting: Boolean = false,
     val routeLoading: Boolean = false,
-    val routeError: String? = null
+    val routeError: String? = null,
+    val isTestDrive: Boolean = false
 )
 
 /** Saved places read from the phone ViewModel's single [com.kudari.app.data.SavedPlacesStore]. */
@@ -80,7 +81,12 @@ interface AutoDriveCommandHandler {
      * Searches places for Android Auto without changing the phone's search box, suggestions,
      * or voice search. Emits progressive result lists as sources answer.
      */
-    fun searchDestinationsForCar(query: String, fullSearch: Boolean): Flow<List<DestinationSuggestion>> = emptyFlow()
+    fun searchDestinationsForCar(
+        query: String,
+        fullSearch: Boolean,
+        nearLat: Double? = null,
+        nearLng: Double? = null
+    ): Flow<List<DestinationSuggestion>> = emptyFlow()
 
     /** True when the phone reports an internet connection for online search. */
     fun isOnlineForCarSearch(): Boolean = true
@@ -90,6 +96,12 @@ interface AutoDriveCommandHandler {
 
     /** Ends the active route from the car without stopping the running drive. */
     fun onAutoClearDestinationRoute() {}
+
+    /** Starts Android Auto's simulated test drive (only called from onAutoDriveEnabled). */
+    fun onAutoStartTestDrive() {}
+
+    /** Stops Android Auto's simulated test drive without saving anything. */
+    fun onAutoStopTestDrive() {}
 }
 
 /**
@@ -196,7 +208,8 @@ object DriveAutoBridge {
             paceNote = state.paceNote?.takeIf { state.selectedDestination != null },
             rerouting = state.rerouting,
             routeLoading = state.trafficLoading,
-            routeError = state.routeError?.takeIf { state.selectedDestination != null }
+            routeError = state.routeError?.takeIf { state.selectedDestination != null },
+            isTestDrive = state.isTestDrive
         )
     }
 
@@ -209,9 +222,15 @@ object DriveAutoBridge {
         return activeCommandHandler.get()?.getSavedPlaces() ?: CarSavedPlaces()
     }
 
-    fun searchDestinationsForCar(query: String, fullSearch: Boolean): Flow<List<DestinationSuggestion>> {
+    fun searchDestinationsForCar(
+        query: String,
+        fullSearch: Boolean,
+        nearLat: Double? = null,
+        nearLng: Double? = null
+    ): Flow<List<DestinationSuggestion>> {
         if (!phoneDrivesCar()) return emptyFlow()
-        return activeCommandHandler.get()?.searchDestinationsForCar(query, fullSearch) ?: emptyFlow()
+        return activeCommandHandler.get()?.searchDestinationsForCar(query, fullSearch, nearLat, nearLng)
+            ?: emptyFlow()
     }
 
     fun isOnlineForCarSearch(): Boolean {
@@ -235,6 +254,21 @@ object DriveAutoBridge {
         return true
     }
 
+    /** Starts simulated test drive mode (only invoked from onAutoDriveEnabled). */
+    fun dispatchStartTestDrive(): Boolean {
+        if (!phoneDrivesCar()) return false
+        val handler = activeCommandHandler.get() ?: return false
+        handler.onAutoStartTestDrive()
+        return true
+    }
+
+    /** Stops simulated test drive mode cleanly without saving anything. */
+    fun dispatchStopTestDrive(): Boolean {
+        val handler = activeCommandHandler.get() ?: return false
+        handler.onAutoStopTestDrive()
+        return true
+    }
+
     /**
      * Dispatches Start/Stop from Android Auto's top-left button to the phone ViewModel if attached.
      * Returns true if handled by the phone ViewModel, false if CarSession should handle standalone.
@@ -242,8 +276,8 @@ object DriveAutoBridge {
     fun dispatchToggleDrive(): Boolean {
         if (standaloneDriveActive.get()) return false
         val handler = activeCommandHandler.get() ?: return false
-        val recording = _snapshot.value.recordingState
-        if (recording == RecordingState.IDLE) {
+        val snap = _snapshot.value
+        if (snap.recordingState == RecordingState.IDLE && !snap.isTestDrive) {
             handler.onAutoStartDrive()
         } else {
             handler.onAutoStopAndSaveDrive()

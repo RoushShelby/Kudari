@@ -92,7 +92,9 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 val s = DriveAutoBridge.snapshot.value
                 s.selectedDestination != null || s.activeRoute != null
             },
-            searchProvider = { query, full -> DriveAutoBridge.searchDestinationsForCar(query, full) },
+            searchProvider = { query, full, nearLat, nearLng ->
+                DriveAutoBridge.searchDestinationsForCar(query, full, nearLat, nearLng)
+            },
             isOnlineProvider = { DriveAutoBridge.isOnlineForCarSearch() },
             onSelectDestination = { place -> applyCarDestinationPick(place) },
             onOpenSearchResults = { state -> handleOpenSearch(initialState = state) },
@@ -131,7 +133,8 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
             onOpenDestinations = { handleOpenDestinations() },
             onClearRoute = { handleClearRoute() },
             onRecenter = { surfaceRenderer.recenterOnGps() },
-            onHostStoppedNavigation = { hostStoppedNavigation() }
+            onHostStoppedNavigation = { hostStoppedNavigation() },
+            onAutoDriveEnabledCallback = { handleAutoDriveEnabled() }
         )
 
         handleCarIntent(intent)
@@ -163,6 +166,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
 
     override fun onDestroy(owner: LifecycleOwner) {
         navigateHandler.onSessionDestroyed()
+        DriveAutoBridge.dispatchStopTestDrive()
         setActivelyNavigating(false)
         DriveAutoBridge.carSessionEnded()
         // Car unplugged mid-drive: save what was recorded instead of dropping it.
@@ -236,6 +240,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         var lastRecordingState: RecordingState = DriveAutoBridge.snapshot.value.recordingState
         var lastHasDestination: Boolean = DriveAutoBridge.snapshot.value.selectedDestination != null
         var lastPhoneDrivesCar: Boolean = DriveAutoBridge.phoneDrivesCar()
+        var lastIsTestDrive: Boolean = DriveAutoBridge.snapshot.value.isTestDrive
         var lastRouteErrorShown: String? = null
         val templateRefreshTracker = CarTemplateRefreshTracker()
         bridgeObserverJob = sessionScope.launch {
@@ -270,7 +275,8 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 val phoneDrives = DriveAutoBridge.phoneDrivesCar()
                 val urgentChange = snap.recordingState != lastRecordingState ||
                     hasDestination != lastHasDestination ||
-                    phoneDrives != lastPhoneDrivesCar
+                    phoneDrives != lastPhoneDrivesCar ||
+                    snap.isTestDrive != lastIsTestDrive
                 val contentChanged = if (urgentChange) {
                     templateRefreshTracker.recordImmediateRefresh(snap, guiding, nowElapsedMs, nowWallMs)
                     true
@@ -281,6 +287,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                     lastRecordingState = snap.recordingState
                     lastHasDestination = hasDestination
                     lastPhoneDrivesCar = phoneDrives
+                    lastIsTestDrive = snap.isTestDrive
                     if (::mainScreen.isInitialized &&
                         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
                     ) {
@@ -445,16 +452,31 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         }
     }
 
+    private fun handleAutoDriveEnabled() {
+        handleCarAutoDriveEnabled(
+            phoneDrivesCar = DriveAutoBridge.phoneDrivesCar(),
+            needsPhoneSetup = CarStartSession.needsPhoneSetup(carContext),
+            onStartTestDrive = { DriveAutoBridge.dispatchStartTestDrive() },
+            onShowMessage = { msg ->
+                runCatching {
+                    CarToast.makeText(carContext, msg, CarToast.LENGTH_LONG).show()
+                }
+            }
+        )
+    }
+
     private fun handleStartStopToggle() {
         // 1. If the phone ViewModel is attached, execute directly through it so both UIs stay synced
+        val wasTestDrive = DriveAutoBridge.snapshot.value.isTestDrive
         if (DriveAutoBridge.dispatchToggleDrive()) {
             val nowRecording = DriveAutoBridge.snapshot.value.recordingState != RecordingState.IDLE
+            val toastText = when {
+                wasTestDrive -> "Test drive stopped"
+                nowRecording -> "Drive recording started"
+                else -> "Drive stopped & saved"
+            }
             runCatching {
-                CarToast.makeText(
-                    carContext,
-                    if (nowRecording) "Drive recording started" else "Drive stopped & saved",
-                    CarToast.LENGTH_SHORT
-                ).show()
+                CarToast.makeText(carContext, toastText, CarToast.LENGTH_SHORT).show()
             }
             return
         }
@@ -660,7 +682,8 @@ class KudariCarScreen(
     private val onOpenDestinations: () -> Unit = {},
     private val onClearRoute: () -> Unit = {},
     private val onRecenter: () -> Unit,
-    private val onHostStoppedNavigation: () -> Unit = {}
+    private val onHostStoppedNavigation: () -> Unit = {},
+    private val onAutoDriveEnabledCallback: () -> Unit = {}
 ) : Screen(carContext) {
 
     init {
@@ -674,9 +697,7 @@ class KudariCarScreen(
                     }
 
                     override fun onAutoDriveEnabled() {
-                        runCatching {
-                            CarToast.makeText(carContext, "Kudari Auto ready", CarToast.LENGTH_SHORT).show()
-                        }
+                        onAutoDriveEnabledCallback()
                     }
                 }
             )
@@ -687,7 +708,7 @@ class KudariCarScreen(
 
     override fun onGetTemplate(): Template {
         val snap = DriveAutoBridge.snapshot.value
-        val isRecording = snap.recordingState != RecordingState.IDLE
+        val isRecording = snap.recordingState != RecordingState.IDLE || snap.isTestDrive
 
         // Top-Left ActionStrip: stay within NavigationTemplate limits (max 4 buttons, max 1 title).
         // NavigationTemplate ActionStrip disallows custom Action backgroundColor (throws IAE),
@@ -764,10 +785,20 @@ class KudariCarScreen(
                     CarRoutingInfo.build(carContext, guidance, snap.useMetricUnits, snap.rerouting)
                 )
             }.onFailure { e -> Log.w("KudariCarScreen", "Turn-by-turn card skipped: ${e.message}") }
-        } else if ((snap.rerouting || CarTripBuilder.isRouteLoading(snap)) && snap.recordingState != RecordingState.IDLE) {
+        } else if ((snap.rerouting || CarTripBuilder.isRouteLoading(snap)) &&
+            (snap.recordingState != RecordingState.IDLE || snap.isTestDrive)
+        ) {
             runCatching {
                 builder.setNavigationInfo(RoutingInfo.Builder().setLoading(true).build())
             }.onFailure { e -> Log.w("KudariCarScreen", "Route loading card skipped: ${e.message}") }
+        } else if (snap.isTestDrive) {
+            runCatching {
+                builder.setNavigationInfo(
+                    MessageInfo.Builder("Test drive")
+                        .setText("Pick a destination to start")
+                        .build()
+                )
+            }.onFailure { e -> Log.w("KudariCarScreen", "Test drive banner skipped: ${e.message}") }
         }
         CarTripBuilder.templateDestinationEstimate(snap)?.let { estimate ->
             runCatching {
@@ -775,7 +806,7 @@ class KudariCarScreen(
             }.onFailure { e -> Log.w("KudariCarScreen", "Destination estimate skipped: ${e.message}") }
         }
 
-        if (carContext.carAppApiLevel >= 2) {
+        if (runCatching { carContext.carAppApiLevel }.getOrDefault(1) >= 2) {
             runCatching {
                 val mapActionStrip = ActionStrip.Builder()
                     .addAction(Action.PAN)
@@ -789,3 +820,17 @@ class KudariCarScreen(
         return builder.build()
     }
 }
+
+internal fun handleCarAutoDriveEnabled(
+    phoneDrivesCar: Boolean,
+    needsPhoneSetup: Boolean,
+    onStartTestDrive: () -> Unit,
+    onShowMessage: (String) -> Unit
+) {
+    if (!phoneDrivesCar) {
+        onShowMessage(if (needsPhoneSetup) CAR_SETUP_REQUIRED_MESSAGE else CAR_PHONE_REQUIRED_MESSAGE)
+        return
+    }
+    onStartTestDrive()
+}
+
