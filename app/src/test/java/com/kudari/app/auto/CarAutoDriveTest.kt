@@ -638,11 +638,12 @@ class CarAutoDriveTest {
                 idle(1)
             }
             h.vm.stopAndSaveDrive()
-            assertTrue("Next real drive should qualify to save (elapsed=${h.vm.session.value.elapsedSeconds}, dist=${h.vm.session.value.distanceMeters})", h.vm.session.value.savingTrip)
+            // The save can finish before this line runs, so check what was saved, not "still saving".
+            assertEquals(RecordingState.IDLE, h.vm.session.value.recordingState)
             waitForSave(h.vm)
 
             val trips = savedTrips(h.repo)
-            assertEquals("Next real drive must save normally", 1, trips.size)
+            assertEquals("Next real drive must save normally (${h.vm.session.value.statusMessage})", 1, trips.size)
             val savedPoints = trips.first().routePoints.map { RoutePointSample.fromMap(it) }
             assertTrue(
                 "Next real drive must only contain real GPS points (~30.20, -97.80)",

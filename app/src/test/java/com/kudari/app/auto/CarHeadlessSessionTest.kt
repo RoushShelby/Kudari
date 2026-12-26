@@ -66,6 +66,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.IOException
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -196,10 +201,12 @@ class CarHeadlessSessionTest {
 
     private fun installFactory(
         routing: FakeRouting = FakeRouting(),
+        databaseExecutor: Executor? = null,
         onCreated: () -> Unit = {}
     ): Triple<FakeRouting, FakeGps, KudariDatabase> {
         val database = Room.inMemoryDatabaseBuilder(app, KudariDatabase::class.java)
             .allowMainThreadQueries()
+            .apply { if (databaseExecutor != null) setTransactionExecutor(databaseExecutor) }
             .build()
         db = database
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -691,7 +698,18 @@ class CarHeadlessSessionTest {
     fun quickReconnectBeforeSaveFinishesStillStopsTrackingServiceWhenNoNewDriveStarts() {
         preparePhoneReady()
         LocalBackupPreferencesStore(app).setAutoDriveDetection(false)
-        val (_, gps, _) = installFactory()
+        // Holds database work while the gate is closed, so the save is certain to still be running.
+        val gate = AtomicReference(CountDownLatch(0))
+        val pool = Executors.newCachedThreadPool { Thread(it).apply { isDaemon = true } }
+        val (_, gps, _) = installFactory(
+            databaseExecutor = { work ->
+                val heldBy = gate.get()
+                pool.execute {
+                    heldBy.await(10, TimeUnit.SECONDS)
+                    work.run()
+                }
+            }
+        )
 
         assertTrue(CarStartSession.onCarSessionStarted(app))
         DriveAutoBridge.carSessionStarted()
@@ -729,6 +747,8 @@ class CarHeadlessSessionTest {
         while (shadowOf(app).nextStoppedService != null) { /* drain */ }
 
         // Unplug -> starts saving the drive (savingTrip = true synchronously).
+        val saveHeld = CountDownLatch(1)
+        gate.set(saveHeld)
         DriveAutoBridge.carSessionEnded()
         CarStartSession.onCarSessionEnded(app)
         assertTrue(hostedVm.session.value.savingTrip)
@@ -739,7 +759,8 @@ class CarHeadlessSessionTest {
         idleMain()
         assertEquals(RecordingState.IDLE, hostedVm.session.value.recordingState)
 
-        // Wait for the save coroutine to finish and let main-thread disconnectJob run.
+        // Let the save go through, wait for it to finish and let main-thread disconnectJob run.
+        saveHeld.countDown()
         val deadlineMs = System.currentTimeMillis() + 5_000L
         while (hostedVm.session.value.savingTrip && System.currentTimeMillis() < deadlineMs) {
             Thread.sleep(10L)
