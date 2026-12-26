@@ -149,6 +149,9 @@ object DriveAutoBridge {
     /** True when the phone ViewModel feeds the car; false while the car runs its own drive. */
     fun phoneDrivesCar(): Boolean = hasPhoneSession() && !standaloneDriveActive.get()
 
+    private val _phoneSessionAttached = MutableStateFlow(false)
+    val phoneSessionAttached: StateFlow<Boolean> = _phoneSessionAttached.asStateFlow()
+
     private val onPhoneHandlerDetached = AtomicReference<(() -> Unit)?>(null)
 
     fun setOnPhoneHandlerDetachedListener(listener: (() -> Unit)?) {
@@ -157,10 +160,12 @@ object DriveAutoBridge {
 
     fun attachPhoneHandler(handler: AutoDriveCommandHandler) {
         activeCommandHandler.set(handler)
+        _phoneSessionAttached.value = true
     }
 
     fun detachPhoneHandler(handler: AutoDriveCommandHandler) {
         if (activeCommandHandler.compareAndSet(handler, null)) {
+            _phoneSessionAttached.value = false
             onPhoneHandlerDetached.get()?.invoke()
         }
     }

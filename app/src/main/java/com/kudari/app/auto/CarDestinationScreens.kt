@@ -123,9 +123,10 @@ internal class CarDestinationSearchController(
     private val searchProvider: (query: String, fullSearch: Boolean) -> Flow<List<DestinationSuggestion>>,
     private val isOnlineProvider: () -> Boolean,
     private val isPhoneAvailable: () -> Boolean,
-    private val onStateChanged: (CarSearchUiState) -> Unit
+    private val onStateChanged: (CarSearchUiState) -> Unit,
+    initialState: CarSearchUiState = CarSearchUiState()
 ) {
-    var state: CarSearchUiState = CarSearchUiState()
+    var state: CarSearchUiState = initialState
         private set
 
     private var searchJob: Job? = null
@@ -340,7 +341,8 @@ internal class CarPlacesScreen(
  */
 internal class CarSearchScreen(
     carContext: CarContext,
-    private val onDestinationPicked: (DestinationSuggestion) -> Unit
+    private val onDestinationPicked: (DestinationSuggestion) -> Unit,
+    initialState: CarSearchUiState = CarSearchUiState()
 ) : Screen(carContext), DefaultLifecycleObserver {
 
     private val screenScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -354,7 +356,8 @@ internal class CarSearchScreen(
             if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
                 runCatching { invalidate() }
             }
-        }
+        },
+        initialState = initialState
     )
 
     init {
@@ -415,7 +418,10 @@ internal class CarSearchScreen(
             val builder = SearchTemplate.Builder(callback)
                 .setHeaderAction(Action.BACK)
                 .setSearchHint("Search destination")
-                .setShowKeyboardByDefault(true)
+                .setShowKeyboardByDefault(state.results.isEmpty() && state.message == null)
+            if (state.query.isNotEmpty()) {
+                builder.setInitialSearchText(state.query)
+            }
 
             if (state.loading && state.results.isEmpty()) {
                 builder.setLoading(true)

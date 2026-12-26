@@ -127,8 +127,6 @@ object CarStartSession {
         val app = context.applicationContext
         carAppContext = app
         carSessions++
-        disconnectJob?.cancel()
-        disconnectJob = null
         return ensureHostForCar(app)
     }
 
@@ -145,15 +143,23 @@ object CarStartSession {
 
     private fun ensureHostForCar(app: Context): Boolean {
         if (DriveAutoBridge.isStandaloneDriveActive()) return false
-        if (DriveAutoBridge.hasPhoneSession()) return true
+        if (DriveAutoBridge.hasPhoneSession()) {
+            hosted?.let { vm ->
+                if (carDriveWatchJob?.isActive != true) watchCarHostedDrives(app, vm)
+            }
+            return true
+        }
         return host(app, forCarAuto = true)
     }
 
     /**
-     * Called when an Android Auto session closes. If the drive belongs to a ViewModel made for
-     * the car and the phone screen was never opened, ends and saves it, waits for the save,
-     * stops the tracking service, and releases the ViewModel. Drives from the phone, Bluetooth,
-     * or motion detection carry on untouched.
+     * Called when an Android Auto session closes.
+     * - Only a drive that is still recording may keep the hosted ViewModel alive after unplugging
+     *   with no app screen attached; once that drive ends, [watch] stops the service and releases.
+     * - [hostedForCarAuto] and [phoneOpenedForHosted] only decide whether unplugging ends a
+     *   running drive (phone, Bluetooth, and motion drives carry on untouched).
+     * - Whenever no app screen is attached and no drive is recording, waits for any in-progress
+     *   save, stops the tracking service (unless a new drive started), and releases the ViewModel.
      */
     @MainThread
     fun onCarSessionEnded(context: Context) {
@@ -162,31 +168,44 @@ object CarStartSession {
         if (carSessionActive) return
 
         val vm = hosted ?: return
-        if (!hostedForCarAuto || phoneOpenedForHosted || uiAttached) return
+        if (uiAttached) return
 
         val recording = vm.session.value.recordingState != RecordingState.IDLE
-        disconnectJob?.cancel()
-        if (recording) {
+        val shouldEndRunningDrive = recording && hostedForCarAuto && !phoneOpenedForHosted
+
+        if (recording && !shouldEndRunningDrive) {
+            // A phone, Bluetooth, or motion drive is still running: keep it going and ensure
+            // watchDrive() stops the service and releases once it finishes.
+            watchDrive(app)
+            return
+        }
+
+        if (shouldEndRunningDrive) {
             watchJob?.cancel()
             watchJob = null
             vm.stopAndSaveDrive()
+        }
+
+        if (vm.session.value.savingTrip) {
+            disconnectJob?.cancel()
             disconnectJob = scope.launch {
                 withTimeoutOrNull(SAVE_WAIT_MS) { vm.session.first { !it.savingTrip } }
-                if (!carSessionActive && !uiAttached && !phoneOpenedForHosted && hosted === vm) {
+                if (!DriveAutoBridge.isDriveRunning()) {
                     DriveTrackingService.stop(app)
+                }
+                if (!carSessionActive && !uiAttached && hosted === vm &&
+                    vm.session.value.recordingState == RecordingState.IDLE
+                ) {
                     release()
                 }
             }
         } else {
-            DriveTrackingService.stop(app)
-            if (vm.session.value.savingTrip) {
-                disconnectJob = scope.launch {
-                    withTimeoutOrNull(SAVE_WAIT_MS) { vm.session.first { !it.savingTrip } }
-                    if (!carSessionActive && !uiAttached && !phoneOpenedForHosted && hosted === vm) {
-                        release()
-                    }
-                }
-            } else {
+            if (!DriveAutoBridge.isDriveRunning()) {
+                DriveTrackingService.stop(app)
+            }
+            if (!carSessionActive && !uiAttached && hosted === vm &&
+                vm.session.value.recordingState == RecordingState.IDLE
+            ) {
                 release()
             }
         }
@@ -201,6 +220,7 @@ object CarStartSession {
 
     private fun host(app: Context, forCarAuto: Boolean): Boolean {
         if (needsPhoneSetup(app)) return false
+        if (hosted != null || store != null) release()
         val userId = GoogleAccountStore.init(app).account.value?.id
         val newStore = ViewModelStore()
         val factoryOverride = viewModelFactoryOverride
@@ -268,8 +288,6 @@ object CarStartSession {
         screens++
         if (hosted != null) {
             phoneOpenedForHosted = true
-            disconnectJob?.cancel()
-            disconnectJob = null
         }
     }
 

@@ -80,6 +80,27 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
     private var standaloneLimitJob: Job? = null
     private var standalonePoiJob: Job? = null
     private var bridgeObserverJob: Job? = null
+    private var phoneAttachedObserverJob: Job? = null
+
+    internal val navigateHandler by lazy {
+        CarNavigateIntentHandler(
+            scope = sessionScope,
+            isPhoneReady = { DriveAutoBridge.phoneDrivesCar() },
+            needsPhoneSetup = { CarStartSession.needsPhoneSetup(carContext) },
+            isStandaloneDriveActive = { DriveAutoBridge.isStandaloneDriveActive() },
+            hasActiveRoute = {
+                val s = DriveAutoBridge.snapshot.value
+                s.selectedDestination != null || s.activeRoute != null
+            },
+            searchProvider = { query, full -> DriveAutoBridge.searchDestinationsForCar(query, full) },
+            isOnlineProvider = { DriveAutoBridge.isOnlineForCarSearch() },
+            onSelectDestination = { place -> applyCarDestinationPick(place) },
+            onOpenSearchResults = { state -> handleOpenSearch(initialState = state) },
+            onShowMessage = { msg ->
+                runCatching { CarToast.makeText(carContext, msg, CarToast.LENGTH_LONG).show() }
+            }
+        )
+    }
 
     private var prevStandaloneFix: RawGpsFix? = null
     private var standaloneSpeedSum = 0.0
@@ -113,7 +134,16 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
             onHostStoppedNavigation = { hostStoppedNavigation() }
         )
 
+        handleCarIntent(intent)
         return mainScreen
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        handleCarIntent(intent)
+    }
+
+    private fun handleCarIntent(intent: Intent?) {
+        navigateHandler.handleIntent(intent)
     }
 
     override fun onStart(owner: LifecycleOwner) {
@@ -132,12 +162,14 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
     }
 
     override fun onDestroy(owner: LifecycleOwner) {
+        navigateHandler.onSessionDestroyed()
         setActivelyNavigating(false)
         DriveAutoBridge.carSessionEnded()
         // Car unplugged mid-drive: save what was recorded instead of dropping it.
         if (DriveAutoBridge.isStandaloneDriveActive()) stopStandaloneDrive()
         CarStartSession.onCarSessionEnded(carContext.applicationContext)
         bridgeObserverJob?.cancel()
+        phoneAttachedObserverJob?.cancel()
         runCatching { turnNotifier.clear() }
         standaloneGpsJob?.cancel()
         standaloneTimerJob?.cancel()
@@ -249,6 +281,19 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                     lastRecordingState = snap.recordingState
                     lastHasDestination = hasDestination
                     lastPhoneDrivesCar = phoneDrives
+                    if (::mainScreen.isInitialized &&
+                        lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+                    ) {
+                        runCatching { mainScreen.invalidate() }
+                    }
+                }
+            }
+        }
+        phoneAttachedObserverJob?.cancel()
+        phoneAttachedObserverJob = sessionScope.launch {
+            DriveAutoBridge.phoneSessionAttached.collect { attached ->
+                if (attached) {
+                    navigateHandler.onPhoneReadyChanged()
                     if (::mainScreen.isInitialized &&
                         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
                     ) {
@@ -457,30 +502,41 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
             sm.push(
                 CarPlacesScreen(
                     carContext = carContext,
-                    onDestinationPicked = { place -> handleDestinationPicked(place) },
+                    onDestinationPicked = { place -> handleManualDestinationPicked(place) },
                     onOpenSearch = { handleOpenSearch() }
                 )
             )
         }.onFailure { e -> Log.w("KudariCarSession", "Open destinations failed: ${e.message}") }
     }
 
-    private fun handleOpenSearch() {
+    private fun handleOpenSearch(initialState: CarSearchUiState = CarSearchUiState()) {
         if (!::mainScreen.isInitialized) return
         val sm = mainScreen.screenManager
         runCatching {
-            if (sm.stackSize >= CAR_MAX_SCREEN_STACK_DEPTH) {
+            val prefilled = initialState.query.isNotEmpty() ||
+                initialState.results.isNotEmpty() ||
+                initialState.message != null
+            if (prefilled && sm.stackSize > 1) {
+                sm.popToRoot()
+            } else if (sm.stackSize >= CAR_MAX_SCREEN_STACK_DEPTH) {
                 sm.popToRoot()
             }
             sm.push(
                 CarSearchScreen(
                     carContext = carContext,
-                    onDestinationPicked = { place -> handleDestinationPicked(place) }
+                    onDestinationPicked = { place -> handleManualDestinationPicked(place) },
+                    initialState = initialState
                 )
             )
         }.onFailure { e -> Log.w("KudariCarSession", "Open search failed: ${e.message}") }
     }
 
-    private fun handleDestinationPicked(place: com.kudari.app.model.DestinationSuggestion) {
+    private fun handleManualDestinationPicked(place: com.kudari.app.model.DestinationSuggestion) {
+        navigateHandler.onManualDestinationPicked()
+        applyCarDestinationPick(place)
+    }
+
+    private fun applyCarDestinationPick(place: com.kudari.app.model.DestinationSuggestion) {
         val handled = DriveAutoBridge.dispatchSelectDestination(place)
         if (handled) {
             val snap = DriveAutoBridge.snapshot.value

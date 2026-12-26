@@ -39,6 +39,7 @@ import com.kudari.app.model.RoadReport
 import com.kudari.app.model.RouteOption
 import com.kudari.app.tracking.CarStartCue
 import com.kudari.app.tracking.CarStartSession
+import com.kudari.app.tracking.DriveTrackingService
 import com.kudari.app.ui.theme.AppUiStyle
 import com.kudari.app.ui.theme.ThemeColorSource
 import com.kudari.app.ui.theme.ThemePreferencesStore
@@ -145,6 +146,7 @@ class CarHeadlessSessionTest {
         DriveAutoBridge.updateStandalone { AutoTelemetrySnapshot() }
         // Start each test with clean preferences and no permissions granted yet.
         app.getSharedPreferences("kudari_theme_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        LocalBackupPreferencesStore(app).setAutoDriveDetection(true)
         shadowOf(app).denyPermissions(
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION
@@ -618,5 +620,145 @@ class CarHeadlessSessionTest {
         assertEquals(1, created)
         assertNotNull(CarStartSession.hostedViewModelForTest())
         assertTrue(DriveAutoBridge.phoneDrivesCar())
+    }
+
+    @Test
+    fun unpluggingAfterPhoneOpenedClosedAndDriveEndedReleasesViewModel() {
+        preparePhoneReady()
+        installFactory()
+
+        // 1a: plug in with Kudari closed -> open phone -> close phone -> end drive -> unplug.
+        assertTrue(CarStartSession.onCarSessionStarted(app))
+        DriveAutoBridge.carSessionStarted()
+        idleMain()
+        val hostedVm = CarStartSession.hostedViewModelForTest()!!
+        assertEquals(RecordingState.RECORDING, hostedVm.session.value.recordingState)
+
+        CarStartSession.onUiCreated()
+        assertSame(hostedVm, CarStartSession.viewModelFor(null))
+        CarStartSession.onUiDestroyed(recreating = false)
+        idleMain()
+        assertSame(hostedVm, CarStartSession.hostedViewModelForTest())
+
+        // End the drive while still plugged in.
+        assertTrue(DriveAutoBridge.dispatchToggleDrive())
+        idleMain()
+        assertEquals(RecordingState.IDLE, hostedVm.session.value.recordingState)
+        assertSame(hostedVm, CarStartSession.hostedViewModelForTest())
+
+        // Unplug with no screen attached and no drive running -> MUST release ViewModel.
+        DriveAutoBridge.carSessionEnded()
+        CarStartSession.onCarSessionEnded(app)
+        idleMain()
+
+        assertNull(CarStartSession.hostedViewModelForTest())
+        assertFalse(DriveAutoBridge.phoneDrivesCar())
+    }
+
+    @Test
+    fun unpluggingAfterBluetoothCueAndDriveEndedWhilePluggedInReleasesViewModel() {
+        preparePhoneReady()
+        LocalBackupPreferencesStore(app).setAutoDriveDetection(false)
+        installFactory()
+
+        // 1b: plug in -> Bluetooth cue arrives (hostedForCarAuto becomes false) -> end drive -> unplug.
+        assertTrue(CarStartSession.onCarSessionStarted(app))
+        DriveAutoBridge.carSessionStarted()
+        idleMain()
+        val hostedVm = CarStartSession.hostedViewModelForTest()!!
+        assertEquals(RecordingState.IDLE, hostedVm.session.value.recordingState)
+
+        assertTrue(CarStartSession.begin(app, CarStartCue.BLUETOOTH))
+        idleMain()
+        assertEquals(RecordingState.RECORDING, hostedVm.session.value.recordingState)
+
+        // End the drive while still plugged in.
+        assertTrue(DriveAutoBridge.dispatchToggleDrive())
+        idleMain()
+        assertEquals(RecordingState.IDLE, hostedVm.session.value.recordingState)
+        assertSame(hostedVm, CarStartSession.hostedViewModelForTest())
+
+        // Unplug with no screen attached and no drive running -> MUST release ViewModel.
+        DriveAutoBridge.carSessionEnded()
+        CarStartSession.onCarSessionEnded(app)
+        idleMain()
+
+        assertNull(CarStartSession.hostedViewModelForTest())
+        assertFalse(DriveAutoBridge.phoneDrivesCar())
+    }
+
+    @Test
+    fun quickReconnectBeforeSaveFinishesStillStopsTrackingServiceWhenNoNewDriveStarts() {
+        preparePhoneReady()
+        LocalBackupPreferencesStore(app).setAutoDriveDetection(false)
+        val (_, gps, _) = installFactory()
+
+        assertTrue(CarStartSession.onCarSessionStarted(app))
+        DriveAutoBridge.carSessionStarted()
+        idleMain()
+        val hostedVm = CarStartSession.hostedViewModelForTest()!!
+
+        // Start a drive manually and drive > 50m over > 10s so stopAndSaveDrive enters savingTrip.
+        assertTrue(DriveAutoBridge.dispatchToggleDrive())
+        idleMain()
+        assertEquals(RecordingState.RECORDING, hostedVm.session.value.recordingState)
+
+        val t0 = System.currentTimeMillis()
+        gps.fixes.tryEmit(
+            RawGpsFix(
+                GeoPointData(lat = 30.3000, lng = -97.7500, speedMph = 30.0, timestampMs = t0),
+                accuracyMeters = 5f,
+                hasHardwareSpeed = true
+            )
+        )
+        idleMain()
+        repeat(12) { sec ->
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            val lat = 30.3000 + (sec + 1) * 0.0002
+            gps.fixes.tryEmit(
+                RawGpsFix(
+                    GeoPointData(lat = lat, lng = -97.7500, speedMph = 30.0, timestampMs = t0 + (sec + 1) * 1000L),
+                    accuracyMeters = 5f,
+                    hasHardwareSpeed = true
+                )
+            )
+            idleMain()
+        }
+
+        // Drain any prior stopped-service intents.
+        while (shadowOf(app).nextStoppedService != null) { /* drain */ }
+
+        // Unplug -> starts saving the drive (savingTrip = true synchronously).
+        DriveAutoBridge.carSessionEnded()
+        CarStartSession.onCarSessionEnded(app)
+        assertTrue(hostedVm.session.value.savingTrip)
+
+        // Car reconnects BEFORE the save finishes, with auto-start turned off -> no new drive starts.
+        assertTrue(CarStartSession.onCarSessionStarted(app))
+        DriveAutoBridge.carSessionStarted()
+        idleMain()
+        assertEquals(RecordingState.IDLE, hostedVm.session.value.recordingState)
+
+        // Wait for the save coroutine to finish and let main-thread disconnectJob run.
+        val deadlineMs = System.currentTimeMillis() + 5_000L
+        while (hostedVm.session.value.savingTrip && System.currentTimeMillis() < deadlineMs) {
+            Thread.sleep(10L)
+            idleMain()
+        }
+        idleMain()
+
+        assertFalse(hostedVm.session.value.savingTrip)
+        assertSame(hostedVm, CarStartSession.hostedViewModelForTest())
+
+        // DriveTrackingService MUST have been stopped even though the car reconnected mid-save.
+        val stoppedClasses = mutableListOf<String>()
+        while (true) {
+            val intent = shadowOf(app).nextStoppedService ?: break
+            intent.component?.className?.let { stoppedClasses += it }
+        }
+        assertTrue(
+            "Expected DriveTrackingService to be stopped, got $stoppedClasses",
+            stoppedClasses.contains(DriveTrackingService::class.java.name)
+        )
     }
 }
