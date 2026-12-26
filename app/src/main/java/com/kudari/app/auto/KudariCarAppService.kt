@@ -19,6 +19,7 @@ import androidx.car.app.model.CarIcon
 import androidx.car.app.model.Template
 import androidx.car.app.navigation.NavigationManager
 import androidx.car.app.navigation.NavigationManagerCallback
+import androidx.car.app.navigation.model.MessageInfo
 import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.car.app.navigation.model.RoutingInfo
 import androidx.car.app.validation.HostValidator
@@ -38,6 +39,7 @@ import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.model.RoutePointSample
 import com.kudari.app.model.SpeedSample
+import com.kudari.app.tracking.CarStartSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -91,6 +93,9 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
 
     override fun onCreateScreen(intent: Intent): Screen {
         lifecycle.addObserver(this)
+        // Ask CarStartSession for a headless ViewModel BEFORE DriveAutoBridge.carSessionStarted()
+        // so an existing phone ViewModel is reused and auto-start-on-plug-in works when closed.
+        CarStartSession.onCarSessionStarted(carContext.applicationContext)
         DriveAutoBridge.carSessionStarted()
         surfaceRenderer = KudariCarSurfaceRenderer(carContext)
         try {
@@ -131,6 +136,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         DriveAutoBridge.carSessionEnded()
         // Car unplugged mid-drive: save what was recorded instead of dropping it.
         if (DriveAutoBridge.isStandaloneDriveActive()) stopStandaloneDrive()
+        CarStartSession.onCarSessionEnded(carContext.applicationContext)
         bridgeObserverJob?.cancel()
         runCatching { turnNotifier.clear() }
         standaloneGpsJob?.cancel()
@@ -143,16 +149,14 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         sessionScope.cancel()
     }
 
-    private var activelyNavigating = false
-    // Android Auto handed navigation to another app; stay quiet until this route ends.
-    private var navigationHandedOff = false
+    private val navigationHandover = CarNavigationHandover()
     private val tripUpdateThrottle = CarTripUpdateThrottle()
 
     private fun hostStoppedNavigation() {
-        activelyNavigating = false
-        navigationHandedOff = true
+        navigationHandover.onHostStoppedNavigation { suppressed ->
+            runCatching { AppContainer.get(carContext).voiceSpeaker.suppressed = suppressed }
+        }
         tripUpdateThrottle.reset()
-        AppContainer.get(carContext).voiceSpeaker.suppressed = true
     }
 
     /**
@@ -161,22 +165,31 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
      * navigationStarted and navigationEnded.
      */
     private fun setActivelyNavigating(navigating: Boolean) {
-        if (!navigating && navigationHandedOff) {
-            navigationHandedOff = false
-            runCatching { AppContainer.get(carContext).voiceSpeaker.suppressed = false }
-        }
-        if (navigating && navigationHandedOff) return
-        if (navigating == activelyNavigating) return
-        runCatching {
-            val nav = carContext.getCarService(NavigationManager::class.java)
-            if (navigating) nav.navigationStarted() else nav.navigationEnded()
-            activelyNavigating = navigating
-            tripUpdateThrottle.reset()
-        }.onFailure { e -> Log.w("KudariCarSession", "Navigation state update failed: ${e.message}") }
+        val changed = navigationHandover.syncGuiding(
+            guiding = navigating,
+            setVoiceSuppressed = { suppressed ->
+                runCatching { AppContainer.get(carContext).voiceSpeaker.suppressed = suppressed }
+            },
+            startNavigation = {
+                runCatching {
+                    carContext.getCarService(NavigationManager::class.java).navigationStarted()
+                }.onFailure { e ->
+                    Log.w("KudariCarSession", "Navigation start failed: ${e.message}")
+                }.isSuccess
+            },
+            endNavigation = {
+                runCatching {
+                    carContext.getCarService(NavigationManager::class.java).navigationEnded()
+                }.onFailure { e ->
+                    Log.w("KudariCarSession", "Navigation end failed: ${e.message}")
+                }.isSuccess
+            }
+        )
+        if (changed) tripUpdateThrottle.reset()
     }
 
     private fun updateCarTripIfDue(snap: AutoTelemetrySnapshot, nowMs: Long) {
-        if (!activelyNavigating || navigationHandedOff) return
+        if (!navigationHandover.activelyNavigating || navigationHandover.navigationHandedOff) return
         if (!tripUpdateThrottle.shouldSend(nowMs)) return
         runCatching {
             val trip = CarTripBuilder.buildTrip(carContext, snap)
@@ -190,6 +203,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         bridgeObserverJob?.cancel()
         var lastRecordingState: RecordingState = DriveAutoBridge.snapshot.value.recordingState
         var lastHasDestination: Boolean = DriveAutoBridge.snapshot.value.selectedDestination != null
+        var lastPhoneDrivesCar: Boolean = DriveAutoBridge.phoneDrivesCar()
         var lastRouteErrorShown: String? = null
         val templateRefreshTracker = CarTemplateRefreshTracker()
         bridgeObserverJob = sessionScope.launch {
@@ -197,7 +211,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 if (::surfaceRenderer.isInitialized) {
                     surfaceRenderer.updateSnapshot(snap)
                 }
-                val guiding = CarTripBuilder.shouldGuide(snap, activelyNavigating)
+                val guiding = CarTripBuilder.shouldGuide(snap, navigationHandover.activelyNavigating)
                 setActivelyNavigating(guiding)
                 val nowElapsedMs = android.os.SystemClock.elapsedRealtime()
                 val nowWallMs = System.currentTimeMillis()
@@ -221,7 +235,10 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 // Refresh the turn-by-turn card and destination estimate when the turn, remaining
                 // distance, route preview, loading state, or arrival minute changes, at most once a second.
                 val hasDestination = snap.selectedDestination != null
-                val urgentChange = snap.recordingState != lastRecordingState || hasDestination != lastHasDestination
+                val phoneDrives = DriveAutoBridge.phoneDrivesCar()
+                val urgentChange = snap.recordingState != lastRecordingState ||
+                    hasDestination != lastHasDestination ||
+                    phoneDrives != lastPhoneDrivesCar
                 val contentChanged = if (urgentChange) {
                     templateRefreshTracker.recordImmediateRefresh(snap, guiding, nowElapsedMs, nowWallMs)
                     true
@@ -231,6 +248,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
                 if (urgentChange || contentChanged) {
                     lastRecordingState = snap.recordingState
                     lastHasDestination = hasDestination
+                    lastPhoneDrivesCar = phoneDrives
                     if (::mainScreen.isInitialized &&
                         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
                     ) {
@@ -421,6 +439,8 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
             }
         } else {
             stopStandaloneDrive()
+            // Standalone drive is finished and saved; a headless ViewModel can now take over if ready.
+            CarStartSession.ensureHostForActiveCar()
             runCatching {
                 CarToast.makeText(carContext, "Drive stopped & saved", CarToast.LENGTH_SHORT).show()
             }
@@ -462,6 +482,26 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
 
     private fun handleDestinationPicked(place: com.kudari.app.model.DestinationSuggestion) {
         val handled = DriveAutoBridge.dispatchSelectDestination(place)
+        if (handled) {
+            val snap = DriveAutoBridge.snapshot.value
+            val started = navigationHandover.onCarDestinationPicked(
+                shouldGuide = CarTripBuilder.shouldGuide(snap, navigationHandover.activelyNavigating),
+                setVoiceSuppressed = { suppressed ->
+                    runCatching { AppContainer.get(carContext).voiceSpeaker.suppressed = suppressed }
+                },
+                startNavigation = {
+                    runCatching {
+                        carContext.getCarService(NavigationManager::class.java).navigationStarted()
+                    }.onFailure { e ->
+                        Log.w("KudariCarSession", "Navigation restart after pick failed: ${e.message}")
+                    }.isSuccess
+                }
+            )
+            if (started) {
+                tripUpdateThrottle.reset()
+                updateCarTripIfDue(snap, android.os.SystemClock.elapsedRealtime())
+            }
+        }
         if (::mainScreen.isInitialized) {
             runCatching { mainScreen.screenManager.popToRoot() }
         }
@@ -653,7 +693,16 @@ class KudariCarScreen(
 
         // Turn-by-turn card and destination estimate shown natively by Android Auto.
         val guidance = snap.paceNote
-        if (guidance != null && snap.recordingState != RecordingState.IDLE) {
+        if (!DriveAutoBridge.phoneDrivesCar() &&
+            !DriveAutoBridge.isStandaloneDriveActive() &&
+            CarStartSession.needsPhoneSetup(carContext)
+        ) {
+            runCatching {
+                builder.setNavigationInfo(
+                    MessageInfo.Builder(CAR_SETUP_REQUIRED_MESSAGE).build()
+                )
+            }.onFailure { e -> Log.w("KudariCarScreen", "Setup message skipped: ${e.message}") }
+        } else if (guidance != null && snap.recordingState != RecordingState.IDLE) {
             runCatching {
                 builder.setNavigationInfo(
                     CarRoutingInfo.build(carContext, guidance, snap.useMetricUnits, snap.rerouting)

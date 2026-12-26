@@ -258,3 +258,66 @@ internal class CarTemplateRefreshTracker(private val minIntervalMs: Long = 1_000
         return arrivalMs / 60_000L
     }
 }
+
+/**
+ * Tracks Android Auto navigation ownership between Kudari and other nav apps.
+ * Once another nav app takes over (`onStopNavigation`), Kudari stays quiet across routine route
+ * refreshes until either guidance ends or the driver explicitly picks a new destination on the car.
+ */
+internal class CarNavigationHandover {
+    var activelyNavigating: Boolean = false
+        private set
+    var navigationHandedOff: Boolean = false
+        private set
+
+    fun onHostStoppedNavigation(setVoiceSuppressed: (Boolean) -> Unit) {
+        activelyNavigating = false
+        navigationHandedOff = true
+        setVoiceSuppressed(true)
+    }
+
+    /**
+     * Explicit destination pick from the car screen: takes navigation back if another nav app had
+     * taken over, restores spoken voice, and starts navigation if [shouldGuide] is true.
+     * Returns true when `navigationStarted()` transitioned from false to true.
+     */
+    fun onCarDestinationPicked(
+        shouldGuide: Boolean,
+        setVoiceSuppressed: (Boolean) -> Unit,
+        startNavigation: () -> Boolean
+    ): Boolean {
+        if (navigationHandedOff) {
+            navigationHandedOff = false
+            setVoiceSuppressed(false)
+        }
+        if (shouldGuide && !activelyNavigating) {
+            if (startNavigation()) {
+                activelyNavigating = true
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Routine sync from telemetry snapshots. Never clears [navigationHandedOff] while [guiding]
+     * stays true, so routine route refreshes cannot steal navigation back from another app.
+     * Returns true when navigation state changed.
+     */
+    fun syncGuiding(
+        guiding: Boolean,
+        setVoiceSuppressed: (Boolean) -> Unit,
+        startNavigation: () -> Boolean,
+        endNavigation: () -> Boolean
+    ): Boolean {
+        if (!guiding && navigationHandedOff) {
+            navigationHandedOff = false
+            setVoiceSuppressed(false)
+        }
+        if (guiding && navigationHandedOff) return false
+        if (guiding == activelyNavigating) return false
+        val ok = if (guiding) startNavigation() else endNavigation()
+        if (ok) activelyNavigating = guiding
+        return ok
+    }
+}

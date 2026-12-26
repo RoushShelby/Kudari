@@ -149,12 +149,20 @@ object DriveAutoBridge {
     /** True when the phone ViewModel feeds the car; false while the car runs its own drive. */
     fun phoneDrivesCar(): Boolean = hasPhoneSession() && !standaloneDriveActive.get()
 
+    private val onPhoneHandlerDetached = AtomicReference<(() -> Unit)?>(null)
+
+    fun setOnPhoneHandlerDetachedListener(listener: (() -> Unit)?) {
+        onPhoneHandlerDetached.set(listener)
+    }
+
     fun attachPhoneHandler(handler: AutoDriveCommandHandler) {
         activeCommandHandler.set(handler)
     }
 
     fun detachPhoneHandler(handler: AutoDriveCommandHandler) {
-        activeCommandHandler.compareAndSet(handler, null)
+        if (activeCommandHandler.compareAndSet(handler, null)) {
+            onPhoneHandlerDetached.get()?.invoke()
+        }
     }
 
     fun publishFromPhoneSession(state: DriveSessionUiState) {
@@ -183,7 +191,7 @@ object DriveAutoBridge {
             paceNote = state.paceNote?.takeIf { state.selectedDestination != null },
             rerouting = state.rerouting,
             routeLoading = state.trafficLoading,
-            routeError = state.trafficError?.takeIf { state.selectedDestination != null }
+            routeError = state.routeError?.takeIf { state.selectedDestination != null }
         )
     }
 

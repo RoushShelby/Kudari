@@ -130,6 +130,8 @@ data class DriveSessionUiState(
     val routeControls: List<com.kudari.app.navigation.RouteControl> = emptyList(),
     val trafficLoading: Boolean = false,
     val trafficError: String? = null,
+    /** Plain route-only error for Android Auto; never written or cleared by phone place search. */
+    val routeError: String? = null,
     val lastTrafficRefreshLabel: String = "Not fetched yet",
     val secondsUntilNextUpdate: Int = 60,
     val latestMinuteUpdate: MinuteUpdateItem? = null,
@@ -325,6 +327,9 @@ class KudariViewModel(
     private var routeRequestCount = 0
     private var shownRouteRequestNumber = 0
     private val travelHeading = com.kudari.app.navigation.TravelHeading()
+
+    // Destination picked before GPS lock arrived: retry its route once on the first good fix.
+    private var pendingRouteWaitingForGps: DestinationSuggestion? = null
 
     // Speed limit timing: a short grace after the limit drops before speeding is flagged.
     private var limitDropGraceUntilMs = 0L
@@ -1259,6 +1264,22 @@ class KudariViewModel(
                 stageOverLimit = state.stageOverLimit || (isViolating && state.stageStartedAtMs != null)
             )
         }
+
+        // First good fix after a destination was picked without GPS: fetch its route right away, once.
+        val waitingDest = pendingRouteWaitingForGps
+        val afterFix = _session.value
+        val goodAccuracy = fix.accuracyMeters <= 0f || fix.accuracyMeters <= 100f
+        if (waitingDest != null &&
+            goodAccuracy &&
+            afterFix.selectedDestination == waitingDest &&
+            afterFix.routeOptions.isEmpty() &&
+            !afterFix.trafficLoading
+        ) {
+            pendingRouteWaitingForGps = null
+            viewModelScope.launch {
+                refreshTrafficRoutesInternal(silent = false)
+            }
+        }
     }
 
     private fun applySpeedLimitReading(
@@ -1793,11 +1814,13 @@ class KudariViewModel(
                 savingTrip = !tooShort,
                 recordingState = RecordingState.IDLE,
                 trackedPath = emptyList(),
-                autoStartedDrive = false
+                autoStartedDrive = false,
+                routeError = null
             )
         }
         stageVia = emptyList()
         ghost = null
+        pendingRouteWaitingForGps = null
         voiceAnnouncer?.stop()
 
         (saveScope ?: viewModelScope).launch {
@@ -2297,6 +2320,7 @@ class KudariViewModel(
 
     fun selectDestination(destination: DestinationSuggestion) {
         destinationSearchJob?.cancel()
+        pendingRouteWaitingForGps = null
         if (destination.category != "Custom stage" && destination.shortName != "Your location") {
             savedPlacesStore?.addRecent(destination)
         }
@@ -2314,6 +2338,7 @@ class KudariViewModel(
                 searchingDestinations = false,
                 secondsUntilNextUpdate = 60,
                 trafficError = null,
+                routeError = null,
                 routeOptions = if (clear) emptyList() else it.routeOptions,
                 routeControls = if (clear) emptyList() else it.routeControls,
                 paceNote = if (clear) null else it.paceNote,
@@ -2413,6 +2438,7 @@ class KudariViewModel(
     }
 
     fun clearDestinationRoute() {
+        pendingRouteWaitingForGps = null
         _session.update {
             it.copy(
                 selectedDestination = null,
@@ -2425,7 +2451,8 @@ class KudariViewModel(
                 rerouting = false,
                 destinationQuery = "",
                 destinationSuggestions = emptyList(),
-                trafficError = null
+                trafficError = null,
+                routeError = null
             )
         }
         loadRouteControls()
@@ -2464,17 +2491,22 @@ class KudariViewModel(
                 via = if (stageRunning || customStart == null) stageVia.takeIf { stateNow.stageMode }.orEmpty() else emptyList()
             }
             else -> {
+                pendingRouteWaitingForGps = dest
                 if (!silent) {
                     _session.update {
-                        it.copy(trafficError = "Waiting for live GPS lock before computing traffic route.")
+                        it.copy(
+                            trafficError = "Waiting for live GPS lock before computing traffic route.",
+                            routeError = "Waiting for GPS"
+                        )
                     }
                 }
                 return
             }
         }
+        pendingRouteWaitingForGps = null
 
         if (!silent) {
-            _session.update { it.copy(trafficLoading = true, trafficError = null) }
+            _session.update { it.copy(trafficLoading = true, trafficError = null, routeError = null) }
         }
 
         val request = RouteRequest(
@@ -2553,6 +2585,7 @@ class KudariViewModel(
                         routeOptions = options,
                         selectedRouteIndex = keepIdx,
                         trafficError = if (options.isEmpty()) "No drivable routes found." else null,
+                        routeError = if (options.isEmpty()) "No route found" else null,
                         lastTrafficRefreshLabel = refreshedAt
                     )
                 }
@@ -2579,7 +2612,8 @@ class KudariViewModel(
                 _session.update {
                     it.copy(
                         trafficLoading = false,
-                        trafficError = "Traffic routing unavailable: ${error.localizedMessage ?: "Network error"}"
+                        trafficError = "Traffic routing unavailable: ${error.localizedMessage ?: "Network error"}",
+                        routeError = if (!silent || it.routeOptions.isEmpty()) "Can't get directions right now" else it.routeError
                     )
                 }
             }

@@ -90,6 +90,22 @@ class CarDestinationPickerTest {
     private class FakeRouting : TrafficAndRoutingService(null) {
         var gate: CompletableDeferred<Unit>? = null
         var failRoute = false
+        var failRouteMessage = "HTTP 503 upstream timeout"
+        var emptyRoute = false
+        var searchResults: List<DestinationSuggestion> = emptyList()
+
+        override fun searchDestinationsProgressive(
+            query: String,
+            nearLat: Double?,
+            nearLng: Double?,
+            fullSearch: Boolean,
+            onArea: ((com.kudari.app.data.AreaSearch.Match) -> Unit)?,
+            userLat: Double?,
+            userLng: Double?,
+            viewRadiusMeters: Double?
+        ): Flow<List<DestinationSuggestion>> = flow {
+            emit(searchResults)
+        }
 
         override suspend fun fetchBestRoutes(
             originLat: Double,
@@ -104,7 +120,8 @@ class CarDestinationPickerTest {
             originHeading: Int?
         ): Result<List<RouteOption>> {
             gate?.await()
-            if (failRoute) return Result.failure(IOException("no route"))
+            if (failRoute) return Result.failure(IOException(failRouteMessage))
+            if (emptyRoute) return Result.success(emptyList())
             val pts = listOf(GeoPointData(originLat, originLng), GeoPointData(destLat, destLng))
             return Result.success(
                 listOf(
@@ -483,22 +500,158 @@ class CarDestinationPickerTest {
 
     @Test
     fun carSearchDoesNotModifyPhoneSearchBoxOrVoiceSearchState() {
-        val (vm, _, savedStore) = createViewModel()
+        val fakeCoffee = place("Car Coffee", 30.35, -97.72, distMeters = 1_200.0)
+        val routing = FakeRouting().apply { searchResults = listOf(fakeCoffee) }
+        val (vm, _, savedStore) = createViewModel(routing = routing)
         savedStore.setHome(place("123 Home Rd", 30.31, -97.70))
         shadowOf(Looper.getMainLooper()).idle()
 
         vm.onDestinationQueryChanged("existing phone typing")
+        shadowOf(Looper.getMainLooper()).idle()
         val beforeSuggestions = vm.session.value.destinationSuggestions
+        val beforeSearching = vm.session.value.searchingDestinations
         val beforeVoice = vm.session.value.voiceSearch
 
-        // Reading saved places and starting car search never touches phone search state
-        val places = DriveAutoBridge.getSavedPlaces()
-        assertNotNull(places.home)
-        val flow = DriveAutoBridge.searchDestinationsForCar("home", fullSearch = false)
-        assertNotNull(flow)
+        // Actually collect the car search flow so fake results flow through KudariViewModel
+        val collected = mutableListOf<List<DestinationSuggestion>>()
+        kotlinx.coroutines.runBlocking {
+            DriveAutoBridge.searchDestinationsForCar("coffee", fullSearch = false).collect { batch ->
+                collected += batch
+            }
+        }
+        shadowOf(Looper.getMainLooper()).idle()
 
+        assertTrue(collected.isNotEmpty())
+        assertEquals(listOf("Car Coffee"), collected.last().map { it.shortName })
         assertEquals("existing phone typing", vm.session.value.destinationQuery)
         assertEquals(beforeSuggestions, vm.session.value.destinationSuggestions)
+        assertEquals(beforeSearching, vm.session.value.searchingDestinations)
         assertEquals(beforeVoice, vm.session.value.voiceSearch)
+    }
+
+    @Test
+    fun carDestinationPickReclaimsNavigationAfterHostHandoverButRoutineRefreshDoesNot() {
+        val handover = CarNavigationHandover()
+        var voiceSuppressed = false
+        var starts = 0
+        var ends = 0
+
+        // Start navigating normally
+        assertTrue(
+            handover.syncGuiding(
+                guiding = true,
+                setVoiceSuppressed = { voiceSuppressed = it },
+                startNavigation = { starts++; true },
+                endNavigation = { ends++; true }
+            )
+        )
+        assertTrue(handover.activelyNavigating)
+        assertEquals(1, starts)
+
+        // Another navigation app takes over
+        handover.onHostStoppedNavigation { voiceSuppressed = it }
+        assertFalse(handover.activelyNavigating)
+        assertTrue(handover.navigationHandedOff)
+        assertTrue(voiceSuppressed)
+
+        // Routine route refresh while still guiding must NOT take navigation back
+        assertFalse(
+            handover.syncGuiding(
+                guiding = true,
+                setVoiceSuppressed = { voiceSuppressed = it },
+                startNavigation = { starts++; true },
+                endNavigation = { ends++; true }
+            )
+        )
+        assertFalse(handover.activelyNavigating)
+        assertTrue(handover.navigationHandedOff)
+        assertTrue(voiceSuppressed)
+        assertEquals(1, starts)
+
+        // Picking a destination on the car clears handover, restores voice, and restarts navigation
+        assertTrue(
+            handover.onCarDestinationPicked(
+                shouldGuide = true,
+                setVoiceSuppressed = { voiceSuppressed = it },
+                startNavigation = { starts++; true }
+            )
+        )
+        assertTrue(handover.activelyNavigating)
+        assertFalse(handover.navigationHandedOff)
+        assertFalse(voiceSuppressed)
+        assertEquals(2, starts)
+        assertEquals(0, ends)
+    }
+
+    @Test
+    fun phoneSearchErrorsAndTypingDoNotAffectCarRouteErrorAndRouteErrorsUsePlainText() {
+        val routing = FakeRouting().apply {
+            searchResults = emptyList()
+            failRoute = true
+            failRouteMessage = "HTTP 503 raw stack detail"
+        }
+        val (vm, gps, _) = createViewModel(routing = routing)
+        val dest = place("Hill Country", 30.42, -97.80)
+
+        // 1. Picking a destination with no GPS gives plain "Waiting for GPS"
+        assertTrue(DriveAutoBridge.dispatchSelectDestination(dest))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Waiting for GPS", DriveAutoBridge.snapshot.value.routeError)
+        assertFalse(CarTripBuilder.isRouteLoading(DriveAutoBridge.snapshot.value))
+
+        // 2. Typing on the phone clears trafficError, but MUST NOT clear routeError or bring loading back
+        vm.onDestinationQueryChanged("coffee")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Waiting for GPS", DriveAutoBridge.snapshot.value.routeError)
+        assertFalse(CarTripBuilder.isRouteLoading(DriveAutoBridge.snapshot.value))
+
+        // 3. Give GPS lock, then trigger a routing failure -> plain text, never raw exception message
+        vm.onLocationPermissionResult(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        gps.fixes.tryEmit(RawGpsFix(origin, accuracyMeters = 5f, hasHardwareSpeed = true))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(DriveAutoBridge.dispatchSelectDestination(dest))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Can't get directions right now", DriveAutoBridge.snapshot.value.routeError)
+        assertFalse(DriveAutoBridge.snapshot.value.routeError.orEmpty().contains("503"))
+
+        // 4. Empty route list -> plain "No route found"
+        routing.failRoute = false
+        routing.emptyRoute = true
+        assertTrue(DriveAutoBridge.dispatchSelectDestination(dest))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("No route found", DriveAutoBridge.snapshot.value.routeError)
+
+        // 5. While a new route is loading, a phone place search returning nothing does NOT write car routeError
+        val routeGate = CompletableDeferred<Unit>()
+        routing.emptyRoute = false
+        routing.gate = routeGate
+        assertTrue(DriveAutoBridge.dispatchSelectDestination(place("Lake", 30.45, -97.82)))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(DriveAutoBridge.snapshot.value.routeError)
+        assertTrue(CarTripBuilder.isRouteLoading(DriveAutoBridge.snapshot.value))
+
+        vm.onDestinationQueryChanged("zzzznowhere")
+        vm.searchDestinations()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(vm.session.value.trafficError.orEmpty().contains("No nearby places found"))
+        assertNull(DriveAutoBridge.snapshot.value.routeError)
+        assertTrue(CarTripBuilder.isRouteLoading(DriveAutoBridge.snapshot.value))
+
+        routeGate.complete(Unit)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // 6. Clearing destination or ending drive clears routeError
+        routing.emptyRoute = true
+        routing.gate = null
+        assertTrue(DriveAutoBridge.dispatchSelectDestination(dest))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("No route found", DriveAutoBridge.snapshot.value.routeError)
+
+        assertTrue(DriveAutoBridge.dispatchClearDestinationRoute())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(vm.session.value.routeError)
+        assertNull(DriveAutoBridge.snapshot.value.routeError)
     }
 }

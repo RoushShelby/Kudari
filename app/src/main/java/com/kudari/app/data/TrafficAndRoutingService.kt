@@ -112,7 +112,7 @@ open class TrafficAndRoutingService(
      * Nominatim and Overpass are only used when the driver presses search ([fullSearch]),
      * as Nominatim's usage policy forbids autocomplete and Overpass is slow.
      */
-    fun searchDestinationsProgressive(
+    open fun searchDestinationsProgressive(
         query: String,
         nearLat: Double?,
         nearLng: Double?,

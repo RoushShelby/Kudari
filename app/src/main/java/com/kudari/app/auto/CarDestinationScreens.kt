@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 internal const val CAR_PHONE_REQUIRED_MESSAGE = "Open Kudari on your phone to pick a destination"
+internal const val CAR_SETUP_REQUIRED_MESSAGE = "Open Kudari on your phone to finish setup"
 internal const val CAR_SEARCH_OFFLINE_MESSAGE = "You're offline. Saved places still work."
 internal const val CAR_SEARCH_NOTHING_FOUND_MESSAGE = "Nothing found"
 internal const val CAR_SEARCH_DEBOUNCE_MS = 300L
@@ -251,7 +252,12 @@ internal class CarPlacesScreen(
         snap = DriveAutoBridge.snapshot.value,
         listLimit = CarListConstraints.listLimit(carContext),
         onDestinationPicked = onDestinationPicked,
-        onOpenSearch = onOpenSearch
+        onOpenSearch = onOpenSearch,
+        unavailableMessage = if (com.kudari.app.tracking.CarStartSession.needsPhoneSetup(carContext)) {
+            CAR_SETUP_REQUIRED_MESSAGE
+        } else {
+            CAR_PHONE_REQUIRED_MESSAGE
+        }
     )
 
     internal companion object {
@@ -262,10 +268,11 @@ internal class CarPlacesScreen(
             snap: AutoTelemetrySnapshot,
             listLimit: Int,
             onDestinationPicked: (DestinationSuggestion) -> Unit,
-            onOpenSearch: () -> Unit
+            onOpenSearch: () -> Unit,
+            unavailableMessage: String = CAR_PHONE_REQUIRED_MESSAGE
         ): Template {
             if (!phoneAvailable) {
-                return MessageTemplate.Builder(CAR_PHONE_REQUIRED_MESSAGE)
+                return MessageTemplate.Builder(unavailableMessage)
                     .setTitle("Destinations")
                     .setHeaderAction(Action.BACK)
                     .build()
@@ -369,6 +376,11 @@ internal class CarSearchScreen(
         onDestinationPicked = { place ->
             controller.cancel()
             onDestinationPicked(place)
+        },
+        unavailableMessage = if (com.kudari.app.tracking.CarStartSession.needsPhoneSetup(carContext)) {
+            CAR_SETUP_REQUIRED_MESSAGE
+        } else {
+            CAR_PHONE_REQUIRED_MESSAGE
         }
     )
 
@@ -380,10 +392,11 @@ internal class CarSearchScreen(
             listLimit: Int,
             onQueryChanged: (String) -> Unit,
             onQuerySubmitted: (String) -> Unit,
-            onDestinationPicked: (DestinationSuggestion) -> Unit
+            onDestinationPicked: (DestinationSuggestion) -> Unit,
+            unavailableMessage: String = CAR_PHONE_REQUIRED_MESSAGE
         ): Template {
             if (!phoneAvailable || state.phoneUnavailable) {
-                return MessageTemplate.Builder(CAR_PHONE_REQUIRED_MESSAGE)
+                return MessageTemplate.Builder(unavailableMessage)
                     .setTitle("Search")
                     .setHeaderAction(Action.BACK)
                     .build()
