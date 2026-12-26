@@ -48,13 +48,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -361,6 +364,51 @@ class KudariViewModel(
         override fun onStartFromCar(message: String): Boolean = startDriveFromCar(message)
 
         override fun onDriveEndedInBackground() = onAppVisibilityChanged(false)
+
+        override fun getSavedPlaces(): com.kudari.app.auto.CarSavedPlaces = com.kudari.app.auto.CarSavedPlaces(
+            home = savedPlacesStore?.home?.value ?: _session.value.homePlace,
+            favorites = savedPlacesStore?.favorites?.value ?: _session.value.favoritePlaces,
+            recents = savedPlacesStore?.recents?.value ?: _session.value.recentPlaces
+        )
+
+        override fun searchDestinationsForCar(
+            query: String,
+            fullSearch: Boolean
+        ): Flow<List<DestinationSuggestion>> {
+            val trimmed = query.trim()
+            if (trimmed.length < 2) return emptyFlow()
+            val home = savedPlacesStore?.home?.value ?: _session.value.homePlace
+            val favorites = savedPlacesStore?.favorites?.value ?: _session.value.favoritePlaces
+            val loc = _session.value.currentLocation
+            val savedHits = SavedPlacesStore.withSaved(trimmed, home, favorites, emptyList())
+            return flow {
+                if (savedHits.isNotEmpty()) emit(savedHits)
+                trafficService.searchDestinationsProgressive(
+                    query = trimmed,
+                    nearLat = loc?.lat,
+                    nearLng = loc?.lng,
+                    fullSearch = fullSearch,
+                    userLat = loc?.lat,
+                    userLng = loc?.lng
+                ).collect { found ->
+                    emit(SavedPlacesStore.withSaved(trimmed, home, favorites, found))
+                }
+            }
+        }
+
+        override fun isOnlineForCarSearch(): Boolean = trafficService.isOnline()
+
+        override fun onAutoSelectDestination(destination: DestinationSuggestion) {
+            val wasIdle = _session.value.recordingState == RecordingState.IDLE
+            selectDestination(destination)
+            if (wasIdle) {
+                startDrive()
+            }
+        }
+
+        override fun onAutoClearDestinationRoute() {
+            clearDestinationRoute()
+        }
     }
 
     // After a start from the car, the first fix can be where the phone was hours ago.

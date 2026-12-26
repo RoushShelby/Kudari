@@ -1,7 +1,10 @@
 package com.kudari.app.auto
 
 import android.content.Context
+import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
 import androidx.car.app.model.Distance
+import androidx.car.app.navigation.model.NavigationTemplate
 import androidx.test.core.app.ApplicationProvider
 import com.kudari.app.model.CongestionLevel
 import com.kudari.app.model.DestinationSuggestion
@@ -14,6 +17,7 @@ import com.kudari.app.navigation.PaceNoteGuidance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,11 +56,13 @@ class CarTripBuilderTest {
         distanceToTurnMeters: Double = 400.0,
         remainingMeters: Double = 5_000.0,
         roadName: String? = "Lime Creek Rd",
+        intoNote: PaceNote? = null,
         offRoute: Boolean = false
     ) = PaceNoteGuidance(
         note = PaceNote(PaceNoteGrade.THREE, PaceDirection.LEFT, turnAngleDeg = -70),
         distanceToTurnMeters = distanceToTurnMeters,
         roadName = roadName,
+        intoNote = intoNote,
         remainingMeters = remainingMeters,
         offRoute = offRoute
     )
@@ -107,8 +113,13 @@ class CarTripBuilderTest {
     }
 
     @Test
-    fun buildTripPopulatesStepDistanceRoadAndDestinationEstimate() {
-        val g = guidance(distanceToTurnMeters = 400.0, remainingMeters = 5_000.0, roadName = "Lime Creek Rd")
+    fun buildTripOmitsCurrentRoadKeepsStepRoadAndIncludesIntoCue() {
+        val g = guidance(
+            distanceToTurnMeters = 400.0,
+            remainingMeters = 5_000.0,
+            roadName = "Lime Creek Rd",
+            intoNote = PaceNote(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, turnAngleDeg = 90)
+        )
         val snap = AutoTelemetrySnapshot(
             recordingState = RecordingState.RECORDING,
             useMetricUnits = true,
@@ -122,10 +133,10 @@ class CarTripBuilderTest {
         val trip = CarTripBuilder.buildTrip(context, snap, nowMs = nowMs, timeZone = utc)
 
         assertFalse(trip.isLoading)
-        assertEquals("Lime Creek Rd", trip.currentRoad?.toString())
+        assertNull(trip.currentRoad)
         assertEquals(1, trip.steps.size)
         assertEquals("Lime Creek Rd", trip.steps.first().road?.toString())
-        assertTrue(trip.steps.first().cue?.toString().orEmpty().contains("Turn left"))
+        assertEquals("Turn left onto Lime Creek Rd · 3 Left, into Sq Right", trip.steps.first().cue?.toString())
         assertEquals(1, trip.stepTravelEstimates.size)
         assertEquals(400.0, trip.stepTravelEstimates.first().remainingDistance!!.displayDistance, 0.5)
         assertEquals(1, trip.destinations.size)
@@ -134,6 +145,66 @@ class CarTripBuilderTest {
         assertEquals(1, trip.destinationTravelEstimates.size)
         assertEquals(300L, trip.destinationTravelEstimates.first().remainingTimeSeconds)
         assertEquals(5.0, trip.destinationTravelEstimates.first().remainingDistance!!.displayDistance, 0.01)
+    }
+
+    @Test
+    fun idleDestinationAndRouteProvideFullRouteEstimateWithoutGuiding() {
+        val snap = AutoTelemetrySnapshot(
+            recordingState = RecordingState.IDLE,
+            useMetricUnits = true,
+            activeRoute = route,
+            selectedDestination = destination,
+            paceNote = null
+        )
+        val nowMs = 1_700_000_000_000L
+        val utc = TimeZone.getTimeZone("UTC")
+
+        assertFalse(CarTripBuilder.shouldGuide(snap, activelyNavigating = false))
+        val estimate = CarTripBuilder.templateDestinationEstimate(snap, nowMs = nowMs, timeZone = utc)
+        assertNotNull(estimate)
+        assertEquals(600L, estimate!!.remainingTimeSeconds)
+        assertEquals(Distance.UNIT_KILOMETERS, estimate.remainingDistance!!.displayUnit)
+        assertEquals(10.0, estimate.remainingDistance!!.displayDistance, 0.01)
+        assertEquals(nowMs + 600_000L, estimate.arrivalTimeAtDestination!!.timeSinceEpochMillis)
+
+        val template = NavigationTemplate.Builder()
+            .setActionStrip(
+                ActionStrip.Builder()
+                    .addAction(Action.Builder().setTitle("Start").setOnClickListener {}.build())
+                    .build()
+            )
+            .setDestinationTravelEstimate(estimate)
+            .build()
+        assertEquals(estimate, template.destinationTravelEstimate)
+        assertNull(template.navigationInfo)
+    }
+
+    @Test
+    fun templateRefreshTrackerRefreshesWhenArrivalMinuteAdvancesInTraffic() {
+        val tracker = CarTemplateRefreshTracker(minIntervalMs = 1_000L)
+        val snap = AutoTelemetrySnapshot(
+            recordingState = RecordingState.RECORDING,
+            useMetricUnits = true,
+            activeRoute = route,
+            selectedDestination = destination,
+            paceNote = guidance(distanceToTurnMeters = 400.0, remainingMeters = 5_000.0)
+        )
+        // Aligned to exact minute boundary: arrival is 10:05:00
+        val baseWallMs = 1_700_000_040_000L // multiple of 60_000
+        assertEquals(0L, baseWallMs % 60_000L)
+
+        // First observation refreshes
+        assertTrue(tracker.shouldRefresh(snap, guiding = true, nowElapsedMs = 1_000L, nowWallMs = baseWallMs))
+        // Still same arrival minute 20s later -> no refresh
+        assertFalse(tracker.shouldRefresh(snap, guiding = true, nowElapsedMs = 21_000L, nowWallMs = baseWallMs + 20_000L))
+        // Still same arrival minute at 59s -> no refresh
+        assertFalse(tracker.shouldRefresh(snap, guiding = true, nowElapsedMs = 60_000L, nowWallMs = baseWallMs + 59_000L))
+        // Arrival minute rolls over at +60s -> refreshes even though turn & distance did not change
+        assertTrue(tracker.shouldRefresh(snap, guiding = true, nowElapsedMs = 61_000L, nowWallMs = baseWallMs + 60_000L))
+        // Another minute change inside 1s throttle window -> throttled
+        assertFalse(tracker.shouldRefresh(snap, guiding = true, nowElapsedMs = 61_500L, nowWallMs = baseWallMs + 120_000L))
+        // Once 1s passes -> refreshes
+        assertTrue(tracker.shouldRefresh(snap, guiding = true, nowElapsedMs = 62_000L, nowWallMs = baseWallMs + 120_000L))
     }
 
     @Test

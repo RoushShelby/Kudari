@@ -23,7 +23,7 @@ object CarRoutingInfo {
     fun build(carContext: CarContext, guidance: PaceNoteGuidance, metric: Boolean, rerouting: Boolean): RoutingInfo {
         if (rerouting || guidance.offRoute) return RoutingInfo.Builder().setLoading(true).build()
         return RoutingInfo.Builder()
-            .setCurrentStep(buildStep(carContext, guidance), distance(guidance.distanceToTurnMeters, metric))
+            .setCurrentStep(buildStep(carContext, guidance, includeInto = false), distance(guidance.distanceToTurnMeters, metric))
             .apply {
                 guidance.intoNote?.let { next ->
                     setNextStep(buildIntoStep(carContext, next))
@@ -32,27 +32,27 @@ object CarRoutingInfo {
             .build()
     }
 
-    internal fun buildStep(context: Context, guidance: PaceNoteGuidance): Step {
+    internal fun buildStep(
+        context: Context,
+        guidance: PaceNoteGuidance,
+        includeInto: Boolean = false
+    ): Step {
         val note = guidance.note
         val maneuver = buildManeuver(context, note)
-        val cue = rallyCue(guidance)
+        val cue = rallyCue(guidance, includeInto = includeInto)
         return Step.Builder(cue).setManeuver(maneuver).apply {
             guidance.roadName?.takeIf { it.isNotBlank() }?.let { setRoad(it) }
         }.build()
     }
 
-    internal fun rallyCue(guidance: PaceNoteGuidance): String {
+    internal fun rallyCue(guidance: PaceNoteGuidance, includeInto: Boolean = false): String {
         val note = guidance.note
-        val lead = if (note.grade in RALLY_GRADED_CORNERS) {
-            "${note.callout} · ${note.spokenInstruction}"
-        } else {
-            note.spokenInstruction
-        }
         val roadPart = guidance.roadName?.takeIf { it.isNotBlank() }?.let { " ${guidance.ontoWords} $it" }
             ?: guidance.destinations?.takeIf { it.isNotBlank() }?.let { " toward $it" }
             ?: ""
-        val intoPart = guidance.intoNote?.let { ", into ${it.callout}" }.orEmpty()
-        return "$lead$roadPart$intoPart"
+        val rallyPart = if (note.grade in RALLY_GRADED_CORNERS) " · ${note.callout}" else ""
+        val intoPart = if (includeInto) guidance.intoNote?.let { ", into ${it.callout}" }.orEmpty() else ""
+        return "${note.spokenInstruction}$roadPart$rallyPart$intoPart"
     }
 
     private fun buildIntoStep(context: Context, note: PaceNote): Step {

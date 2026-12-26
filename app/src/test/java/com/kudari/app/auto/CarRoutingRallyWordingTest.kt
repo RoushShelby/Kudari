@@ -7,6 +7,7 @@ import com.kudari.app.navigation.PaceNote
 import com.kudari.app.navigation.PaceNoteGrade
 import com.kudari.app.navigation.PaceNoteGuidance
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -21,7 +22,7 @@ class CarRoutingRallyWordingTest {
         get() = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun gradedCornerIncludesRallyCalloutAndRoadName() {
+    fun gradedCornerPutsDirectionAndRoadFirstAndRallyCallLast() {
         val guidance = PaceNoteGuidance(
             note = PaceNote(PaceNoteGrade.THREE, PaceDirection.LEFT, turnAngleDeg = -70),
             distanceToTurnMeters = 250.0,
@@ -31,11 +32,11 @@ class CarRoutingRallyWordingTest {
 
         val cue = CarRoutingInfo.rallyCue(guidance)
 
-        assertEquals("3 Left · Turn left onto Lime Creek Rd", cue)
+        assertEquals("Turn left onto Lime Creek Rd · 3 Left", cue)
     }
 
     @Test
-    fun compoundCornerIncludesIntoFollowUpInCueAndStep() {
+    fun templateStepOmitsIntoFollowUpWhileTripStepIncludesIt() {
         val guidance = PaceNoteGuidance(
             note = PaceNote(PaceNoteGrade.FOUR, PaceDirection.LEFT, turnAngleDeg = -55),
             distanceToTurnMeters = 180.0,
@@ -44,14 +45,18 @@ class CarRoutingRallyWordingTest {
             remainingMeters = 3_000.0
         )
 
-        val step = CarRoutingInfo.buildStep(context, guidance)
+        val templateStep = CarRoutingInfo.buildStep(context, guidance, includeInto = false)
+        val tripStep = CarRoutingInfo.buildStep(context, guidance, includeInto = true)
 
-        assertEquals("4 Left · Turn left onto Volente Rd, into Sq Right", step.cue?.toString())
-        assertEquals("Volente Rd", step.road?.toString())
+        assertEquals("Turn left onto Volente Rd · 4 Left", templateStep.cue?.toString())
+        assertFalse(templateStep.cue?.toString().orEmpty().contains("into Sq Right"))
+        assertEquals("Turn left onto Volente Rd · 4 Left, into Sq Right", tripStep.cue?.toString())
+        assertEquals("Volente Rd", templateStep.road?.toString())
+        assertEquals("Volente Rd", tripStep.road?.toString())
     }
 
     @Test
-    fun hairpinAndSquareKeepRallyCalloutPrefix() {
+    fun hairpinAndSquarePutRallyCalloutAtEnd() {
         val square = PaceNoteGuidance(
             note = PaceNote(PaceNoteGrade.SQUARE, PaceDirection.RIGHT, turnAngleDeg = 90),
             distanceToTurnMeters = 100.0,
@@ -65,8 +70,9 @@ class CarRoutingRallyWordingTest {
             remainingMeters = 1_000.0
         )
 
-        assertTrue(CarRoutingInfo.rallyCue(square).startsWith("Sq Right · "))
-        assertTrue(CarRoutingInfo.rallyCue(hairpin).startsWith("Hp Left · "))
+        assertTrue(CarRoutingInfo.rallyCue(square).endsWith(" · Sq Right"))
+        assertTrue(CarRoutingInfo.rallyCue(square).startsWith("Turn right onto Main St"))
+        assertTrue(CarRoutingInfo.rallyCue(hairpin).endsWith(" · Hp Left"))
     }
 
     @Test

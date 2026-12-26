@@ -10,9 +10,11 @@ import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.model.RouteOption
 import com.kudari.app.navigation.PaceNoteGuidance
 import com.kudari.app.ui.viewmodel.DriveSessionUiState
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,7 +45,16 @@ data class AutoTelemetrySnapshot(
     val selectedDestination: DestinationSuggestion? = null,
     val nearbyPois: List<MapPoiItem> = emptyList(),
     val paceNote: PaceNoteGuidance? = null,
-    val rerouting: Boolean = false
+    val rerouting: Boolean = false,
+    val routeLoading: Boolean = false,
+    val routeError: String? = null
+)
+
+/** Saved places read from the phone ViewModel's single [com.kudari.app.data.SavedPlacesStore]. */
+data class CarSavedPlaces(
+    val home: DestinationSuggestion? = null,
+    val favorites: List<DestinationSuggestion> = emptyList(),
+    val recents: List<DestinationSuggestion> = emptyList()
 )
 
 interface AutoDriveCommandHandler {
@@ -61,6 +72,24 @@ interface AutoDriveCommandHandler {
 
     /** A drive ended while the app wasn't showing: GPS and motion sensors can stop. */
     fun onDriveEndedInBackground() {}
+
+    /** Home, favorites and recent places owned by the phone ViewModel's single SavedPlacesStore. */
+    fun getSavedPlaces(): CarSavedPlaces = CarSavedPlaces()
+
+    /**
+     * Searches places for Android Auto without changing the phone's search box, suggestions,
+     * or voice search. Emits progressive result lists as sources answer.
+     */
+    fun searchDestinationsForCar(query: String, fullSearch: Boolean): Flow<List<DestinationSuggestion>> = emptyFlow()
+
+    /** True when the phone reports an internet connection for online search. */
+    fun isOnlineForCarSearch(): Boolean = true
+
+    /** Sets the destination from the car, starting a drive only if none is running. */
+    fun onAutoSelectDestination(destination: DestinationSuggestion) {}
+
+    /** Ends the active route from the car without stopping the running drive. */
+    fun onAutoClearDestinationRoute() {}
 }
 
 /**
@@ -152,12 +181,45 @@ object DriveAutoBridge {
             selectedDestination = state.selectedDestination,
             nearbyPois = state.nearbyPois,
             paceNote = state.paceNote?.takeIf { state.selectedDestination != null },
-            rerouting = state.rerouting
+            rerouting = state.rerouting,
+            routeLoading = state.trafficLoading,
+            routeError = state.trafficError?.takeIf { state.selectedDestination != null }
         )
     }
 
     fun updateStandalone(transform: (AutoTelemetrySnapshot) -> AutoTelemetrySnapshot) {
         _snapshot.update(transform)
+    }
+
+    fun getSavedPlaces(): CarSavedPlaces {
+        if (!phoneDrivesCar()) return CarSavedPlaces()
+        return activeCommandHandler.get()?.getSavedPlaces() ?: CarSavedPlaces()
+    }
+
+    fun searchDestinationsForCar(query: String, fullSearch: Boolean): Flow<List<DestinationSuggestion>> {
+        if (!phoneDrivesCar()) return emptyFlow()
+        return activeCommandHandler.get()?.searchDestinationsForCar(query, fullSearch) ?: emptyFlow()
+    }
+
+    fun isOnlineForCarSearch(): Boolean {
+        if (!phoneDrivesCar()) return false
+        return activeCommandHandler.get()?.isOnlineForCarSearch() ?: false
+    }
+
+    /** Picks a destination through the phone ViewModel. Returns false when the phone isn't driving the car. */
+    fun dispatchSelectDestination(destination: DestinationSuggestion): Boolean {
+        if (!phoneDrivesCar()) return false
+        val handler = activeCommandHandler.get() ?: return false
+        handler.onAutoSelectDestination(destination)
+        return true
+    }
+
+    /** Clears the active route without stopping the drive. Returns false when the phone isn't driving the car. */
+    fun dispatchClearDestinationRoute(): Boolean {
+        if (!phoneDrivesCar()) return false
+        val handler = activeCommandHandler.get() ?: return false
+        handler.onAutoClearDestinationRoute()
+        return true
     }
 
     /**

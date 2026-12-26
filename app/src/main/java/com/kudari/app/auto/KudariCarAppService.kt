@@ -102,6 +102,8 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         mainScreen = KudariCarScreen(
             carContext = carContext,
             onToggleStartStop = { handleStartStopToggle() },
+            onOpenDestinations = { handleOpenDestinations() },
+            onClearRoute = { handleClearRoute() },
             onRecenter = { surfaceRenderer.recenterOnGps() },
             onHostStoppedNavigation = { hostStoppedNavigation() }
         )
@@ -187,34 +189,48 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
     private fun startBridgeSync() {
         bridgeObserverJob?.cancel()
         var lastRecordingState: RecordingState = DriveAutoBridge.snapshot.value.recordingState
-        var lastTurnKey: String? = null
-        var lastTurnRefreshMs = 0L
+        var lastHasDestination: Boolean = DriveAutoBridge.snapshot.value.selectedDestination != null
+        var lastRouteErrorShown: String? = null
+        val templateRefreshTracker = CarTemplateRefreshTracker()
         bridgeObserverJob = sessionScope.launch {
             DriveAutoBridge.snapshot.collect { snap ->
                 if (::surfaceRenderer.isInitialized) {
                     surfaceRenderer.updateSnapshot(snap)
                 }
-                val guiding = snap.recordingState != RecordingState.IDLE &&
-                    (snap.paceNote != null || (snap.rerouting && (activelyNavigating || snap.selectedDestination != null)))
+                val guiding = CarTripBuilder.shouldGuide(snap, activelyNavigating)
                 setActivelyNavigating(guiding)
-                val nowMs = android.os.SystemClock.elapsedRealtime()
+                val nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+                val nowWallMs = System.currentTimeMillis()
                 if (guiding) {
-                    updateCarTripIfDue(snap, nowMs)
+                    updateCarTripIfDue(snap, nowElapsedMs)
+                }
+                // Tell the driver if routing for a picked destination fails.
+                val routeErr = snap.routeError
+                if (routeErr != null && snap.selectedDestination != null) {
+                    if (routeErr != lastRouteErrorShown) {
+                        lastRouteErrorShown = routeErr
+                        runCatching {
+                            CarToast.makeText(carContext, routeErr, CarToast.LENGTH_LONG).show()
+                        }
+                    }
+                } else {
+                    lastRouteErrorShown = null
                 }
                 // Pop the next turn up on the car screen ~0.1 mi out (0.5 mi on freeways).
                 turnNotifier.onGuidance(if (guiding) snap.paceNote else null, snap.currentSpeedMph, snap.useMetricUnits)
-                // Refresh the turn-by-turn card and destination estimate when the next turn or
-                // remaining distance changes, at most once a second so the host is not flooded.
-                val turnKey = snap.paceNote?.let {
-                    "${it.note.callout}|${it.roadName}|${(it.distanceToTurnMeters / 25).toInt()}|${(it.remainingMeters / 100).toInt()}|${it.offRoute}|${snap.rerouting}"
-                } ?: if (snap.rerouting && guiding) "rerouting" else null
-                val turnChanged = turnKey != lastTurnKey && nowMs - lastTurnRefreshMs >= 1000L
-                if (turnChanged) {
-                    lastTurnKey = turnKey
-                    lastTurnRefreshMs = nowMs
+                // Refresh the turn-by-turn card and destination estimate when the turn, remaining
+                // distance, route preview, loading state, or arrival minute changes, at most once a second.
+                val hasDestination = snap.selectedDestination != null
+                val urgentChange = snap.recordingState != lastRecordingState || hasDestination != lastHasDestination
+                val contentChanged = if (urgentChange) {
+                    templateRefreshTracker.recordImmediateRefresh(snap, guiding, nowElapsedMs, nowWallMs)
+                    true
+                } else {
+                    templateRefreshTracker.shouldRefresh(snap, guiding, nowElapsedMs, nowWallMs)
                 }
-                if (snap.recordingState != lastRecordingState || turnChanged) {
+                if (urgentChange || contentChanged) {
                     lastRecordingState = snap.recordingState
+                    lastHasDestination = hasDestination
                     if (::mainScreen.isInitialized &&
                         lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
                     ) {
@@ -411,6 +427,59 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         }
     }
 
+    private fun handleOpenDestinations() {
+        if (!::mainScreen.isInitialized) return
+        val sm = mainScreen.screenManager
+        runCatching {
+            if (sm.stackSize >= CAR_MAX_SCREEN_STACK_DEPTH) {
+                sm.popToRoot()
+            }
+            sm.push(
+                CarPlacesScreen(
+                    carContext = carContext,
+                    onDestinationPicked = { place -> handleDestinationPicked(place) },
+                    onOpenSearch = { handleOpenSearch() }
+                )
+            )
+        }.onFailure { e -> Log.w("KudariCarSession", "Open destinations failed: ${e.message}") }
+    }
+
+    private fun handleOpenSearch() {
+        if (!::mainScreen.isInitialized) return
+        val sm = mainScreen.screenManager
+        runCatching {
+            if (sm.stackSize >= CAR_MAX_SCREEN_STACK_DEPTH) {
+                sm.popToRoot()
+            }
+            sm.push(
+                CarSearchScreen(
+                    carContext = carContext,
+                    onDestinationPicked = { place -> handleDestinationPicked(place) }
+                )
+            )
+        }.onFailure { e -> Log.w("KudariCarSession", "Open search failed: ${e.message}") }
+    }
+
+    private fun handleDestinationPicked(place: com.kudari.app.model.DestinationSuggestion) {
+        val handled = DriveAutoBridge.dispatchSelectDestination(place)
+        if (::mainScreen.isInitialized) {
+            runCatching { mainScreen.screenManager.popToRoot() }
+        }
+        if (!handled) {
+            runCatching {
+                CarToast.makeText(carContext, CAR_PHONE_REQUIRED_MESSAGE, CarToast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun handleClearRoute() {
+        if (DriveAutoBridge.dispatchClearDestinationRoute()) {
+            runCatching {
+                CarToast.makeText(carContext, "Route ended", CarToast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     /** Ends the car's own drive and saves it (app-scoped, so it survives the session closing). */
     private fun stopStandaloneDrive() {
         val finishedSnap = DriveAutoBridge.snapshot.value
@@ -492,6 +561,8 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
 class KudariCarScreen(
     carContext: CarContext,
     private val onToggleStartStop: () -> Unit,
+    private val onOpenDestinations: () -> Unit = {},
+    private val onClearRoute: () -> Unit = {},
     private val onRecenter: () -> Unit,
     private val onHostStoppedNavigation: () -> Unit = {}
 ) : Screen(carContext) {
@@ -519,10 +590,11 @@ class KudariCarScreen(
     }
 
     override fun onGetTemplate(): Template {
-        val isRecording = DriveAutoBridge.snapshot.value.recordingState != RecordingState.IDLE
+        val snap = DriveAutoBridge.snapshot.value
+        val isRecording = snap.recordingState != RecordingState.IDLE
 
-        // Top-Left Start / Stop button in NavigationTemplate's ActionStrip.
-        // Note: NavigationTemplate ActionStrip disallows custom Action backgroundColor (throws IAE),
+        // Top-Left ActionStrip: stay within NavigationTemplate limits (max 4 buttons, max 1 title).
+        // NavigationTemplate ActionStrip disallows custom Action backgroundColor (throws IAE),
         // so we tint the CarIcon vibrant GREEN (Start) / RED (Stop) for strict host compatibility!
         val startStopIcon = CarIcon.Builder(
             IconCompat.createWithResource(
@@ -539,6 +611,15 @@ class KudariCarScreen(
             .setOnClickListener { onToggleStartStop() }
             .build()
 
+        val searchAction = Action.Builder()
+            .setIcon(
+                CarIcon.Builder(
+                    IconCompat.createWithResource(carContext, R.drawable.ic_auto_search)
+                ).build()
+            )
+            .setOnClickListener { onOpenDestinations() }
+            .build()
+
         val recenterAction = Action.Builder()
             .setIcon(
                 CarIcon.Builder(
@@ -548,34 +629,45 @@ class KudariCarScreen(
             .setOnClickListener { onRecenter() }
             .build()
 
-        val actionStrip = ActionStrip.Builder()
+        val stripBuilder = ActionStrip.Builder()
             .addAction(startStopAction)
+            .addAction(searchAction)
             .addAction(recenterAction)
-            .build()
+        if (snap.selectedDestination != null && DriveAutoBridge.phoneDrivesCar()) {
+            val clearRouteAction = Action.Builder()
+                .setIcon(
+                    CarIcon.Builder(
+                        IconCompat.createWithResource(carContext, R.drawable.ic_auto_clear_route)
+                    )
+                        .setTint(CarColor.RED)
+                        .build()
+                )
+                .setOnClickListener { onClearRoute() }
+                .build()
+            stripBuilder.addAction(clearRouteAction)
+        }
+        val actionStrip = stripBuilder.build()
 
         val builder = NavigationTemplate.Builder()
             .setActionStrip(actionStrip)
 
-        // Turn-by-turn card and destination estimate from the live pace note, shown natively by Android Auto.
-        val snap = DriveAutoBridge.snapshot.value
+        // Turn-by-turn card and destination estimate shown natively by Android Auto.
         val guidance = snap.paceNote
-        if (guidance != null) {
+        if (guidance != null && snap.recordingState != RecordingState.IDLE) {
             runCatching {
                 builder.setNavigationInfo(
                     CarRoutingInfo.build(carContext, guidance, snap.useMetricUnits, snap.rerouting)
                 )
             }.onFailure { e -> Log.w("KudariCarScreen", "Turn-by-turn card skipped: ${e.message}") }
-            if (!snap.rerouting && !guidance.offRoute) {
-                runCatching {
-                    builder.setDestinationTravelEstimate(
-                        CarTripBuilder.destinationEstimate(snap, guidance)
-                    )
-                }.onFailure { e -> Log.w("KudariCarScreen", "Destination estimate skipped: ${e.message}") }
-            }
-        } else if (snap.rerouting && snap.recordingState != RecordingState.IDLE) {
+        } else if ((snap.rerouting || CarTripBuilder.isRouteLoading(snap)) && snap.recordingState != RecordingState.IDLE) {
             runCatching {
                 builder.setNavigationInfo(RoutingInfo.Builder().setLoading(true).build())
-            }.onFailure { e -> Log.w("KudariCarScreen", "Rerouting card skipped: ${e.message}") }
+            }.onFailure { e -> Log.w("KudariCarScreen", "Route loading card skipped: ${e.message}") }
+        }
+        CarTripBuilder.templateDestinationEstimate(snap)?.let { estimate ->
+            runCatching {
+                builder.setDestinationTravelEstimate(estimate)
+            }.onFailure { e -> Log.w("KudariCarScreen", "Destination estimate skipped: ${e.message}") }
         }
 
         if (carContext.carAppApiLevel >= 2) {
