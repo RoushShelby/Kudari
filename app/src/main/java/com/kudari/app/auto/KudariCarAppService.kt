@@ -162,7 +162,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         navigateHandler.onSessionDestroyed()
         DriveAutoBridge.dispatchStopTestDrive()
         setActivelyNavigating(false)
-        DriveAutoBridge.carSessionEnded()
+        DriveAutoBridge.carSessionEnded(appShowing = com.kudari.app.tracking.CarStartSession.uiVisible)
         // Car unplugged mid-drive: save what was recorded instead of dropping it.
         if (DriveAutoBridge.isStandaloneDriveActive()) stopStandaloneDrive()
         CarStartSession.onCarSessionEnded(carContext.applicationContext)

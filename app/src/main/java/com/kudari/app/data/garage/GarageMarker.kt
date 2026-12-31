@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -34,6 +36,9 @@ object GarageMarker {
     private val current = mutableStateOf<MarkerPicture?>(null)
     private val loaded = AtomicBoolean(false)
 
+    /** One at a time, or a slow load could put back the car picked before the last one. */
+    private val reloading = Mutex()
+
     val state: State<MarkerPicture?> get() = current
 
     suspend fun ensureLoaded(context: Context) {
@@ -43,7 +48,9 @@ object GarageMarker {
     suspend fun reload(context: Context) {
         loaded.set(true)
         // Compose state can be set from any thread, so this never waits for the main one.
-        current.value = withContext(Dispatchers.IO) { load(context.applicationContext) }
+        reloading.withLock {
+            current.value = withContext(Dispatchers.IO) { load(context.applicationContext) }
+        }
     }
 
     private fun load(context: Context): MarkerPicture? {
