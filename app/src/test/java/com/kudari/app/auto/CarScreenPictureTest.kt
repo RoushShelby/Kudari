@@ -12,7 +12,8 @@ import android.graphics.Region
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.test.core.app.ApplicationProvider
-import com.kudari.app.data.garage.MarkerPicture
+import com.kudari.app.data.garage.CarPaint
+import com.kudari.app.data.garage.MapCar
 import com.kudari.app.model.CongestionLevel
 import com.kudari.app.model.DestinationSuggestion
 import com.kudari.app.model.GeoPointData
@@ -32,6 +33,7 @@ import com.kudari.app.navigation.RoadControlType
 import com.kudari.app.navigation.RouteControl
 import com.kudari.app.ui.theme.AppThemeSettings
 import com.kudari.app.ui.theme.AppUiStyle
+import com.kudari.app.ui.theme.ElectricCyan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -85,20 +87,39 @@ class CarScreenPictureTest {
 
     private fun look(style: AppUiStyle, dark: Boolean) = CarLook(context, AppThemeSettings(uiStyle = style), dark)
 
-    private fun marker(): MarkerPicture {
-        val art = context.assets.open("garage/presets/coupe-yellow.webp").use { BitmapFactory.decodeStream(it) }
-        return CarMarker.grounded(MarkerPicture(art.asImageBitmap(), isPhoto = false))
+    /** A yellow toy car, painted as the Garage does it. */
+    private fun toy(): MapCar.Toy {
+        val options = BitmapFactory.Options().apply {
+            inScaled = false
+            inMutable = true
+        }
+        fun sheet(part: String) =
+            context.assets.open("garage/toy/coupe-$part.webp").use { BitmapFactory.decodeStream(it, null, options) }!!
+        fun pixels(from: Bitmap) = IntArray(from.width * from.height).also { from.getPixels(it, 0, from.width, 0, 0, from.width, from.height) }
+        val sheet = sheet("base")
+        val base = pixels(sheet)
+        CarPaint.apply(base, pixels(sheet("paint")), 0xFFE0B020.toInt())
+        sheet.setPixels(base, 0, sheet.width, 0, 0, sheet.width, sheet.height)
+        return MapCar.Toy(sheet.asImageBitmap())
     }
+
+    private fun badge() = MapCar.Badge(
+        Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }.asImageBitmap(),
+        isPhoto = false
+    )
 
     private fun projection() = FlatCarProjection(40.0, -100.0, 16.6, density, width * 0.6f, height * 0.65f)
 
-    private fun picture(name: String, look: CarLook, snap: AutoTelemetrySnapshot, marker: MarkerPicture?): Bitmap {
+    private fun picture(name: String, look: CarLook, snap: AutoTelemetrySnapshot, marker: MapCar?, tilt: Float = 0f): Bitmap {
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(snap.mapStyle.resolveVectorTheme(look.dark)!!.ground.toArgb())
         val hud = CarHud()
         hud.layout(safe, density, look, snap)
-        CarMapOverlay().draw(canvas, width, height, density, projection(), look, snap, car, marker, places, hud.taken.toList(), 0.5f)
+        val projection = object : CarProjection by projection() {
+            override val tiltDeg = tilt
+        }
+        CarMapOverlay().draw(canvas, width, height, density, projection, look, snap, car, marker, places, hud.taken.toList(), 0.5f)
         hud.draw(canvas, safe, density, look, snap)
         val dir = File("build/reports/car-screen").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -106,16 +127,21 @@ class CarScreenPictureTest {
     }
 
     @Test
-    fun theCarStandsOnTheRoadWithItsShadow() {
-        val marker = marker()
-        assertNotNull(marker.footing)
-        assertNotNull(marker.shadow)
+    fun theCarFollowsTheMapMarkerSetting() {
+        val toy = toy()
+        fun middle(picture: Bitmap) = projection().toScreen(car.lat, car.lng).let { picture.getPixel(it.x.toInt(), it.y.toInt()) }
         for (style in AppUiStyle.entries) for (dark in listOf(true, false)) {
-            val with = picture("${style.name}-${if (dark) "dark" else "light"}", look(style, dark), snap, marker)
-            val without = picture("${style.name}-${if (dark) "dark" else "light"}-dot", look(style, dark), snap, null)
-            assertFalse(with.sameAs(without))
+            val name = "${style.name}-${if (dark) "dark" else "light"}"
+            val look = look(style, dark)
+            val roof = middle(picture("$name-toy", look, snap, toy))
+            assertTrue("yellow roof", Color.red(roof) > 1.5 * Color.blue(roof) && Color.green(roof) > 1.2 * Color.blue(roof))
+            assertEquals("badge", Color.RED, middle(picture("$name-badge", look, snap, badge())))
+            assertEquals("classic dot", ElectricCyan.toArgb(), middle(picture("$name-dot", look, snap, null)))
         }
-        picture("rally-speeding", look(AppUiStyle.RALLY, true), snap.copy(speedViolationActive = true, currentSpeedMph = 104.0, isTestDrive = true, paceNote = guidance()), marker)
+        val rally = look(AppUiStyle.RALLY, true)
+        val tilted = picture("rally-tilted", rally, snap, toy, tilt = 55f)
+        assertFalse("leans with the 3D map", tilted.sameAs(picture("rally-flat", rally, snap, toy)))
+        picture("rally-speeding", rally, snap.copy(speedViolationActive = true, currentSpeedMph = 104.0, isTestDrive = true, paceNote = guidance()), toy, tilt = 55f)
     }
 
     @Test

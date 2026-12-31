@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.media.ExifInterface
 import android.net.Uri
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.kudari.app.data.KudariDatabase
@@ -232,12 +233,13 @@ class GarageRepositoryTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aCarCanShowItsRealPhotoInsteadOfAChibiOne() = runTest {
+        garage.store.markerMode = MapMarkerMode.BADGE
         val photo = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(30, 90, 60)) }
         val added = (garage.addPhotoCar(photo, SceneCrop(), "Mine") as GarageRepository.AddResult.Added).car
         assertTrue(added.photoFirst)
         assertEquals(added.id, garage.store.activeCarId)
         assertNotNull(garage.photoFile(added.id))
-        assertTrue("on the map", GarageMarker.state.value!!.isPhoto)
+        assertTrue("on the map", (GarageMarker.state.value as MapCar.Badge).isPhoto)
         assertTrue("on drive cards", garage.carForDrive("")!!.isPhoto)
 
         // Friends don't get the photo until the driver turns that on.
@@ -254,17 +256,44 @@ class GarageRepositoryTest {
 
         // It can get a chibi picture later, and go back and forth.
         val files = garage.artFile(added.id).parentFile!!.list()!!.map { it.replace(Regex("[0-9]+"), "#") }.sorted()
-        assertEquals(listOf("marker-photo.png", "photo-#.jpg"), files)
+        assertEquals(listOf("photo-#.jpg"), files)
         assertFalse(garage.hasChibi(added.id))
         assertTrue(garage.setChibi(added.id, preset, null))
         val chibi = garage.observeCars().first().single()
         assertFalse(chibi.photoFirst)
         assertEquals(preset.key, chibi.presetKey)
-        assertFalse(GarageMarker.state.value!!.isPhoto)
+        assertFalse((GarageMarker.state.value as MapCar.Badge).isPhoto)
         garage.setPhotoFirst(added.id, true)
-        assertTrue(GarageMarker.state.value!!.isPhoto)
+        assertTrue((GarageMarker.state.value as MapCar.Badge).isPhoto)
         val both = garage.observeCars().first().single()
         assertEquals("friends see its own chibi car", FriendLook(preset.key), garage.friendLook(both))
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theMapShowsAToyCarABadgeOrTheDot() = runTest {
+        val red = GaragePreset(GaragePreset.Body.HATCH, GaragePreset.Paint.RED)
+        garage.addPresetCar(red, "", GarageBackground.RALLY)
+        assertEquals(MapMarkerMode.TOY, garage.store.markerMode)
+        val sheet = (GarageMarker.state.value as MapCar.Toy).sheet.asAndroidBitmap()
+        assertEquals(0, sheet.width % ToySheet.COLUMNS)
+        assertEquals(sheet.width / ToySheet.COLUMNS, sheet.height / ToySheet.ROWS)
+        // The roof, seen from straight above.
+        val cell = sheet.width / ToySheet.COLUMNS
+        val roof = sheet.getPixel(
+            ToySheet.FLAT_INDEX % ToySheet.COLUMNS * cell + cell / 2, ToySheet.FLAT_INDEX / ToySheet.COLUMNS * cell + cell / 2
+        )
+        assertTrue("red roof", Color.red(roof) > 120 && Color.red(roof) > 1.5 * Color.blue(roof))
+
+        garage.setMarkerMode(MapMarkerMode.BADGE)
+        val face = (GarageMarker.state.value as MapCar.Badge).face.asAndroidBitmap()
+        assertEquals("clear corner", 0, Color.alpha(face.getPixel(2, 2)))
+        assertEquals(255, Color.alpha(face.getPixel(face.width / 2, face.height / 2)))
+        garage.addPresetCar(red, "", GarageBackground.RALLY)
+        assertEquals("another car keeps the choice", MapMarkerMode.BADGE, garage.store.markerMode)
+
+        garage.setMarkerMode(MapMarkerMode.DOT)
+        assertNull(GarageMarker.state.value)
     }
 
     @Test fun aPhotoIsWideOrTall() = runTest {
@@ -281,6 +310,7 @@ class GarageRepositoryTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aPhotoCarComesBackFromTheBackup() = runTest {
+        garage.store.markerMode = MapMarkerMode.BADGE
         val photo = Bitmap.createBitmap(1200, 900, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(30, 90, 60)) }
         val car = (garage.addPhotoCar(photo, SceneCrop(), "Mine") as GarageRepository.AddResult.Added).car
         val json = garage.backupJson()
@@ -290,7 +320,7 @@ class GarageRepositoryTest {
         garage.restore(json) { pictures[it] }
         assertTrue(garage.observeCars().first().single().photoFirst)
         assertNotNull(garage.photoFile(car.id))
-        assertTrue(GarageMarker.state.value!!.isPhoto)
+        assertTrue((GarageMarker.state.value as MapCar.Badge).isPhoto)
         assertFalse("sharing stays off", garage.sendsPhoto(car))
     }
 

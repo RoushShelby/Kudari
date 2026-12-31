@@ -7,21 +7,15 @@ import android.graphics.Typeface
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.kudari.app.data.garage.MarkerPicture
-import com.kudari.app.data.garage.markerFacesRight
+import com.kudari.app.data.garage.MapCar
 import com.kudari.app.model.AlertGroups
 import com.kudari.app.model.GeoPointData
 import com.kudari.app.model.MapPoiItem
@@ -33,23 +27,18 @@ import com.kudari.app.navigation.RouteControl
 import com.kudari.app.navigation.RouteControls
 import com.kudari.app.ui.components.MapLibreCameraBridge
 import com.kudari.app.ui.components.RenderedPoiTarget
-import com.kudari.app.ui.components.drawCarGroundLight
-import com.kudari.app.ui.components.drawGroundedCar
+import com.kudari.app.ui.components.drawClassicDot
 import com.kudari.app.ui.components.drawMapAlertBadge
 import com.kudari.app.ui.components.drawMapAlertCount
+import com.kudari.app.ui.components.drawMapCar
 import com.kudari.app.ui.components.drawPoiOverlayPass
 import com.kudari.app.ui.components.drawRouteControl
-import com.kudari.app.ui.components.groundedCarWidth
 import com.kudari.app.ui.components.icon
-import com.kudari.app.ui.components.mapTone
+import com.kudari.app.ui.components.mapCarScale
 import com.kudari.app.ui.components.routeControlHalfDp
-import com.kudari.app.ui.theme.ElectricCyan
-import com.kudari.app.ui.theme.InkPrimary
 import com.kudari.app.ui.theme.SignalCrimson
 import kotlin.math.cos
 import kotlin.math.floor
-import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /** How the map under the overlay is looked at this frame. */
 internal interface CarProjection {
@@ -150,10 +139,9 @@ internal class CarMapOverlay {
         RoadReportType.entries.associateWith { VectorIconPainter(it.icon) }
     }
 
-    private var facesRight = false
-    private val toneOf = Remembered<Color, ColorFilter>()
-
-    /** One frame. [taken] is where the speed, limit and trip cards sit; place names stay off them. */
+    /**
+     * One frame. [marker] is the car picked in the Garage, or null for the classic dot. [taken] is where the speed, limit and trip cards sit; place names stay off them.
+     */
     fun draw(
         canvas: Canvas,
         width: Int,
@@ -163,7 +151,7 @@ internal class CarMapOverlay {
         look: CarLook,
         snap: AutoTelemetrySnapshot,
         car: GeoPointData?,
-        marker: MarkerPicture?,
+        marker: MapCar?,
         places: List<MapPoiItem>,
         taken: List<RectF>,
         pulse: Float
@@ -174,12 +162,12 @@ internal class CarMapOverlay {
         Size(width.toFloat(), height.toFloat())
     ) {
         val carAt = car?.takeIf { projection.inFront(it.lat, it.lng) }?.let { projection.toScreen(it.lat, it.lng) }
-        val carWidth = groundedCarWidth(projection.zoom) * SCALE
         if (places.isNotEmpty() && projection.zoom >= PLACES_MIN_ZOOM) {
             placedBoxes.clear()
             taken.forEach { placedBoxes += it }
             carAt?.let {
-                placedBoxes += RectF(it.x - carWidth * 0.7f, it.y - carWidth, it.x + carWidth * 0.7f, it.y + carWidth * 0.4f)
+                val reach = CAR_REACH_DP.dp.toPx() * mapCarScale(projection.zoom)
+                placedBoxes += RectF(it.x - reach, it.y - reach, it.x + reach, it.y + reach)
             }
             drawPlaces(canvas, projection, look, snap.mapStyle, places)
         }
@@ -192,7 +180,12 @@ internal class CarMapOverlay {
             drawCircle(SignalCrimson, 6.5.dp.toPx(), at)
         }
         if (car != null && carAt != null) {
-            drawCar(projection, look, snap.mapStyle, carAt, car.bearing - projection.bearingDeg, marker, carWidth, pulse)
+            val heading = car.bearing - projection.bearingDeg
+            if (marker != null) {
+                drawMapCar(marker, carAt, heading, projection.tiltDeg, projection.zoom, path)
+            } else {
+                drawClassicDot(carAt, heading, pulse, path)
+            }
         }
     }
 
@@ -292,50 +285,6 @@ internal class CarMapOverlay {
     private fun DrawScope.onScreen(at: Offset, spare: Float) =
         at.x in -spare..(size.width + spare) && at.y in -spare..(size.height + spare)
 
-    private fun DrawScope.drawCar(
-        projection: CarProjection,
-        look: CarLook,
-        mapStyle: MapStyle,
-        at: Offset,
-        headingDeg: Double,
-        marker: MarkerPicture?,
-        carWidth: Float,
-        pulse: Float
-    ) {
-        val footing = marker?.footing
-        if (marker != null && footing != null) {
-            facesRight = markerFacesRight(headingDeg, facesRight)
-            val ground = mapStyle.resolveVectorTheme(look.dark)?.ground ?: mapStyle.fallbackBgColor
-            val tone = toneOf.of(ground) { mapTone(it, night = it.luminance() < 0.3f) }
-            drawCarGroundLight(at, headingDeg, projection.tiltDeg, carWidth, pulse)
-            drawGroundedCar(marker, footing, at, carWidth, facesRight, tone)
-            return
-        }
-        drawCircle(ElectricCyan.copy(alpha = (1f - pulse) * 0.35f), (12f + pulse * 24f).dp.toPx(), at)
-        val heading = Math.toRadians(headingDeg - 90.0)
-        val reach = 30.dp.toPx()
-        path.rewind()
-        path.moveTo(at.x, at.y)
-        path.lineTo(at.x + (cos(heading - 0.42) * reach).toFloat(), at.y + (sin(heading - 0.42) * reach).toFloat())
-        path.lineTo(at.x + (cos(heading + 0.42) * reach).toFloat(), at.y + (sin(heading + 0.42) * reach).toFloat())
-        path.close()
-        drawPath(path, ElectricCyan.copy(alpha = 0.28f))
-        if (marker != null) {
-            // A photo is never mirrored: its lettering would read backward.
-            val side = PHOTO_DP.dp.toPx()
-            drawImage(
-                image = marker.image,
-                dstOffset = IntOffset((at.x - side / 2f).roundToInt(), (at.y - side / 2f).roundToInt()),
-                dstSize = IntSize(side.roundToInt(), side.roundToInt()),
-                filterQuality = FilterQuality.Medium
-            )
-        } else {
-            drawCircle(InkPrimary.copy(alpha = 0.2f), 12.dp.toPx(), Offset(at.x, at.y + 1.5.dp.toPx()))
-            drawCircle(Color.White, 10.dp.toPx(), at)
-            drawCircle(ElectricCyan, 6.5.dp.toPx(), at)
-        }
-    }
-
     /** Keeps the last result for as long as its input stays the same object. */
     private class Remembered<K : Any, V : Any> {
         private var key: K? = null
@@ -353,6 +302,8 @@ internal class CarMapOverlay {
         /** A car screen is further away than a phone, so its signs are a little bigger. */
         const val SCALE = 1.2f
         private const val PLACES_MIN_ZOOM = 14.6
-        private const val PHOTO_DP = 52f
+
+        /** How far the car reaches from its middle at full size, whichever way it points. */
+        private const val CAR_REACH_DP = 30f
     }
 }
