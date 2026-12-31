@@ -349,10 +349,7 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                     val type = maneuver.optString("type")
                     val name = step.optString("name").takeIf { it.isNotBlank() }
                     val ref = step.optString("ref").takeIf { it.isNotBlank() }
-                    val roadName = when {
-                        name != null && ref != null && !name.contains(ref) -> "$name ($ref)"
-                        else -> name ?: ref
-                    }
+                    val roadName = roadTitle(name, ref)
                     val label = RoadLabel(name, ref)
                     val sameRoad = label.sameAs(road)
                     out.add(
@@ -395,6 +392,18 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         // A waypoint's "depart" step repeats the arrive point; drop departs after the first leg.
         return out.filterIndexed { idx, m -> !(m.type == "depart" && idx > 0) }
             .map { it.copy(routeAngleDeg = shape.angleAt(it.distanceFromStartMeters)) }
+    }
+
+    /**
+     * The road as shown and read out loud. A road with several numbers has them as "US 183;TX 29"
+     * in the map data: two are enough to recognize it.
+     */
+    private fun roadTitle(name: String?, ref: String?): String? {
+        fun readable(text: String?): String? = text?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?.distinct()?.take(2)?.joinToString(", ")?.takeIf { it.isNotEmpty() }
+        val road = readable(name)
+        val number = readable(ref)
+        return if (road != null && number != null && !road.contains(number)) "$road ($number)" else road ?: number
     }
 
     private fun endsOnFreeway(step: JSONObject): Boolean {
