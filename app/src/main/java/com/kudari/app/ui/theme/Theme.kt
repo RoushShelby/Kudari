@@ -1,5 +1,6 @@
 package com.kudari.app.ui.theme
 
+import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -150,6 +151,18 @@ fun seededColorScheme(seeds: SeedPalette, dark: Boolean): ColorScheme {
     )
 }
 
+private fun unseededColorScheme(context: Context, dark: Boolean, dynamicColor: Boolean): ColorScheme = when {
+    dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    dark -> KudariDarkColorScheme
+    else -> KudariLightColorScheme
+}
+
+/** The colors [KudariTheme] uses for [settings], for drawing outside Compose (the car screen). */
+fun kudariColorScheme(context: Context, settings: AppThemeSettings, dark: Boolean): ColorScheme =
+    settings.activeSeeds?.let { seededColorScheme(it, dark) }
+        ?: unseededColorScheme(context, dark, settings.useDynamicColor)
+
 @Composable
 fun KudariTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -163,11 +176,7 @@ fun KudariTheme(
         seedPalette != null -> remember(seedPalette, darkTheme) {
             seededColorScheme(seedPalette, darkTheme)
         }
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> KudariDarkColorScheme
-        else -> KudariLightColorScheme
+        else -> unseededColorScheme(context, darkTheme, dynamicColor)
     }
 
     val rally = uiStyle == AppUiStyle.RALLY

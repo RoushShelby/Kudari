@@ -311,17 +311,22 @@ object PaceNoteGrader {
         val m = meters.coerceAtLeast(0.0)
         return if (useMetric) {
             when {
-                m < 1000 -> "${roundTo(m, if (m < 100) 5 else 10)} m"
+                m < 1000 -> "${roundMeters(m)} m"
                 else -> String.format(Locale.US, "%.1f km", m / 1000.0)
             }
         } else {
             val feet = m * 3.28084
             when {
-                feet < 1000 -> "${roundTo(feet, if (feet < 300) 10 else 50)} ft"
+                feet < 1000 -> "${roundFeet(feet)} ft"
                 else -> String.format(Locale.US, "%.1f mi", m / 1609.344)
             }
         }
     }
+
+    /** Steps a driver can read at a glance; Android Auto's turn card uses the same ones. */
+    internal fun roundFeet(feet: Double): Int = roundTo(feet, if (feet < 300) 10 else 50)
+
+    internal fun roundMeters(meters: Double): Int = roundTo(meters, if (meters < 100) 5 else 10)
 
     private fun roundTo(value: Double, step: Int): Int = ((value / step).toInt() * step).coerceAtLeast(0)
 }
