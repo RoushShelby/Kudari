@@ -80,6 +80,7 @@ import com.kudari.app.data.MapTileCache
 import com.kudari.app.model.DriveMonth
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.MapStyle
+import com.kudari.app.model.ReplaySync
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.model.RoutePointSample
@@ -1180,6 +1181,7 @@ private fun RecordedRouteReplayCard(
                 }
             }
 
+            val replaySync = remember(samples, routePoints) { ReplaySync(samples, routePoints) }
             RecordedTripMapCanvas(
                 routePoints = routePoints,
                 tileCache = tileCache,
@@ -1188,7 +1190,7 @@ private fun RecordedRouteReplayCard(
                 lineStyle = previewLineStyle,
                 lineColor = lineColor,
                 speedLimitMph = avgLimitMph,
-                progressFraction = replayProgress,
+                progressFraction = replaySync.routeFraction(replayProgress),
                 isReplaying = isReplaying,
                 mapHeight = if (fillAvailableMapHeight) null else 260.dp,
                 modifier = if (fillAvailableMapHeight) Modifier.weight(1f) else Modifier
