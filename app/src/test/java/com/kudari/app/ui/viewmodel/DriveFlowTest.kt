@@ -173,6 +173,21 @@ class DriveFlowTest {
         assertNull(vm.session.value.paceNote)
     }
 
+    @Test fun directionsMissedForLackOfSignalAreAskedForAgain() {
+        startDriveTo(north)
+        routes.offline = true
+        vm.selectDestination(east)
+        waitFor("the error") { vm.session.value.trafficError != null }
+        assertEquals("Couldn't get directions to East. Trying again.", vm.session.value.statusMessage)
+        routes.offline = false
+        val asked = routes.askedForTolls.size
+        repeat(12) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)) }
+        waitFor("the route") { shownRouteEnd() == 30.05 to -96.9 }
+        // Once it is there, nothing keeps asking.
+        repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)) }
+        assertEquals(asked + 1, routes.askedForTolls.size)
+    }
+
     @Test fun avoidingTollsMidDriveReplacesTheRoute() {
         startDriveTo(north)
         vm.updatePreferences { it.copy(avoidTolls = true) }
