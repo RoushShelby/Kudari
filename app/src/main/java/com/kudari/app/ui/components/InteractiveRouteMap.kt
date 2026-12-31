@@ -441,6 +441,8 @@ fun InteractiveRouteMap(
     osmMarkers: List<OsmRoadMarker> = emptyList(),
     /** Traffic lights and stop signs on the selected route. */
     routeControls: List<com.kudari.app.navigation.RouteControl> = emptyList(),
+    /** Junctions with traffic lights around the car, with or without a route. */
+    nearbyLights: List<com.kudari.app.navigation.LightJunction> = emptyList(),
     nearbyPois: List<MapPoiItem> = emptyList(),
     showPois: Boolean = true,
     hiddenPoiCategories: Set<PoiCategory> = emptySet(),
@@ -716,6 +718,9 @@ fun InteractiveRouteMap(
         )
 
         val junctionControls = remember(routeControls) { com.kudari.app.navigation.RouteControls.perJunction(routeControls) }
+        val otherLights = remember(nearbyLights, routeControls) {
+            com.kudari.app.navigation.NearbyLights.notOnRoute(nearbyLights, routeControls)
+        }
 
         // Layer 2: route lines and the driven trail, under the place pins so a line never cuts
         // through a name like "McDonald's".
@@ -776,6 +781,7 @@ fun InteractiveRouteMap(
             roadReports = roadReports,
             osmMarkers = osmMarkers,
             routeControls = junctionControls,
+            otherLights = otherLights,
             customStart = customStart,
             customFinish = customFinish,
             modifier = Modifier.fillMaxSize()
@@ -1373,6 +1379,7 @@ private fun LiveMapOverlayCanvas(
     roadReports: List<RoadReport>,
     osmMarkers: List<OsmRoadMarker>,
     routeControls: List<com.kudari.app.navigation.RouteControl>,
+    otherLights: List<com.kudari.app.navigation.LightJunction> = emptyList(),
     customStart: GeoPointData? = null,
     customFinish: GeoPointData? = null,
     modifier: Modifier = Modifier
@@ -1578,9 +1585,27 @@ private fun LiveMapOverlayCanvas(
         }
         if (part == OverlayPart.LINES) return@Canvas
 
+        val controlHalf = routeControlHalfDp(cameraState.zoomLevel).dp.toPx()
+
+        // 2a. The other traffic lights around the car, only close enough in that they stay apart.
+        if (cameraState.zoomLevel >= com.kudari.app.navigation.NearbyLights.MIN_ZOOM) {
+            val lat = cameraState.centerLat
+            val lng = cameraState.centerLng
+            val reach = com.kudari.app.navigation.NearbyLights.reachMeters(cameraState.zoomLevel, lat, bridge.isTilted)
+            otherLights.forEach { light ->
+                // Cheap check first: only the few lights in reach are projected on every frame.
+                if (com.kudari.app.navigation.NearbyLights.meters(lat, lng, light.lat, light.lng) > reach) return@forEach
+                if (!inFront(light.lat, light.lng)) return@forEach
+                val off = toScreenOffset(light.lat, light.lng)
+                if (off.x !in -40f..(w + 40f) || off.y !in -40f..(h + 40f)) return@forEach
+                drawRouteControl(
+                    com.kudari.app.navigation.RoadControlType.TRAFFIC_LIGHT, off, controlHalf, reusableAlertPath
+                )
+            }
+        }
+
         // 2b. Traffic lights and stop signs on the route. Zoomed out, ones that would overlap are left
         // out, so a long city route still shows its line.
-        val controlHalf = routeControlHalfDp(cameraState.zoomLevel).dp.toPx()
         var lastControl: Offset? = null
         routeControls.forEach { control ->
             if (!inFront(control.lat, control.lng)) return@forEach
