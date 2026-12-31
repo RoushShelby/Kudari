@@ -2942,6 +2942,32 @@ class KudariViewModel(
                 }
             }
         )
+        if (result.isFailure) retryMissingRoute(dest, sayIt = !silent)
+    }
+
+    private var routeRetryJob: Job? = null
+    private var routeRetryWaitMs = ROUTE_RETRY_FIRST_MS
+
+    /**
+     * Driving to [dest] with no route at all, such as a place picked where there is no signal: say so
+     * once and keep asking, a little further apart each time, instead of waiting for the next minute.
+     */
+    private fun retryMissingRoute(dest: DestinationSuggestion, sayIt: Boolean) {
+        fun stillMissing(): Boolean = _session.value.let {
+            it.recordingState != RecordingState.IDLE && it.selectedDestination == dest && it.routeOptions.isEmpty()
+        }
+        if (!stillMissing()) return
+        if (sayIt) {
+            routeRetryWaitMs = ROUTE_RETRY_FIRST_MS
+            _session.update { it.copy(statusMessage = "Couldn't get directions to ${dest.shortName}. Trying again.") }
+        }
+        routeRetryJob?.cancel()
+        routeRetryJob = viewModelScope.launch {
+            delay(routeRetryWaitMs)
+            routeRetryWaitMs = (routeRetryWaitMs * 3 / 2).coerceAtMost(ROUTE_RETRY_LONGEST_MS)
+            // Its own job, so that a failure can plan the next try without cancelling itself.
+            if (stillMissing()) viewModelScope.launch { refreshTrafficRoutesInternal(silent = true) }
+        }
     }
 
     /**
@@ -3177,6 +3203,9 @@ class KudariViewModel(
         /** A position older than this isn't where a drive starts. */
         const val OLD_FIX_MS = 30_000L
         const val STAGE_WARN_SECONDS = 10
+        /** Wait before asking for missing directions again, and the longest that wait grows to. */
+        const val ROUTE_RETRY_FIRST_MS = 10_000L
+        const val ROUTE_RETRY_LONGEST_MS = 60_000L
     }
 }
 
