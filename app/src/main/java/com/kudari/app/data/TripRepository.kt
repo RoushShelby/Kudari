@@ -25,7 +25,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -73,8 +76,12 @@ class TripRepository(
     fun observeTrips(
         userId: String?,
         cloudBackupEnabled: Boolean
-    ): Flow<List<DriveTrip>> = localTripDao.observeAllTrips().map { entities ->
-        entities.map { it.toDriveTrip() }
+    ): Flow<List<DriveTrip>> = flow {
+        val trips = KeepUnchanged<LocalTripRow, DriveTrip>(LocalTripRow::id) { ids ->
+            // SQLite takes a limited number of ids at once.
+            ids.chunked(500).flatMap { localTripDao.getTrips(it) }.associate { it.id to it.toDriveTrip() }
+        }
+        emitAll(localTripDao.observeTripRows().distinctUntilChanged().map { trips.of(it) })
     }
 
     fun observePreferences(
