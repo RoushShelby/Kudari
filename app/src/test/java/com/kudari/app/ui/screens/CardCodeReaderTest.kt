@@ -1,5 +1,7 @@
 package com.kudari.app.ui.screens
 
+import com.kudari.app.data.garage.Crew
+import com.kudari.app.data.garage.CrewMember
 import com.kudari.app.data.garage.FriendCardCode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -39,6 +41,15 @@ class CardCodeReaderTest {
                 assertEquals(texts[i], reader.read(image(code, 1280, 720, 1344, 7.3, degrees, noise = 12), 1344, 1280, 720))
             }
         }
+    }
+
+    @Test fun aFullCrewIsReadFromACameraImage() {
+        val members = (1..Crew.MAX_MEMBERS).map { CrewMember("%012x".format(it), "Longname $it", 1, "a1b2c3d4") }
+        val crew = Crew("3c".repeat(16), "Night Owls", 0x38BDF8, members)
+        val text = FriendCardCode.encodeCrew(crew, members[0].id, "ABCDEF", FriendCardCode.MAX_CREW_QR_BYTES)
+        val code = qrCodes(listOf(text)).first()
+        // It fills most of the picture's height.
+        assertEquals(text, CardCodeReader().read(image(code, 1280, 720, 1280, 620.0 / code.size, 3.0, noise = 12), 1280, 1280, 720))
     }
 
     @Test fun anImageWithNoCodeGivesNothing() {

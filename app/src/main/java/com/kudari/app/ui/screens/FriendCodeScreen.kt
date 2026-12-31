@@ -124,7 +124,10 @@ internal fun rememberNearbySwap(
             swap = CodeSwap(
                 link = newLink?.invoke() ?: NearbySwapLink(context),
                 scope = scope,
-                keep = { codes -> repo.binder.addWhole(codes, latestCars.mapTo(HashSet()) { it.id })?.also { latestOnChanged() } }
+                keep = { codes ->
+                    repo.crews.mergeAll(codes)
+                    repo.binder.addWhole(codes, latestCars.mapTo(HashSet()) { it.id }).also { latestOnChanged() }
+                }
             ),
             missing = {
                 permissions.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }

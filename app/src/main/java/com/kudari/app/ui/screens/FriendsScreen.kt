@@ -139,10 +139,15 @@ internal fun FriendsSection(
     var swapping by remember { mutableStateOf(false) }
     var binderOpen by remember { mutableStateOf(false) }
     var openId by remember { mutableStateOf<String?>(null) }
+    var crewsOpen by remember { mutableStateOf(false) }
+    var crewScan by remember { mutableStateOf<FriendCardCode.Scan.Crew?>(null) }
     LaunchedEffect(binder) { binder.load() }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Friends", color = GarageMuted, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        TextButton(onClick = { crewsOpen = true }, modifier = Modifier.testTag("friends_open_crews")) {
+            Text("Crews", color = GarageAccent)
+        }
         if (cards.isNotEmpty()) {
             TextButton(onClick = { binderOpen = true }, modifier = Modifier.testTag("friends_open_binder")) {
                 Text(if (cards.size == 1) "Binder: 1 card" else "Binder: ${cards.size} cards", color = GarageAccent)
@@ -199,7 +204,27 @@ internal fun FriendsSection(
             progress = progress,
             useMetric = useMetric,
             onChanged = onChanged,
+            onCrew = {
+                swapping = false
+                crewScan = it
+                crewsOpen = true
+            },
             onDismiss = { swapping = false }
+        )
+    }
+    if (crewsOpen) {
+        Crews(
+            repo = repo,
+            cars = cars,
+            activeCar = activeCar,
+            progress = progress,
+            useMetric = useMetric,
+            onChanged = onChanged,
+            onDismiss = {
+                crewsOpen = false
+                crewScan = null
+            },
+            scanned = crewScan
         )
     }
 }
@@ -271,7 +296,7 @@ internal fun BinderGrid(binder: FriendBinder, cards: List<BinderCard>, useMetric
 }
 
 @Composable
-private fun CardDetail(
+internal fun CardDetail(
     binder: FriendBinder,
     entry: BinderCard,
     useMetric: Boolean,
@@ -349,6 +374,7 @@ private fun SwapCards(
     progress: Map<String, GarageCarProgress>?,
     useMetric: Boolean,
     onChanged: () -> Unit,
+    onCrew: (FriendCardCode.Scan.Crew) -> Unit,
     onDismiss: () -> Unit
 ) {
     var way by remember { mutableStateOf(if (activeCar == null) SwapWay.SCAN else SwapWay.SHOW) }
@@ -377,7 +403,7 @@ private fun SwapCards(
             when {
                 way == SwapWay.SCAN -> ScanToSwap(
                     repo, cars, activeCar, progress, useMetric, onChanged,
-                    onShowMine = { way = SwapWay.SHOW }, onResult = { showsResult = it }
+                    onShowMine = { way = SwapWay.SHOW }, onResult = { showsResult = it }, onCrew = onCrew
                 )
                 way == SwapWay.CODE -> FriendCode(repo, cars, activeCar, progress, useMetric, onChanged, onResult = { showsResult = it })
                 activeCar == null -> Text("Add a car to your Garage first, so there's a card to share.", color = GarageMuted)
@@ -408,13 +434,13 @@ internal fun qrCodes(texts: List<String>): List<QrCode> {
 
 /** Always black on white with a clear edge, whatever the theme: cameras need that. */
 @Composable
-internal fun QrCodeView(code: QrCode?, modifier: Modifier = Modifier) {
+internal fun QrCodeView(code: QrCode?, modifier: Modifier = Modifier, description: String = "QR code to swap cards") {
     Canvas(
         modifier
             .aspectRatio(1f)
             .clip(kudariShape(12.dp))
             .background(Color.White)
-            .semantics { contentDescription = "QR code to swap cards" }
+            .semantics { contentDescription = description }
     ) {
         if (code == null) return@Canvas
         // Whole pixels per square keep the edges sharp.
@@ -683,6 +709,7 @@ internal fun ScanToSwap(
     onChanged: () -> Unit,
     onShowMine: () -> Unit,
     onResult: (Boolean) -> Unit = {},
+    onCrew: (FriendCardCode.Scan.Crew) -> Unit = {},
     nearby: NearbySwap = rememberNearbySwap(repo, cars, progress, onChanged),
     camera: @Composable ((String) -> Unit) -> Unit = { CardCamera(onCode = it, modifier = Modifier.fillMaxSize()) }
 ) {
@@ -714,6 +741,7 @@ internal fun ScanToSwap(
                     onChanged = onChanged,
                     onShowMine = onShowMine,
                     onLink = { code -> nearby.whenAllowed { swap.join(code) { nearby.card(activeCar) } } },
+                    onCrew = onCrew,
                     camera = camera
                 )
             }
@@ -739,6 +767,7 @@ internal fun ScanFriend(
     onChanged: () -> Unit,
     onShowMine: () -> Unit,
     onLink: (String) -> Unit = {},
+    onCrew: (FriendCardCode.Scan.Crew) -> Unit = {},
     camera: @Composable ((String) -> Unit) -> Unit = { CardCamera(onCode = it, modifier = Modifier.fillMaxSize()) }
 ) {
     val scope = rememberCoroutineScope()
@@ -762,6 +791,12 @@ internal fun ScanFriend(
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 onLink(scan.code)
             }
+            return
+        }
+        if (scan is FriendCardCode.Scan.Crew) {
+            finished = true
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onCrew(scan)
             return
         }
         message = when {

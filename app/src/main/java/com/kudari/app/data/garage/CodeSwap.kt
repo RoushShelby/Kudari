@@ -184,7 +184,9 @@ class CodeSwap(
             val lines = received.orEmpty()
             launchJob {
                 val card = if (lines.isEmpty()) null else keep(lines)
-                val result = if (card == null && lines.isNotEmpty()) State.Stopped(Why.FAILED) else State.Done(card)
+                // A driver without a car sends no card, but may still send a crew's list.
+                val noCard = lines.all { FriendCardCode.decode(it) is FriendCardCode.Scan.Crew }
+                val result = if (card == null && !noCard) State.Stopped(Why.FAILED) else State.Done(card)
                 current.value = result
                 // The last message needs a moment to arrive before the connection is closed.
                 delay(CLOSE_MS)
