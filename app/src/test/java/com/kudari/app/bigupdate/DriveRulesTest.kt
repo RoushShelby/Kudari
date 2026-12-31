@@ -116,6 +116,20 @@ class TurnAlertPlannerTest {
         assertFalse(p.shouldAlert("z", 900.0, 70.0, isExit = false))
     }
 
+    @Test fun turnsNeverPopUpAfterTheSpokenCall() {
+        val timings = com.kudari.app.navigation.CalloutTiming.entries
+        for (timing in timings) for (mph in listOf(10.0, 30.0, 49.0)) for (rally in listOf(true, false)) {
+            val spoken = com.kudari.app.navigation.VoicePromptPlanner
+                .callStages(useMetric = false, speedMph = mph, timing = timing, rally = rally).last().second
+            assertTrue(
+                "$timing at $mph mph",
+                com.kudari.app.auto.TurnAlertPlanner().shouldAlert("a", spoken, mph, isExit = false, timing = timing)
+            )
+        }
+        // Normal timing at 49 mph speaks about 219 m out, before the plain 0.1 mi.
+        assertTrue(com.kudari.app.auto.TurnAlertPlanner().shouldAlert("a", 210.0, 49.0, isExit = false))
+    }
+
     @Test fun openDriveSearchClosesWhenTheCarPullsAway() {
         // Stopped or creeping at a light: stays open.
         assertFalse(DriveRules.closeDriveSearch(searchOpen = true, passengerMode = false, speedMph = 0.0))

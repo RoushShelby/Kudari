@@ -1,0 +1,14 @@
+name = "kudari-convoy"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+# No logs: they could show when somebody was driving, and from which internet address.
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "CONVOY"
+class_name = "Convoy"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Convoy"]

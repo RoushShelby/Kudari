@@ -123,6 +123,24 @@ class RoadBookTest {
         assertEquals(1, book.count(RoadTier.TOUGE))
     }
 
+    @Test fun aDriveOnlyTakesTheCornersItWasOn() {
+        val book = book(
+            drive("half", 1_000, winding(900.0, 0.0, 1_000.0)),
+            drive("all", 2_000, winding(904.0, 0.0, 2_000.0)),
+            drive("elsewhere", 3_000, straight(0.0, 0.0, 1_000.0))
+        )
+        val road = book.roads.single { it.title == "Foxglove Pass" }
+        assertEquals(listOf("half", "all"), road.passes.map { it.driveId })
+        assertEquals(listOf(1_000L, 2_000L), road.passes.map { it.finishedAtMs })
+        val (half, all) = road.passes
+        assertTrue("${road.corners.size} corners", road.corners.size >= 10)
+        assertEquals(road.corners.size.toDouble(), all.corners.toDouble(), 1.0)
+        assertEquals(road.corners.size / 2.0, half.corners.toDouble(), 2.0)
+        assertTrue(all.meters > 1.7 * half.meters)
+        assertFalse(road.isMainHighway)
+        assertEquals(0, book.roads.single { it.title == "Mill Road" }.passes.sumOf { it.corners })
+    }
+
     @Test fun aShortRoadIsNeverTouge() {
         assertEquals(RoadTier.SWEEPER, RoadBook.tierOf(900.0, 600.0))
         assertEquals(RoadTier.STRAIGHT, RoadBook.tierOf(900.0, 300.0))

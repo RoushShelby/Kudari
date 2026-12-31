@@ -128,10 +128,10 @@ class DriveFlowTest {
         throw AssertionError("Never happened: $what")
     }
 
-    private fun drive(lat: Double) {
-        clock += 1_000
+    private fun drive(lat: Double, mph: Double = 45.0, seconds: Long = 1) {
+        clock += seconds * 1_000
         gps.fixes.tryEmit(
-            RawGpsFix(GeoPointData(lat, -97.0, speedMph = 45.0, bearing = 1f, timestampMs = clock), 5f, hasHardwareSpeed = true)
+            RawGpsFix(GeoPointData(lat, -97.0, speedMph = mph, bearing = 1f, timestampMs = clock), 5f, hasHardwareSpeed = true)
         )
         waitFor("a fix at $lat") { vm.session.value.currentLocation?.lat == lat }
     }
@@ -148,6 +148,21 @@ class DriveFlowTest {
     }
 
     private fun shownRouteEnd() = vm.session.value.routeOptions.firstOrNull()?.points?.last()?.let { it.lat to it.lng }
+
+    @Test fun directionsMissedForLackOfSignalAreAskedForAgain() {
+        startDriveTo(north)
+        routes.offline = true
+        vm.selectDestination(east)
+        waitFor("the error") { vm.session.value.trafficError != null }
+        assertEquals("Couldn't get directions to East. Trying again.", vm.session.value.statusMessage)
+        routes.offline = false
+        val asked = routes.askedForTolls.size
+        repeat(12) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)) }
+        waitFor("the route") { shownRouteEnd() == 30.05 to -96.9 }
+        // Once it is there, nothing keeps asking.
+        repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)) }
+        assertEquals(asked + 1, routes.askedForTolls.size)
+    }
 
     @Test fun aNewPlaceMidDriveReplacesTheRoute() {
         startDriveTo(north)
@@ -173,6 +188,44 @@ class DriveFlowTest {
         assertNull(vm.session.value.paceNote)
     }
 
+    /** Up to the end of the route to [north], then slowly in. */
+    private fun arriveAtNorth() {
+        startDriveTo(north)
+        for (i in 1..9) drive(30.0 + i * 0.01)
+        drive(30.0999, mph = 8.0)
+    }
+
+    @Test fun lookingForParkingDoesNotReroute() {
+        arriveAtNorth()
+        val asked = routes.askedForTolls.size
+        // Around the back of the building, well past the end of the route.
+        for (i in 1..8) drive(30.1 + i * 0.0002, mph = 9.0)
+        assertEquals(asked, routes.askedForTolls.size)
+        assertFalse(vm.session.value.rerouting)
+        assertFalse(vm.session.value.paceNote?.offRoute == true)
+        assertEquals(north, vm.session.value.selectedDestination)
+    }
+
+    @Test fun drivingPastTheDestinationStillReroutes() {
+        startDriveTo(north)
+        for (i in 1..9) drive(30.0 + i * 0.01)
+        drive(30.0999)
+        val asked = routes.askedForTolls.size
+        for (i in 1..6) drive(30.1 + i * 0.0006)
+        waitFor("a reroute") { routes.askedForTolls.size > asked }
+    }
+
+    @Test fun drivingOffAfterParkingEndsTheDirectionsButNotTheDrive() {
+        arriveAtNorth()
+        drive(30.1002, mph = 0.0)
+        drive(30.10021, mph = 0.0, seconds = 130)
+        for (i in 1..4) drive(30.1002 + i * 0.001, mph = 30.0)
+        assertNull(vm.session.value.selectedDestination)
+        assertTrue(vm.session.value.routeOptions.isEmpty())
+        assertEquals("Directions to North ended.", vm.session.value.statusMessage)
+        assertEquals(RecordingState.RECORDING, vm.session.value.recordingState)
+    }
+
     @Test fun avoidingTollsMidDriveReplacesTheRoute() {
         startDriveTo(north)
         vm.updatePreferences { it.copy(avoidTolls = true) }
@@ -190,6 +243,24 @@ class DriveFlowTest {
         waitFor("the first drive to be dealt with") { !vm.session.value.savingTrip }
         assertEquals(RecordingState.RECORDING, vm.session.value.recordingState)
         assertNull(vm.session.value.lastSavedTrip)
+    }
+
+    private fun pass(seconds: Int) = repeat(seconds) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)) }
+
+    @Test fun aRouteLeftOpenInTheBackgroundIsNotRefreshed() {
+        vm.onLocationPermissionResult(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        drive(30.0)
+        vm.selectDestination(north)
+        waitFor("a route") { vm.session.value.routeOptions.isNotEmpty() }
+        val asked = routes.askedForTolls.size
+        vm.onAppVisibilityChanged(false)
+        pass(200)
+        assertEquals(asked, routes.askedForTolls.size)
+        // Back on screen it is brought up to date within seconds.
+        vm.onAppVisibilityChanged(true)
+        pass(6)
+        waitFor("a refresh") { routes.askedForTolls.size > asked }
     }
 
     @Test fun anotherAccountTakesOverTheCarScreen() {

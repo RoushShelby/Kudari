@@ -504,6 +504,7 @@ fun DriveMapScreen(
             roadReports = if (alertsCounted) emptyList() else session.roadReports,
             osmMarkers = if (alertsCounted) emptyList() else session.osmMarkers,
             routeControls = session.routeControls,
+            nearbyLights = session.nearbyLights,
             nearbyPois = session.nearbyPois,
             showPois = showPlaces,
             hiddenPoiCategories = hiddenPoiCategories,
@@ -1653,12 +1654,13 @@ fun DriveMapScreen(
             trip = trip,
             useMetric = useMetric,
             isDark = isDarkThemeActive,
+            justDriven = true,
             onStats = {
                 viewModel.clearLastSavedTripNotice()
                 onInspectSavedTrip(trip)
             },
             onShare = {
-                shareTrip = trip
+                shareTrip = it
                 viewModel.clearLastSavedTripNotice()
             },
             onDismiss = viewModel::clearLastSavedTripNotice

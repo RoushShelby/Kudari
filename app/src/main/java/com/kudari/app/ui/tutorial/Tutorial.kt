@@ -271,6 +271,7 @@ object Tutorial {
                     "When you stop, Kudari walks you through the drive.",
                     listOf(
                         TutorialPoint("First:", "your route, distance, time, average speed and most g-force."),
+                        TutorialPoint("More than one car?", "Check it picked the one you drove, so the right car gets the XP."),
                         TutorialPoint("Then:", "the XP your car earned, filling up its level."),
                         TutorialPoint("Sometimes:", "a new rank, or roads you'd never driven before."),
                         TutorialPoint("Closed it too soon?", "Open it again from the drive in Trip Stats.")
@@ -284,6 +285,7 @@ object Tutorial {
                         TutorialPoint("Replay", "the drive on the map. Drag the slider to jump to any moment."),
                         TutorialPoint("Graphs", "show your speed against the limit the whole way."),
                         TutorialPoint("Share", "makes a picture of the drive. Pick its stats, colors and background."),
+                        TutorialPoint("Your month", "adds up a month of driving on one card you can share. It never shows a map."),
                         TutorialPoint("Export", "the route as a GPX file, or rename or delete the drive.")
                     )
                 )
@@ -331,7 +333,7 @@ object Tutorial {
                     listOf(
                         TutorialPoint("Background", "can be the rally start, a garage, a plain room or your own picture."),
                         TutorialPoint("Customize", "with the sliders button at the top: choose what the Garage shows, in what order, and how your card looks."),
-                        TutorialPoint("Map marker", "can be your car or the classic dot.")
+                        TutorialPoint("Map marker", "can be a toy car in your car's color, your car in a badge or a rally arrow.")
                     ),
                     tryIt = "Tap the card to flip it"
                 )

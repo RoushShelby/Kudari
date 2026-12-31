@@ -12,6 +12,7 @@ import com.kudari.app.data.MapLibreStyleBuilder
 import com.kudari.app.model.MapPoiItem
 import com.kudari.app.model.RallyWorld
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -139,77 +140,7 @@ internal fun RallyMapSceneryEffects(
 ) {
     val placesState = rememberUpdatedState(places)
     LaunchedEffect(active, styleVersion) {
-        if (!active) return@LaunchedEffect
-        var lastLat = Double.NaN
-        var lastLng = Double.NaN
-        var lastBuildMs = 0L
-        var showing = false
-        var lastPlaces: List<MapPoiItem>? = null
-        var rebuildsHere = 0
-        while (isActive) {
-            delay(700L)
-            val style = bridge.map?.style ?: continue
-            if (!style.isFullyLoaded) continue
-            val scenery = style.getSourceAs<GeoJsonSource>(MapLibreStyleBuilder.SOURCE_RALLY_SCENERY) ?: continue
-            val glZoom = cameraState.zoomLevel - 1.0
-            if (glZoom < MapLibreStyleBuilder.RALLY_SCENERY_MIN_ZOOM - 0.2) {
-                if (showing) {
-                    scenery.setGeoJson(EMPTY_COLLECTION)
-                    showing = false
-                    lastLat = Double.NaN
-                }
-                continue
-            }
-            val lat = cameraState.centerLat
-            val lng = cameraState.centerLng
-            val movedM = if (lastLat.isNaN()) Double.MAX_VALUE else hypot(
-                (lat - lastLat) * 110_540.0,
-                (lng - lastLng) * 111_320.0 * cos(Math.toRadians(lat))
-            )
-            val now = System.currentTimeMillis()
-            // Rebuild after a real move, and now and then while new tiles stream in.
-            val currentPlaces = placesState.value
-            // Rebuild after a real move. When parked, rebuild a few more times while new tiles stream
-            // in, then stop: rebuilding the same scenery forever only heats the phone.
-            if (movedM < 70.0 && currentPlaces == lastPlaces &&
-                (now - lastBuildMs < 6_000L || rebuildsHere >= 3)
-            ) continue
-            rebuildsHere = if (movedM < 70.0) rebuildsHere + 1 else 0
-            val tiles = style.getSourceAs<VectorSource>(MapLibreStyleBuilder.VECTOR_SOURCE_ID) ?: continue
-            // Only the tile query has to run on the main thread; sorting through thousands of
-            // features is done in the background so it can't drop frames while driving fast.
-            val raw = try {
-                queryTileFeatures(tiles)
-            } catch (e: Exception) {
-                Log.d("RallyMap", "Scenery read skipped: ${e.message}")
-                continue
-            }
-            val (roads, water, buildings) = try {
-                withContext(Dispatchers.Default) { readTileGeometry(raw, lat, lng) }
-            } catch (e: Exception) {
-                Log.d("RallyMap", "Scenery read skipped: ${e.message}")
-                continue
-            }
-            val blocks = withContext(Dispatchers.Default) {
-                RallyWorld.buildScenery(
-                    roads = roads,
-                    keepOut = water + buildings,
-                    centerLat = lat,
-                    centerLng = lng,
-                    buildings = buildings,
-                    places = currentPlaces.map { RallyWorld.Place(it.lat, it.lng, it.category) }
-                )
-            }
-            val collection = withContext(Dispatchers.Default) { blocksToCollection(blocks) }
-            val current = bridge.map?.style ?: continue
-            if (!current.isFullyLoaded) continue
-            current.getSourceAs<GeoJsonSource>(MapLibreStyleBuilder.SOURCE_RALLY_SCENERY)?.setGeoJson(collection)
-            showing = true
-            lastLat = lat
-            lastLng = lng
-            lastBuildMs = now
-            lastPlaces = currentPlaces
-        }
+        if (active) keepRallyScenery(bridge, cameraState) { placesState.value }
     }
 
     LaunchedEffect(active, styleVersion, finish) {
@@ -248,6 +179,95 @@ internal fun RallyMapSceneryEffects(
             }
         }
     }
+}
+
+/** Rebuilds the trees and fences around the camera as it moves, until cancelled. */
+internal suspend fun keepRallyScenery(
+    bridge: MapLibreCameraBridge,
+    cameraState: MapCameraState,
+    places: () -> List<MapPoiItem>
+) {
+    var lastLat = Double.NaN
+    var lastLng = Double.NaN
+    var lastBuildMs = 0L
+    var showing = false
+    var lastPlaces: List<MapPoiItem>? = null
+    var rebuildsHere = 0
+    while (currentCoroutineContext().isActive) {
+        delay(700L)
+        val style = bridge.map?.style ?: continue
+        if (!style.isFullyLoaded) continue
+        val scenery = style.getSourceAs<GeoJsonSource>(MapLibreStyleBuilder.SOURCE_RALLY_SCENERY) ?: continue
+        val glZoom = cameraState.zoomLevel - 1.0
+        if (glZoom < MapLibreStyleBuilder.RALLY_SCENERY_MIN_ZOOM - 0.2) {
+            if (showing) {
+                scenery.setGeoJson(EMPTY_COLLECTION)
+                showing = false
+                lastLat = Double.NaN
+            }
+            continue
+        }
+        val lat = cameraState.centerLat
+        val lng = cameraState.centerLng
+        val movedM = if (lastLat.isNaN()) Double.MAX_VALUE else hypot(
+            (lat - lastLat) * 110_540.0,
+            (lng - lastLng) * 111_320.0 * cos(Math.toRadians(lat))
+        )
+        val now = System.currentTimeMillis()
+        // Rebuild after a real move, and now and then while new tiles stream in.
+        val currentPlaces = places()
+        // Rebuild after a real move. When parked, rebuild a few more times while new tiles stream
+        // in, then stop: rebuilding the same scenery forever only heats the phone.
+        if (movedM < 70.0 && currentPlaces == lastPlaces &&
+            (now - lastBuildMs < 6_000L || rebuildsHere >= 3)
+        ) continue
+        rebuildsHere = if (movedM < 70.0) rebuildsHere + 1 else 0
+        val tiles = style.getSourceAs<VectorSource>(MapLibreStyleBuilder.VECTOR_SOURCE_ID) ?: continue
+        // Only the tile query has to run on the main thread; sorting through thousands of
+        // features is done in the background so it can't drop frames while driving fast.
+        val raw = try {
+            queryTileFeatures(tiles)
+        } catch (e: Exception) {
+            Log.d("RallyMap", "Scenery read skipped: ${e.message}")
+            continue
+        }
+        val (roads, water, buildings) = try {
+            withContext(Dispatchers.Default) { readTileGeometry(raw, lat, lng) }
+        } catch (e: Exception) {
+            Log.d("RallyMap", "Scenery read skipped: ${e.message}")
+            continue
+        }
+        val blocks = withContext(Dispatchers.Default) {
+            RallyWorld.buildScenery(
+                roads = roads,
+                keepOut = water + buildings,
+                centerLat = lat,
+                centerLng = lng,
+                buildings = buildings,
+                places = currentPlaces.map { RallyWorld.Place(it.lat, it.lng, it.category) }
+            )
+        }
+        val collection = withContext(Dispatchers.Default) { blocksToCollection(blocks) }
+        val current = bridge.map?.style ?: continue
+        if (!current.isFullyLoaded) continue
+        current.getSourceAs<GeoJsonSource>(MapLibreStyleBuilder.SOURCE_RALLY_SCENERY)?.setGeoJson(collection)
+        showing = true
+        lastLat = lat
+        lastLng = lng
+        lastBuildMs = now
+        lastPlaces = currentPlaces
+    }
+}
+
+/** Stands the finish arch at [finish], or takes it away. False while the map isn't ready for it. */
+internal fun setRallyFinish(bridge: MapLibreCameraBridge, finish: RallyFinishTarget?): Boolean {
+    val style = bridge.map?.style?.takeIf { it.isFullyLoaded } ?: return false
+    val source = style.getSourceAs<GeoJsonSource>(MapLibreStyleBuilder.SOURCE_RALLY_FINISH) ?: return false
+    source.setGeoJson(
+        if (finish == null) EMPTY_COLLECTION
+        else blocksToCollection(RallyWorld.finishArch(finish.lat, finish.lng, finish.headingDeg, 9.0, 1.0))
+    )
+    return true
 }
 
 /** Raw features from the loaded map tiles. MapLibre needs this call on the main thread. */

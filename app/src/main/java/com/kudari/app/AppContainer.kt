@@ -73,6 +73,19 @@ class AppContainer private constructor(context: Context) {
 
     fun startRoadBook() = roadBook.start(appScope)
 
+    /** Gives the driver their achievements, once [startAchievements] is called. */
+    val achievements by lazy {
+        com.kudari.app.data.garage.AchievementTracker(
+            garage = com.kudari.app.data.garage.GarageRepository(context),
+            book = roadBook.book,
+            recording = com.kudari.app.auto.DriveAutoBridge.snapshot
+                .map { it.recordingState != com.kudari.app.model.RecordingState.IDLE },
+            onEarned = tripRepository::onGarageChanged
+        )
+    }
+
+    fun startAchievements() = achievements.start(appScope)
+
     /** Saved rally stages and their best runs. */
     val stageStore = com.kudari.app.data.StageStore(context)
 

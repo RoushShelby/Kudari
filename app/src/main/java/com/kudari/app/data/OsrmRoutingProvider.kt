@@ -61,8 +61,8 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         const val VALHALLA_ROUTE_URL = "https://valhalla1.openstreetmap.de/route"
         const val ROUTING_FAILED_MESSAGE =
             "Couldn't reach the route servers. Check your connection and try again."
-        const val MAX_CORRIDOR_SAMPLES = 200
-        const val CORRIDOR_RADIUS_M = 350.0
+        /** Reports are pinned up to about 80 m from the spot, so a little more than that. */
+        const val CORRIDOR_RADIUS_M = 150.0
         /** An unnamed piece up to this long, inside one junction, doesn't end the road it interrupts. */
         const val UNNAMED_GAP_METERS = 150.0
         /** How far before and after a maneuver the route's direction is compared. */
@@ -349,10 +349,7 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
                     val type = maneuver.optString("type")
                     val name = step.optString("name").takeIf { it.isNotBlank() }
                     val ref = step.optString("ref").takeIf { it.isNotBlank() }
-                    val roadName = when {
-                        name != null && ref != null && !name.contains(ref) -> "$name ($ref)"
-                        else -> name ?: ref
-                    }
+                    val roadName = roadTitle(name, ref)
                     val label = RoadLabel(name, ref)
                     val sameRoad = label.sameAs(road)
                     out.add(
@@ -395,6 +392,18 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         // A waypoint's "depart" step repeats the arrive point; drop departs after the first leg.
         return out.filterIndexed { idx, m -> !(m.type == "depart" && idx > 0) }
             .map { it.copy(routeAngleDeg = shape.angleAt(it.distanceFromStartMeters)) }
+    }
+
+    /**
+     * The road as shown and read out loud. A road with several numbers has them as "US 183;TX 29"
+     * in the map data: two are enough to recognize it.
+     */
+    private fun roadTitle(name: String?, ref: String?): String? {
+        fun readable(text: String?): String? = text?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?.distinct()?.take(2)?.joinToString(", ")?.takeIf { it.isNotEmpty() }
+        val road = readable(name)
+        val number = readable(ref)
+        return if (road != null && number != null && !road.contains(number)) "$road ($number)" else road ?: number
     }
 
     private fun endsOnFreeway(step: JSONObject): Boolean {
@@ -494,16 +503,12 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
     ): Pair<Int, Long> {
         var incidentPenaltySec = 0L
         var incidentCount = 0
-        val sampledPts = corridorSamples(pts)
         activeReports.forEach { report ->
             val type = RoadReportType.fromKey(report.reportType)
             val affectsFlow = type == RoadReportType.ACCIDENT ||
                 type == RoadReportType.TRAFFIC_JAM ||
                 type == RoadReportType.HAZARD
-            if (affectsFlow && sampledPts.any { pt ->
-                    GpsTelemetryManager.haversineMeters(pt.lat, pt.lng, report.lat, report.lng) <= 350.0
-                }
-            ) {
+            if (affectsFlow && firstSegmentNear(pts, report.lat, report.lng) >= 0) {
                 incidentCount += 1
                 incidentPenaltySec += when (type) {
                     RoadReportType.ACCIDENT -> 360L
@@ -515,14 +520,34 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         return incidentCount to incidentPenaltySec
     }
 
-    /** Route points to test alerts against: dense enough that a 350 m radius doesn't skip roads. */
-    private fun corridorSamples(pts: List<GeoPointData>): List<GeoPointData> =
-        if (pts.size > MAX_CORRIDOR_SAMPLES) {
-            val step = (pts.size / MAX_CORRIDOR_SAMPLES).coerceAtLeast(1)
-            pts.filterIndexed { idx, _ -> idx % step == 0 || idx == pts.lastIndex }
-        } else {
-            pts
+    /**
+     * The first piece of the route that passes within [CORRIDOR_RADIUS_M] of a spot, or -1. Measured
+     * to the line itself: checking only some of its points left gaps on long trips, where a crash
+     * between two of them was never announced.
+     */
+    private fun firstSegmentNear(pts: List<GeoPointData>, lat: Double, lng: Double): Int {
+        val mPerLat = 111_320.0
+        val mPerLng = (111_320.0 * kotlin.math.cos(Math.toRadians(lat))).coerceAtLeast(1.0)
+        if (pts.size == 1) {
+            val m = kotlin.math.hypot((pts[0].lng - lng) * mPerLng, (pts[0].lat - lat) * mPerLat)
+            return if (m <= CORRIDOR_RADIUS_M) 0 else -1
         }
+        for (i in 0 until pts.lastIndex) {
+            val ay = (pts[i].lat - lat) * mPerLat
+            val by = (pts[i + 1].lat - lat) * mPerLat
+            // Most of a long route is nowhere near: skip it without the rest of the math.
+            if (minOf(ay, by) > CORRIDOR_RADIUS_M || maxOf(ay, by) < -CORRIDOR_RADIUS_M) continue
+            val ax = (pts[i].lng - lng) * mPerLng
+            val bx = (pts[i + 1].lng - lng) * mPerLng
+            if (minOf(ax, bx) > CORRIDOR_RADIUS_M || maxOf(ax, bx) < -CORRIDOR_RADIUS_M) continue
+            val dx = bx - ax
+            val dy = by - ay
+            val lenSq = dx * dx + dy * dy
+            val t = if (lenSq > 1e-6) ((-ax * dx - ay * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
+            if (kotlin.math.hypot(ax + t * dx, ay + t * dy) <= CORRIDOR_RADIUS_M) return i
+        }
+        return -1
+    }
 
     /** Live crashes, jams and hazards (TomTom) that sit on this route, in route order. */
     internal fun liveIncidentsAlong(
@@ -530,15 +555,12 @@ internal class OsrmRoutingProvider(private val client: OkHttpClient) {
         incidents: List<OsmRoadMarker>
     ): List<Pair<Int, OsmRoadMarker>> {
         if (incidents.isEmpty() || pts.isEmpty()) return emptyList()
-        val sampled = corridorSamples(pts)
         return incidents.mapNotNull { marker ->
             val affectsFlow = marker.type == RoadReportType.ACCIDENT ||
                 marker.type == RoadReportType.TRAFFIC_JAM ||
                 marker.type == RoadReportType.HAZARD
             if (!affectsFlow) return@mapNotNull null
-            val idx = sampled.indexOfFirst { pt ->
-                GpsTelemetryManager.haversineMeters(pt.lat, pt.lng, marker.lat, marker.lng) <= CORRIDOR_RADIUS_M
-            }
+            val idx = firstSegmentNear(pts, marker.lat, marker.lng)
             if (idx < 0) null else idx to marker
         }.sortedBy { it.first }
     }

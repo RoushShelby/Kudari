@@ -54,10 +54,23 @@ data class LocalTripEntity(
     val vehicleId: String = ""
 )
 
+/** Enough of a saved drive to tell whether it changed. Every change to a drive sets a new updatedAtMs. */
+data class LocalTripRow(
+    val id: String,
+    val title: String,
+    val vehicleId: String,
+    val distanceMeters: Double,
+    val updatedAtMs: Long
+)
+
 @Dao
 interface LocalTripDao {
-    @Query("SELECT * FROM local_trips ORDER BY createdAtMs DESC")
-    fun observeAllTrips(): Flow<List<LocalTripEntity>>
+    /** Every drive, newest first, without its samples and route. */
+    @Query("SELECT id, title, vehicleId, distanceMeters, updatedAtMs FROM local_trips ORDER BY createdAtMs DESC")
+    fun observeTripRows(): Flow<List<LocalTripRow>>
+
+    @Query("SELECT * FROM local_trips WHERE id IN (:tripIds)")
+    suspend fun getTrips(tripIds: List<String>): List<LocalTripEntity>
 
     @Query("SELECT COUNT(*) FROM local_trips WHERE syncedToCloud = 0")
     fun observeUnsyncedCount(): Flow<Int>
@@ -85,6 +98,12 @@ interface LocalTripDao {
 
     @Query("DELETE FROM local_trips WHERE id = :tripId")
     suspend fun deleteTripById(tripId: String)
+
+    @Query("SELECT id, updatedAtMs FROM local_trips ORDER BY createdAtMs DESC")
+    suspend fun getTripVersions(): List<TripVersion>
+
+    @Query("SELECT * FROM local_trips WHERE id = :tripId")
+    suspend fun getTrip(tripId: String): LocalTripEntity?
 }
 
 @Database(

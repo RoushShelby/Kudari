@@ -89,4 +89,18 @@ class TomTomIncidentParserTest {
         assertNull(TomTomIncidentParser.typeFor(0, 0))
         assertEquals(RoadReportType.HAZARD, TomTomIncidentParser.typeFor(14, 0))
     }
+
+    @Test
+    fun aBusyCityKeepsItsCrashesAndTheNearestRoadWork() {
+        fun incident(id: String, category: Int, lat: Double) =
+            """{"geometry":{"type":"Point","coordinates":[-97.7,$lat]},
+                "properties":{"id":"$id","iconCategory":$category,"magnitudeOfDelay":3}}"""
+        // Far road work first, as TomTom may list it, and the only crash last.
+        val all = (100 downTo 1).map { incident("work$it", 9, 30.0 + it * 0.001) } + incident("crash", 1, 30.15)
+        val markers = TomTomIncidentParser.parse("""{"incidents":[${all.joinToString(",")}]}""", nearLat = 30.0, nearLng = -97.7)
+        assertEquals(TomTomIncidentParser.MAX_MARKERS, markers.size)
+        assertEquals("tomtom_crash", markers.first().id)
+        assertEquals("tomtom_work1", markers[1].id)
+        assertTrue(markers.none { it.id == "tomtom_work100" })
+    }
 }

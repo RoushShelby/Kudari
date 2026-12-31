@@ -49,7 +49,7 @@ Kudari is designed by RoushShelby, with ideas from family and friends. The code 
 - **G meter** showing lateral and longitudinal g-force in real time.
 - **Search and routing** to any destination, with alternative routes and a one-tap **Home** bookmark. The route you're following stays put while its times refresh every minute, unless another way is clearly faster. Typos are forgiven ("McDonnalds" finds McDonald's). A general search such as "gas station", "food" or "coffee near me" finds the closest places of that type, whatever their name. While moving, say a place or tap a saved or recent one; typing is only for a passenger.
 - **Route preview**: pick a place and the whole route shows from above in 2D. The card counts the alerts on your route, and their icons come back once you drive. Setting off goes back behind the car in your own 2D or 3D view.
-- **Traffic lights and stop signs** from OpenStreetMap along your route, on the map and in the spoken turns ("At the light, turn left"). When another road or entrance on the same side comes just before your turn, the call gives the distance and repeats once you are past it.
+- **Traffic lights and stop signs** from OpenStreetMap: lights are on the map around you even without a route, stop signs along your route, and both are in the spoken turns ("At the light, turn left"). When another road or entrance on the same side comes just before your turn, the call gives the distance and repeats once you are past it.
 - **Live traffic incidents** (crashes, jams, closures and hazards) when a TomTom key is configured, refreshed every minute. Zoomed out, bunched-up alerts share one marker with a count.
 - **Background recording** that keeps tracking with the screen off.
 
@@ -58,7 +58,9 @@ Kudari is designed by RoushShelby, with ideas from family and friends. The code 
 - **Replays** that redraw a trip on the map, with a scrubber you can drag to any point.
 - **Rename and delete** any trip.
 - **Share card**: save or share a picture of a trip in four styles, light or dark. Pick its stats, background and colors, and show your Garage car on it. Foil and holofoil finishes unlock as the car levels up.
+- **Your month**: a month of driving on one card to save or share, with its distance, drives, time, new roads and a calendar of the days you drove. It never shows a map or a speed. Open it from Trip Stats, and go back to earlier months.
 - **Customize the Garage**: choose what it shows and in which order, and style the card your friends get. Put your car in front of a built-in scene or a picture of your own, and tap it to flip to a photo of the real one.
+- **Crews**: groups of friends you join by scanning a QR code, with everyone's cars in one list. There is no account and no server: each phone keeps its own copy and updates it whenever crew members scan each other.
 - **GPX export and import** for trips and rally stages.
 - Drives under 10 seconds or 50 m aren't saved.
 

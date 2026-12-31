@@ -108,6 +108,19 @@ class CodeSwapTest {
         assertNull(ann.link.name)
     }
 
+    @Test fun aFriendWithoutACarCanStillSendACrew() = runTest {
+        val air = FakeAir(backgroundScope)
+        val ann = Phone(this, air, "ann-car")
+        ann.host()
+        pass(100)
+        val crew = FriendCardCode.encodeCrew(Crew("00".repeat(16), "Owls", 1, listOf(CrewMember("00".repeat(6), "Bob"))), "00".repeat(6))
+        val bob = Phone(this, air, null)
+        bob.swap.join(ann.code) { listOf(crew) }
+        pass(5_000)
+        assertEquals(State.Done(null), ann.state)
+        assertEquals("ann-car", (bob.state as State.Done).card?.id)
+    }
+
     @Test fun aWrongCodeFindsNobody() = runTest {
         val air = FakeAir(backgroundScope)
         val ann = Phone(this, air, "ann-car")

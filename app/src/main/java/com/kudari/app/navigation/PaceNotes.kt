@@ -311,17 +311,22 @@ object PaceNoteGrader {
         val m = meters.coerceAtLeast(0.0)
         return if (useMetric) {
             when {
-                m < 1000 -> "${roundTo(m, if (m < 100) 5 else 10)} m"
+                m < 1000 -> "${roundMeters(m)} m"
                 else -> String.format(Locale.US, "%.1f km", m / 1000.0)
             }
         } else {
             val feet = m * 3.28084
             when {
-                feet < 1000 -> "${roundTo(feet, if (feet < 300) 10 else 50)} ft"
+                feet < 1000 -> "${roundFeet(feet)} ft"
                 else -> String.format(Locale.US, "%.1f mi", m / 1609.344)
             }
         }
     }
+
+    /** Steps a driver can read at a glance; Android Auto's turn card uses the same ones. */
+    internal fun roundFeet(feet: Double): Int = roundTo(feet, if (feet < 300) 10 else 50)
+
+    internal fun roundMeters(meters: Double): Int = roundTo(meters, if (meters < 100) 5 else 10)
 
     private fun roundTo(value: Double, step: Int): Int = ((value / step).toInt() * step).coerceAtLeast(0)
 }
@@ -387,12 +392,8 @@ class RouteProgressTracker(
     private fun alongAt(maneuver: RouteManeuver): Double? {
         val expected = maneuver.distanceFromStartMeters
         val slack = 60.0 + expected * 0.02
-        return cumulative.indices
-            .filter { abs(cumulative[it] - expected) <= slack }
-            .map { cumulative[it] to GpsTelemetryManager.haversineMeters(routePoints[it].lat, routePoints[it].lng, maneuver.lat, maneuver.lng) }
-            .minByOrNull { it.second }
-            ?.takeIf { it.second <= 30.0 }
-            ?.first
+        val best = nearestPoint(routePoints, cumulative, maneuver, expected, slack)
+        return best?.takeIf { it.second <= 30.0 }?.let { cumulative[it.first] }
     }
 
     data class Match(
@@ -557,19 +558,45 @@ class RouteProgressTracker(
             }
             return maneuvers.map { m ->
                 val slack = 60.0 + m.distanceFromStartMeters * 0.02
-                var best = -1
-                var bestOff = 15.0
-                for (i in points.indices) {
-                    if (abs(along[i] - m.distanceFromStartMeters) > slack) continue
+                val best = nearestPoint(points, along, m, m.distanceFromStartMeters, slack)
+                if (best == null || best.second >= 15.0) m else m.copy(distanceFromStartMeters = along[best.first])
+            }
+        }
+
+        /**
+         * The route point nearest to [m] among those within [slack] meters of [expected] along the
+         * route, with its distance, or null when none is close. This runs for every turn each time
+         * the route is refreshed, and a road trip has tens of thousands of points: only the few near
+         * the turn are measured.
+         */
+        private fun nearestPoint(
+            points: List<GeoPointData>,
+            along: DoubleArray,
+            m: RouteManeuver,
+            expected: Double,
+            slack: Double
+        ): Pair<Int, Double>? {
+            val found = java.util.Arrays.binarySearch(along, expected - slack)
+            var i = if (found >= 0) found else -found - 1
+            // The same distance can appear more than once.
+            while (i > 0 && along[i - 1] >= expected - slack) i--
+            var best = -1
+            var bestOff = Double.MAX_VALUE
+            while (i < along.size && along[i] <= expected + slack) {
+                if (abs(points[i].lat - m.lat) <= NEARBY_LAT_DEG) {
                     val off = GpsTelemetryManager.haversineMeters(points[i].lat, points[i].lng, m.lat, m.lng)
                     if (off < bestOff) {
                         bestOff = off
                         best = i
                     }
                 }
-                if (best < 0) m else m.copy(distanceFromStartMeters = along[best])
+                i++
             }
+            return if (best < 0) null else best to bestOff
         }
+
+        /** About 55 m north to south: further away than any turn is looked for. */
+        private const val NEARBY_LAT_DEG = 0.0005
 
         /** Real corners, where "at the light" helps: not lane choices, exits, roundabouts or the finish. */
         private val TURN_GRADES = setOf(

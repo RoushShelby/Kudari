@@ -23,6 +23,9 @@ import java.util.concurrent.TimeUnit
 /** A folder in the driver's Google Drive. [id] "root" is the top of My Drive. */
 data class DriveFolder(val id: String, val name: String)
 
+/** A file that Kudari made in the driver's Google Drive. */
+data class DriveFile(val id: String, val name: String)
+
 /** Thrown when Google needs the driver to (re)grant Drive access in a consent screen. */
 class DriveConsentRequiredException(val pendingIntent: PendingIntent?) :
     IOException("Google Drive access needs to be granted again. Open Settings and sign in.")
@@ -33,14 +36,15 @@ class DriveApiException(val code: Int, message: String) : IOException(message)
  * Minimal Google Drive v3 REST client. Access tokens come from Google Identity Services'
  * AuthorizationClient, so no Firebase or google-services.json is involved.
  */
-open class DriveBackupClient(context: Context) {
-    private val appContext = context.applicationContext
-
-    private val http = OkHttpClient.Builder()
+open class DriveBackupClient(
+    context: Context,
+    private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
+) {
+    private val appContext = context.applicationContext
 
     /** Asks for a Drive token without UI. Throws [DriveConsentRequiredException] if UI is needed. */
     open suspend fun requireAccessToken(): String {
@@ -121,6 +125,37 @@ open class DriveBackupClient(context: Context) {
         if (files != null && files.length() > 0) files.getJSONObject(0).getString("id") else null
     }
 
+    /** Every file Kudari made in [folderId], the last changed first. */
+    open suspend fun listFiles(accessToken: String, folderId: String): List<DriveFile> = withContext(Dispatchers.IO) {
+        val q = "'${escape(folderId)}' in parents and mimeType != '$FOLDER_MIME' and trashed = false"
+        val found = mutableListOf<DriveFile>()
+        var pageToken: String? = null
+        do {
+            val url = buildString {
+                append("$API/files?pageSize=1000&orderBy=modifiedTime%20desc&fields=nextPageToken,files(id,name)")
+                append("&q=").append(URLEncoder.encode(q, "UTF-8"))
+                if (pageToken != null) append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"))
+            }
+            val json = JSONObject(execute(Request.Builder().url(url).bearer(accessToken).build()))
+            val files = json.optJSONArray("files")
+            if (files != null) {
+                for (i in 0 until files.length()) {
+                    val f = files.getJSONObject(i)
+                    found += DriveFile(f.getString("id"), f.optString("name"))
+                }
+            }
+            pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() }
+        } while (pageToken != null)
+        found
+    }
+
+    /** Moves a file to the trash, where Google keeps it for 30 days. */
+    open suspend fun trashFile(accessToken: String, fileId: String): Unit = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("trashed", true).toString().toRequestBody(JSON_MEDIA)
+        execute(Request.Builder().url("$API/files/$fileId?fields=id").bearer(accessToken).patch(body).build())
+        Unit
+    }
+
     open suspend fun downloadText(accessToken: String, fileId: String): String = withContext(Dispatchers.IO) {
         execute(Request.Builder().url("$API/files/$fileId?alt=media").bearer(accessToken).build())
     }
@@ -152,6 +187,16 @@ open class DriveBackupClient(context: Context) {
                 // The file was deleted from Drive; fall through and create a fresh one.
             }
         }
+        createJson(accessToken, folderId, fileName, content)
+    }
+
+    /** Creates a new file. Nothing that is already there is changed. Returns the file id. */
+    open suspend fun createJson(
+        accessToken: String,
+        folderId: String,
+        fileName: String,
+        content: String
+    ): String = withContext(Dispatchers.IO) {
         val metadata = JSONObject()
             .put("name", fileName)
             .put("mimeType", "application/json")
@@ -161,7 +206,7 @@ open class DriveBackupClient(context: Context) {
         val multipart = MultipartBody.Builder()
             .setType("multipart/related".toMediaType())
             .addPart(metadata)
-            .addPart(media)
+            .addPart(content.toRequestBody(JSON_MEDIA))
             .build()
         val json = JSONObject(
             execute(

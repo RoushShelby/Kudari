@@ -1,22 +1,10 @@
 package com.kudari.app.data.garage
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GarageHelpersTest {
-    @Test fun markerFacesTheWayTheCarMovesOnScreen() {
-        assertTrue(markerFacesRight(90.0, facedRight = false))
-        assertFalse(markerFacesRight(270.0, facedRight = true))
-    }
-
-    @Test fun markerKeepsItsSideWhenMovingStraightUpOrDown() {
-        assertTrue(markerFacesRight(5.0, facedRight = true))
-        assertFalse(markerFacesRight(-5.0, facedRight = false))
-        assertTrue(markerFacesRight(180.0, facedRight = true))
-    }
-
     @Test fun carNamesAreTidied() {
         assertEquals("My car", GarageRepository.cleanName("   "))
         assertEquals("WRX", GarageRepository.cleanName("  WRX\n"))
@@ -25,8 +13,11 @@ class GarageHelpersTest {
     }
 
     @Test fun unknownMarkerModeFallsBackToTheCar() {
-        assertEquals(MapMarkerMode.CAR, MapMarkerMode.fromKey(null))
-        assertEquals(MapMarkerMode.DOT, MapMarkerMode.fromKey("DOT"))
+        assertEquals(MapMarkerMode.TOY, MapMarkerMode.fromKey(null))
+        assertEquals("the only car marker in 1.5.0", MapMarkerMode.TOY, MapMarkerMode.fromKey("CAR"))
+        assertEquals(MapMarkerMode.BADGE, MapMarkerMode.fromKey("BADGE"))
+        assertEquals("the dot became the arrow", MapMarkerMode.ARROW, MapMarkerMode.fromKey("DOT"))
+        assertEquals(MapMarkerMode.ARROW, MapMarkerMode.fromKey("ARROW"))
     }
 }
 

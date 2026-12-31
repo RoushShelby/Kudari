@@ -9,9 +9,14 @@ import com.kudari.app.data.TripRepository
 import com.kudari.app.model.MapStyle
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
+import com.kudari.app.model.DriveTrip
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -46,5 +51,30 @@ class DriveCheckpointTest {
     assertEquals(1, trips.size)
     assertEquals(id, trips.single().id)
     assertEquals("Drive", trips.single().title)
+  }
+
+  /** The list on screen follows every kind of change, though only changed drives are read again. */
+  @Test fun listOfDrivesFollowsEveryChange() = runTest {
+    suspend fun shown() = repo.observeTrips(null, false).first().map { it.title to it.distanceMeters }
+    val seen = Channel<List<DriveTrip>>(Channel.UNLIMITED)
+    val watching = launch { repo.observeTrips(null, false).collect { seen.send(it) } }
+    suspend fun next(ready: (List<DriveTrip>) -> Boolean): List<DriveTrip> {
+      while (true) seen.receive().let { if (ready(it)) return it }
+    }
+    next { it.isEmpty() }
+    save("old", "Old", 100.0)
+    val old = next { it.size == 1 }.single()
+    save("new", "New (unfinished)", 50.0)
+    next { it.size == 2 }
+    save("new", "New", 900.0)
+    val both = next { list -> list.any { it.title == "New" } }
+    assertEquals(900.0, both.single { it.id == "new" }.distanceMeters, 0.0)
+    assertSame("An unchanged drive was read again", old, both.single { it.id == "old" })
+    repo.renameTrip(null, false, "old", "Renamed")
+    next { list -> list.any { it.title == "Renamed" } }
+    repo.deleteTrip(null, false, "new")
+    assertEquals(listOf("old"), next { it.size == 1 }.map { it.id })
+    assertEquals(listOf("Renamed" to 100.0), shown())
+    watching.cancel()
   }
 }

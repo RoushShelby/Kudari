@@ -24,7 +24,7 @@ Voice search opens your phone's own speech app (usually Google's), which handles
 
 ## Map, search and routing services
 
-To draw maps, search for places, calculate routes and find the traffic lights and stop signs along them, Kudari sends the needed coordinates or search text to public mapping services: OpenStreetMap tiles and Nominatim, Humanitarian OSM Team tiles (hosted by OpenStreetMap France), OpenFreeMap, Esri ArcGIS map tiles, Photon (Komoot), OSRM routing, Valhalla routing (a public server run by FOSSGIS), and the Overpass API. To show live crashes, jams and closures, Kudari also sends the map area around you to the TomTom Traffic API, and where OpenStreetMap has no posted speed limit it sends your current position and heading to TomTom's Reverse Geocoding API to look one up. These requests do not include your name or Google account. Each service has its own privacy policy.
+To draw maps, search for places, calculate routes and find the traffic lights around you and the lights and stop signs along a route, Kudari sends the needed coordinates or search text to public mapping services: OpenStreetMap tiles and Nominatim, Humanitarian OSM Team tiles (hosted by OpenStreetMap France), OpenFreeMap, Esri ArcGIS map tiles, Photon (Komoot), OSRM routing, Valhalla routing (a public server run by FOSSGIS), and the Overpass API. To show live crashes, jams and closures, Kudari also sends the map area around you to the TomTom Traffic API, and where OpenStreetMap has no posted speed limit it sends your current position and heading to TomTom's Reverse Geocoding API to look one up. These requests do not include your name or Google account. Each service has its own privacy policy.
 
 ## Update checks
 
@@ -52,11 +52,13 @@ A friend code links the phones the same way, for when you'd rather type than sca
 
 Friends' cards stay on your phone until you remove them, apart from the optional Google Drive backup below.
 
+A crew is a group of friends, and there is no server that knows about it. Each phone keeps its own list: the crew's name and color, a random number for the crew, and for each driver the name they typed in, a random number that is only used in that crew, and a short code made from their car's own random number, which finds their card in your binder. That is all a crew's QR code holds, besides a one-time code to link the two phones. It never holds anyone's location. Anyone who scans it can join and sees those names, so show it only to people you want in the crew. When someone joins, both phones swap their lists and car cards the way described above. Removing a driver only changes your own list, and after you leave, the others keep your name until they remove it.
+
 ## Google sign-in and Google Drive backup (optional)
 
 You can use Kudari without signing in. If you sign in with Google, Kudari asks for the `drive.file` permission, which only lets the app see and edit files and folders it creates. It cannot see the rest of your Google Drive.
 
-With backup turned on, Kudari writes `kudari_backup.json`, containing your drives, settings, Garage cars and friends' cards, into the Drive folder you choose. Each car picture you added yourself, your own Garage background and photos of your real cars, is saved next to it in a `kudari_car_….json` file. It reads your Google account name, email address and profile photo to show who is signed in. This information goes only between your phone and Google. The developer never receives it.
+With backup turned on, Kudari writes `kudari_backup.json`, containing your drives, settings, Garage cars, friends' cards and crews, into the Drive folder you choose. Each car picture you added yourself, your own Garage background and photos of your real cars, is saved next to it in a `kudari_car_….json` file. It reads your Google account name, email address and profile photo to show who is signed in. This information goes only between your phone and Google. The developer never receives it.
 
 Kudari's use of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
 

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -46,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -73,6 +76,8 @@ import com.kudari.app.AppContainer
 import com.kudari.app.data.MapTileCache
 import com.kudari.app.data.garage.DriveReward
 import com.kudari.app.data.garage.DriveXp
+import com.kudari.app.data.garage.GarageAchievement
+import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GarageRank
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.GarageXp
@@ -90,6 +95,8 @@ import com.kudari.app.ui.components.rememberReduceMotion
 import com.kudari.app.ui.theme.kudariShape
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** The screens after a drive, in order. Only the first is there for every drive. */
@@ -97,14 +104,16 @@ internal enum class DrivePage(val title: String) {
     SUMMARY("Drive complete"),
     XP("XP earned"),
     RANK("New rank"),
+    ACHIEVEMENTS("New achievement"),
     ROADS("New roads");
 
     companion object {
         /** [loading] is while [reward] is still being worked out. */
-        fun of(loading: Boolean, reward: DriveReward?, finds: DriveFinds?): List<DrivePage> = buildList {
+        fun of(loading: Boolean, reward: DriveReward?, finds: DriveFinds?, achievements: Int = 0): List<DrivePage> = buildList {
             add(SUMMARY)
             if (loading || reward != null) add(XP)
             if (reward?.newRank != null) add(RANK)
+            if (achievements > 0) add(ACHIEVEMENTS)
             if ((reward?.xp?.newRoadMiles ?: 0.0) >= MIN_NEW_ROAD_MILES || finds?.roads?.isNotEmpty() == true) add(ROADS)
         }
 
@@ -114,25 +123,37 @@ internal enum class DrivePage(val title: String) {
 
 /**
  * What the driver sees after Stop: the drive, the XP it earned going into the car's level, and the
- * new roads it found, one screen at a time. [onStats] and [onShare] are left out where the driver
- * already has them.
+ * new roads it found, one screen at a time. With more than one car in the Garage, it also asks which
+ * one was driven. [justDriven] is for right after a drive: the car picked then is also the one new
+ * drives go to. [onStats] and [onShare] are left out where the driver already has them.
  */
 @Composable
 fun DriveCompleteDialog(
     trip: DriveTrip,
     useMetric: Boolean,
     isDark: Boolean,
+    justDriven: Boolean = false,
     onStats: (() -> Unit)? = null,
-    onShare: (() -> Unit)? = null,
+    onShare: ((DriveTrip) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val roads = AppContainer.get(context).roadBook
+    val app = AppContainer.get(context)
+    val roads = app.roadBook
     val garage = remember { GarageRepository(context) }
     val book by roads.book.collectAsStateWithLifecycle()
     val cars by remember(garage) { garage.observeCars() }.collectAsStateWithLifecycle(initialValue = emptyList())
+    // Read from the saved drive, so it is right however often the car is changed.
+    val carId by remember(garage, trip.id) {
+        garage.observeDrives()
+            .map { drives -> drives.firstOrNull { it.id == trip.id }?.vehicleId ?: trip.vehicleId }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = trip.vehicleId)
     var loading by remember(trip.id) { mutableStateOf(true) }
-    val reward by produceState<DriveReward?>(null, trip.id) {
+    val reward by produceState<DriveReward?>(null, trip.id, carId) {
+        // Another car has another level, so what the one before earned must not show.
+        loading = true
+        value = null
         // The drive is saved either way: without its XP, the other screens still show.
         value = try {
             garage.rewardOf(trip.id)
@@ -149,20 +170,45 @@ fun DriveCompleteDialog(
         val points = trip.parsedRoutePoints()
         RoadLine(DoubleArray(points.size) { points[it].lat }, DoubleArray(points.size) { points[it].lng })
     }
+    val earned by remember(garage) { garage.store.observeAchievements() }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    // An achievement is saved with the time of the drive that earned it.
+    val savedAtMs = trip.createdAt?.toDate()?.time
+    val won = earned.filterValues { it == savedAtMs }.keys.sorted()
     var showBook by rememberSaveable { mutableStateOf(false) }
 
     DriveCompletePages(
-        pages = DrivePage.of(loading, reward, finds),
+        pages = DrivePage.of(loading, reward, finds, won.size),
         onDismiss = onDismiss,
         window = { onBack, content -> FullScreenDialog(onBack, content) }
     ) { page, settled ->
         when (page) {
-            DrivePage.SUMMARY -> SummaryPage(trip, useMetric, onStats, onShare) { DriveMap(trip, isDark, it) }
-            DrivePage.XP -> {
+            DrivePage.SUMMARY -> SummaryPage(
+                trip = trip,
+                useMetric = useMetric,
+                onStats = onStats,
+                onShare = onShare?.let { share -> { share(trip.copy(vehicleId = carId)) } },
+                cars = cars,
+                carId = carId,
+                onCar = { picked ->
+                    // Kept going when the screens are closed right after the tap.
+                    app.appScope.launch {
+                        garage.setDriveCar(trip.id, picked)
+                        if (justDriven) garage.setActiveCar(picked)
+                        app.tripRepository.onGarageChanged()
+                    }
+                }
+            ) { DriveMap(trip, isDark, it) }
+            // The counting starts over for another car.
+            DrivePage.XP -> key(carId) {
                 val clock = rememberXpClock(playing = reward != null && settled)
                 XpPage(reward, cars.firstOrNull { it.id == reward?.vehicleId }?.name, useMetric, clock.at, clock.finish)
             }
             DrivePage.RANK -> reward?.let { RankPage(it.after.rank, it.after.level) }
+            DrivePage.ACHIEVEMENTS -> {
+                val tracker = AppContainer.get(context).achievements
+                LaunchedEffect(settled, won) { if (settled) tracker.markSeen(won) }
+                AchievementPage(won, earned.size, GarageAchievement.shownTo(earned).size, useMetric)
+            }
             DrivePage.ROADS -> RoadsPage(finds, reward?.xp, route, useMetric, onRoadBook = { showBook = true })
         }
     }
@@ -311,21 +357,28 @@ private fun RowScope.Half(content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
-/** The route, with how far, how long, how fast on average and the most g-force. */
+/**
+ * The route, with how far, how long, how fast on average and the most g-force. With more than one of
+ * [cars] it also asks which was driven, with [carId] already picked.
+ */
 @Composable
 internal fun SummaryPage(
     trip: DriveTrip,
     useMetric: Boolean,
     onStats: (() -> Unit)?,
     onShare: (() -> Unit)?,
+    cars: List<GarageCarEntity> = emptyList(),
+    carId: String = "",
+    onCar: (String) -> Unit = {},
     map: @Composable (Modifier) -> Unit
 ) = PageHalves(
     first = { wide, height ->
         Surface(color = GaragePanel, shape = kudariShape(14.dp), border = BorderStroke(1.dp, GarageLine)) {
-            map(Modifier.fillMaxWidth().height(if (wide) height else height * 0.5f))
+            map(Modifier.fillMaxWidth().height(if (wide) height else height * (if (cars.size > 1) 0.4f else 0.5f)))
         }
     },
     second = {
+        if (cars.size > 1) WhichCar(cars, carId, onCar)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             BigStat(distance(trip.distanceMeters, useMetric), "Distance", Modifier.weight(1f))
             BigStat(UnitFormatter.formatDuration(trip.durationSeconds), "Time", Modifier.weight(1f))
@@ -340,6 +393,23 @@ internal fun SummaryPage(
         }
     }
 )
+
+/** Asks which car was driven. The answer is already there, so it only takes a tap when it is wrong. */
+@Composable
+private fun WhichCar(cars: List<GarageCarEntity>, carId: String, onCar: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("drive_which_car")) {
+        Text("Which car did you drive?", color = GarageText, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.selectableGroup()
+        ) {
+            cars.forEach { car ->
+                GarageChip(car.name, car.id == carId, "drive_car_${car.id}") { if (car.id != carId) onCar(car.id) }
+            }
+        }
+    }
+}
 
 @Composable
 private fun BigStat(value: String, label: String, modifier: Modifier) {

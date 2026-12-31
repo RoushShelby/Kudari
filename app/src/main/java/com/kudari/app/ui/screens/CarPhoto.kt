@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kudari.app.data.garage.GarageBackground
 import com.kudari.app.data.garage.GarageCarEntity
+import com.kudari.app.data.garage.GarageCounter
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.garage.SceneCrop
 import com.kudari.app.ui.components.rememberReduceMotion
@@ -163,7 +164,10 @@ internal fun FlipCard(
                 rotationY = turn
                 cameraDistance = 14f * density
             }
-            .clickable(onClickLabel = if (flipped) "Show the front of the card" else "Show the back of the card") { flipped = !flipped }
+            .clickable(onClickLabel = if (flipped) "Show the front of the card" else "Show the back of the card") {
+                flipped = !flipped
+                repo.store.countUp(GarageCounter.CARD_FLIPS)
+            }
             .testTag("garage_flip")
     ) {
         if (showBack) {

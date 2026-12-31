@@ -104,8 +104,16 @@ data class FallbackTileBitmap(
  * once on Dispatchers.Default into a crisp 512x512 hardware-uploadable Bitmap and cached in RAM so
  * panning and zooming run at a locked 60 FPS with zero per-frame Path allocations on the UI thread.
  */
-class VectorMapTileEngine {
+class VectorMapTileEngine(
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .build(),
+    private val nowMs: () -> Long = System::currentTimeMillis
+) {
     companion object {
+        /** Wait this long before asking again which map is current. */
+        internal const val TEMPLATE_RETRY_MS = 30_000L
         const val MAX_VECTOR_ZOOM = 14
         const val RENDER_TILE_PX = 512
         private const val TILEJSON_URL = "https://tiles.openfreemap.org/planet"
@@ -113,15 +121,11 @@ class VectorMapTileEngine {
             "https://tiles.openfreemap.org/planet/20261122_124456_pt/{z}/{x}/{y}.pbf"
     }
 
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
-        .build()
-
     private val templateLock = Any()
 
     @Volatile
     private var resolvedTileTemplate: String? = null
+    private var templateRetryAtMs = 0L
 
     private val decodedCache = object : LruCache<String, DecodedVectorTile>(96) {}
 
@@ -422,10 +426,16 @@ class VectorMapTileEngine {
     private fun bitmapKey(styleKey: String, z: Int, x: Int, y: Int): String =
         "${styleKey}_${z}_${x}_${y}"
 
-    private fun ensureTileTemplate(): String {
+    /**
+     * Where the current map's tiles are. The map gets a new address about every week and old ones
+     * go away, so the built-in one is only a stand-in: without a connection it is used for now and
+     * the real one is asked for again later, instead of leaving the maps empty until the app restarts.
+     */
+    internal fun ensureTileTemplate(): String {
         resolvedTileTemplate?.let { return it }
         synchronized(templateLock) {
             resolvedTileTemplate?.let { return it }
+            if (nowMs() < templateRetryAtMs) return FALLBACK_TILE_TEMPLATE
             val resolved = try {
                 val req = Request.Builder()
                     .url(TILEJSON_URL)
@@ -443,9 +453,9 @@ class VectorMapTileEngine {
             } catch (e: Exception) {
                 e.rethrowIfCancellation()
                 null
-            } ?: FALLBACK_TILE_TEMPLATE
-            resolvedTileTemplate = resolved
-            return resolved
+            }
+            if (resolved == null) templateRetryAtMs = nowMs() + TEMPLATE_RETRY_MS else resolvedTileTemplate = resolved
+            return resolved ?: FALLBACK_TILE_TEMPLATE
         }
     }
 
