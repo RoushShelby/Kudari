@@ -252,7 +252,10 @@ internal object IncomingMapLinks {
     val pending: kotlinx.coroutines.flow.StateFlow<com.kudari.app.navigation.MapLink?> = _pending
 
     fun offer(intent: android.content.Intent?) {
-        if (intent?.action != android.content.Intent.ACTION_VIEW) return
+        val action = intent?.action
+        if (action != android.content.Intent.ACTION_VIEW &&
+            action != androidx.car.app.CarContext.ACTION_NAVIGATE
+        ) return
         val scheme = intent.data?.scheme?.lowercase() ?: return
         if (scheme !in com.kudari.app.navigation.MapLinkParser.SCHEMES) return
         com.kudari.app.navigation.MapLinkParser.parse(intent.dataString)?.let { _pending.value = it }

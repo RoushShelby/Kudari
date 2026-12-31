@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.testTag
@@ -134,7 +135,6 @@ fun PaceNoteSign(
     size: Dp,
     modifier: Modifier = Modifier
 ) {
-    val accent = Color(note.grade.colorArgb)
     val shape = remember(note) { PaceSignGeometry.shapeFor(note) }
     val label = when (note.grade) {
         PaceNoteGrade.START -> "START"
@@ -149,103 +149,7 @@ fun PaceNoteSign(
     val shortCall = label.isNotEmpty() && label.length <= 2
     Box(modifier = modifier.size(size)) {
         Canvas(modifier = Modifier.size(size)) {
-            val w = this.size.width
-            val inset = w * 0.1f
-            val boxSize = if (shortCall) w * 0.74f else w - inset * 2
-            val left = if (shortCall) w - boxSize - w * 0.04f else inset
-            val top = if (shortCall) w * 0.04f else inset
-            val stroke = w * 0.065f
-            // A slight forward lean, like a sign painted on a rally co-driver's screen.
-            rotate(degrees = -5f) {
-                drawRoundRect(
-                    color = Color(0xFF2A1618).copy(alpha = 0.92f),
-                    topLeft = Offset(left, top),
-                    size = Size(boxSize, boxSize),
-                    cornerRadius = CornerRadius(boxSize * 0.2f)
-                )
-                drawRoundRect(
-                    color = accent,
-                    topLeft = Offset(left, top),
-                    size = Size(boxSize, boxSize),
-                    cornerRadius = CornerRadius(boxSize * 0.2f),
-                    style = Stroke(width = stroke)
-                )
-                fun map(p: Pair<Float, Float>) = Offset(left + p.first * boxSize, top + p.second * boxSize)
-                when (note.grade) {
-                    PaceNoteGrade.FINISH -> {
-                        // Chequered flag block
-                        val cells = 4
-                        val cell = boxSize * 0.5f / cells
-                        val ox = left + boxSize * 0.25f
-                        val oy = top + boxSize * 0.22f
-                        for (r in 0 until 3) for (c in 0 until cells) {
-                            drawRect(
-                                color = if ((r + c) % 2 == 0) Color.White else Color(0xFF18181B),
-                                topLeft = Offset(ox + c * cell, oy + r * cell),
-                                size = Size(cell, cell)
-                            )
-                        }
-                    }
-                    PaceNoteGrade.START -> {
-                        drawLine(
-                            color = Color(0xFF22E06B),
-                            start = Offset(left + boxSize * 0.2f, top + boxSize * 0.42f),
-                            end = Offset(left + boxSize * 0.8f, top + boxSize * 0.42f),
-                            strokeWidth = stroke * 1.2f,
-                            cap = StrokeCap.Round
-                        )
-                    }
-                    else -> {
-                        shape.roundaboutCircle?.let { (cx, cy, r) ->
-                            drawCircle(
-                                color = accent,
-                                radius = r * boxSize,
-                                center = map(cx to cy),
-                                style = Stroke(width = stroke * 0.85f)
-                            )
-                        }
-                        if (shape.otherBranch.isNotEmpty()) {
-                            val other = Path()
-                            shape.otherBranch.forEachIndexed { i, p ->
-                                val o = map(p)
-                                if (i == 0) other.moveTo(o.x, o.y) else other.lineTo(o.x, o.y)
-                            }
-                            drawPath(
-                                path = other,
-                                color = Color(PaceSignGeometry.OTHER_BRANCH_ARGB),
-                                style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                            )
-                        }
-                        val path = Path()
-                        var penUp = true
-                        shape.arrow.forEach { p ->
-                            if (p.first.isNaN()) {
-                                penUp = true
-                            } else {
-                                val o = map(p)
-                                if (penUp) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y)
-                                penUp = false
-                            }
-                        }
-                        val tip = shape.headTip
-                        val l = shape.headLeft
-                        val r = shape.headRight
-                        if (tip != null && l != null && r != null) {
-                            val t = map(tip)
-                            val lo = map(l)
-                            val ro = map(r)
-                            path.moveTo(lo.x, lo.y)
-                            path.lineTo(t.x, t.y)
-                            path.lineTo(ro.x, ro.y)
-                        }
-                        drawPath(
-                            path = path,
-                            color = accent,
-                            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        )
-                    }
-                }
-            }
+            drawPaceNoteSign(note, shape, shortCall)
         }
         if (label.isNotEmpty()) {
             val isWord = label.length > 2
@@ -267,6 +171,108 @@ fun PaceNoteSign(
                     .align(if (isWord) Alignment.BottomCenter else Alignment.BottomStart)
                     .padding(start = if (isWord) 0.dp else 0.dp, bottom = if (isWord) (size * 0.14f) else 0.dp)
             )
+        }
+    }
+}
+
+/** The sign itself, filling the drawing area. [shortCall] leaves its lower-left corner free for the call. */
+internal fun DrawScope.drawPaceNoteSign(note: PaceNote, shape: PaceSignGeometry.Shape, shortCall: Boolean) {
+    val accent = Color(note.grade.colorArgb)
+    val w = this.size.width
+    val inset = w * 0.1f
+    val boxSize = if (shortCall) w * 0.74f else w - inset * 2
+    val left = if (shortCall) w - boxSize - w * 0.04f else inset
+    val top = if (shortCall) w * 0.04f else inset
+    val stroke = w * 0.065f
+    // A slight forward lean, like a sign painted on a rally co-driver's screen.
+    rotate(degrees = -5f) {
+        drawRoundRect(
+            color = Color(0xFF2A1618).copy(alpha = 0.92f),
+            topLeft = Offset(left, top),
+            size = Size(boxSize, boxSize),
+            cornerRadius = CornerRadius(boxSize * 0.2f)
+        )
+        drawRoundRect(
+            color = accent,
+            topLeft = Offset(left, top),
+            size = Size(boxSize, boxSize),
+            cornerRadius = CornerRadius(boxSize * 0.2f),
+            style = Stroke(width = stroke)
+        )
+        fun map(p: Pair<Float, Float>) = Offset(left + p.first * boxSize, top + p.second * boxSize)
+        when (note.grade) {
+            PaceNoteGrade.FINISH -> {
+                // Chequered flag block
+                val cells = 4
+                val cell = boxSize * 0.5f / cells
+                val ox = left + boxSize * 0.25f
+                val oy = top + boxSize * 0.22f
+                for (r in 0 until 3) for (c in 0 until cells) {
+                    drawRect(
+                        color = if ((r + c) % 2 == 0) Color.White else Color(0xFF18181B),
+                        topLeft = Offset(ox + c * cell, oy + r * cell),
+                        size = Size(cell, cell)
+                    )
+                }
+            }
+            PaceNoteGrade.START -> {
+                drawLine(
+                    color = Color(0xFF22E06B),
+                    start = Offset(left + boxSize * 0.2f, top + boxSize * 0.42f),
+                    end = Offset(left + boxSize * 0.8f, top + boxSize * 0.42f),
+                    strokeWidth = stroke * 1.2f,
+                    cap = StrokeCap.Round
+                )
+            }
+            else -> {
+                shape.roundaboutCircle?.let { (cx, cy, r) ->
+                    drawCircle(
+                        color = accent,
+                        radius = r * boxSize,
+                        center = map(cx to cy),
+                        style = Stroke(width = stroke * 0.85f)
+                    )
+                }
+                if (shape.otherBranch.isNotEmpty()) {
+                    val other = Path()
+                    shape.otherBranch.forEachIndexed { i, p ->
+                        val o = map(p)
+                        if (i == 0) other.moveTo(o.x, o.y) else other.lineTo(o.x, o.y)
+                    }
+                    drawPath(
+                        path = other,
+                        color = Color(PaceSignGeometry.OTHER_BRANCH_ARGB),
+                        style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
+                val path = Path()
+                var penUp = true
+                shape.arrow.forEach { p ->
+                    if (p.first.isNaN()) {
+                        penUp = true
+                    } else {
+                        val o = map(p)
+                        if (penUp) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y)
+                        penUp = false
+                    }
+                }
+                val tip = shape.headTip
+                val l = shape.headLeft
+                val r = shape.headRight
+                if (tip != null && l != null && r != null) {
+                    val t = map(tip)
+                    val lo = map(l)
+                    val ro = map(r)
+                    path.moveTo(lo.x, lo.y)
+                    path.lineTo(t.x, t.y)
+                    path.lineTo(ro.x, ro.y)
+                }
+                drawPath(
+                    path = path,
+                    color = accent,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
         }
     }
 }
