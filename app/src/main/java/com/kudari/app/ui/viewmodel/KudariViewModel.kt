@@ -2583,7 +2583,7 @@ class KudariViewModel(
         val state = _session.value
         if (state.voiceMode.speaksAlerts) {
             val rally = localPrefsStore.backupSettings.value.voiceDirectionStyle == VoiceDirectionStyle.PACE_NOTES
-            voiceAnnouncer?.speak(message.spoken, rally)
+            voiceAnnouncer?.speakAlert(message.spoken, rally)
         }
     }
 
