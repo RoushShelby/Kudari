@@ -128,6 +128,8 @@ data class DriveSessionUiState(
     val selectedRouteIndex: Int = 0,
     /** Traffic lights and stop signs on the selected route, in driving order. */
     val routeControls: List<com.kudari.app.navigation.RouteControl> = emptyList(),
+    /** Junctions with traffic lights around the car, with or without a route. */
+    val nearbyLights: List<com.kudari.app.navigation.LightJunction> = emptyList(),
     val trafficLoading: Boolean = false,
     val trafficError: String? = null,
     /** Plain route-only error for Android Auto; never written or cleared by phone place search. */
@@ -288,6 +290,7 @@ class KudariViewModel(
     private var sensorJob: Job? = null
     private var timerJob: Job? = null
     private var speedLimitLookupJob: Job? = null
+    private var nearbyLightsJob: Job? = null
     private var osmMarkersLookupJob: Job? = null
     private var liveIncidentsLookupJob: Job? = null
     private var lastLiveIncidentsFetchMs = 0L
@@ -1124,6 +1127,8 @@ class KudariViewModel(
             }
         }
 
+        updateNearbyLights(enrichedPoint, computedSpeedMph, computedBearing)
+
         // Fetch live keyless OSM Overpass speed cameras & road construction markers nearby
         if (osmMarkersLookupJob?.isActive != true) {
             osmMarkersLookupJob = viewModelScope.launch {
@@ -1345,6 +1350,25 @@ class KudariViewModel(
             excessSpeedMph = (st.currentSpeedMph - mph).coerceAtLeast(0.0),
             speedViolationActive = if (!stillExceeding) false else st.speedViolationActive
         )
+    }
+
+    /**
+     * Shows the traffic lights around the car. They come in the road tiles the speed limits use, so
+     * they cost no extra request; with speed limits off or set by hand the same tiles are loaded here.
+     */
+    private fun updateNearbyLights(here: GeoPointData, speedMph: Double, bearing: Float) {
+        val store = speedLimitEngine?.store ?: return
+        if (nearbyLightsJob?.isActive == true) return
+        val ahead = pointAheadOf(here, bearing, 1_200.0, moving = speedMph >= 4.0 && bearing > 0f)
+        nearbyLightsJob = viewModelScope.launch {
+            val lights = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                store.ensureAround(here.lat, here.lng)
+                store.ensureAround(ahead.lat, ahead.lng)
+                com.kudari.app.navigation.NearbyLights.junctions(store.loadedLights())
+            }
+            // The same list object stays while nothing new loaded, so the map has nothing to redraw.
+            if (lights != _session.value.nearbyLights) _session.update { it.copy(nearbyLights = lights) }
+        }
     }
 
     /** A point [meters] ahead: along the active route when following one, else along the heading. */
@@ -3072,6 +3096,7 @@ class KudariViewModel(
         sensorJob?.cancel()
         timerJob?.cancel()
         speedLimitLookupJob?.cancel()
+        nearbyLightsJob?.cancel()
         osmMarkersLookupJob?.cancel()
         liveIncidentsLookupJob?.cancel()
         nearbyPoisLookupJob?.cancel()

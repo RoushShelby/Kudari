@@ -3,6 +3,7 @@ package com.kudari.app.bigupdate
 import com.kudari.app.speedlimit.LimitSource
 import com.kudari.app.speedlimit.RoadData
 import com.kudari.app.speedlimit.RoadTile
+import com.kudari.app.speedlimit.RoadTileStore
 import com.kudari.app.speedlimit.SpeedLimitTracker
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -46,6 +47,29 @@ class SpeedLimitRebuildTest {
         val ways = RoadData.parseOverpassWays(overpass)
         assertEquals(listOf(1L, 2L, 4L), ways.map { it.id })
         assertEquals(50, ways.first().postedMph(true))
+    }
+
+    @Test fun aTileBringsItsTrafficLightsAlongWithItsRoads() {
+        val light = """{"type":"node","id":%d,"lat":30.505,"lon":-97.8,"tags":{%s}},"""
+        val json = overpass.replace(
+            "\"elements\":[",
+            "\"elements\":[" +
+                light.format(50, "\"highway\":\"traffic_signals\"") +
+                light.format(51, "\"highway\":\"traffic_signals\",\"traffic_signals\":\"ramp_meter\"") +
+                light.format(52, "\"highway\":\"stop\"")
+        )
+        val tile = RoadData.parseTile("t", json, 7L)
+        assertEquals(listOf(50L), tile.lights.map { it.id })
+        assertEquals(listOf(1L, 2L, 4L), tile.ways.map { it.id })
+        assertEquals(7L, tile.fetchedAtMs)
+        // Tiles saved before lights were asked for simply have none.
+        assertTrue(RoadData.parseTile("t", overpass, 0L).lights.isEmpty())
+    }
+
+    @Test fun oneRequestAsksForRoadsAndLights() {
+        val query = RoadTileStore(null).tileQuery(30.26, -97.76)
+        assertTrue(query, query.startsWith("[out:json][timeout:25][bbox:30.26000,-97.76000,30.28000,-97.74000];(way["))
+        assertTrue(query, query.contains("node[\"highway\"=\"traffic_signals\"];);out body geom qt;"))
     }
 
     private fun drive(tracker: SpeedLimitTracker, tile: RoadTile, lat: Double, lng: Double, fixes: Int = 4) =

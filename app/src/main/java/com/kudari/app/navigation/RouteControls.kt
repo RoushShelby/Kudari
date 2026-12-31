@@ -51,6 +51,9 @@ object RouteControls {
     /** Lights that don't mark a junction where drivers turn. */
     private val IGNORED_SIGNALS = setOf("ramp_meter", "blinker", "emergency")
 
+    /** True for a light that stops drivers at a junction, going by its `traffic_signals` tag. */
+    fun isJunctionLight(signalsTag: String): Boolean = signalsTag !in IGNORED_SIGNALS
+
     /** Reads an Overpass answer with the control nodes, plus the roads the stop signs are on. */
     fun parse(json: String): List<RoadControlNode> {
         val elements = JSONObject(json).optJSONArray("elements") ?: return emptyList()
@@ -64,7 +67,7 @@ object RouteControls {
             val lng = el.optDouble("lon")
             when (tags.optString("highway")) {
                 "traffic_signals" ->
-                    if (tags.optString("traffic_signals") in IGNORED_SIGNALS) null
+                    if (!isJunctionLight(tags.optString("traffic_signals"))) null
                     else RoadControlNode(id, RoadControlType.TRAFFIC_LIGHT, lat, lng)
                 "stop" -> RoadControlNode(
                     id, RoadControlType.STOP_SIGN, lat, lng,

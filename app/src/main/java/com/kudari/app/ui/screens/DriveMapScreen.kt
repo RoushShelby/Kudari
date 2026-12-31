@@ -504,6 +504,7 @@ fun DriveMapScreen(
             roadReports = if (alertsCounted) emptyList() else session.roadReports,
             osmMarkers = if (alertsCounted) emptyList() else session.osmMarkers,
             routeControls = session.routeControls,
+            nearbyLights = session.nearbyLights,
             nearbyPois = session.nearbyPois,
             showPois = showPlaces,
             hiddenPoiCategories = hiddenPoiCategories,

@@ -1,5 +1,9 @@
 package com.kudari.app.speedlimit
 
+import com.kudari.app.navigation.RoadControlNode
+import com.kudari.app.navigation.RoadControlType
+import com.kudari.app.navigation.RouteControls
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.abs
@@ -38,8 +42,13 @@ data class RoadWay(
     override fun hashCode(): Int = id.hashCode()
 }
 
-/** Roads in one map tile, with an index from node id to the ways that use it. */
-class RoadTile(val key: String, val ways: List<RoadWay>, val fetchedAtMs: Long) {
+/** Roads and traffic lights in one map tile, with an index from node id to the ways that use it. */
+class RoadTile(
+    val key: String,
+    val ways: List<RoadWay>,
+    val fetchedAtMs: Long,
+    val lights: List<RoadControlNode> = emptyList()
+) {
     private val waysByNode: Map<Long, List<RoadWay>> = HashMap<Long, MutableList<RoadWay>>().also { map ->
         for (w in ways) for (n in w.nodeIds) map.getOrPut(n) { ArrayList(2) }.add(w)
     }
@@ -85,10 +94,30 @@ object RoadData {
         return converted.takeIf { it in 5..90 }
     }
 
+    /** Reads the saved or downloaded Overpass answer for one tile: its roads and its traffic lights. */
+    fun parseTile(key: String, json: String, fetchedAtMs: Long): RoadTile {
+        val elements = JSONObject(json).optJSONArray("elements") ?: JSONArray()
+        return RoadTile(key, ways(elements), fetchedAtMs, lights(elements))
+    }
+
     /** Parses an Overpass `out body geom` answer into drivable ways. Bad elements are skipped. */
-    fun parseOverpassWays(json: String): List<RoadWay> {
-        val root = JSONObject(json)
-        val elements = root.optJSONArray("elements") ?: return emptyList()
+    fun parseOverpassWays(json: String): List<RoadWay> =
+        JSONObject(json).optJSONArray("elements")?.let(::ways).orEmpty()
+
+    private fun lights(elements: JSONArray): List<RoadControlNode> {
+        val out = ArrayList<RoadControlNode>()
+        for (i in 0 until elements.length()) {
+            val el = elements.optJSONObject(i) ?: continue
+            if (el.optString("type") != "node" || !el.has("lat") || !el.has("lon")) continue
+            val tags = el.optJSONObject("tags") ?: continue
+            if (tags.optString("highway") != "traffic_signals") continue
+            if (!RouteControls.isJunctionLight(tags.optString("traffic_signals"))) continue
+            out += RoadControlNode(el.optLong("id"), RoadControlType.TRAFFIC_LIGHT, el.optDouble("lat"), el.optDouble("lon"))
+        }
+        return out
+    }
+
+    private fun ways(elements: JSONArray): List<RoadWay> {
         val out = ArrayList<RoadWay>(elements.length())
         for (i in 0 until elements.length()) {
             val el = elements.optJSONObject(i) ?: continue
