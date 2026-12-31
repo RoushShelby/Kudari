@@ -225,7 +225,8 @@ internal fun StartCrew(driverName: String, onStart: (name: String, color: Int, d
             .fillMaxWidth()
             .testTag("crew_name")
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    // All of them fit next to each other on the smallest phones.
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Crew.COLORS.forEachIndexed { i, rgb ->
             Box(
                 Modifier
