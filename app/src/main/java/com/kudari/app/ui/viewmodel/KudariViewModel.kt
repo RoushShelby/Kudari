@@ -311,6 +311,11 @@ class KudariViewModel(
     /** How far the car is from the route being followed. */
     private var lastRouteOffsetMeters = 0.0
     private var offRouteTicks = 0
+    private val arrivalWatch = com.kudari.app.navigation.ArrivalWatch()
+    /** True from reaching the destination until driving off again: no rerouting back to it. */
+    private var atDestination = false
+    /** Where this drive went, once its directions have ended there. */
+    private var arrivedPlace: DestinationSuggestion? = null
     private var lastRerouteMs = 0L
     private var rerouteJob: Job? = null
     private var routeControlsJob: Job? = null
@@ -1280,6 +1285,8 @@ class KudariViewModel(
             trackedRoute = null
             lastRouteAlongMeters = null
             offRouteTicks = 0
+            arrivalWatch.reset()
+            atDestination = false
             voicePlanner.reset()
             if (state.paceNote != null) _session.update { it.copy(paceNote = null) }
             return
@@ -1299,13 +1306,37 @@ class KudariViewModel(
             match.offsetMeters < 25.0 -> 0
             else -> offRouteTicks
         }
+        val destination = state.selectedDestination
+        val arrival = if (state.stageMode) {
+            com.kudari.app.navigation.ArrivalWatch.State.DRIVING
+        } else {
+            arrivalWatch.onFix(
+                point = point,
+                placeLat = destination.lat,
+                placeLng = destination.lng,
+                routeEnd = activeRoute.points.last(),
+                remainingMeters = tracker.totalMeters - match.alongMeters,
+                offsetMeters = match.offsetMeters
+            )
+        }
+        if (arrival == com.kudari.app.navigation.ArrivalWatch.State.LEFT) {
+            atDestination = false
+            arrivedPlace = destination
+            clearDestinationRoute()
+            _session.update { it.copy(statusMessage = "Directions to ${destination.shortName} ended.") }
+            return
+        }
+        atDestination = arrival == com.kudari.app.navigation.ArrivalWatch.State.ARRIVED
+        // Looking for a parking spot isn't being lost.
+        val parkingNearby = atDestination && match.offsetMeters >= com.kudari.app.navigation.ArrivalWatch.ON_ROUTE_METERS
+        if (atDestination) offRouteTicks = 0
         val offRoute = offRouteTicks >= 3
-        if (!offRoute) lastRouteAlongMeters = match.alongMeters
+        if (!offRoute && !parkingNearby) lastRouteAlongMeters = match.alongMeters
         lastRouteOffsetMeters = match.offsetMeters
 
         val guidance = tracker.guidanceAt(lastRouteAlongMeters ?: match.alongMeters, offRoute)
         _session.update { it.copy(paceNote = guidance) }
-        announce(guidance, point.speedMph, state)
+        if (!parkingNearby) announce(guidance, point.speedMph, state)
 
         val now = System.currentTimeMillis()
         val arrived = tracker.totalMeters - match.alongMeters < 35.0 && !offRoute
@@ -1574,7 +1605,8 @@ class KudariViewModel(
         viewModelScope.launch {
             val stateBefore = _session.value
             // Pull fresh real-time traffic & best route if destination is active
-            if (stateBefore.selectedDestination != null) {
+            // (not once there: a fresh route from the parking lot would only lead back to it).
+            if (stateBefore.selectedDestination != null && !atDestination) {
                 refreshTrafficRoutesInternal(silent = true)
             }
 
@@ -1674,6 +1706,7 @@ class KudariViewModel(
         minuteWindowAccelSum = 0.0
         minuteWindowAccelCount = 0
         minuteWindowViolations = 0
+        arrivedPlace = null
 
         // Where the phone was a while ago isn't where the drive starts.
         val startPoint = _session.value.currentLocation?.takeUnless { isOldFix(it.timestampMs) }
@@ -1782,8 +1815,9 @@ class KudariViewModel(
         checkpoint: Boolean
     ): Pair<suspend () -> Result<DriveTrip>, Boolean> {
         val timeStampLabel = SimpleDateFormat("MMM d, h:mm a", Locale.US).format(Date())
-        val baseTitle = if (state.selectedDestination != null) {
-            "Drive to ${state.selectedDestination.shortName}".take(90)
+        val wentTo = state.selectedDestination ?: arrivedPlace
+        val baseTitle = if (wentTo != null) {
+            "Drive to ${wentTo.shortName}".take(90)
         } else {
             "Drive — $timeStampLabel"
         }
@@ -1821,7 +1855,7 @@ class KudariViewModel(
             userId = currentUserId,
             cloudBackupEnabled = backupActive,
             title = title,
-            destinationLabel = state.selectedDestination?.shortName.orEmpty(),
+            destinationLabel = wentTo?.shortName.orEmpty(),
             distanceMeters = state.distanceMeters,
             durationSeconds = state.elapsedSeconds,
             maxSpeedMph = state.maxSpeedMph,
