@@ -64,4 +64,30 @@ class OsrmRoutingProviderTest {
         val found = provider.liveIncidentsAlong(long, listOf(live("mid", RoadReportType.ACCIDENT, 35.0 + 5_123 * 0.00009)))
         assertEquals(1, found.size)
     }
+
+    @Test
+    fun `a crash anywhere on a long route is found`() {
+        // 300 km with a point every 30 m; every hundredth spot, halfway between two points.
+        val long = (0..10_000).map { GeoPointData(lat = 30.0 + it * 0.00027, lng = 139.0) }
+        val crashes = (0 until 10_000 step 100).map {
+            live("c$it", RoadReportType.ACCIDENT, 30.0 + (it + 0.5) * 0.00027)
+        }
+        assertEquals(crashes.map { it.id }, provider.liveIncidentsAlong(long, crashes.reversed()).map { it.second.id })
+    }
+
+    @Test
+    fun `a crash on a long straight piece is found`() {
+        val straight = listOf(GeoPointData(lat = 35.0, lng = 139.0), GeoPointData(lat = 35.2, lng = 139.0))
+        assertEquals(1, provider.liveIncidentsAlong(straight, listOf(live("mid", RoadReportType.ACCIDENT, 35.1))).size)
+    }
+
+    @Test
+    fun `a crash a few blocks over is not on the route`() {
+        // About 270 m east of it.
+        val nearby = live("side", RoadReportType.ACCIDENT, 35.005).copy(lng = 139.003)
+        assertEquals(0, provider.liveIncidentsAlong(route, listOf(nearby)).size)
+        // A report is pinned a little off its road on purpose and still counts.
+        val fuzzed = live("road", RoadReportType.ACCIDENT, 35.005).copy(lng = 139.0008)
+        assertEquals(1, provider.liveIncidentsAlong(route, listOf(fuzzed)).size)
+    }
 }
