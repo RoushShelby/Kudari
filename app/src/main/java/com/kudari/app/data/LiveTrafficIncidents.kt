@@ -60,7 +60,7 @@ class LiveTrafficIncidentService(
                     if (!response.isSuccessful) {
                         return@withContext Result.failure(Exception("TomTom incidents HTTP ${response.code}"))
                     }
-                    val markers = TomTomIncidentParser.parse(response.body?.string().orEmpty())
+                    val markers = TomTomIncidentParser.parse(response.body?.string().orEmpty(), nearLat = lat, nearLng = lng)
                     cache[cellKey] = CacheEntry(now, markers)
                     Result.success(markers)
                 }
@@ -87,16 +87,35 @@ object TomTomIncidentParser {
     /** Most incidents to keep, so a busy city doesn't flood the map. */
     const val MAX_MARKERS = 60
 
-    fun parse(body: String): List<OsmRoadMarker> {
+    /**
+     * Crashes come first, then jams, closures and the rest, each nearest to [nearLat], [nearLng]
+     * first, so what [MAX_MARKERS] leaves out in a busy city is far-off road work, not a crash.
+     */
+    fun parse(body: String, nearLat: Double? = null, nearLng: Double? = null): List<OsmRoadMarker> {
         if (body.isBlank()) return emptyList()
         val incidents = JSONObject(body).optJSONArray("incidents") ?: return emptyList()
-        val markers = mutableListOf<OsmRoadMarker>()
+        val found = mutableListOf<Pair<Int, OsmRoadMarker>>()
         for (i in 0 until incidents.length()) {
             val incident = incidents.optJSONObject(i) ?: continue
-            toMarker(incident)?.let { markers.add(it) }
-            if (markers.size >= MAX_MARKERS) break
+            val category = incident.optJSONObject("properties")?.optInt("iconCategory", 0) ?: 0
+            toMarker(incident)?.let { found.add(importance(category) to it) }
         }
-        return markers
+        return found.sortedWith(
+            compareBy<Pair<Int, OsmRoadMarker>> { it.first }.thenBy { (_, marker) ->
+                if (nearLat == null || nearLng == null) {
+                    0.0
+                } else {
+                    GpsTelemetryManager.haversineMeters(nearLat, nearLng, marker.lat, marker.lng)
+                }
+            }
+        ).take(MAX_MARKERS).map { it.second }
+    }
+
+    private fun importance(iconCategory: Int): Int = when (iconCategory) {
+        1 -> 0
+        6 -> 1
+        8 -> 2
+        else -> 3
     }
 
     /** TomTom iconCategory -> Kudari badge, or null to leave the incident off the map. */
