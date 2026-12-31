@@ -236,7 +236,8 @@ internal fun MonthCardDialog(
         }
     }
     val loadedCar by produceState<Pair<String, DriveCardCar?>?>(null, month.vehicleId) {
-        value = month.vehicleId to garage.carForDrive(month.vehicleId)
+        // The month's most driven car. Never the one being driven now when no drive has a car.
+        value = month.vehicleId to month.vehicleId.takeIf { it.isNotEmpty() }?.let { garage.carForDrive(it) }
     }
     val car = loadedCar?.takeIf { it.first == month.vehicleId }?.second
     val ownScene by GarageRepository.pictureRevision.collectAsStateWithLifecycle()
