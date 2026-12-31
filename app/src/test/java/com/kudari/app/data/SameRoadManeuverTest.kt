@@ -47,6 +47,16 @@ class SameRoadManeuverTest {
     // West along latitude 30.56; 0.001 degrees of longitude is about 95.8 m here.
     private val first = step("depart", "", 0, 270, "University Boulevard", "RM 1431", 191.7, 30.56 to -97.690, 30.56 to -97.692)
 
+    @Test fun aRoadWithSeveralNumbersReadsCleanly() {
+        fun roadFor(name: String, ref: String) = parse(
+            first, step("turn", "left", 270, 180, name, ref, 191.7, 30.56 to -97.692, 30.558 to -97.692)
+        )[1].roadName
+        assertEquals("US 183, TX 29", roadFor("", "US 183; TX 29; Loop 332"))
+        assertEquals("Main Street (US 183, TX 29)", roadFor("Main Street", "US 183;TX 29"))
+        assertEquals("Main Street (RM 1431)", roadFor("Main Street", "RM 1431"))
+        assertEquals("US 183", roadFor("US 183", "US 183"))
+    }
+
     @Test fun aSplitOnTheSameRouteNumberIsSpokenAsAKeep() {
         val split = parse(
             first,
