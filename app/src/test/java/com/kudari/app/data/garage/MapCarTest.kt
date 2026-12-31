@@ -1,5 +1,6 @@
 package com.kudari.app.data.garage
 
+import com.kudari.app.ui.components.arrowSquash
 import com.kudari.app.ui.components.mapCarScale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -72,6 +73,12 @@ class MapCarTest {
         assertEquals("shadow", 0x40000000, base[2])
         assertEquals("nothing there", 0, base[3])
         assertEquals("never past full", 0xFFFFF0F0.toInt(), base[4])
+    }
+
+    @Test
+    fun `the arrow stays longer than the road on a tilted map`() {
+        assertEquals(1f, arrowSquash(0f), 0.001f)
+        assertTrue(arrowSquash(58f) in 0.7f..0.8f)
     }
 
     @Test

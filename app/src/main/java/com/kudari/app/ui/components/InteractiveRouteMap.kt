@@ -106,7 +106,6 @@ import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.model.RouteOption
 import com.kudari.app.ui.theme.ElectricCyan
 import com.kudari.app.ui.theme.HyperMint
-import com.kudari.app.ui.theme.InkPrimary
 import com.kudari.app.ui.theme.SignalCrimson
 import com.kudari.app.ui.theme.SolarAmber
 import kotlinx.coroutines.Job
@@ -1381,7 +1380,7 @@ private fun LiveMapOverlayCanvas(
     val dashPhaseState = remember { mutableFloatStateOf(0f) }
     // "Remove animations" in Android settings: the pulse and dashes stay still.
     val reduceMotion = rememberReduceMotion()
-    // The Garage car as a toy car or a badge, or null for the classic dot.
+    // The Garage car as a toy car or a badge, or null for the rally arrow.
     val garageMarkerState = rememberGarageMarker()
     // Parked with no route on screen, nothing needs to move: the loop idles without touching
     // state, so the overlay stops redrawing until the car moves or a route appears.
@@ -1406,7 +1405,7 @@ private fun LiveMapOverlayCanvas(
     val reusableAltPath = remember { Path() }
     val reusableRoutePath = remember { Path() }
     val reusableTrackPath = remember { Path() }
-    val reusableConePath = remember { Path() }
+    val scratchPath = remember { Path() }
     val reusableAlertPath = remember { Path() }
     // Regrouped only when the zoom crosses a half level, not on every frame of a pinch.
     val alertZoom = remember(cameraState) { derivedStateOf { floor(cameraState.zoomLevel * 2.0) / 2.0 } }
@@ -1744,7 +1743,7 @@ private fun LiveMapOverlayCanvas(
             }
         }
 
-        // 5. Live GPS Position Puck with Heading Cone & Animated Pulse Ring
+        // 5. The driver: the Garage car, or the rally arrow
         if (currentLocation != null && inFront(currentLocation.lat, currentLocation.lng)) {
             val gpsOff = toScreenOffset(currentLocation.lat, currentLocation.lng)
             // Moving: GPS course. Slow or parked: the phone's compass, so it turns with the
@@ -1758,45 +1757,14 @@ private fun LiveMapOverlayCanvas(
             // Heading is relative to north; subtract the map rotation so it points the right way on screen.
             val screenHeading = heading - mapBearing
             val mapCar = garageMarkerState.value
+            val tilt = if (bridge.isTilted) tiltState.value else 0f
             if (mapCar != null) {
-                val tilt = if (bridge.isTilted) tiltState.value else 0f
-                drawMapCar(mapCar, gpsOff, screenHeading, tilt, cameraState.zoomLevel, reusableConePath)
+                drawMapCar(mapCar, gpsOff, screenHeading, tilt, cameraState.zoomLevel, scratchPath)
             } else {
-                drawClassicDot(gpsOff, screenHeading, gpsPulseState.value, reusableConePath)
+                drawRallyArrow(gpsOff, screenHeading, tilt, cameraState.zoomLevel, gpsPulseState.value)
             }
         }
     }
-}
-
-/** Kudari's classic dot, with a pulse and a cone that points toward the heading. */
-private fun DrawScope.drawClassicDot(center: Offset, screenHeadingDeg: Double, pulse: Float, conePath: Path) {
-    drawCircle(
-        color = ElectricCyan.copy(alpha = (1f - pulse) * 0.35f),
-        radius = (12f + pulse * 24f).dp.toPx(),
-        center = center
-    )
-    val bearingRad = Math.toRadians(screenHeadingDeg - 90.0)
-    val coneLen = 30.dp.toPx()
-    val coneSpread = 0.42
-    conePath.rewind()
-    conePath.moveTo(center.x, center.y)
-    conePath.lineTo(
-        center.x + (cos(bearingRad - coneSpread) * coneLen).toFloat(),
-        center.y + (sin(bearingRad - coneSpread) * coneLen).toFloat()
-    )
-    conePath.lineTo(
-        center.x + (cos(bearingRad + coneSpread) * coneLen).toFloat(),
-        center.y + (sin(bearingRad + coneSpread) * coneLen).toFloat()
-    )
-    conePath.close()
-    drawPath(path = conePath, color = ElectricCyan.copy(alpha = 0.28f))
-    drawCircle(
-        color = InkPrimary.copy(alpha = 0.2f),
-        radius = 12.dp.toPx(),
-        center = Offset(center.x, center.y + 1.5.dp.toPx())
-    )
-    drawCircle(color = Color.White, radius = 10.dp.toPx(), center = center)
-    drawCircle(color = ElectricCyan, radius = 6.5.dp.toPx(), center = center)
 }
 
 private fun DrawScope.drawPoiOverlayPass(

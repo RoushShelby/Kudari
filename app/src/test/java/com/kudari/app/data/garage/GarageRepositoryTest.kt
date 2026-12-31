@@ -271,7 +271,7 @@ class GarageRepositoryTest {
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun theMapShowsAToyCarABadgeOrTheDot() = runTest {
+    fun theMapShowsAToyCarABadgeOrTheArrow() = runTest {
         val red = GaragePreset(GaragePreset.Body.HATCH, GaragePreset.Paint.RED)
         garage.addPresetCar(red, "", GarageBackground.RALLY)
         assertEquals(MapMarkerMode.TOY, garage.store.markerMode)
@@ -292,7 +292,7 @@ class GarageRepositoryTest {
         garage.addPresetCar(red, "", GarageBackground.RALLY)
         assertEquals("another car keeps the choice", MapMarkerMode.BADGE, garage.store.markerMode)
 
-        garage.setMarkerMode(MapMarkerMode.DOT)
+        garage.setMarkerMode(MapMarkerMode.ARROW)
         assertNull(GarageMarker.state.value)
     }
 
