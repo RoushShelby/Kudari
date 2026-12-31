@@ -16,6 +16,8 @@ import android.graphics.Typeface
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -83,6 +85,7 @@ import com.kudari.app.ui.screens.rememberOwnBackground
 import com.kudari.app.ui.screens.toCarArt
 import com.kudari.app.ui.theme.kudariShape
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.math.abs
@@ -567,12 +570,24 @@ object TripCardRenderer {
 object ShareFiles {
     private const val AUTHORITY_SUFFIX = ".updates"
 
-    /** Saves [bitmap] to Pictures/Kudari. Returns true when saved. Android 9 and older share instead. */
+    /**
+     * Saves [bitmap] to Pictures/Kudari. Returns true when saved, and tells the person when it
+     * couldn't be. Android 9 and older share instead.
+     */
     fun saveToGallery(context: Context, bitmap: Bitmap, name: String): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             shareImage(context, bitmap, name)
             return false
         }
+        val saved = runCatching { writeToGallery(context, bitmap, name) }.getOrDefault(false)
+        if (!saved) {
+            Toast.makeText(context, "Couldn't save the picture. Check that the phone has free space.", Toast.LENGTH_LONG).show()
+        }
+        return saved
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun writeToGallery(context: Context, bitmap: Bitmap, name: String): Boolean {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
@@ -582,7 +597,8 @@ object ShareFiles {
         }
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
         return try {
-            resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val written = resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (written != true) throw IOException("The picture was not written")
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)

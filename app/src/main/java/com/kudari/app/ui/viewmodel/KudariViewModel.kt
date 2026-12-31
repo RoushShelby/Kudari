@@ -616,16 +616,23 @@ class KudariViewModel(
         stageStore?.rename(id, name)
     }
 
-    /** Imports a GPX track or route as a saved stage. */
-    fun importStageGpx(xml: String, fallbackName: String) {
-        val parsed = com.kudari.app.data.GpxCodec.parse(xml)
-        if (parsed == null) {
-            _session.update { it.copy(statusMessage = "That file has no GPX track or route to import.") }
-            return
+    /**
+     * Imports a GPX track or route as a saved stage. [read] gives the file's text, or null when it
+     * can't be read. A long track takes seconds to read, so none of it runs on the main thread.
+     */
+    fun importStageGpx(fallbackName: String, read: () -> String?) {
+        viewModelScope.launch {
+            var problem = "Couldn't read that file."
+            val stage = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val xml = runCatching(read).getOrNull()
+                if (xml.isNullOrBlank()) return@withContext null
+                problem = "That file has no GPX track or route to import."
+                com.kudari.app.data.GpxCodec.parse(xml)?.let { com.kudari.app.data.GpxCodec.toStage(it, fallbackName) }
+            }
+            stage?.let { stageStore?.save(it) }
+            val message = if (stage != null) "Imported stage \"${stage.name}\"" else problem
+            _session.update { it.copy(statusMessage = message) }
         }
-        val stage = com.kudari.app.data.GpxCodec.toStage(parsed, fallbackName)
-        stageStore?.save(stage)
-        _session.update { it.copy(statusMessage = "Imported stage \"${stage.name}\"") }
     }
 
     /** Points the stage route must pass through (GPX imports), cleared when the stage changes. */
