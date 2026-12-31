@@ -11,7 +11,7 @@ Numbers are big-endian. `+` puts bytes one after another, and quoted text is ASC
 | Bytes | Content |
 |---|---|
 | 1 | Format, 1 |
-| 1 | Kind, **4 (provisional)** |
+| 1 | Kind, **5 (provisional)**. 4 is for friend crews. |
 | 16 | Room, random |
 | 16 | Secret, random, new each time joining opens |
 | 65 | The host's P-256 public key: 4, x, y. New each time joining opens |

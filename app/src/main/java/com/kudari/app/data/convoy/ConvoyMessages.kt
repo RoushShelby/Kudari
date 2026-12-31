@@ -47,8 +47,8 @@ class ConvoyInvite(
         FriendCardCode.PREFIX + Base45.encode(byteArrayOf(FriendCardCode.FORMAT.toByte(), KIND.toByte()) + room + secret + hostPoint)
 
     companion object {
-        /** Not final: the iPhone app has to use the same number. Kudari 1.5.0 asks to be updated when it sees it. */
-        const val KIND = 4
+        /** 4 is for friend crews. Not final: the iPhone app has to use the same number. Kudari 1.5.0 asks to be updated when it sees it. */
+        const val KIND = 5
         const val ROOM_BYTES = 16
         const val SECRET_BYTES = 16
 
