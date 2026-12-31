@@ -79,7 +79,6 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -88,8 +87,6 @@ import androidx.compose.ui.unit.dp
 import com.kudari.app.data.GpsTelemetryManager
 import com.kudari.app.data.LiveMotionSmoother
 import com.kudari.app.data.MapTileCache
-import com.kudari.app.data.garage.MarkerPicture
-import com.kudari.app.data.garage.markerFacesRight
 import com.kudari.app.data.garage.rememberGarageMarker
 import com.kudari.app.model.CongestionLevel
 import com.kudari.app.model.DestinationSuggestion
@@ -756,9 +753,6 @@ fun InteractiveRouteMap(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Satellite has no theme colors; its photos are mostly dark green.
-        val mapGround = mapStyle.resolveVectorTheme(isDarkTheme)?.ground ?: mapStyle.fallbackBgColor
-        val carTone = remember(mapGround) { mapTone(mapGround, night = mapGround.luminance() < 0.3f) }
         // Layer 4: alerts, destination and stage markers and the GPS puck, above the place pins.
         LiveMapOverlayCanvas(
             part = OverlayPart.MARKERS,
@@ -781,7 +775,6 @@ fun InteractiveRouteMap(
             routeControls = junctionControls,
             customStart = customStart,
             customFinish = customFinish,
-            carTone = carTone,
             modifier = Modifier.fillMaxSize()
         )
 
@@ -1379,8 +1372,6 @@ private fun LiveMapOverlayCanvas(
     routeControls: List<com.kudari.app.navigation.RouteControl>,
     customStart: GeoPointData? = null,
     customFinish: GeoPointData? = null,
-    /** Fits the Garage car's colors to the map under this overlay; see [mapTone]. */
-    carTone: ColorFilter? = null,
     modifier: Modifier = Modifier
 ) {
     // The GPS pulse and the moving route dashes tick at OVERLAY_FPS instead of the display's full
@@ -1390,9 +1381,8 @@ private fun LiveMapOverlayCanvas(
     val dashPhaseState = remember { mutableFloatStateOf(0f) }
     // "Remove animations" in Android settings: the pulse and dashes stay still.
     val reduceMotion = rememberReduceMotion()
-    // The Garage car picked as the map marker, or null for the classic dot.
+    // The Garage car as a toy car or a badge, or null for the classic dot.
     val garageMarkerState = rememberGarageMarker()
-    val markerFacing = remember { booleanArrayOf(false) }
     // Parked with no route on screen, nothing needs to move: the loop idles without touching
     // state, so the overlay stops redrawing until the car moves or a route appears.
     val hasRouteState = rememberUpdatedState(routeOptions.isNotEmpty())
@@ -1757,9 +1747,7 @@ private fun LiveMapOverlayCanvas(
         // 5. Live GPS Position Puck with Heading Cone & Animated Pulse Ring
         if (currentLocation != null && inFront(currentLocation.lat, currentLocation.lng)) {
             val gpsOff = toScreenOffset(currentLocation.lat, currentLocation.lng)
-            val gpsPulse = gpsPulseState.value
-
-            // Moving: GPS course. Slow or parked: the phone's compass, so the cone turns with the
+            // Moving: GPS course. Slow or parked: the phone's compass, so it turns with the
             // phone. The compass is only read when slow, so it doesn't redraw the overlay while driving.
             val slow = currentLocation.speedMph < PUCK_GPS_HEADING_MPH
             val heading = puckHeadingDeg(
@@ -1769,33 +1757,19 @@ private fun LiveMapOverlayCanvas(
             )
             // Heading is relative to north; subtract the map rotation so it points the right way on screen.
             val screenHeading = heading - mapBearing
-            val garageMarker = garageMarkerState.value
-            val footing = garageMarker?.footing
-            if (garageMarker != null && footing != null) {
-                markerFacing[0] = markerFacesRight(screenHeading, markerFacing[0])
-                val carWidth = groundedCarWidth(cameraState.zoomLevel)
-                drawCarGroundLight(gpsOff, screenHeading, if (bridge.isTilted) tiltState.value else 0f, carWidth, gpsPulse)
-                drawGroundedCar(garageMarker, footing, gpsOff, carWidth, markerFacing[0], carTone)
+            val mapCar = garageMarkerState.value
+            if (mapCar != null) {
+                val tilt = if (bridge.isTilted) tiltState.value else 0f
+                drawMapCar(mapCar, gpsOff, screenHeading, tilt, cameraState.zoomLevel, reusableConePath)
             } else {
-                drawHeadingCone(reusableConePath, gpsOff, screenHeading, gpsPulse)
-                if (garageMarker != null) {
-                    drawPhotoMarker(garageMarker, gpsOff)
-                } else {
-                    drawCircle(
-                        color = InkPrimary.copy(alpha = 0.2f),
-                        radius = 12.dp.toPx(),
-                        center = Offset(gpsOff.x, gpsOff.y + 1.5.dp.toPx())
-                    )
-                    drawCircle(color = Color.White, radius = 10.dp.toPx(), center = gpsOff)
-                    drawCircle(color = ElectricCyan, radius = 6.5.dp.toPx(), center = gpsOff)
-                }
+                drawClassicDot(gpsOff, screenHeading, gpsPulseState.value, reusableConePath)
             }
         }
     }
 }
 
-/** The pulse and the heading cone under the classic dot and a car photo. */
-private fun DrawScope.drawHeadingCone(path: Path, center: Offset, screenHeadingDeg: Double, pulse: Float) {
+/** Kudari's classic dot, with a pulse and a cone that points toward the heading. */
+private fun DrawScope.drawClassicDot(center: Offset, screenHeadingDeg: Double, pulse: Float, conePath: Path) {
     drawCircle(
         color = ElectricCyan.copy(alpha = (1f - pulse) * 0.35f),
         radius = (12f + pulse * 24f).dp.toPx(),
@@ -1804,34 +1778,26 @@ private fun DrawScope.drawHeadingCone(path: Path, center: Offset, screenHeadingD
     val bearingRad = Math.toRadians(screenHeadingDeg - 90.0)
     val coneLen = 30.dp.toPx()
     val coneSpread = 0.42
-    path.rewind()
-    path.moveTo(center.x, center.y)
-    path.lineTo(
+    conePath.rewind()
+    conePath.moveTo(center.x, center.y)
+    conePath.lineTo(
         center.x + (cos(bearingRad - coneSpread) * coneLen).toFloat(),
         center.y + (sin(bearingRad - coneSpread) * coneLen).toFloat()
     )
-    path.lineTo(
+    conePath.lineTo(
         center.x + (cos(bearingRad + coneSpread) * coneLen).toFloat(),
         center.y + (sin(bearingRad + coneSpread) * coneLen).toFloat()
     )
-    path.close()
-    drawPath(path = path, color = ElectricCyan.copy(alpha = 0.28f))
-}
-
-/** A framed photo of the real car, drawn upright and never mirrored. */
-private fun DrawScope.drawPhotoMarker(marker: MarkerPicture, center: Offset) {
-    val side = PHOTO_MARKER_DP.dp.toPx()
-    val half = side / 2f
-    drawImage(
-        image = marker.image,
-        dstOffset = androidx.compose.ui.unit.IntOffset((center.x - half).roundToInt(), (center.y - half).roundToInt()),
-        dstSize = androidx.compose.ui.unit.IntSize(side.roundToInt(), side.roundToInt()),
-        filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium
+    conePath.close()
+    drawPath(path = conePath, color = ElectricCyan.copy(alpha = 0.28f))
+    drawCircle(
+        color = InkPrimary.copy(alpha = 0.2f),
+        radius = 12.dp.toPx(),
+        center = Offset(center.x, center.y + 1.5.dp.toPx())
     )
+    drawCircle(color = Color.White, radius = 10.dp.toPx(), center = center)
+    drawCircle(color = ElectricCyan, radius = 6.5.dp.toPx(), center = center)
 }
-
-/** Width of a car photo on the map. */
-private const val PHOTO_MARKER_DP = 52f
 
 private fun DrawScope.drawPoiOverlayPass(
     nc: android.graphics.Canvas,
