@@ -311,10 +311,6 @@ class KudariViewModel(
     /** How far the car is from the route being followed. */
     private var lastRouteOffsetMeters = 0.0
     private var offRouteTicks = 0
-    /** Every point for the first 2 hours of moving, then evenly fewer: the start is never cut off. */
-    private val pathHistory = com.kudari.app.tracking.EvenHistory<GeoPointData>(maxCount = 7_200)
-    /** One a second for the first 4 hours. */
-    private val sampleHistory = com.kudari.app.tracking.EvenHistory<SpeedSample>(maxCount = 14_400)
     private var lastRerouteMs = 0L
     private var rerouteJob: Job? = null
     private var routeControlsJob: Job? = null
@@ -331,6 +327,10 @@ class KudariViewModel(
     private var limitDropGraceUntilMs = 0L
 
     // Rolling window accumulators for every-minute update summaries
+    /** Every point for the first 2 hours of moving, then evenly fewer: the start is never cut off. */
+    private val pathHistory = com.kudari.app.tracking.EvenHistory<GeoPointData>(maxCount = 7_200)
+    /** One a second for the first 4 hours. */
+    private val sampleHistory = com.kudari.app.tracking.EvenHistory<SpeedSample>(maxCount = 14_400)
     private var minuteCounter = 0
     private var minuteWindowStartDistance = 0.0
     private var minuteWindowSpeedSum = 0.0
