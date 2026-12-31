@@ -120,7 +120,7 @@ class AchievementTrackerTest {
     /** Only in the combined branch: the which-car question and the achievements together. */
     @Test fun answeringWhichCarMovesTheAchievementToo() = runBlocking {
         val devil = GarageAchievement.DEVILS_MACHINE
-        suspend fun until(atMs: Long?) = withTimeout(20_000) { garage.store.observeAchievements().first { it[devil] == atMs } }
+        suspend fun until(atMs: Long?) = stored { it[devil] == atMs }
         save("a", 1_000_000_000L, miles = 900.0, car = "red")
         save("b", 2_000_000_000L, miles = 200.0, car = "red")
         tracker.start(CoroutineScope(Dispatchers.Default + job))
