@@ -140,6 +140,11 @@ class GarageStore(context: Context) {
         get() = look(KEY_DRIVE_CARD)?.let(DriveCardLook::fromJson) ?: DriveCardLook()
         set(value) = saveLook(KEY_DRIVE_CARD, value.toJson())
 
+    /** How the cards for a whole month look: like the drive cards, until the driver changes them. */
+    var monthCardLook: DriveCardLook
+        get() = look(KEY_MONTH_CARD)?.let(DriveCardLook::fromJson) ?: driveCardLook
+        set(value) = saveLook(KEY_MONTH_CARD, value.toJson())
+
     /** The looks the driver has changed, for the Drive backup. */
     fun looksJson(): JSONObject = JSONObject().also { all ->
         LOOK_KEYS.forEach { key -> look(key)?.let { all.put(key, it) } }
@@ -197,7 +202,8 @@ class GarageStore(context: Context) {
         private const val KEY_LAYOUT = "garage_layout"
         private const val KEY_CAR_CARD = "car_card"
         private const val KEY_DRIVE_CARD = "drive_card"
-        private val LOOK_KEYS = listOf(KEY_LAYOUT, KEY_CAR_CARD, KEY_DRIVE_CARD)
+        private const val KEY_MONTH_CARD = "month_card"
+        private val LOOK_KEYS = listOf(KEY_LAYOUT, KEY_CAR_CARD, KEY_DRIVE_CARD, KEY_MONTH_CARD)
         private const val KEY_SOCIAL_PLATFORM = "social_platform"
         private const val KEY_SOCIAL_HANDLE = "social_handle"
         private const val KEY_ACTIVE_CAR = "active_car_id"

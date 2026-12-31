@@ -285,6 +285,7 @@ object Tutorial {
                         TutorialPoint("Replay", "the drive on the map. Drag the slider to jump to any moment."),
                         TutorialPoint("Graphs", "show your speed against the limit the whole way."),
                         TutorialPoint("Share", "makes a picture of the drive. Pick its stats, colors and background."),
+                        TutorialPoint("Your month", "adds up a month of driving on one card you can share. It never shows a map."),
                         TutorialPoint("Export", "the route as a GPX file, or rename or delete the drive.")
                     )
                 )

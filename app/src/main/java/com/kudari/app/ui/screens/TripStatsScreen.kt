@@ -1,6 +1,7 @@
 package com.kudari.app.ui.screens
 
 import com.kudari.app.ui.theme.kudariShape
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -67,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -75,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kudari.app.R
 import com.kudari.app.data.MapTileCache
+import com.kudari.app.model.DriveMonth
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.MapStyle
 import com.kudari.app.model.RouteLineColor
@@ -83,6 +86,8 @@ import com.kudari.app.model.RoutePointSample
 import com.kudari.app.model.SpeedSample
 import com.kudari.app.model.UnitFormatter
 import com.kudari.app.ui.components.LatestDriveCard
+import com.kudari.app.ui.components.MonthCardDialog
+import com.kudari.app.ui.components.MonthRow
 import com.kudari.app.ui.components.RecordedTripMapCanvas
 import com.kudari.app.ui.components.RoutePreviewCanvas
 import com.kudari.app.ui.components.SpeedComplianceDistribution
@@ -177,6 +182,18 @@ fun TripStatsScreen(
                 val totalTime = trips.sumOf { it.durationSeconds }
                 val topSpeed = trips.maxOfOrNull { it.maxSpeedMph } ?: 0.0
                 val totalViolations = trips.sumOf { it.speedLimitViolations }
+                val months = remember(tripsState.data) { DriveMonth.from(tripsState.data) }
+                var showMonths by rememberSaveable { mutableStateOf(false) }
+                if (showMonths && months.isNotEmpty()) {
+                    val context = LocalContext.current
+                    MonthCardDialog(
+                        months = months,
+                        useMetric = useMetric,
+                        initialDark = isDarkThemeActive,
+                        onDismiss = { showMonths = false },
+                        onMessage = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+                    )
+                }
 
                 Box(
                     modifier = Modifier
@@ -317,6 +334,13 @@ fun TripStatsScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+
+                        val latestMonth = months.firstOrNull()
+                        if (latestMonth != null) {
+                            item(key = "month_card") {
+                                MonthRow(latestMonth, useMetric, onClick = { showMonths = true })
                             }
                         }
 
