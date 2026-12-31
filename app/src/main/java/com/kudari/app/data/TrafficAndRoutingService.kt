@@ -49,12 +49,12 @@ import kotlin.coroutines.resume
  * - Public crowdsourced road markers (speed limits live in the speedlimit package)
  */
 open class TrafficAndRoutingService(
-    private val appContext: Context? = null
-) {
+    private val appContext: Context? = null,
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
+) {
     private val osmMarkersCache = ConcurrentHashMap<String, List<OsmRoadMarker>>()
     @Volatile private var osmMarkersRetryAt = 0L
     // Places per ~3 km grid cell, most recently used kept; older cells fall out so memory stays flat
@@ -1319,7 +1319,13 @@ open class TrafficAndRoutingService(
      */
     open suspend fun fetchNearbyOsmMarkers(lat: Double, lng: Double): Result<List<OsmRoadMarker>> =
         withContext(Dispatchers.IO) {
-            val cellKey = String.format(Locale.US, "%.2f_%.2f", lat, lng)
+            // One answer per grid cell, asked for around the cell's centre: it covers the whole cell
+            // and at least 3 km past its edges, so driving through needs a new one only every 2 km.
+            val cellLat = kotlin.math.floor(lat / MARKER_CELL_DEG)
+            val cellLng = kotlin.math.floor(lng / MARKER_CELL_DEG)
+            val cellKey = "${cellLat.toLong()}_${cellLng.toLong()}"
+            val cLat = (cellLat + 0.5) * MARKER_CELL_DEG
+            val cLng = (cellLng + 0.5) * MARKER_CELL_DEG
             osmMarkersCache[cellKey]?.let { return@withContext Result.success(it) }
             // After a failure, wait before asking Overpass again: retrying on every GPS fix used up
             // the phone's Overpass allowance and starved the speed limit road data.
@@ -1337,7 +1343,7 @@ open class TrafficAndRoutingService(
                         "node(around:4500,%.5f,%.5f)[\"hazard\"];" +
                         "node(around:5000,%.5f,%.5f)[\"amenity\"=\"police\"];" +
                         ");out center 35;",
-                    lat, lng, lat, lng, lat, lng, lat, lng, lat, lng
+                    cLat, cLng, cLat, cLng, cLat, cLng, cLat, cLng, cLat, cLng
                 )
                 val encoded = URLEncoder.encode(query, "UTF-8")
                 val request = Request.Builder()
@@ -1351,6 +1357,12 @@ open class TrafficAndRoutingService(
                         return@withContext Result.failure(Exception("Overpass HTTP ${response.code}"))
                     }
                     val root = JSONObject(response.body?.string().orEmpty())
+                    // A busy server can answer "OK" with a failed query inside. Kept as it is, that
+                    // would mean no cameras or hazards here until the app restarts.
+                    if (isOverpassError(root.optString("remark"))) {
+                        osmMarkersRetryAt = System.currentTimeMillis() + OSM_MARKERS_RETRY_MS
+                        return@withContext Result.failure(Exception("Overpass query failed"))
+                    }
                     val elements = root.optJSONArray("elements") ?: JSONArray()
                     val markers = mutableListOf<OsmRoadMarker>()
                     val seenIds = mutableSetOf<String>()
@@ -1452,6 +1464,10 @@ open class TrafficAndRoutingService(
                         return@withContext Result.failure(Exception("Overpass POI HTTP ${response.code}"))
                     }
                     val root = JSONObject(response.body?.string().orEmpty())
+                    if (isOverpassError(root.optString("remark"))) {
+                        poiRetryAfterMs = System.currentTimeMillis() + POI_RETRY_DELAY_MS
+                        return@withContext Result.failure(Exception("Overpass POI query failed"))
+                    }
                     val elements = root.optJSONArray("elements") ?: JSONArray()
                     val pois = mutableListOf<MapPoiItem>()
                     val seenNames = mutableSetOf<String>()
@@ -1516,6 +1532,8 @@ open class TrafficAndRoutingService(
         private const val POI_RETRY_DELAY_MS = 45_000L
         /** Size of the grid cells places are fetched in: about 3.3 km north to south. */
         internal const val POI_CELL_DEG = 0.03
+        /** Size of the grid cells cameras and hazards are fetched in: about 2.2 km north to south. */
+        private const val MARKER_CELL_DEG = 0.02
         internal val OVERPASS_MIRRORS = listOf(
             "https://overpass-api.de/api/interpreter",
             "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
