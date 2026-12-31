@@ -45,9 +45,15 @@ class VisibleLinePictureTest {
         return IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
     }
 
-    private fun biggestDifference(a: IntArray, b: IntArray): Int = a.indices.maxOf { i ->
-        listOf(0, 8, 16).maxOf { abs((a[i] shr it and 0xFF) - (b[i] shr it and 0xFF)) }
+    private fun differentPixels(a: IntArray, b: IntArray): Int = a.indices.count { i ->
+        listOf(0, 8, 16).any { abs((a[i] shr it and 0xFF) - (b[i] shr it and 0xFF)) > 3 }
     }
+
+    /**
+     * The drawing library smooths a line's edges in one of two ways, picked by how many points the
+     * line has, so a few pixels along the edges may differ. A missing piece of line is far more.
+     */
+    private val allowed = width * height / 500
 
     @Test
     fun thePictureStaysTheSame() {
@@ -76,9 +82,17 @@ class VisibleLinePictureTest {
             assertTrue("$style kept ${short.size} of ${road.size}", short.size < road.size)
             val whole = picture(camera, road, style)
             if (whole.any { it and 0xFFFFFF != 0 }) drawn++
-            val difference = biggestDifference(whole, picture(camera, short, style))
-            assertTrue("$style turned $turn at $spot differs by $difference", difference <= 3)
+            val different = differentPixels(whole, picture(camera, short, style))
+            assertTrue("$style turned $turn at $spot: $different pixels differ", different <= allowed)
         }
         assertTrue("The road was on screen", drawn == 3 * 3 * RouteLineStyle.entries.size)
+
+        // The comparison would notice a short piece gone from the middle of the screen.
+        val camera = MapCameraState(road[700].lat, road[700].lng, 16.5)
+        val broken = road.take(697) + road.drop(703)
+        val gone = differentPixels(
+            picture(camera, road, RouteLineStyle.NEON_SOLID), picture(camera, broken, RouteLineStyle.NEON_SOLID)
+        )
+        assertTrue("Only $gone pixels differ", gone > allowed)
     }
 }
