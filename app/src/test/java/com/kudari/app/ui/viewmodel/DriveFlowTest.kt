@@ -192,6 +192,24 @@ class DriveFlowTest {
         assertNull(vm.session.value.lastSavedTrip)
     }
 
+    private fun pass(seconds: Int) = repeat(seconds) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)) }
+
+    @Test fun aRouteLeftOpenInTheBackgroundIsNotRefreshed() {
+        vm.onLocationPermissionResult(true)
+        shadowOf(Looper.getMainLooper()).idle()
+        drive(30.0)
+        vm.selectDestination(north)
+        waitFor("a route") { vm.session.value.routeOptions.isNotEmpty() }
+        val asked = routes.askedForTolls.size
+        vm.onAppVisibilityChanged(false)
+        pass(200)
+        assertEquals(asked, routes.askedForTolls.size)
+        // Back on screen it is brought up to date within seconds.
+        vm.onAppVisibilityChanged(true)
+        pass(6)
+        waitFor("a refresh") { routes.askedForTolls.size > asked }
+    }
+
     @Test fun anotherAccountTakesOverTheCarScreen() {
         startDriveTo(north)
         vm.onAccountLeft()
