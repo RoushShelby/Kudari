@@ -8,7 +8,6 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.Log
-import android.view.Choreographer
 import android.view.Surface
 import androidx.car.app.CarContext
 import androidx.car.app.SurfaceCallback
@@ -74,9 +73,8 @@ class KudariCarSurfaceRenderer(
 
     // Smooth per-frame motion between ~1 Hz GPS fixes (shared logic with the phone map)
     private val motionSmoother = LiveMotionSmoother()
-    private val choreographer: Choreographer = Choreographer.getInstance()
-    private val frameCallback = Choreographer.FrameCallback { onFrame(it) }
-    private var frameLoopRunning = false
+    private val frameClock = CarFrameClock { onFrame(it) }
+    private var failedDraws = 0
     private var dirty = true
     private var destroyed = false
     private var lastRenderMs = 0L
@@ -139,13 +137,14 @@ class KudariCarSurfaceRenderer(
 
     fun destroy() {
         destroyed = true
-        stopFrameLoop()
+        frameClock.stop()
         renderScope.cancel()
         surfaceContainer = null
     }
 
     override fun onSurfaceAvailable(surfaceContainer: SurfaceContainer) {
         this.surfaceContainer = surfaceContainer
+        failedDraws = 0
         requestRender()
     }
 
@@ -169,24 +168,17 @@ class KudariCarSurfaceRenderer(
     }
 
     private fun startFrameLoop() {
-        if (frameLoopRunning || destroyed) return
-        frameLoopRunning = true
+        if (frameClock.running || destroyed) return
         idleSinceMs = 0L
-        choreographer.postFrameCallback(frameCallback)
-    }
-
-    private fun stopFrameLoop() {
-        if (!frameLoopRunning) return
-        frameLoopRunning = false
-        choreographer.removeFrameCallback(frameCallback)
+        frameClock.start()
     }
 
     /**
-     * Per-vsync tick: advance the GPS motion smoother, glide the follow camera with it, and redraw at up
+     * Per-frame tick: advance the GPS motion smoother, glide the follow camera with it, and redraw at up
      * to [TARGET_FRAME_INTERVAL_MS] while anything is moving. Stops itself after a short idle period.
      */
     private fun onFrame(frameTimeNanos: Long) {
-        if (!frameLoopRunning || destroyed) return
+        if (destroyed) return
         val nowMs = frameTimeNanos / 1_000_000L
         val moved = motionSmoother.step(nowMs)
         if (motionSmoother.hasPosition && followGps) {
@@ -208,18 +200,22 @@ class KudariCarSurfaceRenderer(
                 dirty = false
                 lastRenderMs = nowMs
                 val start = System.nanoTime()
-                renderFrame()
+                if (renderFrame()) {
+                    failedDraws = 0
+                } else if (++failedDraws < MAX_DRAW_RETRIES) {
+                    // The car can refuse a frame while it swaps its screen: try again, or the map
+                    // stays empty until something else moves.
+                    dirty = true
+                }
                 lastRenderCostMs = (System.nanoTime() - start) / 1_000_000L
             }
             idleSinceMs = 0L
         } else {
             if (idleSinceMs == 0L) idleSinceMs = nowMs
             if (nowMs - idleSinceMs > IDLE_STOP_MS) {
-                frameLoopRunning = false
-                return
+                frameClock.stop()
             }
         }
-        choreographer.postFrameCallback(frameCallback)
     }
 
     private fun monotonicMs(): Long = System.nanoTime() / 1_000_000L
@@ -247,10 +243,11 @@ class KudariCarSurfaceRenderer(
         requestRender()
     }
 
-    private fun renderFrame() {
-        val container = surfaceContainer ?: return
-        val surface: Surface = container.surface ?: return
-        if (!surface.isValid || container.width <= 0 || container.height <= 0) return
+    /** Draws and posts one frame. False when the car's surface didn't take it. */
+    private fun renderFrame(): Boolean {
+        val container = surfaceContainer ?: return false
+        val surface: Surface = container.surface ?: return false
+        if (!surface.isValid || container.width <= 0 || container.height <= 0) return false
 
         // Software canvas only: the Android Auto host's surface does not reliably accept GPU
         // (lockHardwareCanvas) frames, which left the car screen blank.
@@ -258,9 +255,10 @@ class KudariCarSurfaceRenderer(
             surface.lockCanvas(null)
         } catch (e: Throwable) {
             Log.w(TAG, "Unable to lock Android Auto surface: ${e.message}")
-            return
+            return false
         }
 
+        var posted = false
         try {
             drawCarScene(canvas, container.width.toFloat(), container.height.toFloat(), container.dpi)
         } catch (e: Throwable) {
@@ -268,10 +266,12 @@ class KudariCarSurfaceRenderer(
         } finally {
             try {
                 surface.unlockCanvasAndPost(canvas)
+                posted = true
             } catch (e: Throwable) {
                 Log.w(TAG, "Unable to post Android Auto frame: ${e.message}")
             }
         }
+        return posted
     }
 
     private fun drawCarScene(canvas: Canvas, width: Float, height: Float, dpi: Int) {
@@ -728,5 +728,6 @@ class KudariCarSurfaceRenderer(
         const val TAG = "KudariAutoSurface"
         const val TARGET_FRAME_INTERVAL_MS = 30L // ~30 fps cap for the head unit
         const val IDLE_STOP_MS = 2_000L
+        const val MAX_DRAW_RETRIES = 60
     }
 }

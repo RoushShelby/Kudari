@@ -13,6 +13,7 @@ import com.kudari.app.navigation.PaceDirection
 import com.kudari.app.navigation.PaceNote
 import com.kudari.app.navigation.PaceNoteGrade
 import com.kudari.app.navigation.PaceNoteGuidance
+import com.kudari.app.navigation.PaceNoteGrader
 
 /**
  * Turns the live pace note into Android Auto's turn-by-turn card (NavigationTemplate RoutingInfo),
@@ -122,15 +123,16 @@ object CarRoutingInfo {
         else -> R.drawable.ic_turn_straight
     }
 
+    /** Rounded like the phone's turn card ("300 ft", not "348.9 ft"): the car shows it as given. */
     internal fun distance(meters: Double, metric: Boolean): Distance {
         val m = meters.coerceAtLeast(0.0)
         return if (metric) {
             if (m >= 1000) Distance.create(m / 1000.0, Distance.UNIT_KILOMETERS)
-            else Distance.create(m, Distance.UNIT_METERS)
+            else Distance.create(PaceNoteGrader.roundMeters(m).toDouble(), Distance.UNIT_METERS)
         } else {
-            val miles = m / 1609.344
-            if (miles >= 0.1) Distance.create(miles, Distance.UNIT_MILES)
-            else Distance.create(m * 3.28084, Distance.UNIT_FEET)
+            val feet = m * 3.28084
+            if (feet >= 1000) Distance.create(m / 1609.344, Distance.UNIT_MILES)
+            else Distance.create(PaceNoteGrader.roundFeet(feet).toDouble(), Distance.UNIT_FEET)
         }
     }
 }

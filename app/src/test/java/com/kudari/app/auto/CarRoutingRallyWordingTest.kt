@@ -2,6 +2,7 @@ package com.kudari.app.auto
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.car.app.model.Distance
 import com.kudari.app.navigation.PaceDirection
 import com.kudari.app.navigation.PaceNote
 import com.kudari.app.navigation.PaceNoteGrade
@@ -93,5 +94,19 @@ class CarRoutingRallyWordingTest {
 
         assertEquals("Take exit 261 on the right toward Georgetown", CarRoutingInfo.rallyCue(exit))
         assertEquals("Arrive at your destination", CarRoutingInfo.rallyCue(finish))
+    }
+
+    @Test
+    fun turnDistanceIsRoundedLikeThePhone() {
+        val feet = CarRoutingInfo.distance(348.9 / 3.28084, metric = false)
+        assertEquals(Distance.UNIT_FEET, feet.displayUnit)
+        assertEquals(300.0, feet.displayDistance, 0.0)
+
+        val far = CarRoutingInfo.distance(800.0, metric = false)
+        assertEquals(Distance.UNIT_MILES, far.displayUnit)
+
+        val meters = CarRoutingInfo.distance(106.3, metric = true)
+        assertEquals(Distance.UNIT_METERS, meters.displayUnit)
+        assertEquals(100.0, meters.displayDistance, 0.0)
     }
 }
