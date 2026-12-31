@@ -107,8 +107,13 @@ object DriveAutoBridge {
         activeCommandHandler.get()?.onCarSessionStarted()
     }
 
-    fun carSessionEnded() {
-        carSessions.updateAndGet { (it - 1).coerceAtLeast(0) }
+    /**
+     * The car was unplugged. When the phone app isn't [appShowing], its GPS was only on for the car
+     * screen, and nothing else would turn it off. A drive still being recorded keeps it.
+     */
+    fun carSessionEnded(appShowing: Boolean = true) {
+        val left = carSessions.updateAndGet { (it - 1).coerceAtLeast(0) }
+        if (left == 0 && !appShowing) pauseSensorsAfterDrive()
     }
 
     fun isCarSessionActive(): Boolean = carSessions.get() > 0
