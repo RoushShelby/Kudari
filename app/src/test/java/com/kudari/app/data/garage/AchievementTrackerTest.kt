@@ -106,6 +106,8 @@ class AchievementTrackerTest {
         // The right car earns it with a later drive, and keeps it when that drive is deleted.
         save("c", 3_000_000_000L, miles = 800.0, car = "blue")
         until(3_000_000_000L)
+        // Saved just before the progress is, so wait for both. Otherwise the next two changes are checked as one.
+        withTimeout(20_000) { tracker.progress.first { it.getValue(devil).amount >= 1_000.0 } }
         db.localTripDao().deleteTripById("c")
         withTimeout(20_000) { tracker.progress.first { it.getValue(devil).amount < 1_000.0 } }
         assertTrue(devil in garage.store.achievements)
