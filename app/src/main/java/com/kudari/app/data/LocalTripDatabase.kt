@@ -98,6 +98,12 @@ interface LocalTripDao {
 
     @Query("DELETE FROM local_trips WHERE id = :tripId")
     suspend fun deleteTripById(tripId: String)
+
+    @Query("SELECT id, updatedAtMs FROM local_trips ORDER BY createdAtMs DESC")
+    suspend fun getTripVersions(): List<TripVersion>
+
+    @Query("SELECT * FROM local_trips WHERE id = :tripId")
+    suspend fun getTrip(tripId: String): LocalTripEntity?
 }
 
 @Database(

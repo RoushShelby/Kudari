@@ -41,8 +41,8 @@ import java.util.UUID
 
 /**
  * Trips and preferences always live on-device in Room / SharedPreferences. When the driver is
- * signed in with Google and has picked a Google Drive folder, a JSON snapshot of everything is
- * mirrored to that folder ("kudari_backup.json").
+ * signed in with Google and has picked a Google Drive folder, everything is mirrored to that
+ * folder: one file per drive, and [BackupIndex] with the rest.
  *
  * The (userId, cloudBackupEnabled) parameters are kept so existing callers did not need to change;
  * "cloud" now means the driver's own Google Drive.
@@ -234,20 +234,28 @@ class TripRepository(
                 ?: throw IllegalStateException("Pick a Google Drive folder for backups first.")
             val restored = syncMutex.withLock {
                 val token = drive.requireAccessToken()
-                val fileId = drive.findFileId(token, folderId, DriveBackupClient.BACKUP_FILE_NAME)
-                var outcome = RestoreOutcome(restored = 0, unreadable = 0)
-                if (fileId != null) {
-                    val snapshot = JSONObject(drive.downloadText(token, fileId))
-                    outcome = mergeSnapshot(snapshot, applyRemotePreferences)
-                    garage.restore(snapshot.optJSONObject("garage")) { carId ->
-                        downloadCarPicture(token, folderId, carId)
-                    }
+                val files = drive.listFiles(token, folderId)
+                val index = files.idOf(BackupIndex.FILE_NAME)?.let { BackupIndex.parse(drive.downloadText(token, it)) }
+                // Kudari 1.5.0 and older keep everything in this one file.
+                val oldBackup = files.idOf(DriveBackupClient.BACKUP_FILE_NAME)?.let { JSONObject(drive.downloadText(token, it)) }
+                val snapshots = listOfNotNull(
+                    index?.rest,
+                    // Next to an index it only counts when an older app wrote it later.
+                    oldBackup?.takeIf { index == null || it.optLong("exportedAtMs") > index.startedAtMs }
+                )
+                val outcome = mergeDrives(token, files, index, snapshots)
+                if (applyRemotePreferences) snapshots.firstOrNull()?.let(::applySettings)
+                snapshots.forEachIndexed { i, snapshot ->
+                    val cars = snapshot.optJSONObject("garage")
+                    // The first one decides how the Garage looks; the other only adds its cars.
+                    if (i > 0) cars?.remove("looks")
+                    garage.restore(cars) { carId -> downloadCarPicture(token, folderId, carId) }
                 }
                 localPrefsStore.setDriveRestored(folderId)
-                // Everything in the new folder must be re-uploaded. Drives this version could not
-                // read are kept and written back as they were, so the upload never deletes them.
+                // Nothing counts as backed up here until this phone's own index is there. Drives this
+                // version could not read stay in it as they were, so the upload never deletes them.
                 localTripDao.markAllTripsUnsynced()
-                uploadSnapshotLocked(token, folderId, fileId)
+                uploadChangesLocked(token, folderId)
                 outcome
             }
             Result.success(restored)
@@ -262,9 +270,9 @@ class TripRepository(
     }
 
     /**
-     * Uploads the full snapshot to the picked folder now. When bringing back what that folder holds
-     * was cut off (no signal, the app closed), that is finished first: this phone's snapshot would
-     * otherwise replace the only copy of those drives and cars.
+     * Uploads what changed to the picked folder now. When bringing back what that folder holds
+     * was cut off (no signal, the app closed), that is finished first: this phone's index would
+     * otherwise leave out those drives and cars.
      */
     suspend fun syncToDrive() {
         val settings = localPrefsStore.backupSettings.value
@@ -276,7 +284,7 @@ class TripRepository(
         try {
             syncMutex.withLock {
                 val token = drive.requireAccessToken()
-                uploadSnapshotLocked(token, folderId, null)
+                uploadChangesLocked(token, folderId)
             }
         } catch (e: OutOfMemoryError) {
             throw tooBig(e)
@@ -320,23 +328,70 @@ class TripRepository(
         }
     }
 
-    private suspend fun uploadSnapshotLocked(token: String, folderId: String, knownFileId: String?) {
-        val snapshotAtMs = System.currentTimeMillis()
-        val trips = localTripDao.getAllTrips()
-        val json = buildSnapshot(
-            trips,
-            localPrefsStore.localDriverPreferences.value,
-            snapshotAtMs,
-            preservedTrips = unreadableTrips.load(),
-            garage = garage.backupJson(),
-            theme = theme.backupJson()
+    /**
+     * Uploads the drives that aren't in the folder yet, then the index that names them all, and only
+     * then clears away what the index before needed. See [BackupIndex] for why in that order.
+     */
+    private suspend fun uploadChangesLocked(token: String, folderId: String) {
+        val startMs = System.currentTimeMillis()
+        val files = drive.listFiles(token, folderId)
+        val indexId = files.idOf(BackupIndex.FILE_NAME)
+        // Read first: an index this version doesn't understand must not be replaced.
+        val before = indexId?.let { BackupIndex.parse(drive.downloadText(token, it)) }
+        val uploaded = files.mapTo(HashSet()) { it.name }
+
+        val drives = ArrayList<BackupIndex.Entry>()
+        for (version in localTripDao.getTripVersions()) {
+            var name = BackupIndex.fileName(version)
+            if (name !in uploaded) {
+                // Read one at a time. It may have changed or been deleted since the list was made.
+                val trip = localTripDao.getTrip(version.id) ?: continue
+                name = BackupIndex.fileName(TripVersion(trip.id, trip.updatedAtMs))
+                if (name !in uploaded) drive.createJson(token, folderId, name, tripToJson(trip).toString())
+            }
+            drives += BackupIndex.Entry(version.id, name)
+        }
+        val ids = drives.map { it.id }
+        val onPhone = ids.toHashSet()
+        val (keptFiles, keptTrips) = unreadableTrips.load().partition { BackupIndex.keptFile(it) != null }
+        drives += keptFiles.mapNotNull(BackupIndex::keptFile).filter { it.id !in onPhone }
+
+        val index = BackupIndex(
+            startedAtMs = before?.startedAtMs ?: startMs,
+            drives = drives,
+            rest = buildSnapshot(
+                trips = emptyList(),
+                prefs = localPrefsStore.localDriverPreferences.value,
+                exportedAtMs = startMs,
+                preservedTrips = keptTrips.filter { it.optString("id") !in onPhone },
+                garage = garage.backupJson(),
+                theme = theme.backupJson()
+            )
         )
         backUpCarPictures(token, folderId)
-        drive.uploadJson(token, folderId, DriveBackupClient.BACKUP_FILE_NAME, json.toString(), knownFileId)
+        drive.uploadJson(token, folderId, BackupIndex.FILE_NAME, index.toJson().toString(), indexId)
         // Older Android takes at most 999 values in one query.
-        trips.map { it.id }.chunked(500).forEach { localTripDao.markTripsSynced(it, snapshotAtMs) }
-        localPrefsStore.setLastDriveBackupAt(snapshotAtMs)
+        ids.chunked(500).forEach { localTripDao.markTripsSynced(it, startMs) }
+        localPrefsStore.setLastDriveBackupAt(startMs)
+        clearOldDriveFiles(token, files, needed = drives.mapTo(HashSet()) { it.file })
     }
+
+    /** Deleted drives and older versions go to the trash. What fails is tried again next time. */
+    private suspend fun clearOldDriveFiles(token: String, files: List<DriveFile>, needed: Set<String>) {
+        for (file in files) {
+            if (!BackupIndex.isDriveFile(file.name) || file.name in needed) continue
+            try {
+                drive.trashFile(token, file.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Couldn't clear an old backup file: ${e.message}")
+                return
+            }
+        }
+    }
+
+    private fun List<DriveFile>.idOf(name: String): String? = firstOrNull { it.name == name }?.id
 
     /** Sends each own car and background picture once. A failure here never holds up the drives. */
     private suspend fun backUpCarPictures(token: String, folderId: String) {
@@ -373,34 +428,61 @@ class TripRepository(
         if (isCloudSessionReady(GoogleAccountStore.current(appContext)?.id, settings.cloudBackupEnabled)) scheduleDriveSync()
     }
 
-    private suspend fun mergeSnapshot(snapshot: JSONObject, applyRemotePreferences: Boolean): RestoreOutcome {
+    /**
+     * Brings back the drives this phone doesn't have. Each is saved as soon as it is here, so a
+     * restore that is cut off goes on from there.
+     */
+    private suspend fun mergeDrives(
+        token: String,
+        files: List<DriveFile>,
+        index: BackupIndex?,
+        snapshots: List<JSONObject>
+    ): RestoreOutcome {
         val existing = localTripDao.getAllTripIds().toHashSet()
-        val split = splitSnapshotTrips(snapshot)
+        val unreadable = ArrayList<JSONObject>()
         var restored = 0
-        for (entity in split.readable) {
-            if (entity.id in existing) continue
-            localTripDao.upsertTrip(entity)
+        for (entry in index?.drives.orEmpty()) {
+            if (entry.id in existing) continue
+            val text = files.idOf(entry.file)?.let { drive.downloadText(token, it) }
+            val trip = text?.let { runCatching { tripFromJson(JSONObject(it)) }.getOrNull() }?.takeIf { it.id == entry.id }
+            if (trip == null) {
+                unreadable += BackupIndex.keepFile(entry)
+                continue
+            }
+            localTripDao.upsertTrip(trip)
+            existing += trip.id
             restored += 1
         }
-        unreadableTrips.save(split.unreadable)
-        if (applyRemotePreferences) {
-            theme.restore(snapshot.optJSONObject("theme"))
-            snapshot.optJSONObject("preferences")?.let { p ->
-                val current = localPrefsStore.localDriverPreferences.value
-                localPrefsStore.saveDriverPreferences(
-                    current.copy(
-                        mapStyle = p.optString("mapStyle", current.mapStyle),
-                        lineStyle = p.optString("lineStyle", current.lineStyle),
-                        lineColorKey = p.optString("lineColorKey", current.lineColorKey),
-                        lineWidthDp = p.optDouble("lineWidthDp", current.lineWidthDp),
-                        useMetricUnits = p.optBoolean("useMetricUnits", current.useMetricUnits),
-                        defaultSpeedLimitMph = p.optLong("defaultSpeedLimitMph", current.defaultSpeedLimitMph),
-                        vibrationAlertEnabled = p.optBoolean("vibrationAlertEnabled", current.vibrationAlertEnabled)
-                    )
-                )
+        for (snapshot in snapshots) {
+            val split = splitSnapshotTrips(snapshot)
+            for (trip in split.readable) {
+                if (!existing.add(trip.id)) continue
+                localTripDao.upsertTrip(trip)
+                restored += 1
             }
+            unreadable += split.unreadable
         }
-        return RestoreOutcome(restored = restored, unreadable = split.unreadable.size)
+        // Both files can hold the same one.
+        val kept = unreadable.distinctBy { it.toString() }
+        unreadableTrips.save(kept)
+        return RestoreOutcome(restored = restored, unreadable = kept.size)
+    }
+
+    private fun applySettings(snapshot: JSONObject) {
+        theme.restore(snapshot.optJSONObject("theme"))
+        val p = snapshot.optJSONObject("preferences") ?: return
+        val current = localPrefsStore.localDriverPreferences.value
+        localPrefsStore.saveDriverPreferences(
+            current.copy(
+                mapStyle = p.optString("mapStyle", current.mapStyle),
+                lineStyle = p.optString("lineStyle", current.lineStyle),
+                lineColorKey = p.optString("lineColorKey", current.lineColorKey),
+                lineWidthDp = p.optDouble("lineWidthDp", current.lineWidthDp),
+                useMetricUnits = p.optBoolean("useMetricUnits", current.useMetricUnits),
+                defaultSpeedLimitMph = p.optLong("defaultSpeedLimitMph", current.defaultSpeedLimitMph),
+                vibrationAlertEnabled = p.optBoolean("vibrationAlertEnabled", current.vibrationAlertEnabled)
+            )
+        )
     }
 
     // --- Road reports (kept on this device now that the shared Firebase backend is gone) ---
@@ -546,6 +628,11 @@ class TripRepository(
             .put("createdAtMs", createdAtMs)
             .put("updatedAtMs", updatedAtMs)
             .put("vehicleId", vehicleId)
+
+        /** One drive as it is kept in the backup. */
+        fun tripToJson(trip: LocalTripEntity): JSONObject = trip.toSnapshotJson()
+
+        fun tripFromJson(json: JSONObject): LocalTripEntity = json.toLocalTripEntity()
 
         fun JSONObject.toLocalTripEntity(): LocalTripEntity {
             val id = getString("id")
