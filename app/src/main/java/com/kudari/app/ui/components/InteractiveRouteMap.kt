@@ -1529,10 +1529,18 @@ private fun LiveMapOverlayCanvas(
         }
 
         if (part == OverlayPart.LINES) {
+            // The ground on screen, so the parts of long lines that are far off it cost nothing.
+            val edge = 24.dp.toPx()
+            val shown = GroundBox.around(
+                listOf(-edge to -edge, w + edge to -edge, -edge to h + edge, w + edge to h + edge).map { (x, y) ->
+                    bridge.fromScreen(x, y)?.takeIf { inFront(it.first, it.second) }
+                }
+            )
+
             // 1. Real-Time Traffic Route Alternatives & Recommended Route
             routeOptions.forEachIndexed { idx, route ->
                 if (route.points.size >= 2 && idx != selectedRouteIndex) {
-                    fillPath(reusableAltPath, projectRuns(route.points))
+                    fillPath(reusableAltPath, projectRuns(VisibleLine.withoutEnd(route.points, shown)))
                     drawPath(
                         path = reusableAltPath,
                         color = Color(0xFF71717A).copy(alpha = 0.45f),
@@ -1553,7 +1561,7 @@ private fun LiveMapOverlayCanvas(
                     CongestionLevel.MODERATE -> SolarAmber
                     CongestionLevel.HEAVY -> SignalCrimson
                 }
-                fillPath(reusableRoutePath, projectRuns(activeRoute.points))
+                fillPath(reusableRoutePath, projectRuns(VisibleLine.of(activeRoute.points, shown)))
                 drawPath(
                     path = reusableRoutePath,
                     color = Color(0xFF0B0E14).copy(alpha = 0.75f),
@@ -1578,7 +1586,9 @@ private fun LiveMapOverlayCanvas(
                 } else {
                     trackedPath
                 }
-                projectRuns(trail).forEach { run ->
+                val dashed = lineStyle == RouteLineStyle.DASHED_TACTICAL || lineStyle == RouteLineStyle.DOTTED_PULSE
+                val seen = if (dashed) VisibleLine.withoutEnd(trail, shown) else VisibleLine.of(trail, shown)
+                projectRuns(seen).forEach { run ->
                     drawInterchangeableRouteLine(
                         points = run,
                         lineStyle = lineStyle,
