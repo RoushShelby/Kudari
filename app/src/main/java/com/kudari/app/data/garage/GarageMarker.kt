@@ -29,7 +29,7 @@ import kotlin.math.roundToInt
 
 /**
  * The car the map draws at the driver's position: the Garage car being driven as a toy car or a
- * badge, or null for the classic dot. Loaded once and again when the Garage changes, so drawing
+ * badge, or null for the rally arrow. Loaded once and again when the Garage changes, so drawing
  * the map never touches the disk.
  */
 object GarageMarker {
@@ -72,7 +72,7 @@ object GarageMarker {
     private suspend fun load(context: Context, dao: GarageCarDao): MapCar? {
         val garage = GarageRepository(context, dao)
         val mode = garage.store.markerMode
-        if (mode == MapMarkerMode.DOT) return null
+        if (mode == MapMarkerMode.ARROW) return null
         val car = garage.store.activeCarId?.takeIf(GarageBackup::isCarId)?.let { dao.getCar(it) } ?: return null
         return if (mode == MapMarkerMode.BADGE) badge(garage, car) else toy(context, garage, car)
     }

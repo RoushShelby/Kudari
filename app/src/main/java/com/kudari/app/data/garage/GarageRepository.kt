@@ -407,7 +407,7 @@ class GarageRepository(
         if (isFirstCar) dao.adoptDrives(id, beforeMs = now, nowMs = now)
         if (GarageStore.NEW_CAR_BECOMES_MARKER) {
             store.activeCarId = id
-            if (store.markerMode == MapMarkerMode.DOT) store.markerMode = MapMarkerMode.TOY
+            if (store.markerMode == MapMarkerMode.ARROW) store.markerMode = MapMarkerMode.TOY
         }
         GarageMarker.reload(appContext, dao)
         return AddResult.Added(car)

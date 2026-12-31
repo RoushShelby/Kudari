@@ -27,11 +27,11 @@ import com.kudari.app.navigation.RouteControl
 import com.kudari.app.navigation.RouteControls
 import com.kudari.app.ui.components.MapLibreCameraBridge
 import com.kudari.app.ui.components.RenderedPoiTarget
-import com.kudari.app.ui.components.drawClassicDot
 import com.kudari.app.ui.components.drawMapAlertBadge
 import com.kudari.app.ui.components.drawMapAlertCount
 import com.kudari.app.ui.components.drawMapCar
 import com.kudari.app.ui.components.drawPoiOverlayPass
+import com.kudari.app.ui.components.drawRallyArrow
 import com.kudari.app.ui.components.drawRouteControl
 import com.kudari.app.ui.components.icon
 import com.kudari.app.ui.components.mapCarScale
@@ -140,7 +140,8 @@ internal class CarMapOverlay {
     }
 
     /**
-     * One frame. [marker] is the car picked in the Garage, or null for the classic dot. [taken] is where the speed, limit and trip cards sit; place names stay off them.
+     * One frame. [marker] is the car picked in the Garage, or null for the rally arrow. [taken] is
+     * where the speed, limit and trip cards sit; place names stay off them.
      */
     fun draw(
         canvas: Canvas,
@@ -184,7 +185,7 @@ internal class CarMapOverlay {
             if (marker != null) {
                 drawMapCar(marker, carAt, heading, projection.tiltDeg, projection.zoom, path)
             } else {
-                drawClassicDot(carAt, heading, pulse, path)
+                drawRallyArrow(carAt, heading, projection.tiltDeg, projection.zoom, pulse)
             }
         }
     }

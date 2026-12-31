@@ -13,16 +13,17 @@ import org.json.JSONObject
 
 /** What the map draws at the driver's position. */
 enum class MapMarkerMode {
-    /** A small 3D car in the color of the Garage car being driven, or the dot when there is none. */
+    /** A small 3D car in the color of the Garage car being driven, or the arrow when there is none. */
     TOY,
-    /** The Garage car's own picture in a round badge, or the dot when there is none. */
+    /** The Garage car's own picture in a round badge, or the arrow when there is none. */
     BADGE,
-    /** Kudari's classic cyan dot. */
-    DOT;
+    /** A rally paper plane arrow, without a car. */
+    ARROW;
 
     companion object {
-        /** 1.5.0 saved "CAR" for its only car marker; that is the toy car now. */
-        fun fromKey(key: String?): MapMarkerMode = entries.firstOrNull { it.name == key } ?: TOY
+        /** 1.5.0 saved "CAR" for its only car marker and "DOT" for the dot the arrow replaced. */
+        fun fromKey(key: String?): MapMarkerMode =
+            if (key == "DOT") ARROW else entries.firstOrNull { it.name == key } ?: TOY
     }
 }
 
@@ -218,7 +219,7 @@ class GarageStore(context: Context) {
 
         /**
          * A newly added car becomes the car being driven, and the map marker switches to it, so
-         * it shows up on the map straight away. The classic dot stays one tap away.
+         * it shows up on the map straight away. The rally arrow stays one tap away.
          */
         const val NEW_CAR_BECOMES_MARKER = true
     }

@@ -16,7 +16,8 @@ class GarageHelpersTest {
         assertEquals(MapMarkerMode.TOY, MapMarkerMode.fromKey(null))
         assertEquals("the only car marker in 1.5.0", MapMarkerMode.TOY, MapMarkerMode.fromKey("CAR"))
         assertEquals(MapMarkerMode.BADGE, MapMarkerMode.fromKey("BADGE"))
-        assertEquals(MapMarkerMode.DOT, MapMarkerMode.fromKey("DOT"))
+        assertEquals("the dot became the arrow", MapMarkerMode.ARROW, MapMarkerMode.fromKey("DOT"))
+        assertEquals(MapMarkerMode.ARROW, MapMarkerMode.fromKey("ARROW"))
     }
 }
 
