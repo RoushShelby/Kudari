@@ -118,7 +118,7 @@ class AchievementTrackerTest {
     }
 
     /** Only in the combined branch: the which-car question and the achievements together. */
-    @Test fun answeringWhichCarMovesTheAchievementToo() = runBlocking {
+    @Test fun answeringWhichCarMovesTheAchievementToo() = runBlocking<Unit> {
         val devil = GarageAchievement.DEVILS_MACHINE
         suspend fun until(atMs: Long?) = stored { it[devil] == atMs }
         save("a", 1_000_000_000L, miles = 900.0, car = "red")
