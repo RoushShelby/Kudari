@@ -1,6 +1,7 @@
 package com.kudari.app.data.garage
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,7 +16,14 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The driver's car on the map. A photo is never mirrored: its sign writing would read backward. */
-class MarkerPicture(val image: ImageBitmap, val isPhoto: Boolean)
+class MarkerPicture(
+    val image: ImageBitmap,
+    val isPhoto: Boolean,
+    /** Where a cut-out car stands in [image], or null for a photo. */
+    val footing: MarkerFooting? = null,
+    /** The shadow a cut-out car throws, from [MarkerBlend.castShadow]. */
+    val shadow: ImageBitmap? = null
+)
 
 /**
  * The picture the map draws at the driver's position: the Garage car being driven, or null for
@@ -51,7 +59,24 @@ object GarageMarker {
 
     private fun read(file: File, isPhoto: Boolean): MarkerPicture? {
         if (!file.isFile) return null
-        return runCatching { BitmapFactory.decodeFile(file.path)?.let { MarkerPicture(it.asImageBitmap(), isPhoto) } }.getOrNull()
+        return runCatching {
+            BitmapFactory.decodeFile(file.path)?.let { if (isPhoto) MarkerPicture(it.asImageBitmap(), true) else cutOut(it) }
+        }.getOrNull()
+    }
+
+    /** Shaded here and not in the saved file, so cars already in the Garage get it too. */
+    private fun cutOut(saved: Bitmap): MarkerPicture {
+        val w = saved.width
+        val h = saved.height
+        val pixels = IntArray(w * h)
+        saved.getPixels(pixels, 0, w, 0, 0, w, h)
+        val footing = MarkerBlend.footing(pixels, w, h) ?: return MarkerPicture(saved.asImageBitmap(), isPhoto = false)
+        MarkerBlend.shadeTowardGround(pixels, w, h)
+        val shaded = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        saved.recycle()
+        val shadowPx = MarkerBlend.SHADOW_PX
+        val shadow = Bitmap.createBitmap(MarkerBlend.castShadow(pixels, w, h), shadowPx, shadowPx, Bitmap.Config.ARGB_8888)
+        return MarkerPicture(shaded.asImageBitmap(), isPhoto = false, footing = footing, shadow = shadow.asImageBitmap())
     }
 }
 
