@@ -72,14 +72,10 @@ fun RallyStagesSheet(
     var replaying by remember { mutableStateOf<SavedStage?>(null) }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            val xml = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
-            }.getOrNull()
-            if (xml.isNullOrBlank()) {
-                viewModel.showMessage("Couldn't read that file.")
-            } else {
-                val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Imported stage"
-                viewModel.importStageGpx(xml, name)
+            val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Imported stage"
+            val files = context.applicationContext.contentResolver
+            viewModel.importStageGpx(name) {
+                files.openInputStream(uri)?.use { it.readBytes().decodeToString() }
             }
         }
     }
