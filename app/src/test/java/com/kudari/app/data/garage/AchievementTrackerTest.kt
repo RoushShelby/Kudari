@@ -110,4 +110,20 @@ class AchievementTrackerTest {
         delay(1_500)
         assertTrue(devil in garage.store.achievements)
     }
+
+    /** Only in the combined branch: the which-car question and the achievements together. */
+    @Test fun answeringWhichCarMovesTheAchievementToo() = runBlocking {
+        val devil = GarageAchievement.DEVILS_MACHINE
+        suspend fun until(atMs: Long?) = withTimeout(20_000) { garage.store.observeAchievements().first { it[devil] == atMs } }
+        save("a", 1_000_000_000L, miles = 900.0, car = "red")
+        save("b", 2_000_000_000L, miles = 200.0, car = "red")
+        tracker.start(CoroutineScope(Dispatchers.Default + job))
+        until(2_000_000_000L)
+
+        garage.setDriveCar("b", "blue")
+        until(null)
+        // Changing the answer back earns it again, dated by the drive.
+        garage.setDriveCar("b", "red")
+        until(2_000_000_000L)
+    }
 }
