@@ -22,6 +22,8 @@ import java.io.File
 /** Something that can read a direction out loud. The view model only sees this. */
 interface VoiceAnnouncer {
     fun speak(text: String, rally: Boolean)
+    /** A warning, such as a crash ahead: it waits for a direction being read instead of cutting it off. */
+    fun speakAlert(text: String, rally: Boolean) = speak(text, rally)
     fun stop()
     fun shutdown()
 }
@@ -155,12 +157,12 @@ class VoiceDirectionsSpeaker(
             override fun onStart(utteranceId: String?) = Unit
             override fun onDone(utteranceId: String?) {
                 val id = utteranceId ?: return
-                mainHandler.post { if (id.startsWith(DIRECT_PREFIX)) directFinished() else playClip(id) }
+                mainHandler.post { if (id.startsWith(DIRECT_PREFIX)) directFinished(id) else playClip(id) }
             }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
                 val id = utteranceId ?: return
-                mainHandler.post { if (id.startsWith(DIRECT_PREFIX)) directFinished() else clipFailed(id) }
+                mainHandler.post { if (id.startsWith(DIRECT_PREFIX)) directFinished(id) else clipFailed(id) }
             }
             override fun onStop(utteranceId: String?, interrupted: Boolean) = Unit
         })
@@ -168,7 +170,7 @@ class VoiceDirectionsSpeaker(
         ready = true
         pending?.let { (text, rally) ->
             pending = null
-            speak(text, rally)
+            read(text, rally)
         }
     }
 
@@ -185,8 +187,28 @@ class VoiceDirectionsSpeaker(
             if (value) stop()
         }
 
-    override fun speak(text: String, rally: Boolean) {
+    private val queue = VoiceQueue()
+    private val unstickRunnable = Runnable { queue.unstick(SystemClock.elapsedRealtime())?.let { read(it.text, it.rally) } }
+
+    override fun speak(text: String, rally: Boolean) = offer(text, rally, alert = false)
+
+    override fun speakAlert(text: String, rally: Boolean) = offer(text, rally, alert = true)
+
+    private fun offer(text: String, rally: Boolean, alert: Boolean) {
         if (suppressed) return
+        val now = SystemClock.elapsedRealtime()
+        queue.offer(VoicePhrase(text, rally, alert, now), now)?.let { read(it.text, it.rally) }
+        // In case the phone never reports the end of the phrase being waited for.
+        mainHandler.removeCallbacks(unstickRunnable)
+        if (queue.hasWaiting) mainHandler.postDelayed(unstickRunnable, VoiceQueue.LONGEST_PHRASE_MS)
+    }
+
+    private fun phraseFinished() {
+        mainHandler.removeCallbacks(unstickRunnable)
+        queue.finished(SystemClock.elapsedRealtime())?.let { read(it.text, it.rally) }
+    }
+
+    private fun read(text: String, rally: Boolean) {
         val engine = engine() ?: return
         if (!ready) {
             pending = text to rally
@@ -255,7 +277,7 @@ class VoiceDirectionsSpeaker(
             }, leadInMs)
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't play voice clip, speaking directly", e)
-            finishClip(mp, file)
+            finishClip(mp, file, phraseOver = false)
             val text = latestText
             val engine = tts
             if (text != null && engine != null) speakDirect(engine, text, id)
@@ -270,14 +292,16 @@ class VoiceDirectionsSpeaker(
         speakDirect(engine, text, id)
     }
 
-    private fun finishClip(mp: MediaPlayer, file: File) {
-        if (player === mp) releaseEnhancer()
+    private fun finishClip(mp: MediaPlayer, file: File, phraseOver: Boolean = true) {
+        val wasPlaying = player === mp
+        if (wasPlaying) releaseEnhancer()
         runCatching { mp.release() }
-        if (player === mp) {
+        if (wasPlaying) {
             player = null
             releaseFocusSoon()
         }
         file.delete()
+        if (wasPlaying && phraseOver) phraseFinished()
     }
 
     // Focus is let go a moment after the clip ends: the car plays the navigation channel a little
@@ -332,8 +356,9 @@ class VoiceDirectionsSpeaker(
         appliedVoiceName = null
     }
 
-    private fun directFinished() {
+    private fun directFinished(id: String) {
         if (player == null) releaseFocusSoon()
+        if (id == DIRECT_PREFIX + latestId) phraseFinished()
     }
 
     private fun requestFocus(): Int {
@@ -385,6 +410,8 @@ class VoiceDirectionsSpeaker(
     }
 
     override fun stop() {
+        queue.clear()
+        mainHandler.removeCallbacks(unstickRunnable)
         pending = null
         latestId = null
         latestText = null
