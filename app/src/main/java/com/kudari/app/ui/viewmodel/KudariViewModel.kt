@@ -327,6 +327,10 @@ class KudariViewModel(
     private var limitDropGraceUntilMs = 0L
 
     // Rolling window accumulators for every-minute update summaries
+    /** Every point for the first 2 hours of moving, then evenly fewer: the start is never cut off. */
+    private val pathHistory = com.kudari.app.tracking.EvenHistory<GeoPointData>(maxCount = 7_200)
+    /** One a second for the first 4 hours. */
+    private val sampleHistory = com.kudari.app.tracking.EvenHistory<SpeedSample>(maxCount = 14_400)
     private var minuteCounter = 0
     private var minuteWindowStartDistance = 0.0
     private var minuteWindowSpeedSum = 0.0
@@ -1129,6 +1133,13 @@ class KudariViewModel(
             if (delta != _session.value.ghostDeltaMs) _session.update { it.copy(ghostDeltaMs = delta) }
         }
 
+        val pathSoFar = _session.value.trackedPath
+        val longerPath = if (_session.value.recordingState == RecordingState.RECORDING && (pathSoFar.isEmpty() || deltaMeters >= 2.0)) {
+            pathHistory.add(pathSoFar, enrichedPoint)
+        } else {
+            null
+        }
+
         _session.update { state ->
             val limit = state.activeSpeedLimitMph.toDouble()
             val noLimitHere = state.speedLimitOffRoad && state.manualSpeedLimitOverride == null
@@ -1161,9 +1172,7 @@ class KudariViewModel(
 
             if (state.recordingState == RecordingState.RECORDING) {
                 newDistance += deltaMeters
-                if (newPath.isEmpty() || deltaMeters >= 2.0) {
-                    newPath = (newPath + enrichedPoint).takeLast(7_200) // about 2 hours of moving; 1,200 cut off the start of drives past ~20 min
-                }
+                newPath = longerPath ?: newPath
                 speedSum += computedSpeedMph
                 speedCount += 1L
                 minuteWindowSpeedSum += computedSpeedMph
@@ -1514,12 +1523,12 @@ class KudariViewModel(
                         longitudinalG = state.currentLongitudinalG,
                         limitKnown = state.hasKnownSpeedLimit()
                     )
+                    val samples = sampleHistory.add(state.speedSamples, sample)
                     _session.update {
                         it.copy(
                             elapsedSeconds = nextElapsed,
                             speedingDurationSeconds = nextSpeedingSecs,
-                            // Up to 4 hours at one a second; saving thins long drives evenly.
-                            speedSamples = (it.speedSamples + sample).takeLast(14_400)
+                            speedSamples = samples
                         )
                     }
                     if (nextElapsed % CHECKPOINT_EVERY_SECONDS == 0L) checkpointDrive()
