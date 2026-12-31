@@ -1,0 +1,56 @@
+name: Test convoy relay
+
+# Tests the relay in relay/ and the app's convoy code against each other. It puts nothing online.
+on:
+  pull_request:
+    paths:
+      - 'relay/**'
+      - 'app/src/*/java/com/kudari/app/data/convoy/**'
+      - '.github/workflows/test-relay.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      # The same cache as build-apk.yml, which is the one that saves it.
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            /home/runner/.gradle/caches
+            /home/runner/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle/libs.versions.toml') }}
+          restore-keys: gradle-
+
+      - name: Test the relay
+        working-directory: relay
+        run: |
+          npm ci
+          npm test
+
+      - name: Drive simulated cars through it
+        env:
+          KUDARI_RELAY: http://127.0.0.1:8787
+        run: |
+          (cd relay && exec node test/local.js) &
+          relay=$!
+          timeout 60 sh -c "until curl -s -o /dev/null $KUDARI_RELAY; do sleep 1; done"
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --tests '*ConvoyRealRelayTest' --tests '*ConvoySessionTest'
+          kill $relay
