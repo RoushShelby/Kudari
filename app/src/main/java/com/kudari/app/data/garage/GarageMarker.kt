@@ -3,108 +3,146 @@ package com.kudari.app.data.garage
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import com.kudari.app.data.KudariDatabase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
-
-/** The driver's car on the map. A photo is never mirrored: its sign writing would read backward. */
-class MarkerPicture(
-    val image: ImageBitmap,
-    val isPhoto: Boolean,
-    /** Where a cut-out car stands in [image], or null for a photo. */
-    val footing: MarkerFooting? = null,
-    /** The shadow a cut-out car throws, from [MarkerBlend.castShadow]. */
-    val shadow: ImageBitmap? = null
-)
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
- * The picture the map draws at the driver's position: the Garage car being driven, or null for
- * the classic dot. Loaded once from `files/garage/<id>/marker.png` and reloaded when the Garage
- * changes, so drawing the map never touches the disk.
+ * The car the map draws at the driver's position: the Garage car being driven as a toy car or a
+ * badge, or null for the classic dot. Loaded once and again when the Garage changes, so drawing
+ * the map never touches the disk.
  */
 object GarageMarker {
-    private val current = mutableStateOf<MarkerPicture?>(null)
+    private const val TAG = "GarageMarker"
+    private const val BADGE_PX = 192
+
+    private val current = mutableStateOf<MapCar?>(null)
     private val loaded = AtomicBoolean(false)
 
     /** One at a time, or a slow load could put back the car picked before the last one. */
     private val reloading = Mutex()
 
-    val state: State<MarkerPicture?> get() = current
+    val state: State<MapCar?> get() = current
 
     suspend fun ensureLoaded(context: Context) {
         if (loaded.compareAndSet(false, true)) reload(context)
     }
 
-    suspend fun reload(context: Context) {
+    suspend fun reload(context: Context, dao: GarageCarDao? = null) {
         loaded.set(true)
+        val app = context.applicationContext
         // Compose state can be set from any thread, so this never waits for the main one.
         reloading.withLock {
-            current.value = withContext(Dispatchers.IO) { load(context.applicationContext) }
+            current.value = withContext(Dispatchers.IO) {
+                try {
+                    load(app, dao ?: KudariDatabase.getInstance(app).garageCarDao())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not load the map car: ${e.message}")
+                    null
+                } catch (e: OutOfMemoryError) {
+                    Log.w(TAG, "Not enough memory for the map car")
+                    null
+                }
+            }
         }
     }
 
-    private fun load(context: Context): MarkerPicture? {
-        val store = GarageStore(context)
-        if (store.markerMode != MapMarkerMode.CAR) return null
-        val id = store.activeCarId ?: return null
-        if (!id.matches(Regex("[A-Za-z0-9-]{1,64}"))) return null
-        val dir = File(File(context.filesDir, GarageRepository.GARAGE_DIR), id)
-        // The photo marker is only there while the car's card shows its real photo.
-        return read(File(dir, GarageRepository.PHOTO_MARKER_FILE), isPhoto = true)
-            ?: read(File(dir, GarageRepository.MARKER_FILE), isPhoto = false)
+    private suspend fun load(context: Context, dao: GarageCarDao): MapCar? {
+        val garage = GarageRepository(context, dao)
+        val mode = garage.store.markerMode
+        if (mode == MapMarkerMode.DOT) return null
+        val car = garage.store.activeCarId?.takeIf(GarageBackup::isCarId)?.let { dao.getCar(it) } ?: return null
+        return if (mode == MapMarkerMode.BADGE) badge(garage, car) else toy(context, garage, car)
     }
 
-    private fun read(file: File, isPhoto: Boolean): MarkerPicture? {
-        if (!file.isFile) return null
-        return runCatching {
-            BitmapFactory.decodeFile(file.path)?.let { if (isPhoto) MarkerPicture(it.asImageBitmap(), true) else cutOut(it) }
-        }.getOrNull()
+    private fun toy(context: Context, garage: GarageRepository, car: GarageCarEntity): MapCar? {
+        val preset = GaragePreset.fromKey(car.presetKey)
+        val paint = preset?.paint?.swatch?.toInt() ?: read(garage.markerFile(car.id)).let { CarPaint.of(it?.pixels() ?: IntArray(0)) }
+        val body = (preset?.body ?: GaragePreset.Body.SEDAN).key
+        // Screens with fewer pixels don't need the full sheet, which takes 6 MB.
+        val options = BitmapFactory.Options().apply {
+            inScaled = false
+            inMutable = true
+            inSampleSize = if (context.resources.displayMetrics.density < 2f) 2 else 1
+        }
+        fun sheet(part: String) =
+            context.assets.open("garage/toy/$body-$part.webp").use { BitmapFactory.decodeStream(it, null, options) }
+        val sheet = sheet("base") ?: return null
+        val light = sheet("paint") ?: return null
+        // One row of pictures at a time, to need little memory.
+        val cell = sheet.height / ToySheet.ROWS
+        val base = IntArray(sheet.width * cell)
+        val shine = IntArray(base.size)
+        for (row in 0 until ToySheet.ROWS) {
+            sheet.getPixels(base, 0, sheet.width, 0, row * cell, sheet.width, cell)
+            light.getPixels(shine, 0, sheet.width, 0, row * cell, sheet.width, cell)
+            CarPaint.apply(base, shine, paint)
+            sheet.setPixels(base, 0, sheet.width, 0, row * cell, sheet.width, cell)
+        }
+        light.recycle()
+        return MapCar.Toy(sheet.asImageBitmap())
     }
 
-    /** Shaded here and not in the saved file, so cars already in the Garage get it too. */
-    private fun cutOut(saved: Bitmap): MarkerPicture {
-        val w = saved.width
-        val h = saved.height
-        val pixels = IntArray(w * h)
-        saved.getPixels(pixels, 0, w, 0, 0, w, h)
-        val footing = MarkerBlend.footing(pixels, w, h) ?: return MarkerPicture(saved.asImageBitmap(), isPhoto = false)
-        MarkerBlend.shadeTowardGround(pixels, w, h)
-        val shaded = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
-        saved.recycle()
-        val shadowPx = MarkerBlend.SHADOW_PX
-        val shadow = Bitmap.createBitmap(MarkerBlend.castShadow(pixels, w, h), shadowPx, shadowPx, Bitmap.Config.ARGB_8888)
-        return MarkerPicture(shaded.asImageBitmap(), isPhoto = false, footing = footing, shadow = shadow.asImageBitmap())
+    /** The real photo while the car's card shows it, or else the chibi car in its scene. */
+    private fun badge(garage: GarageRepository, car: GarageCarEntity): MapCar? {
+        val square = Bitmap.createBitmap(BADGE_PX, BADGE_PX, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(square)
+        val smooth = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val photo = if (car.photoFirst) garage.photoFile(car.id)?.let(::read) else null
+        val whole = RectF(0f, 0f, BADGE_PX.toFloat(), BADGE_PX.toFloat())
+        if (photo != null) {
+            canvas.drawBitmap(photo, middleSquare(photo), whole, smooth)
+        } else {
+            val art = read(garage.markerFile(car.id)) ?: return null
+            garage.scene(GarageBackground.fromKey(car.backgroundKey))?.let { canvas.drawBitmap(it, middleSquare(it), whole, smooth) }
+            // The art is a square as wide as the car. This keeps the bumpers inside the circle.
+            val inset = BADGE_PX * 0.06f
+            canvas.drawBitmap(art, null, RectF(inset, inset * 1.6f, BADGE_PX - inset, BADGE_PX + inset * 0.6f - inset), smooth)
+        }
+        val face = Bitmap.createBitmap(BADGE_PX, BADGE_PX, Bitmap.Config.ARGB_8888)
+        smooth.shader = BitmapShader(square, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        Canvas(face).drawOval(whole, smooth)
+        return MapCar.Badge(face.asImageBitmap(), isPhoto = photo != null)
     }
+
+    private fun middleSquare(bitmap: Bitmap): Rect {
+        val side = min(bitmap.width, bitmap.height)
+        val left = ((bitmap.width - side) / 2f).roundToInt()
+        val top = ((bitmap.height - side) / 2f).roundToInt()
+        return Rect(left, top, left + side, top + side)
+    }
+
+    private fun read(file: File): Bitmap? = if (file.isFile) BitmapFactory.decodeFile(file.path) else null
+
+    private fun Bitmap.pixels() = IntArray(width * height).also { getPixels(it, 0, width, 0, 0, width, height) }
 }
 
-/** The current map marker picture, loading it the first time a map asks. */
+/** The car to draw on the map, loading it the first time a map asks. */
 @Composable
-fun rememberGarageMarker(): State<MarkerPicture?> {
+fun rememberGarageMarker(): State<MapCar?> {
     val context = LocalContext.current
     LaunchedEffect(Unit) { GarageMarker.ensureLoaded(context) }
     return GarageMarker.state
-}
-
-/**
- * Which way the car picture faces on screen. The cut-out art shows the car's front on the left,
- * so it is mirrored while the car moves right on screen. A small dead zone around straight up
- * and down keeps it from flipping back and forth.
- */
-internal fun markerFacesRight(screenHeadingDeg: Double, facedRight: Boolean): Boolean {
-    val dx = kotlin.math.sin(Math.toRadians(screenHeadingDeg))
-    return when {
-        dx > 0.25 -> true
-        dx < -0.25 -> false
-        else -> facedRight
-    }
 }

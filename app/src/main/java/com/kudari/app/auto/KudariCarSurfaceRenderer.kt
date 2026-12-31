@@ -14,7 +14,7 @@ import com.kudari.app.data.LastLocationStore
 import com.kudari.app.data.LocalPlaceIndex
 import com.kudari.app.data.MapLibreStyleBuilder
 import com.kudari.app.data.garage.GarageMarker
-import com.kudari.app.data.garage.MarkerPicture
+import com.kudari.app.data.garage.MapCar
 import com.kudari.app.model.GeoPointData
 import com.kudari.app.model.MapPlaces
 import com.kudari.app.model.MapPoiItem
@@ -39,7 +39,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.maplibre.android.maps.Style
 import kotlin.math.log2
 
@@ -84,7 +83,7 @@ class KudariCarSurfaceRenderer(private val carContext: CarContext) : SurfaceCall
 
     private var tilePlaces = emptyList<MapPoiItem>()
     private var places = emptyList<MapPoiItem>()
-    private var marker: MarkerPicture? = null
+    private var marker: MapCar? = null
 
     private val frameClock = CarFrameClock { onFrame(it) }
     private var failedDraws = 0
@@ -315,14 +314,13 @@ class KudariCarSurfaceRenderer(private val carContext: CarContext) : SurfaceCall
         return true
     }
 
+    /** Follows the Garage: the car being driven and its Map marker setting. */
     private suspend fun keepMarker() {
         GarageMarker.ensureLoaded(carContext)
-        var ready: MarkerPicture? = null
         while (renderScope.isActive) {
             val picked = GarageMarker.state.value
-            if (picked !== ready) {
-                ready = picked
-                marker = picked?.let { withContext(Dispatchers.Default) { runCatching { CarMarker.grounded(it) }.getOrDefault(it) } }
+            if (picked !== marker) {
+                marker = picked
                 requestRender()
             }
             delay(MARKER_CHECK_MS)

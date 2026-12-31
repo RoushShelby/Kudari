@@ -13,13 +13,16 @@ import org.json.JSONObject
 
 /** What the map draws at the driver's position. */
 enum class MapMarkerMode {
-    /** The Garage car being driven, falling back to the dot when there is none. */
-    CAR,
+    /** A small 3D car in the color of the Garage car being driven, or the dot when there is none. */
+    TOY,
+    /** The Garage car's own picture in a round badge, or the dot when there is none. */
+    BADGE,
     /** Kudari's classic cyan dot. */
     DOT;
 
     companion object {
-        fun fromKey(key: String?): MapMarkerMode = entries.firstOrNull { it.name == key } ?: CAR
+        /** 1.5.0 saved "CAR" for its only car marker; that is the toy car now. */
+        fun fromKey(key: String?): MapMarkerMode = entries.firstOrNull { it.name == key } ?: TOY
     }
 }
 
