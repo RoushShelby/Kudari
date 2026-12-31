@@ -181,8 +181,10 @@ class CrewScreenTest {
     }
 
     @Test fun crewsOpenFromTheGarageTab() {
-        compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
+        // The screen moves around while a first car comes in, so it is there from the start.
         runBlocking { garage.addPresetCar(GaragePreset.STAND_IN, "Daily", GarageBackground.GARAGE) }
+        compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
+        waitFor("garage_level")
         tap("friends_open_crews")
         waitFor("crew_start")
         assertTrue(compose.onAllNodesWithText("Crews", ignoreCase = true).fetchSemanticsNodes().isNotEmpty())
