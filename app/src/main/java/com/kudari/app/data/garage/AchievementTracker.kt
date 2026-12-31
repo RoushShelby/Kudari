@@ -23,6 +23,7 @@ import java.util.TimeZone
  * binder show they are earned. Nothing happens while a drive is being recorded.
  *
  * Only what was earned, and when, is saved. An achievement stays even if its drives are deleted later.
+ * Only when the driver says a drive was in another car does it go, if it isn't earned without that drive.
  */
 class AchievementTracker(
     private val garage: GarageRepository,
@@ -42,6 +43,9 @@ class AchievementTracker(
     val unseen: StateFlow<List<GarageAchievement>> = _unseen.asStateFlow()
 
     private var started = false
+
+    /** The car of every drive at the last check. */
+    private var checkedCars: Map<String, String> = emptyMap()
 
     fun markSeen(seen: Collection<GarageAchievement>) = _unseen.update { it - seen.toSet() }
 
@@ -104,14 +108,32 @@ class AchievementTracker(
             garageChanges = garage.store.count(GarageCounter.GARAGE_CHANGES)
         )
         val now = AchievementRules.check(facts, System.currentTimeMillis(), TimeZone.getDefault())
+        val changed = correctMovedDrives(saved.drives, now)
         val had = garage.store.achievements
         val new = now.filter { (achievement, p) -> p.reachedAtMs != null && achievement !in had }
         new.forEach { (achievement, p) -> garage.store.earn(achievement, p.reachedAtMs!!) }
         _progress.value = now
-        if (new.isNotEmpty()) {
-            _unseen.update { (it + new.keys).distinct() }
-            onEarned()
-        }
+        if (new.isNotEmpty()) _unseen.update { (it + new.keys).distinct() }
+        if (new.isNotEmpty() || changed) onEarned()
+    }
+
+    /**
+     * A drive is saved to the selected car first, and the driver can move it to another one after. What it
+     * earned for the wrong car is then taken back, or gets the time it was really earned. True if anything changed.
+     */
+    private fun correctMovedDrives(drives: List<GarageDriveRow>, now: Map<GarageAchievement, AchievementProgress>): Boolean {
+        val before = checkedCars
+        checkedCars = drives.associate { it.id to it.vehicleId }
+        // Deleting a car leaves its drives without one. That isn't a correction.
+        val moved = drives.any { row -> row.vehicleId.isNotEmpty() && before[row.id].let { !it.isNullOrEmpty() && it != row.vehicleId } }
+        if (!moved) return false
+        val last = _progress.value
+        val wrong = garage.store.achievements.filter { (achievement, atMs) ->
+            achievement in GarageAchievement.PER_CAR && last[achievement]?.reachedAtMs == atMs && now[achievement]?.reachedAtMs != atMs
+        }.keys
+        wrong.forEach { garage.store.correct(it, now[it]?.reachedAtMs) }
+        _unseen.update { list -> list.filterNot { it in wrong && now[it]?.reachedAtMs == null } }
+        return wrong.isNotEmpty()
     }
 
     private companion object {

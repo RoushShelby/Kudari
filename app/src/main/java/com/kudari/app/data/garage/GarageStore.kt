@@ -60,6 +60,12 @@ class GarageStore(context: Context) {
         prefs.edit().putLong(key, atMs).apply()
     }
 
+    /** Sets when an achievement was earned, or takes it back with null. */
+    fun correct(achievement: GarageAchievement, atMs: Long?) {
+        val key = KEY_ACHIEVEMENT + achievement.key
+        prefs.edit().apply { if (atMs == null) remove(key) else putLong(key, atMs) }.apply()
+    }
+
     /** [achievements], and again whenever one is added, on any screen or by a restored backup. */
     fun observeAchievements(): Flow<Map<GarageAchievement, Long>> =
         changes(KEY_ACHIEVEMENT).map { achievements }.distinctUntilChanged()
