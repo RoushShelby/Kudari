@@ -62,7 +62,7 @@ private val contactBrush = fade(
 )
 
 /** Wedges pointing up, from wide to narrow. Stacked, they make a beam with soft sides. */
-private val beamPaths = List(12) { i ->
+private val beamPaths by lazy(LazyThreadSafetyMode.NONE) { List(12) { i ->
     val spread = 0.42f - i * 0.03f
     Path().apply {
         moveTo(0f, 0f)
@@ -70,7 +70,7 @@ private val beamPaths = List(12) { i ->
         lineTo(sin(spread) * UNIT, -cos(spread) * UNIT)
         close()
     }
-}
+} }
 
 /**
  * Pulls the car's colors toward the map it stands on: a hint of the [ground] color over all of it,
