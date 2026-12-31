@@ -843,7 +843,7 @@ internal fun DriveCardOptions(
                     }
                     Choice("Date", look.showDate, "drive_card_date") { onLook(look.copy(showDate = !look.showDate)) }
                 }
-                if (car != null) Choice("My car", look.showCar, "drive_card_car") { onLook(look.copy(showCar = !look.showCar)) }
+                if (car != null) Choice(if (forMonth) "Most driven car" else "My car", look.showCar, "drive_card_car") { onLook(look.copy(showCar = !look.showCar)) }
                 if (handle != null) Choice(handle, look.showHandle, "drive_card_handle") { onLook(look.copy(showHandle = !look.showHandle)) }
             }
             CardTab.BACKGROUND -> {

@@ -121,7 +121,8 @@ class MonthCardTest {
         runBlocking { garage.addPresetCar(GaragePreset(GaragePreset.Body.HATCH, GaragePreset.Paint.RED), "Hatch", GarageBackground.RALLY) }
         garage.store.driveCardLook = DriveCardLook(scheme = CardScheme.GOLD)
         assertEquals("starts like the trip cards", CardScheme.GOLD, garage.store.monthCardLook.scheme)
-        compose.setContent { MonthCardDialog(listOf(month()), false, true, onDismiss = {}, onMessage = {}, repo = garage) }
+        val car = garage.store.activeCarId!!
+        compose.setContent { MonthCardDialog(listOf(month().copy(vehicleId = car)), false, true, onDismiss = {}, onMessage = {}, repo = garage) }
         waitForCard("December")
         compose.onNodeWithTag("drive_card_customize").performClick()
         compose.onNodeWithTag("card_tab_layout").assertDoesNotExist()
@@ -135,5 +136,14 @@ class MonthCardTest {
         assertTrue(garage.store.monthCardLook.showCar)
         assertEquals(DriveCardLook(scheme = CardScheme.GOLD), garage.store.driveCardLook)
         assertTrue("in the Drive backup", garage.store.looksJson().has("month_card"))
+    }
+
+    @Test fun aMonthWithNoCarLoggedShowsNone() {
+        runBlocking { garage.addPresetCar(GaragePreset(GaragePreset.Body.HATCH, GaragePreset.Paint.RED), "Hatch", GarageBackground.RALLY) }
+        compose.setContent { MonthCardDialog(listOf(month()), false, true, onDismiss = {}, onMessage = {}, repo = garage) }
+        waitForCard("December")
+        compose.onNodeWithTag("drive_card_customize").performClick()
+        compose.onNodeWithTag("card_tab_background").assertExists()
+        compose.onNodeWithTag("card_tab_show").assertDoesNotExist()
     }
 }
