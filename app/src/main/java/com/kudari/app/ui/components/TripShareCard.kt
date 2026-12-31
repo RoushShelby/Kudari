@@ -101,14 +101,14 @@ object TripCardRenderer {
     const val WIDTH = 1080
     const val HEIGHT = 1350
 
-    private const val LEFT = 72f
-    private const val RIGHT = WIDTH - 72f
+    internal const val LEFT = 72f
+    internal const val RIGHT = WIDTH - 72f
 
-    private data class Palette(
+    internal data class Palette(
         val bg: Int, val bg2: Int, val card: Int, val ink: Int, val muted: Int, val line: Int, val accent: Int
     )
 
-    private fun palette(dark: Boolean, scheme: CardScheme): Palette {
+    internal fun palette(dark: Boolean, scheme: CardScheme): Palette {
         val base = if (dark) {
             Palette(0xFF0B0F17.toInt(), 0xFF151B28.toInt(), 0xFF161D2B.toInt(), 0xFFF5F7FA.toInt(), 0xFF97A3B6.toInt(), 0xFF283245.toInt(), 0)
         } else {
@@ -124,6 +124,14 @@ object TripCardRenderer {
             line = ColorUtils.blendARGB(base.line, accent, 0.25f),
             accent = accent
         )
+    }
+
+    /** The colors of a whole card that looks like [look]. */
+    internal fun palette(dark: Boolean, look: DriveCardLook, car: DriveCardCar?): Palette {
+        val base = palette(dark, look.scheme)
+        // The small gray words need to stand out more on a pattern, a picture or a holofoil.
+        val busy = look.background != DriveCardBackground.PLAIN || look.finishAt(car?.level ?: 1) == CardFinish.HOLO
+        return if (busy) base.copy(muted = ColorUtils.blendARGB(base.muted, base.ink, 0.5f)) else base
     }
 
     /**
@@ -142,10 +150,7 @@ object TripCardRenderer {
     ): Bitmap {
         val bmp = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val base = palette(dark, look.scheme)
-        // The small gray words need to stand out more on a pattern, a picture or a holofoil.
-        val busy = look.background != DriveCardBackground.PLAIN || look.finishAt(car?.level ?: 1) == CardFinish.HOLO
-        val p = if (busy) base.copy(muted = ColorUtils.blendARGB(base.muted, base.ink, 0.5f)) else base
+        val p = palette(dark, look, car)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         drawBackground(c, look.background, scene, p, dark)
 
@@ -242,7 +247,14 @@ object TripCardRenderer {
             }
         }
 
-        // Footer
+        drawFooter(c, look, car, handle, p)
+        drawFinish(c, look.finishAt(car?.level ?: 1), p, dark)
+        return bmp
+    }
+
+    /** The line at the bottom, with the driver's handle and car when the look shows them. */
+    internal fun drawFooter(c: Canvas, look: DriveCardLook, car: DriveCardCar?, handle: String?, p: Palette) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         paint.color = p.line
         c.drawRect(LEFT, HEIGHT - 70f, RIGHT, HEIGHT - 68f, paint)
         val footer = listOfNotNull(
@@ -256,8 +268,6 @@ object TripCardRenderer {
         footer.lastOrNull()?.let {
             text(c, fitted(it, half, 26f, Typeface.DEFAULT), RIGHT, HEIGHT - 28f, 26f, p.muted, Typeface.DEFAULT, align = Paint.Align.RIGHT)
         }
-        drawFinish(c, look.finishAt(car?.level ?: 1), p, dark)
-        return bmp
     }
 
     private fun statValue(stat: DriveStat, trip: DriveTrip, useMetric: Boolean): String {
@@ -281,7 +291,7 @@ object TripCardRenderer {
         DriveStat.ALERTS -> if (value == "1") "1 alert" else "$value alerts"
     }
 
-    private fun drawBackground(c: Canvas, background: DriveCardBackground, scene: Bitmap?, p: Palette, dark: Boolean) {
+    internal fun drawBackground(c: Canvas, background: DriveCardBackground, scene: Bitmap?, p: Palette, dark: Boolean) {
         val w = WIDTH.toFloat()
         val h = HEIGHT.toFloat()
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -339,7 +349,7 @@ object TripCardRenderer {
     }
 
     /** The car's see-through picture or its photo, as big as fits in [area], standing on its bottom edge. */
-    private fun drawCar(c: Canvas, art: Bitmap, area: RectF) {
+    internal fun drawCar(c: Canvas, art: Bitmap, area: RectF) {
         val scale = min(area.width() / art.width, area.height() / art.height)
         val w = art.width * scale
         val h = art.height * scale
@@ -348,7 +358,7 @@ object TripCardRenderer {
     }
 
     /** A shiny frame, and light (foil) or a rainbow (holofoil) over the whole card. */
-    private fun drawFinish(c: Canvas, finish: CardFinish, p: Palette, dark: Boolean) {
+    internal fun drawFinish(c: Canvas, finish: CardFinish, p: Palette, dark: Boolean) {
         if (finish == CardFinish.PLAIN) return
         val w = WIDTH.toFloat()
         val h = HEIGHT.toFloat()
@@ -421,7 +431,7 @@ object TripCardRenderer {
     }
 
     /** [s], cut short with a … when it is wider than [width]. */
-    private fun fitted(s: String, width: Float, size: Float, tf: Typeface): String {
+    internal fun fitted(s: String, width: Float, size: Float, tf: Typeface): String {
         if (widthOf(s, size, tf) <= width) return s
         var end = s.length
         while (end > 0 && widthOf(s.take(end).trimEnd() + "…", size, tf) > width) end--
@@ -431,10 +441,10 @@ object TripCardRenderer {
     }
 
     /** [size], or as small as it takes for [s] to fit in [width]. */
-    private fun sizeToFit(s: String, width: Float, size: Float, tf: Typeface): Float =
+    internal fun sizeToFit(s: String, width: Float, size: Float, tf: Typeface): Float =
         size * min(1f, width / widthOf(s, size, tf).coerceAtLeast(1f))
 
-    private fun text(
+    internal fun text(
         c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int, tf: Typeface,
         letterSpacing: Float = 0f, align: Paint.Align = Paint.Align.LEFT
     ) {
@@ -448,7 +458,7 @@ object TripCardRenderer {
     }
 
     /** Up to three stats a row; a shorter row gets wider boxes. */
-    private fun grid(c: Canvas, stats: List<Pair<String, String>>, area: RectF, p: Palette, bold: Typeface) {
+    internal fun grid(c: Canvas, stats: List<Pair<String, String>>, area: RectF, p: Palette, bold: Typeface) {
         if (stats.isEmpty()) return
         // Four look better as two and two.
         val lines = stats.chunked(if (stats.size == 4) 2 else 3)
@@ -629,9 +639,6 @@ fun TripShareDialog(
     val repo = remember { GarageRepository(context) }
     val saved = remember { repo.store.driveCardLook }
     var look by remember { mutableStateOf(saved) }
-    // The card with its buttons first. Customizing it is a screen of its own, one set of choices at a time.
-    var customizing by rememberSaveable { mutableStateOf(false) }
-    var tab by rememberSaveable { mutableStateOf(CardTab.LAYOUT) }
     val dark = look.dark ?: initialDark
     val handle = remember { repo.store.social?.let { "${it.platform.label} ${it.text}" } }
     // Null until it is read. The card is drawn right away, and again with the car if it needs it.
@@ -656,11 +663,45 @@ fun TripShareDialog(
         onDismiss()
     }
 
+    ShareCardDialog(
+        title = "Trip card",
+        picture = bitmap,
+        fileName = fileName,
+        showsPhoto = look.showCar && car?.isPhoto == true,
+        tabs = CardTab.entries,
+        onClose = ::close,
+        onMessage = onMessage
+    ) { tab, onTab ->
+        DriveCardOptions(tab, onTab, look, dark, car, handle, onLook = ::update)
+    }
+}
+
+/**
+ * A card with its buttons: customize, save and share. Customizing it is a screen of its own, with
+ * the [options] of one of the [tabs] at a time. [above] goes between the title and the card.
+ */
+@Composable
+internal fun ShareCardDialog(
+    title: String,
+    /** Null until it is drawn. */
+    picture: Bitmap?,
+    fileName: String,
+    showsPhoto: Boolean,
+    tabs: List<CardTab>,
+    onClose: () -> Unit,
+    onMessage: (String) -> Unit,
+    above: @Composable () -> Unit = {},
+    options: @Composable (tab: CardTab, onTab: (CardTab) -> Unit) -> Unit
+) {
+    val context = LocalContext.current
+    var customizing by rememberSaveable { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableStateOf(tabs.first()) }
+
     // On a small phone, or one held sideways, everything scrolls. Otherwise the card and the buttons stay in place.
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val short = screenHeight < 700.dp
 
-    Dialog(onDismissRequest = { if (customizing) customizing = false else close() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = { if (customizing) customizing = false else onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = kudariShape(16.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -677,13 +718,14 @@ fun TripShareDialog(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (customizing) "Customize" else "Trip card",
+                        if (customizing) "Customize" else title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = ::close) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
+                    IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
                 }
+                if (!customizing) above()
                 // The card stays in view while it is being changed.
                 Box(
                     modifier = Modifier
@@ -691,15 +733,15 @@ fun TripShareDialog(
                         .aspectRatio(TripCardRenderer.WIDTH / TripCardRenderer.HEIGHT.toFloat())
                         .align(Alignment.CenterHorizontally)
                 ) {
-                    bitmap?.let {
+                    picture?.let {
                         Image(
                             bitmap = it.asImageBitmap(),
-                            contentDescription = "Preview of the trip card",
+                            contentDescription = "Preview: $title",
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
-                if (look.showCar && car?.isPhoto == true) {
+                if (showsPhoto) {
                     Text(
                         "This shows your real photo. Check for your license plate before you share it.",
                         style = MaterialTheme.typography.bodySmall,
@@ -710,13 +752,13 @@ fun TripShareDialog(
                     Column(
                         modifier = if (short) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
                     ) {
-                        DriveCardOptions(tab, { tab = it }, look, dark, car, handle, onLook = ::update)
+                        options(tab) { tab = it }
                     }
-                    CardSteps(CardTab.entries, tab, { tab = it }, onDone = { customizing = false })
+                    CardSteps(tabs, tab, { tab = it }, onDone = { customizing = false })
                 } else {
                     OutlinedButton(
                         onClick = {
-                            tab = CardTab.LAYOUT
+                            tab = tabs.first()
                             customizing = true
                         },
                         modifier = Modifier
@@ -729,19 +771,19 @@ fun TripShareDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
                             onClick = {
-                                val picture = bitmap ?: return@OutlinedButton
-                                val done = runCatching { ShareFiles.saveToGallery(context, picture, fileName) }.getOrDefault(false)
-                                if (done) onMessage("Trip card saved to Pictures/Kudari")
+                                val card = picture ?: return@OutlinedButton
+                                val done = runCatching { ShareFiles.saveToGallery(context, card, fileName) }.getOrDefault(false)
+                                if (done) onMessage("$title saved to Pictures/Kudari")
                             },
-                            enabled = bitmap != null,
+                            enabled = picture != null,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
                             Text("  Save")
                         }
                         Button(
-                            onClick = { bitmap?.let { runCatching { ShareFiles.shareImage(context, it, fileName) } } },
-                            enabled = bitmap != null,
+                            onClick = { picture?.let { runCatching { ShareFiles.shareImage(context, it, fileName) } } },
+                            enabled = picture != null,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
@@ -763,23 +805,28 @@ internal fun DriveCardOptions(
     dark: Boolean,
     car: DriveCardCar?,
     handle: String?,
+    tabs: List<CardTab> = CardTab.entries,
+    /** A card for a whole month has its own numbers, and no route or date to leave off. */
+    forMonth: Boolean = false,
     onLook: (DriveCardLook) -> Unit
 ) {
     val level = car?.level ?: 1
-    CardTabs(CardTab.entries, tab, onTab) {
+    CardTabs(tabs, tab, onTab) {
         when (tab) {
             CardTab.LAYOUT -> ShareCardStyle.entries.forEach { s ->
                 Choice(s.label, s == look.style, "drive_card_layout_${s.name.lowercase()}") { onLook(look.copy(style = s)) }
             }
             CardTab.SHOW -> {
-                DriveStat.entries.forEach { stat ->
-                    Choice(stat.label, stat in look.shownStats, "drive_card_stat_${stat.name.lowercase()}") { onLook(look.toggled(stat)) }
+                if (!forMonth) {
+                    DriveStat.entries.forEach { stat ->
+                        Choice(stat.label, stat in look.shownStats, "drive_card_stat_${stat.name.lowercase()}") { onLook(look.toggled(stat)) }
+                    }
+                    // The Route layout is nothing without it.
+                    if (look.style != ShareCardStyle.ROUTE) {
+                        Choice("Route", look.showRoute, "drive_card_route") { onLook(look.copy(showRoute = !look.showRoute)) }
+                    }
+                    Choice("Date", look.showDate, "drive_card_date") { onLook(look.copy(showDate = !look.showDate)) }
                 }
-                // The Route layout is nothing without it.
-                if (look.style != ShareCardStyle.ROUTE) {
-                    Choice("Route", look.showRoute, "drive_card_route") { onLook(look.copy(showRoute = !look.showRoute)) }
-                }
-                Choice("Date", look.showDate, "drive_card_date") { onLook(look.copy(showDate = !look.showDate)) }
                 if (car != null) Choice("My car", look.showCar, "drive_card_car") { onLook(look.copy(showCar = !look.showCar)) }
                 if (handle != null) Choice(handle, look.showHandle, "drive_card_handle") { onLook(look.copy(showHandle = !look.showHandle)) }
             }
