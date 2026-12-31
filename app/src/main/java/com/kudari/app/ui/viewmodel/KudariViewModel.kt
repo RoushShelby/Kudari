@@ -865,6 +865,10 @@ class KudariViewModel(
         if (!sensorsPausedInBackground) return
         sensorsPausedInBackground = false
         if (_session.value.hasLocationPermission) startLiveSensors()
+        // The route on screen is as old as the time away: refresh it once GPS has had a moment.
+        if (_session.value.selectedDestination != null) {
+            _session.update { it.copy(secondsUntilNextUpdate = minOf(it.secondsUntilNextUpdate, 4)) }
+        }
     }
 
     private fun startLiveSensors() {
@@ -1495,7 +1499,8 @@ class KudariViewModel(
                 if (lateBy > 5_000L) nextTickMs = android.os.SystemClock.elapsedRealtime() + 1000L
                 val state = _session.value
                 val recording = state.recordingState == RecordingState.RECORDING
-                val hasRoute = state.selectedDestination != null
+                // A route left open in an app nobody is looking at needs no fresh traffic.
+                val hasRoute = state.selectedDestination != null && !sensorsPausedInBackground
                 checkStageSpeeding(state)
 
                 if (recording) {
