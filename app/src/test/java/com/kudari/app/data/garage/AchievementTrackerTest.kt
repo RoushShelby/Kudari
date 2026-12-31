@@ -44,14 +44,14 @@ class AchievementTrackerTest {
     }
 
     /** A drive that ended at [atMs], back where it began. */
-    private suspend fun save(id: String, atMs: Long, miles: Double) = db.localTripDao().upsertTrip(
+    private suspend fun save(id: String, atMs: Long, miles: Double, car: String = "") = db.localTripDao().upsertTrip(
         LocalTripEntity(
             id = id, userId = "", title = "", destinationLabel = "", distanceMeters = miles * 1609.344, durationSeconds = 3_600,
             maxSpeedMph = 0.0, avgSpeedMph = 0.0, avgAccelerationMs2 = 0.0, maxAccelerationMs2 = 0.0, speedLimitViolations = 0,
             maxExcessSpeedMph = 0.0, speedingDurationSeconds = 0, mapStyle = "", lineStyle = "", lineColorKey = "", trafficSummary = "",
             speedSamplesJson = "[]",
             routePointsJson = encodeRoutePointsJson(listOf(0.0, 0.01, 0.0).map { RoutePointSample(30.0 + it, -97.0, 30.0) }),
-            createdAtMs = atMs, updatedAtMs = atMs, syncedToCloud = false
+            createdAtMs = atMs, updatedAtMs = atMs, syncedToCloud = false, vehicleId = car
         )
     )
 
@@ -80,5 +80,34 @@ class AchievementTrackerTest {
         db.localTripDao().deleteTripById("now")
         withTimeout(20_000) { tracker.progress.first { it.getValue(GarageAchievement.KENS_MILES).amount == 0.0 } }
         assertTrue(GarageAchievement.KENS_MILES in garage.store.achievements)
+    }
+
+    @Test fun aDriveMovedToAnotherCarTakesWhatItEarnedWithIt() = runBlocking {
+        val devil = GarageAchievement.DEVILS_MACHINE
+        suspend fun until(atMs: Long?) = withTimeout(20_000) { garage.store.observeAchievements().first { it[devil] == atMs } }
+        save("a", 1_000_000_000L, miles = 900.0, car = "red")
+        save("b", 2_000_000_000L, miles = 200.0, car = "red")
+        tracker.start(CoroutineScope(Dispatchers.Default + job))
+        until(2_000_000_000L)
+        withTimeout(20_000) { tracker.unseen.first { devil in it } }
+
+        // It was the other car: neither has 1,000 miles now.
+        save("b", 2_000_000_000L, miles = 200.0, car = "blue")
+        until(null)
+        withTimeout(20_000) { tracker.unseen.first { devil !in it } }
+        assertTrue("not about one car", GarageAchievement.GREEN_HELL in garage.store.achievements)
+
+        // The right car earns it with a later drive, and keeps it when that drive is deleted.
+        save("c", 3_000_000_000L, miles = 800.0, car = "blue")
+        until(3_000_000_000L)
+        db.localTripDao().deleteTripById("c")
+        withTimeout(20_000) { tracker.progress.first { it.getValue(devil).amount < 1_000.0 } }
+        assertTrue(devil in garage.store.achievements)
+
+        // Moving a drive that had nothing to do with it doesn't take it away.
+        save("a", 1_000_000_000L, miles = 900.0, car = "green")
+        withTimeout(20_000) { tracker.progress.first { it.getValue(devil).amount == 900.0 } }
+        delay(1_500)
+        assertTrue(devil in garage.store.achievements)
     }
 }

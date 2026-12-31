@@ -140,6 +140,9 @@ enum class GarageAchievement(
         /** How many the Garage shows before "All achievements". */
         const val RECENT = 3
 
+        /** Those that depend on which car each drive was in. */
+        val PER_CAR: Set<GarageAchievement> by lazy { setOf(DEVILS_MACHINE, HIGH_MILEAGE_HERO, DAILY_DRIVEN, GARAGE_QUEEN) }
+
         private const val KM_PER_MILE = 1.609344
 
         private fun number(n: Long): String = String.format(Locale.US, "%,d", n)
