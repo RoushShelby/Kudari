@@ -56,6 +56,12 @@ class GarageRepository(
     /** Cards swapped with friends. */
     val binder = FriendBinder.get(appContext)
 
+    /** Groups of friends. */
+    val crews = CrewBook.get(appContext)
+
+    /** What this driver puts on a crew's list, with the car they are driving. */
+    fun crewDriver(): CrewDriver = CrewDriver(store.driverName, store.activeCarId)
+
     sealed interface AddResult {
         data class Added(val car: GarageCarEntity) : AddResult
         data object CouldNotRead : AddResult
@@ -554,6 +560,7 @@ class GarageRepository(
             .put("socialPlatform", store.social?.platform?.name.orEmpty())
             .put("socialHandle", store.social?.handle.orEmpty())
             .put("friends", binder.backupJson())
+            .put("crews", crews.backupJson())
 
     /**
      * The pictures that have to be backed up, by the id they are kept under: own cars, photos of real cars
@@ -606,6 +613,7 @@ class GarageRepository(
                     ?.let { SocialHandle.read(it, json.optString("socialHandle")) }
             }
             binder.restore(json.optJSONArray("friends"))
+            crews.restore(json.optJSONObject("crews"))
             val cars = dao.getCars()
             if (cars.none { it.id == store.activeCarId }) {
                 store.activeCarId = (cars.firstOrNull { it.id == backup.activeCarId } ?: cars.lastOrNull())?.id

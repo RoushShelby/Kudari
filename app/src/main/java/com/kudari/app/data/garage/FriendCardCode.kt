@@ -16,6 +16,8 @@ import kotlin.random.Random
  *   the pieces one after another and the friend's phone collects them in any order.
  * - A **link** is a [SwapCode]. It has no card in it: scanning it connects the two phones, and both
  *   cards are swapped over that connection, with sharper pictures than QR codes have room for.
+ * - A **crew** is a group's name and list of drivers, as fields like a card's. It can also have a
+ *   [SwapCode] in it, so the phone that scans it can tell the one that shows it who joined.
  *
  * Only raise [FORMAT] when older apps could no longer read a card at all.
  */
@@ -42,6 +44,9 @@ object FriendCardCode {
     private const val KIND_PIECE = 2
     private const val KIND_LINK = 3
 
+    /** Not agreed with the iPhone app yet. Settle it before a release has crews, because it can't change after. */
+    internal const val KIND_CREW = 4
+
     private const val TAG_ID = 1
     private const val TAG_DRIVER = 2
     private const val TAG_CAR_NAME = 3
@@ -56,11 +61,28 @@ object FriendCardCode {
     private const val TAG_SOCIAL = 12
     private const val TAG_SCENE = 13
 
+    private const val CREW_ID = 1
+    private const val CREW_NAME = 2
+    private const val CREW_COLOR = 3
+    private const val CREW_MEMBER = 4
+    private const val CREW_FROM = 5
+    private const val CREW_LINK = 6
+
+    private const val MEMBER_ID = 1
+    private const val MEMBER_NAME = 2
+    private const val MEMBER_REVISION = 3
+    private const val MEMBER_CAR = 4
+
+    /** What a crew's QR code may hold, so it stays easy to scan. */
+    const val MAX_CREW_QR_BYTES = 700
+
     sealed interface Scan {
         data class Card(val card: FriendCard) : Scan
         class Piece(val checksum: Long, val index: Int, val count: Int, val data: ByteArray) : Scan
         /** Another phone is waiting to swap cards with whoever has this [SwapCode]. */
         data class Link(val code: String) : Scan
+        /** [from] is the id of the driver who shows it, and [link] a [SwapCode] their phone waits with. */
+        data class Crew(val crew: com.kudari.app.data.garage.Crew, val from: String?, val link: String? = null) : Scan
         /** Made by a newer Kudari that this one can't read. */
         data object NeedsUpdate : Scan
         data object NotACard : Scan
@@ -99,6 +121,30 @@ object FriendCardCode {
     /** The QR code that links two phones. */
     fun encodeLink(code: String): String =
         PREFIX + Base45.encode(byteArrayOf(FORMAT.toByte(), KIND_LINK.toByte()) + code.toByteArray(Charsets.US_ASCII))
+
+    /**
+     * [crew] as the driver [from] shares it. In a QR code, with [maxBytes], drivers who don't fit are
+     * left out, but never the one who shares it.
+     */
+    fun encodeCrew(crew: Crew, from: String, link: String? = null, maxBytes: Int = Int.MAX_VALUE): String {
+        val out = Writer(KIND_CREW)
+        out.field(CREW_ID) { write(crew.id.hexBytes()) }
+        out.text(CREW_NAME, crew.name)
+        out.field(CREW_COLOR) { number((crew.color and 0xFFFFFF).toLong()) }
+        out.field(CREW_FROM) { write(from.hexBytes()) }
+        link?.let { out.text(CREW_LINK, it) }
+        for (member in crew.members.sortedByDescending { it.id == from }) {
+            val packed = Writer()
+            packed.field(MEMBER_ID) { write(member.id.hexBytes()) }
+            packed.text(MEMBER_NAME, member.name)
+            packed.field(MEMBER_REVISION) { number(member.revision.toLong()) }
+            if (member.carKey.isNotEmpty()) packed.field(MEMBER_CAR) { write(member.carKey.hexBytes()) }
+            // Three more for its own tag and length.
+            if (member.id != from && out.bytes.size() + packed.bytes.size() + 3 > maxBytes) continue
+            out.field(CREW_MEMBER) { write(packed.bytes.toByteArray()) }
+        }
+        return PREFIX + Base45.encode(out.bytes.toByteArray())
+    }
 
     /** Big pictures never become QR codes, so their pieces are bigger too. */
     internal fun pieceBytes(pictureBytes: Int): Int = if (pictureBytes > MAX_PICTURE_BYTES) LINK_PIECE_BYTES else PIECE_BYTES
@@ -142,6 +188,7 @@ object FriendCardCode {
                 KIND_CARD -> readCard(Reader(bytes, 2, bytes.size))
                 KIND_PIECE -> readPiece(bytes)
                 KIND_LINK -> SwapCode.typed(String(bytes, 2, bytes.size - 2, Charsets.US_ASCII))?.let(Scan::Link) ?: Scan.NotACard
+                KIND_CREW -> readCrew(Reader(bytes, 2, bytes.size))
                 else -> Scan.NeedsUpdate
             }
         } catch (_: MalformedCard) {
@@ -222,15 +269,61 @@ object FriendCardCode {
         )
     }
 
+    private fun readCrew(reader: Reader): Scan {
+        var id = ""
+        var name = ""
+        var color = Crew.COLORS.first()
+        var from: String? = null
+        var link: String? = null
+        val members = mutableListOf<CrewMember>()
+        while (!reader.atEnd) {
+            val tag = reader.byte()
+            val value = reader.slice(reader.number())
+            when (tag) {
+                CREW_ID -> id = value.hex(Crew.ID_BYTES)
+                CREW_NAME -> name = Crew.cleanName(value.text())
+                CREW_COLOR -> color = (value.number() and 0xFFFFFF).toInt()
+                CREW_FROM -> from = value.hex(Crew.MEMBER_ID_BYTES)
+                CREW_LINK -> link = SwapCode.typed(value.text())
+                CREW_MEMBER -> if (members.size < Crew.MAX_LISTED) members += readMember(value)
+            }
+        }
+        if (id.isEmpty()) throw MalformedCard()
+        return Scan.Crew(Crew(id, name.ifEmpty { CrewBook.UNNAMED }, color, members.distinctBy { it.id }), from, link)
+    }
+
+    private fun readMember(reader: Reader): CrewMember {
+        var id = ""
+        var name = ""
+        var revision = 0
+        var car = ""
+        while (!reader.atEnd) {
+            val tag = reader.byte()
+            val value = reader.slice(reader.number())
+            when (tag) {
+                MEMBER_ID -> id = value.hex(Crew.MEMBER_ID_BYTES)
+                MEMBER_NAME -> name = FriendCard.cleanDriver(value.text())
+                MEMBER_REVISION -> revision = value.number().coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+                MEMBER_CAR -> car = value.hex(Crew.CAR_KEY_BYTES)
+            }
+        }
+        if (id.isEmpty()) throw MalformedCard()
+        return CrewMember(id, name, revision, car)
+    }
+
     private const val CARD_EVERY = 8
     private const val MAX_KEY = 32
 
     private class MalformedCard : Exception()
 
-    private class Writer(kind: Int) {
-        val bytes = ByteArrayOutputStream().apply {
-            write(FORMAT)
-            write(kind)
+    private class Writer(kind: Int? = null) {
+        val bytes = ByteArrayOutputStream()
+
+        init {
+            if (kind != null) {
+                bytes.write(FORMAT)
+                bytes.write(kind)
+            }
         }
 
         /** Empty text is left out. */
@@ -285,6 +378,9 @@ object FriendCardCode {
         }
 
         fun text(): String = String(bytes, at, end - at, Charsets.UTF_8)
+
+        /** Exactly [size] bytes. */
+        fun hex(size: Int): String = if (end - at == size) bytes.copyOfRange(at, end).toHex() else throw MalformedCard()
 
         /** Null for a picture this version can't take. The card still works without it. */
         fun picture(maxBytes: Int): CardPicture? {

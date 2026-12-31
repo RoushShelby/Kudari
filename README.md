@@ -59,6 +59,7 @@ Kudari is designed by RoushShelby, with ideas from family and friends. The code 
 - **Rename and delete** any trip.
 - **Share card**: save or share a picture of a trip in four styles, light or dark. Pick its stats, background and colors, and show your Garage car on it. Foil and holofoil finishes unlock as the car levels up.
 - **Customize the Garage**: choose what it shows and in which order, and style the card your friends get. Put your car in front of a built-in scene or a picture of your own, and tap it to flip to a photo of the real one.
+- **Crews**: groups of friends you join by scanning a QR code, with everyone's cars in one list. There is no account and no server: each phone keeps its own copy and updates it whenever crew members scan each other.
 - **GPX export and import** for trips and rally stages.
 - Drives under 10 seconds or 50 m aren't saved.
 
