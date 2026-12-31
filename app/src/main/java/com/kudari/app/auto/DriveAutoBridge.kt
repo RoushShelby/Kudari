@@ -4,11 +4,14 @@ import com.kudari.app.model.DestinationSuggestion
 import com.kudari.app.model.GeoPointData
 import com.kudari.app.model.MapPoiItem
 import com.kudari.app.model.MapStyle
+import com.kudari.app.model.OsmRoadMarker
 import com.kudari.app.model.RecordingState
+import com.kudari.app.model.RoadReport
 import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.model.RouteOption
 import com.kudari.app.navigation.PaceNoteGuidance
+import com.kudari.app.navigation.RouteControl
 import com.kudari.app.ui.viewmodel.DriveSessionUiState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,7 +51,15 @@ data class AutoTelemetrySnapshot(
     val rerouting: Boolean = false,
     val routeLoading: Boolean = false,
     val routeError: String? = null,
-    val isTestDrive: Boolean = false
+    val isTestDrive: Boolean = false,
+    /** The rest of what the phone's map draws, so the car's map can draw the same. */
+    val lineWidthDp: Float = 5.5f,
+    val otherRoutes: List<RouteOption> = emptyList(),
+    val routeControls: List<RouteControl> = emptyList(),
+    val osmMarkers: List<OsmRoadMarker> = emptyList(),
+    val roadReports: List<RoadReport> = emptyList(),
+    val upcomingSpeedLimitMph: Int? = null,
+    val showCurrentSpeed: Boolean = true
 )
 
 /** Saved places read from the phone ViewModel's single [com.kudari.app.data.SavedPlacesStore]. */
@@ -209,7 +220,14 @@ object DriveAutoBridge {
             rerouting = state.rerouting,
             routeLoading = state.trafficLoading,
             routeError = state.routeError?.takeIf { state.selectedDestination != null },
-            isTestDrive = state.isTestDrive
+            isTestDrive = state.isTestDrive,
+            lineWidthDp = state.preferences.lineWidthDp.toFloat(),
+            otherRoutes = state.routeOptions.filter { it !== activeRoute },
+            routeControls = state.routeControls,
+            osmMarkers = state.osmMarkers,
+            roadReports = state.roadReports,
+            upcomingSpeedLimitMph = state.upcomingSpeedLimitMph,
+            showCurrentSpeed = state.showCurrentSpeedWhileDriving
         )
     }
 

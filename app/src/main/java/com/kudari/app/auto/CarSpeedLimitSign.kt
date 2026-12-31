@@ -4,8 +4,7 @@ import com.kudari.app.model.UnitFormatter
 
 /** What the car's speed limit sign says, worded like the sign on the phone. */
 data class CarSpeedLimitSign(
-    val topLine: String,
-    val bottomLine: String,
+    val label: String,
     val value: String,
     /** Drawn lighter: there is no limit here, or it is only an estimate. */
     val faded: Boolean
@@ -16,8 +15,7 @@ data class CarSpeedLimitSign(
             val estimated = !noLimit && !snap.speedLimitFromRoadTag
             val speeding = snap.speedViolationActive
             return CarSpeedLimitSign(
-                topLine = if (speeding) "OVER" else if (estimated) "EST." else "SPEED",
-                bottomLine = "LIMIT",
+                label = if (speeding) "OVER" else if (estimated) "EST." else "LIMIT",
                 value = if (noLimit) {
                     "--"
                 } else {

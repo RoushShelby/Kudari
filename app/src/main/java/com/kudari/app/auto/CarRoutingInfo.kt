@@ -2,6 +2,7 @@ package com.kudari.app.auto
 
 import android.content.Context
 import androidx.car.app.CarContext
+import androidx.car.app.model.CarColor
 import androidx.car.app.model.CarIcon
 import androidx.car.app.model.Distance
 import androidx.car.app.navigation.model.Maneuver
@@ -20,6 +21,9 @@ import com.kudari.app.navigation.PaceNoteGrader
  * which the car shows natively and, on cars that support it, in the instrument cluster.
  */
 object CarRoutingInfo {
+    /** Rally black behind the turn card, day and night: the signs are drawn for a dark background. */
+    val CARD_COLOR: CarColor = CarColor.createCustom(0xFF0B0F17.toInt(), 0xFF0B0F17.toInt())
+
 
     fun build(carContext: CarContext, guidance: PaceNoteGuidance, metric: Boolean, rerouting: Boolean): RoutingInfo {
         if (rerouting || guidance.offRoute) return RoutingInfo.Builder().setLoading(true).build()
@@ -72,7 +76,10 @@ object CarRoutingInfo {
             if (note.grade == PaceNoteGrade.ROUNDABOUT && note.roundaboutExit != null) {
                 setRoundaboutExitNumber(note.roundaboutExit)
             }
-            setIcon(CarIcon.Builder(IconCompat.createWithResource(context, iconFor(note))).build())
+            // The phone's sign, or the plain arrow if it can't be drawn.
+            val sign = CarTurnSign.of(note)?.let { IconCompat.createWithBitmap(it) }
+                ?: IconCompat.createWithResource(context, iconFor(note))
+            setIcon(CarIcon.Builder(sign).build())
         }.build()
 
     private val RALLY_GRADED_CORNERS = setOf(

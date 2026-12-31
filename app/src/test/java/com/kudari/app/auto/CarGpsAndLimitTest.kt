@@ -39,12 +39,12 @@ class CarGpsAndLimitTest {
     @Test
     fun aGuessedLimitIsMarkedLikeOnThePhone() {
         val guess = CarSpeedLimitSign.of(AutoTelemetrySnapshot(activeSpeedLimitMph = 35))
-        assertEquals("EST.", guess.topLine)
+        assertEquals("EST.", guess.label)
         assertEquals("35", guess.value)
         assertTrue(guess.faded)
 
         val posted = CarSpeedLimitSign.of(AutoTelemetrySnapshot(activeSpeedLimitMph = 35, speedLimitFromRoadTag = true))
-        assertEquals("SPEED", posted.topLine)
+        assertEquals("LIMIT", posted.label)
         assertFalse(posted.faded)
     }
 
@@ -53,12 +53,12 @@ class CarGpsAndLimitTest {
         val over = CarSpeedLimitSign.of(
             AutoTelemetrySnapshot(activeSpeedLimitMph = 35, speedLimitFromRoadTag = true, speedViolationActive = true)
         )
-        assertEquals("OVER", over.topLine)
+        assertEquals("OVER", over.label)
         assertFalse(over.faded)
 
         val offRoad = CarSpeedLimitSign.of(AutoTelemetrySnapshot(speedLimitOffRoad = true))
         assertEquals("--", offRoad.value)
-        assertEquals("SPEED", offRoad.topLine)
+        assertEquals("LIMIT", offRoad.label)
         assertTrue(offRoad.faded)
     }
 }

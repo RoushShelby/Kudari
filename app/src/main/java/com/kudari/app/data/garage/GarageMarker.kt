@@ -15,7 +15,14 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The driver's car on the map. A photo is never mirrored: its sign writing would read backward. */
-class MarkerPicture(val image: ImageBitmap, val isPhoto: Boolean)
+class MarkerPicture(
+    val image: ImageBitmap,
+    val isPhoto: Boolean,
+    /** Where a cut-out car stands in [image], or null for a photo. */
+    val footing: MarkerFooting? = null,
+    /** The shadow a cut-out car throws, from [MarkerBlend.castShadow]. */
+    val shadow: ImageBitmap? = null
+)
 
 /**
  * The picture the map draws at the driver's position: the Garage car being driven, or null for

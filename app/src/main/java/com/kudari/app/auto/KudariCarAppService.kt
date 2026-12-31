@@ -790,6 +790,7 @@ class KudariCarScreen(
 
         val builder = NavigationTemplate.Builder()
             .setActionStrip(actionStrip)
+            .setBackgroundColor(CarRoutingInfo.CARD_COLOR)
 
         // Turn-by-turn card and destination estimate shown natively by Android Auto.
         val guidance = snap.paceNote
