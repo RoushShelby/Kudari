@@ -411,8 +411,8 @@ fun GarageScreen(
                                 GarageChip("Badge", markerMode == MapMarkerMode.BADGE, "garage_marker_badge") {
                                     scope.launch { repo.setMarkerMode(MapMarkerMode.BADGE); revision++ }
                                 }
-                                GarageChip("Classic dot", markerMode == MapMarkerMode.DOT, "garage_marker_dot") {
-                                    scope.launch { repo.setMarkerMode(MapMarkerMode.DOT); revision++ }
+                                GarageChip("Rally arrow", markerMode == MapMarkerMode.ARROW, "garage_marker_arrow") {
+                                    scope.launch { repo.setMarkerMode(MapMarkerMode.ARROW); revision++ }
                                 }
                             }
                         }

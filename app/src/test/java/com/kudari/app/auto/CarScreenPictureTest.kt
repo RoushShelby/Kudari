@@ -33,7 +33,6 @@ import com.kudari.app.navigation.RoadControlType
 import com.kudari.app.navigation.RouteControl
 import com.kudari.app.ui.theme.AppThemeSettings
 import com.kudari.app.ui.theme.AppUiStyle
-import com.kudari.app.ui.theme.ElectricCyan
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -136,7 +135,8 @@ class CarScreenPictureTest {
             val roof = middle(picture("$name-toy", look, snap, toy))
             assertTrue("yellow roof", Color.red(roof) > 1.5 * Color.blue(roof) && Color.green(roof) > 1.2 * Color.blue(roof))
             assertEquals("badge", Color.RED, middle(picture("$name-badge", look, snap, badge())))
-            assertEquals("classic dot", ElectricCyan.toArgb(), middle(picture("$name-dot", look, snap, null)))
+            val arrow = picture("$name-arrow", look, snap, null)
+            assertFalse("the arrow leans too", arrow.sameAs(picture("$name-arrow-tilted", look, snap, null, tilt = 55f)))
         }
         val rally = look(AppUiStyle.RALLY, true)
         val tilted = picture("rally-tilted", rally, snap, toy, tilt = 55f)
