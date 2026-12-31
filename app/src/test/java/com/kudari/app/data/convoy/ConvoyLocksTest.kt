@@ -1,5 +1,6 @@
 package com.kudari.app.data.convoy
 
+import com.kudari.app.data.garage.Base45
 import com.kudari.app.data.garage.FriendCardCode
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -132,5 +133,10 @@ class ConvoyLocksTest {
         assertNull(ConvoyInvite.fromText(FriendCardCode.encodeLink("ABCDEF")))
         assertNull(ConvoyInvite.fromText("https://example.org"))
         assertNull(ConvoyInvite.fromText(text.dropLast(3)))
+        // Format 1, kind 5. Kind 4 is for friend crews, whatever is in it.
+        val bytes = Base45.decode(text.removePrefix(FriendCardCode.PREFIX))!!
+        assertEquals(listOf<Byte>(1, 5), bytes.take(2))
+        bytes[1] = 4
+        assertNull(ConvoyInvite.fromText(FriendCardCode.PREFIX + Base45.encode(bytes)))
     }
 }
