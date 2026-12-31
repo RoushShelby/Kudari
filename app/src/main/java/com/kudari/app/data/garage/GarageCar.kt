@@ -33,7 +33,8 @@ data class GarageDriveRow(
     val id: String,
     val vehicleId: String,
     val createdAtMs: Long,
-    val distanceMeters: Double
+    val distanceMeters: Double,
+    val durationSeconds: Long = 0
 )
 
 @Dao
@@ -80,7 +81,7 @@ interface GarageCarDao {
     @Query("UPDATE local_trips SET vehicleId = :id, updatedAtMs = :nowMs, syncedToCloud = 0 WHERE id = :tripId")
     suspend fun setDriveCar(tripId: String, id: String, nowMs: Long)
 
-    @Query("SELECT id, vehicleId, createdAtMs, distanceMeters FROM local_trips")
+    @Query("SELECT id, vehicleId, createdAtMs, distanceMeters, durationSeconds FROM local_trips")
     fun observeDrives(): Flow<List<GarageDriveRow>>
 
     @Query("SELECT routePointsJson FROM local_trips WHERE id = :tripId")

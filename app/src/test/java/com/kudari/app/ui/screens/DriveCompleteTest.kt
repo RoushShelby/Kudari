@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.kudari.app.data.garage.DriveReward
+import com.kudari.app.data.garage.GarageAchievement
 import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GarageDrive
 import com.kudari.app.data.garage.GarageXp
@@ -53,6 +54,16 @@ class DriveCompleteTest {
         assertEquals(listOf(DrivePage.SUMMARY, DrivePage.XP, DrivePage.RANK), DrivePage.of(false, reward(6, 100.0), null))
     }
 
+    @Test fun aDriveThatEarnedAchievementsShowsThem() {
+        assertEquals(listOf(DrivePage.SUMMARY, DrivePage.ACHIEVEMENTS), DrivePage.of(false, null, null, achievements = 2))
+        compose.setContent {
+            AchievementPage(listOf(GarageAchievement.LOOP_LINE, GarageAchievement.EIGHT_SIX), earnedInAll = 5, outOf = 30, useMetric = true)
+        }
+        compose.onNodeWithText("Loop Line", ignoreCase = true).assertIsDisplayed()
+        compose.onNodeWithText("13,840 km in total").assertIsDisplayed()
+        compose.onNodeWithText("5 of 30 earned").assertIsDisplayed()
+    }
+
     @Test fun nextGoesThroughTheScreensAndEndsWithDone() {
         var at by mutableIntStateOf(0)
         var closed = 0
@@ -79,6 +90,7 @@ class DriveCompleteTest {
                     DrivePage.SUMMARY -> SummaryPage(trip, false, null, null) { Text("map", it) }
                     DrivePage.XP -> XpPage(now, now?.vehicleId?.ifEmpty { null }, false, XP_END_MS) {}
                     DrivePage.RANK -> now?.let { RankPage(it.after.rank, it.after.level) }
+                    DrivePage.ACHIEVEMENTS -> AchievementPage(listOf(GarageAchievement.FIRST_PASS), 1, 30, false)
                     DrivePage.ROADS -> RoadsPage(found, now?.xp, RoadLine(DoubleArray(0), DoubleArray(0)), false) {}
                 }
             }

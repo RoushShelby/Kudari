@@ -76,6 +76,7 @@ import com.kudari.app.AppContainer
 import com.kudari.app.data.MapTileCache
 import com.kudari.app.data.garage.DriveReward
 import com.kudari.app.data.garage.DriveXp
+import com.kudari.app.data.garage.GarageAchievement
 import com.kudari.app.data.garage.GarageCarEntity
 import com.kudari.app.data.garage.GarageRank
 import com.kudari.app.data.garage.GarageRepository
@@ -103,14 +104,16 @@ internal enum class DrivePage(val title: String) {
     SUMMARY("Drive complete"),
     XP("XP earned"),
     RANK("New rank"),
+    ACHIEVEMENTS("New achievement"),
     ROADS("New roads");
 
     companion object {
         /** [loading] is while [reward] is still being worked out. */
-        fun of(loading: Boolean, reward: DriveReward?, finds: DriveFinds?): List<DrivePage> = buildList {
+        fun of(loading: Boolean, reward: DriveReward?, finds: DriveFinds?, achievements: Int = 0): List<DrivePage> = buildList {
             add(SUMMARY)
             if (loading || reward != null) add(XP)
             if (reward?.newRank != null) add(RANK)
+            if (achievements > 0) add(ACHIEVEMENTS)
             if ((reward?.xp?.newRoadMiles ?: 0.0) >= MIN_NEW_ROAD_MILES || finds?.roads?.isNotEmpty() == true) add(ROADS)
         }
 
@@ -167,10 +170,14 @@ fun DriveCompleteDialog(
         val points = trip.parsedRoutePoints()
         RoadLine(DoubleArray(points.size) { points[it].lat }, DoubleArray(points.size) { points[it].lng })
     }
+    val earned by remember(garage) { garage.store.observeAchievements() }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    // An achievement is saved with the time of the drive that earned it.
+    val savedAtMs = trip.createdAt?.toDate()?.time
+    val won = earned.filterValues { it == savedAtMs }.keys.sorted()
     var showBook by rememberSaveable { mutableStateOf(false) }
 
     DriveCompletePages(
-        pages = DrivePage.of(loading, reward, finds),
+        pages = DrivePage.of(loading, reward, finds, won.size),
         onDismiss = onDismiss,
         window = { onBack, content -> FullScreenDialog(onBack, content) }
     ) { page, settled ->
@@ -197,6 +204,11 @@ fun DriveCompleteDialog(
                 XpPage(reward, cars.firstOrNull { it.id == reward?.vehicleId }?.name, useMetric, clock.at, clock.finish)
             }
             DrivePage.RANK -> reward?.let { RankPage(it.after.rank, it.after.level) }
+            DrivePage.ACHIEVEMENTS -> {
+                val tracker = AppContainer.get(context).achievements
+                LaunchedEffect(settled, won) { if (settled) tracker.markSeen(won) }
+                AchievementPage(won, earned.size, GarageAchievement.shownTo(earned).size, useMetric)
+            }
             DrivePage.ROADS -> RoadsPage(finds, reward?.xp, route, useMetric, onRoadBook = { showBook = true })
         }
     }

@@ -98,6 +98,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kudari.app.AppContainer
+import com.kudari.app.data.garage.AchievementProgress
 import com.kudari.app.data.garage.GarageAchievement
 import com.kudari.app.data.garage.GarageBackground
 import com.kudari.app.data.garage.GarageCarEntity
@@ -125,10 +126,9 @@ import com.kudari.app.ui.theme.RallyNumberStyle
 import com.kudari.app.ui.theme.isRallyUi
 import com.kudari.app.ui.theme.kudariShape
 import java.lang.ref.WeakReference
-import java.text.DateFormat
-import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -299,8 +299,12 @@ fun GarageScreen(
     useMetric: Boolean,
     repo: GarageRepository = rememberGarage(),
     onChanged: () -> Unit = AppContainer.get(LocalContext.current).tripRepository::onGarageChanged,
-    roads: RoadBookRepository = AppContainer.get(LocalContext.current).roadBook
+    roads: RoadBookRepository = AppContainer.get(LocalContext.current).roadBook,
+    achievements: StateFlow<Map<GarageAchievement, AchievementProgress>> = AppContainer.get(LocalContext.current).achievements.progress
 ) {
+    val earned by remember(repo) { repo.store.observeAchievements() }
+        .collectAsStateWithLifecycle(initialValue = remember(repo) { repo.store.achievements })
+    val goals by achievements.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     // Null until they are read, so a full Garage never flashes as empty or level 1.
     val loadedCars by remember(repo) { repo.observeCars() }.collectAsStateWithLifecycle(initialValue = null)
@@ -396,7 +400,7 @@ fun GarageScreen(
                                 }
                             }
                         }
-                        GarageSection.ACHIEVEMENTS -> if (active != null) AchievementsSection(repo.store.achievements)
+                        GarageSection.ACHIEVEMENTS -> if (active != null) AchievementsSection(earned, goals, useMetric)
                         GarageSection.ROAD_BOOK -> if (active != null) RoadBookRow(roads, cars, useMetric)
                         GarageSection.MAP_MARKER -> if (active != null) {
                             Text("Map marker", color = GarageMuted, fontWeight = FontWeight.SemiBold)
@@ -921,114 +925,6 @@ internal fun GarageStat(value: String, label: String, modifier: Modifier = Modif
             maxLines = 1
         )
         Text(garageCase(label), color = GarageMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-/** The hexagon badge of an earned achievement. */
-@Composable
-private fun Badge(color: Color) {
-    Canvas(Modifier.size(28.dp)) {
-        val hexagon = Path().apply {
-            moveTo(size.width / 2, 0f)
-            lineTo(size.width, size.height * 0.25f)
-            lineTo(size.width, size.height * 0.75f)
-            lineTo(size.width / 2, size.height)
-            lineTo(0f, size.height * 0.75f)
-            lineTo(0f, size.height * 0.25f)
-            close()
-        }
-        drawPath(hexagon, color)
-    }
-}
-
-/** The driver's latest achievements, and the way to all of them. */
-@Composable
-private fun AchievementsSection(earned: Map<GarageAchievement, Long>) {
-    var showAll by remember { mutableStateOf(false) }
-    Text("Achievements", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-    if (earned.isEmpty()) {
-        Text("None yet. They show up here as you earn them.", color = GarageMuted)
-    } else {
-        GarageAchievement.newestFirst(earned).take(GarageAchievement.RECENT).forEach { AchievementCard(it, earned[it]) }
-    }
-    OutlinedButton(
-        onClick = { showAll = true },
-        shape = kudariShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("garage_all_achievements")
-    ) { Text("All achievements", color = GarageText) }
-
-    if (showAll) {
-        Dialog(
-            onDismissRequest = { showAll = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) {
-            Surface(color = GarageInk, modifier = Modifier.fillMaxSize()) {
-                AllAchievements(earned, onBack = { showAll = false })
-            }
-        }
-    }
-}
-
-/** Every achievement: the earned ones newest first, then what is left to earn. */
-@Composable
-private fun AllAchievements(earned: Map<GarageAchievement, Long>, onBack: () -> Unit) {
-    val leftToEarn = GarageAchievement.leftToEarn(earned)
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag("garage_achievements"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        GarageTopBar("Achievements", onBack)
-        Text("Earned: ${earned.size}", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-        GarageAchievement.newestFirst(earned).forEach { AchievementCard(it, earned[it]) }
-        if (leftToEarn.isNotEmpty()) {
-            Text("Still to earn", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-            leftToEarn.forEach { AchievementCard(it, earnedAtMs = null) }
-        }
-        Spacer(Modifier.height(12.dp))
-    }
-}
-
-/** One achievement, dimmed until it is earned. */
-@Composable
-private fun AchievementCard(achievement: GarageAchievement, earnedAtMs: Long?) {
-    val earned = earnedAtMs != null
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(GaragePanel, kudariShape(12.dp))
-            .border(1.dp, if (earned) GarageAccent else GarageLine, kudariShape(12.dp))
-            .padding(14.dp)
-            .testTag("garage_achievement_${achievement.key}")
-    ) {
-        Badge(if (earned) GarageAccent else GarageLine)
-        Column {
-            Text(
-                achievement.title,
-                color = if (earned) GarageText else GarageMuted,
-                fontFamily = GarageFont,
-                fontWeight = FontWeight.Bold,
-                fontStyle = GarageSlant,
-                fontSize = 18.sp
-            )
-            Text(achievement.description, color = GarageMuted, fontSize = 13.sp)
-            if (earnedAtMs != null) {
-                Text(
-                    "Earned ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(earnedAtMs))}",
-                    color = GarageMuted,
-                    fontSize = 13.sp
-                )
-            }
-        }
     }
 }
 

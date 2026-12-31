@@ -198,11 +198,21 @@ object GarageXp {
     }
 }
 
+/** The first and last point of a route. */
+class RouteEnds(val startLat: Double, val startLng: Double, val endLat: Double, val endLng: Double) {
+    val apartMeters: Double get() = RoadTrace.metersBetween(startLat, startLng, endLat, endLng)
+}
+
 /**
  * The roads a drive covered, as roughly 80 m squares in the order they were first entered, with
  * the meters driven on that first pass. Going over the same road again in one drive adds nothing.
  */
-class RoadTrace private constructor(val cells: LongArray, val meters: FloatArray) {
+class RoadTrace private constructor(
+    val cells: LongArray,
+    val meters: FloatArray,
+    /** Where the route begins and ends, or null without one. */
+    val ends: RouteEnds? = null
+) {
 
     /** For each square, its meters when it is not near any square in [driven], otherwise 0. */
     fun newMetersByCell(driven: Set<Long>): FloatArray =
@@ -296,7 +306,9 @@ class RoadTrace private constructor(val cells: LongArray, val meters: FloatArray
                 }
                 if (firstPass) seen[cell] = (seen[cell] ?: 0f) + length.toFloat()
             }
-            return RoadTrace(seen.keys.toLongArray(), seen.values.toFloatArray())
+            val last = minOf(lats.size, lngs.size) - 1
+            val ends = if (last < 1) null else RouteEnds(lats[0], lngs[0], lats[last], lngs[last])
+            return RoadTrace(seen.keys.toLongArray(), seen.values.toFloatArray(), ends)
         }
     }
 }

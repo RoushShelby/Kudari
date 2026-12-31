@@ -210,6 +210,7 @@ class GarageRepository(
             // The backup knows an own picture by its car, so a new one has to be sent again.
             store.backedUpArt = store.backedUpArt.filterNotTo(HashSet()) { it.endsWith("/$carId") }
             dao.setChibi(carId, preset?.key.orEmpty(), System.currentTimeMillis())
+            store.countUp(GarageCounter.GARAGE_CHANGES)
             refreshPhotoMarker(carId)
             true
         } catch (e: CancellationException) {
@@ -228,6 +229,7 @@ class GarageRepository(
 
     /** Shows the photo of the real car on the card, or the chibi car in its scene. */
     suspend fun setPhotoFirst(carId: String, photoFirst: Boolean) = withContext(Dispatchers.IO) {
+        if (dao.getCar(carId)?.photoFirst != photoFirst) store.countUp(GarageCounter.GARAGE_CHANGES)
         dao.setPhotoFirst(carId, photoFirst, System.currentTimeMillis())
         refreshPhotoMarker(carId)
     }
@@ -253,6 +255,7 @@ class GarageRepository(
     /** Keeps the [crop] of [picture] as the driver's own background, in place of the one before. */
     suspend fun saveOwnScene(picture: Bitmap, crop: SceneCrop): Boolean = keepCrop(picture, crop) { bytes ->
         keepOwnScene("scene-" + UUID.randomUUID(), bytes)
+        store.countUp(GarageCounter.GARAGE_CHANGES)
     }
 
     /**
@@ -551,6 +554,7 @@ class GarageRepository(
             .put("ownScene", store.ownSceneId.orEmpty())
             .put("photos", JSONObject(dao.getCars().mapNotNull { car -> photoFile(car.id)?.let { car.id to it.nameWithoutExtension } }.toMap()))
             .put("looks", store.looksJson())
+            .put("counts", store.countsJson())
             .put("socialPlatform", store.social?.platform?.name.orEmpty())
             .put("socialHandle", store.social?.handle.orEmpty())
             .put("friends", binder.backupJson())
@@ -601,6 +605,7 @@ class GarageRepository(
                 loadPicture(sceneId)?.takeIf(::isPicture)?.let { keepOwnScene(sceneId, it) }
             }
             store.restoreLooks(json.optJSONObject("looks"))
+            store.restoreCounts(json.optJSONObject("counts"))
             if (store.social == null) {
                 store.social = SocialPlatform.fromKey(json.optString("socialPlatform"))
                     ?.let { SocialHandle.read(it, json.optString("socialHandle")) }
@@ -617,6 +622,7 @@ class GarageRepository(
     }
 
     suspend fun setBackground(id: String, background: GarageBackground) = withContext(Dispatchers.IO) {
+        if (dao.getCar(id)?.backgroundKey != background.key) store.countUp(GarageCounter.GARAGE_CHANGES)
         dao.setBackground(id, background.key, System.currentTimeMillis())
     }
 
