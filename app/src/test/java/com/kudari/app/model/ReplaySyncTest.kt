@@ -31,6 +31,19 @@ class ReplaySyncTest {
         assertEquals(0.5f, sync.routeFraction(0.25f), 0.01f)
     }
 
+    @Test fun everyPointKnowsWhenTheCarWasThere() {
+        val mph = DoubleArray(201) { if (it in 51..150) 0.0 else 30.0 }
+        val at = ReplaySync(samples(*mph), road(101)).secondsAtPoints()!!
+        assertEquals(1.0, at.first(), 0.01)
+        assertEquals(26.0, at[25], 1.0)
+        // The next points come after the wait.
+        assertTrue(at[49] < 52.0)
+        assertTrue(at[52] > 150.0)
+        assertEquals(201.0, at.last(), 0.01)
+        assertTrue(at.zipWithNext().all { (a, b) -> b >= a })
+        assertEquals(null, ReplaySync(emptyList(), road(5)).secondsAtPoints())
+    }
+
     @Test fun itNeverRunsBackwards() {
         val mph = DoubleArray(400) { (it * 37 % 60).toDouble() }
         val sync = ReplaySync(samples(*mph), road(77))

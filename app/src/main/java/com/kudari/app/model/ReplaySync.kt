@@ -8,7 +8,7 @@ import com.kudari.app.data.GpsTelemetryManager
  * the points: every stop pushed the car further ahead of its own speed. This matches the two by
  * distance driven instead.
  */
-class ReplaySync(samples: List<SpeedSample>, private val route: List<RoutePointSample>) {
+class ReplaySync(private val samples: List<SpeedSample>, private val route: List<RoutePointSample>) {
     /** Share of the whole distance driven, 0 to 1, at each speed sample. */
     private val drivenAt: DoubleArray? = shares(samples.size) { i ->
         val a = samples[i - 1]
@@ -39,6 +39,22 @@ class ReplaySync(samples: List<SpeedSample>, private val route: List<RoutePointS
         val length = reached[low] - reached[low - 1]
         val within = if (length > 0.0) ((share - reached[low - 1]) / length).coerceIn(0.0, 1.0) else 0.0
         return ((low - 1 + within) / (reached.size - 1)).toFloat()
+    }
+
+    /** When the car got to each point of the route, in seconds since the start. Null when unknown. */
+    fun secondsAtPoints(): List<Double>? {
+        val driven = drivenAt ?: return null
+        val reached = reachedAt ?: return null
+        var i = 0
+        return reached.map { share ->
+            while (i < driven.size - 1 && driven[i] < share) i++
+            val to = samples[i].elapsedSeconds.toDouble()
+            if (i == 0) return@map to
+            val from = samples[i - 1].elapsedSeconds.toDouble()
+            val length = driven[i] - driven[i - 1]
+            val within = if (length > 0.0) ((share - driven[i - 1]) / length).coerceIn(0.0, 1.0) else 1.0
+            from + (to - from) * within
+        }
     }
 
     private companion object {

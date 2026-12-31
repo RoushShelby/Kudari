@@ -2,6 +2,7 @@ package com.kudari.app.data
 
 import com.kudari.app.model.DriveTrip
 import com.kudari.app.model.GeoPointData
+import com.kudari.app.model.ReplaySync
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -15,8 +16,11 @@ object GpxCodec {
 
     fun tripToGpx(trip: DriveTrip): String {
         val points = trip.parsedRoutePoints()
-        val start = trip.createdAt?.toDate()?.time
+        // A drive is dated when it is saved, which is at its end.
+        val start = trip.createdAt?.toDate()?.time?.let { it - trip.durationSeconds * 1000L }
         val step = if (points.size > 1 && trip.durationSeconds > 0) trip.durationSeconds * 1000.0 / (points.size - 1) else 0.0
+        val seconds = ReplaySync(trip.parsedSpeedSamples(), points).secondsAtPoints()
+        fun msAt(i: Int): Long = seconds?.let { (it[i] * 1000.0).toLong() } ?: (i * step).toLong()
         val fmt = isoFormat()
         return buildString {
             append(header())
@@ -26,7 +30,7 @@ object GpxCodec {
             append("  <trk>\n    <name>").append(escape(trip.title.ifBlank { "Kudari drive" })).append("</name>\n    <trkseg>\n")
             points.forEachIndexed { i, p ->
                 append(String.format(Locale.US, "      <trkpt lat=\"%.6f\" lon=\"%.6f\">", p.lat, p.lng))
-                if (start != null) append("<time>").append(fmt.format(Date(start + (i * step).toLong()))).append("</time>")
+                if (start != null) append("<time>").append(fmt.format(Date(start + msAt(i)))).append("</time>")
                 // Speed in m/s, as GPX extensions commonly carry it.
                 append(String.format(Locale.US, "<extensions><speed>%.2f</speed></extensions>", p.speedMph * 0.44704))
                 append("</trkpt>\n")
