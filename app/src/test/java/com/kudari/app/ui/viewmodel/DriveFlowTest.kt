@@ -149,6 +149,21 @@ class DriveFlowTest {
 
     private fun shownRouteEnd() = vm.session.value.routeOptions.firstOrNull()?.points?.last()?.let { it.lat to it.lng }
 
+    @Test fun directionsMissedForLackOfSignalAreAskedForAgain() {
+        startDriveTo(north)
+        routes.offline = true
+        vm.selectDestination(east)
+        waitFor("the error") { vm.session.value.trafficError != null }
+        assertEquals("Couldn't get directions to East. Trying again.", vm.session.value.statusMessage)
+        routes.offline = false
+        val asked = routes.askedForTolls.size
+        repeat(12) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)) }
+        waitFor("the route") { shownRouteEnd() == 30.05 to -96.9 }
+        // Once it is there, nothing keeps asking.
+        repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)) }
+        assertEquals(asked + 1, routes.askedForTolls.size)
+    }
+
     @Test fun aNewPlaceMidDriveReplacesTheRoute() {
         startDriveTo(north)
         assertEquals(30.1 to -97.0, shownRouteEnd())
@@ -171,21 +186,6 @@ class DriveFlowTest {
         drive(30.0006)
         assertNull(shownRouteEnd())
         assertNull(vm.session.value.paceNote)
-    }
-
-    @Test fun directionsMissedForLackOfSignalAreAskedForAgain() {
-        startDriveTo(north)
-        routes.offline = true
-        vm.selectDestination(east)
-        waitFor("the error") { vm.session.value.trafficError != null }
-        assertEquals("Couldn't get directions to East. Trying again.", vm.session.value.statusMessage)
-        routes.offline = false
-        val asked = routes.askedForTolls.size
-        repeat(12) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)) }
-        waitFor("the route") { shownRouteEnd() == 30.05 to -96.9 }
-        // Once it is there, nothing keeps asking.
-        repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)) }
-        assertEquals(asked + 1, routes.askedForTolls.size)
     }
 
     @Test fun avoidingTollsMidDriveReplacesTheRoute() {

@@ -313,8 +313,6 @@ class KudariViewModel(
     private var offRouteTicks = 0
     private var lastRerouteMs = 0L
     private var rerouteJob: Job? = null
-    private var routeRetryJob: Job? = null
-    private var routeRetryWaitMs = ROUTE_RETRY_FIRST_MS
     private var routeControlsJob: Job? = null
     /** The route session.routeControls was worked out for. */
     private var routeControlsRoute: RouteOption? = null
@@ -2540,6 +2538,9 @@ class KudariViewModel(
         )
         if (result.isFailure) retryMissingRoute(dest, sayIt = !silent)
     }
+
+    private var routeRetryJob: Job? = null
+    private var routeRetryWaitMs = ROUTE_RETRY_FIRST_MS
 
     /**
      * Driving to [dest] with no route at all, such as a place picked where there is no signal: say so
