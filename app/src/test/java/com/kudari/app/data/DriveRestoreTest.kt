@@ -20,7 +20,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.IOException
 
 /** Moving to a new phone (or a reinstall) with a connection that drops while the backup comes back. */
 @RunWith(RobolectricTestRunner::class)
@@ -31,36 +30,11 @@ class DriveRestoreTest {
         .allowMainThreadQueries().build()
     private val prefs = LocalBackupPreferencesStore(context)
 
-    /** A Drive folder with one backup in it. */
-    private class FakeDrive(context: Context, val files: MutableMap<String, String>) : DriveBackupClient(context) {
-        var signal = true
-        var failOn: String? = null
-
-        override suspend fun requireAccessToken(): String = if (signal) "token" else throw IOException("offline")
-
-        override suspend fun findFileId(accessToken: String, folderId: String, fileName: String): String? =
-            fileName.takeIf { it in files }
-
-        override suspend fun downloadText(accessToken: String, fileId: String): String =
-            if (fileId == failOn) throw IOException("connection lost") else files.getValue(fileId)
-
-        override suspend fun uploadJson(
-            accessToken: String,
-            folderId: String,
-            fileName: String,
-            content: String,
-            existingFileId: String?
-        ): String {
-            files[fileName] = content
-            return fileName
-        }
-    }
-
     private val ownCar = GarageCarEntity(id = "own-car", name = "My WRX", createdAtMs = 5, updatedAtMs = 5)
     private val backup = JSONObject()
         .put("trips", JSONArray().put(JSONObject().put("id", "trip_old").put("title", "Hill run").put("createdAtMs", 1)))
         .put("garage", GarageBackup(listOf(ownCar), ownCar.id, mapOf(GarageAchievement.BETA_TESTER to 3L)).toJson())
-    private val drive = FakeDrive(
+    private val drive = FakeBackupDrive(
         context,
         mutableMapOf(
             DriveBackupClient.BACKUP_FILE_NAME to backup.toString(),
@@ -74,8 +48,9 @@ class DriveRestoreTest {
 
     @After fun tearDown() = db.close()
 
-    private fun inDrive() = JSONObject(drive.files.getValue(DriveBackupClient.BACKUP_FILE_NAME))
-    private fun carsInDrive() = inDrive().getJSONObject("garage").getJSONArray("cars").length()
+    private fun inDrive() = BackupIndex.parse(drive.files.getValue(BackupIndex.FILE_NAME))
+    private fun drivesInDrive() = inDrive().drives.map { it.id }
+    private fun carsInDrive() = inDrive().rest.getJSONObject("garage").getJSONArray("cars").length()
 
     @Test fun aCutOffRestoreNeverReplacesTheBackup() = runTest {
         prefs.setDriveFolder("folder", "My Drive / Kudari")
@@ -92,7 +67,7 @@ class DriveRestoreTest {
         trips.syncToDrive()
         assertEquals(listOf("own-car"), db.garageCarDao().getCars().map { it.id })
         assertEquals(1, carsInDrive())
-        assertEquals("trip_old", inDrive().getJSONArray("trips").getJSONObject(0).getString("id"))
+        assertEquals(listOf("trip_old"), drivesInDrive())
         assertFalse(LocalBackupPreferencesStore(context).backupSettings.value.driveRestorePending)
     }
 
@@ -101,7 +76,7 @@ class DriveRestoreTest {
         assertTrue(trips.restoreFromDriveAndSync(applyRemotePreferences = true).isSuccess)
         db.localTripDao().deleteTripById("trip_old")
         trips.syncToDrive()
-        assertEquals(0, inDrive().getJSONArray("trips").length())
+        assertEquals(emptyList<String>(), drivesInDrive())
         assertEquals(1, carsInDrive())
     }
 
@@ -123,7 +98,7 @@ class DriveRestoreTest {
             garageRepository = GarageRepository(context, db.garageCarDao())
         ).syncToDrive()
         assertEquals(listOf("trip_old"), db.localTripDao().getAllTripIds())
-        assertEquals(1, inDrive().getJSONArray("trips").length())
+        assertEquals(listOf("trip_old"), drivesInDrive())
         assertFalse(LocalBackupPreferencesStore(context).backupSettings.value.driveRestorePending)
     }
 

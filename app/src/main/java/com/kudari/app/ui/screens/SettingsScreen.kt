@@ -1114,7 +1114,7 @@ private fun DriveFolderRow(
                         "Last backup " + java.text.SimpleDateFormat("MMM d, h:mm a", java.util.Locale.getDefault())
                             .format(java.util.Date(lastBackupAtMs))
                     } else {
-                        "Backups go to kudari_backup.json in this folder"
+                        "Your drives and settings are backed up to this folder"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
