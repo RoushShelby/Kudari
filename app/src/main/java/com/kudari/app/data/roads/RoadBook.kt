@@ -29,6 +29,9 @@ class RoadLine(val lats: DoubleArray, val lngs: DoubleArray)
 /** A corner worth a pace note on the road's own page. */
 class RoadCorner(val lat: Double, val lng: Double, val grade: PaceNoteGrade)
 
+/** One drive along a road in the Road Book. A stretch driven twice on the same drive counts once. */
+class RoadPass(val driveId: String, val finishedAtMs: Long, val meters: Double, val corners: Int, val hairpins: Int)
+
 /** One road in the Road Book. */
 class RoadEntry(
     /** The piece of it that was driven first. */
@@ -51,7 +54,11 @@ class RoadEntry(
     val notDriven: List<RoadLine>,
     /** Its two ends, when most of it is one unbroken line. */
     val ends: Pair<GeoPointData, GeoPointData>?,
-    val wayIds: Set<Long>
+    val wayIds: Set<Long>,
+    /** A freeway or another main highway. */
+    val isMainHighway: Boolean = false,
+    /** Every drive that was on it, first to last. */
+    val passes: List<RoadPass> = emptyList()
 ) {
     /** How much of it has been driven, 0 to 1, when its length is known. */
     val fraction: Float?
@@ -174,7 +181,19 @@ class RoadBook(
                         cells = road.mapTo(HashSet()) { it.cell },
                         first = counted[first].drive,
                         last = counted[on.last()].drive,
-                        drives = on.size
+                        passes = { corners ->
+                            on.map { d ->
+                                val cells = road.filter { it.drive == d }.mapTo(HashSet()) { it.cell }
+                                val taken = corners.filter { RoadTrace.isWithin(it.lat, it.lng, cells, GPS_DRIFT_METERS) }
+                                RoadPass(
+                                    driveId = counted[d].drive.id,
+                                    finishedAtMs = counted[d].drive.finishedAtMs,
+                                    meters = metersByDrive.getValue(d),
+                                    corners = taken.size,
+                                    hairpins = taken.count { it.grade == PaceNoteGrade.HAIRPIN }
+                                )
+                            }
+                        }
                     )
                     entries += entry
                     finds.getOrPut(first) { ArrayList() } += RoadFind(
@@ -317,7 +336,7 @@ class RoadBook(
             cells: Set<Long>,
             first: GarageDrive,
             last: GarageDrive,
-            drives: Int
+            passes: (List<RoadCorner>) -> List<RoadPass>
         ): RoadEntry {
             // The looked-up road, plus any driven piece it doesn't have.
             val pieces = (whole?.ways.orEmpty() + ways).distinctBy { it.id }
@@ -341,24 +360,28 @@ class RoadBook(
             val knownChains = chains(known)
             val longest = knownChains.maxBy { lengthOf(it) }
             val tier = tierOf(twist, chains.sumOf { lengthOf(it) })
+            val corners = cornersOf(knownChains)
+            val driveList = passes(corners)
             return RoadEntry(
                 id = ways.first().id,
                 title = ways.first().title.orEmpty(),
                 tier = tier,
                 twistiness = meter(twist, tier),
-                corners = cornersOf(knownChains),
+                corners = corners,
                 drivenMeters = driven,
                 totalMeters = total.takeIf { whole != null && !whole.goesOn },
                 canLookUpWhole = whole == null && ways.none { it.isMainHighway },
                 firstDrivenMs = first.finishedAtMs,
                 firstVehicleId = first.vehicleId,
                 lastDrivenMs = last.finishedAtMs,
-                drives = drives,
+                drives = driveList.size,
                 driven = drivenLines,
                 notDriven = if (whole != null) otherLines else emptyList(),
                 ends = (longest.first() to longest.last())
                     .takeIf { lengthOf(longest) >= ONE_LINE_SHARE * knownChains.sumOf { lengthOf(it) } },
-                wayIds = pieces.mapTo(HashSet()) { it.id }
+                wayIds = pieces.mapTo(HashSet()) { it.id },
+                isMainHighway = ways.any { it.isMainHighway },
+                passes = driveList
             )
         }
 

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.kudari.app.data.KudariDatabase
+import com.kudari.app.data.garage.AchievementProgress
 import com.kudari.app.data.garage.GarageAchievement
 import com.kudari.app.data.garage.GarageRepository
 import com.kudari.app.data.roads.RoadBookRepository
@@ -19,6 +20,7 @@ import com.kudari.app.data.roads.RoadSource
 import com.kudari.app.speedlimit.RoadWay
 import com.kudari.app.ui.theme.AppUiStyle
 import com.kudari.app.ui.theme.LocalUiStyle
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Rule
 import org.junit.Test
@@ -49,6 +51,7 @@ class GarageScreenTest {
     }
     private val roads = RoadBookRepository(context, offline, flowOf(false), garage)
     private var changes = 0
+    private val goals = mapOf(GarageAchievement.OFF_THE_MAP to AchievementProgress(38.0))
 
     @Test fun addACarInTheRallyLook() = addACar(AppUiStyle.RALLY)
 
@@ -58,7 +61,7 @@ class GarageScreenTest {
         garage.store.earn(GarageAchievement.BETA_TESTER)
         compose.setContent {
             CompositionLocalProvider(LocalUiStyle provides style) {
-                GarageScreen(useMetric = false, repo = garage, onChanged = { changes++ }, roads = roads)
+                GarageScreen(useMetric = false, repo = garage, onChanged = { changes++ }, roads = roads, achievements = MutableStateFlow(goals))
             }
         }
         waitFor("garage_add_first_car")
@@ -77,7 +80,10 @@ class GarageScreenTest {
         compose.onNodeWithTag("garage_achievement_beta_tester").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("garage_all_achievements").performScrollTo().performClick()
         compose.onNodeWithTag("garage_achievements").assertIsDisplayed()
-        compose.onNodeWithText("Earned: 1").assertIsDisplayed()
+        compose.onNodeWithText("1 of 31").assertIsDisplayed()
+        compose.onNodeWithTag("garage_achievement_off_the_map").performScrollTo().performClick()
+        compose.onNodeWithTag("achievement_details").assertIsDisplayed()
+        compose.onNodeWithText("Find 100 new roads").assertIsDisplayed()
     }
 
     private fun waitFor(tag: String) = compose.waitUntil(20_000) {
