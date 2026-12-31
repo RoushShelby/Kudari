@@ -116,6 +116,7 @@ import com.kudari.app.tracking.CarStart
 import com.kudari.app.tracking.CarStartCue
 import com.kudari.app.tracking.CarStartSession
 import com.kudari.app.tracking.DriveTrackingService
+import com.kudari.app.ui.screens.AchievementNote
 import com.kudari.app.ui.screens.DriveMapScreen
 import com.kudari.app.ui.screens.FirstRunSetupScreen
 import com.kudari.app.ui.screens.GarageScreen
@@ -145,6 +146,7 @@ class MainActivity : ComponentActivity() {
         // Sideloaded installs: check once a day for a new release and notify.
         UpdateCheckWorker.schedule(applicationContext)
         AppContainer.get(this).startRoadBook()
+        AppContainer.get(this).startAchievements()
         // Opened from "Open with" on an address or map link. Not again after a rotation, which
         // re-delivers the same intent.
         if (savedInstanceState == null) {
@@ -842,6 +844,21 @@ private fun KudariShell(
                 )
             }
         }
+
+        // Never while driving, and never over the map: whoever is on another tab isn't following a route.
+        // Drive complete shows a drive's own achievements, so this is for the ones it didn't.
+        val achievements = AppContainer.get(LocalContext.current).achievements
+        val unseen by achievements.unseen.collectAsStateWithLifecycle()
+        AchievementNote(
+            unseen = unseen,
+            parked = activeTab != DriveTab.DRIVE && !driveActive && session.currentSpeedMph <= DriveRules.MOVING_MPH,
+            onSeen = achievements::markSeen,
+            onOpen = {
+                activeTab = DriveTab.GARAGE
+                selectTrip(null)
+            },
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
     }
 }
 

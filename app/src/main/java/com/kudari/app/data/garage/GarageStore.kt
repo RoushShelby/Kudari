@@ -2,6 +2,12 @@ package com.kudari.app.data.garage
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -15,6 +21,12 @@ enum class MapMarkerMode {
     companion object {
         fun fromKey(key: String?): MapMarkerMode = entries.firstOrNull { it.name == key } ?: CAR
     }
+}
+
+/** Things achievements count that aren't saved anywhere else. [key] is what they are saved as. */
+enum class GarageCounter(val key: String) {
+    CARD_FLIPS("card_flips"),
+    GARAGE_CHANGES("garage_changes")
 }
 
 /** Small Garage settings: which car is being driven and what the map marker shows. */
@@ -48,6 +60,41 @@ class GarageStore(context: Context) {
         prefs.edit().putLong(key, atMs).apply()
     }
 
+    /** [achievements], and again whenever one is added, on any screen or by a restored backup. */
+    fun observeAchievements(): Flow<Map<GarageAchievement, Long>> =
+        changes(KEY_ACHIEVEMENT).map { achievements }.distinctUntilChanged()
+
+    /** How often the driver did something in the Garage that no drive can tell. */
+    fun count(counter: GarageCounter): Int = prefs.getInt(KEY_COUNT + counter.key, 0)
+
+    fun countUp(counter: GarageCounter) {
+        prefs.edit().putInt(KEY_COUNT + counter.key, count(counter) + 1).apply()
+    }
+
+    /** Emits now, and every time a count goes up. */
+    fun observeCounts(): Flow<Unit> = changes(KEY_COUNT)
+
+    /** The counts, for the Drive backup. */
+    fun countsJson(): JSONObject = JSONObject().also { all -> GarageCounter.entries.forEach { all.put(it.key, count(it)) } }
+
+    /** Brings back counts from a backup. This phone's own count stays when it is higher. */
+    fun restoreCounts(json: JSONObject?) {
+        GarageCounter.entries.forEach { counter ->
+            val saved = json?.optInt(counter.key) ?: 0
+            if (saved > count(counter)) prefs.edit().putInt(KEY_COUNT + counter.key, saved).apply()
+        }
+    }
+
+    /** Emits now, and whenever something saved under a name that starts with [prefix] changes. */
+    private fun changes(prefix: String): Flow<Unit> = callbackFlow {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key.startsWith(prefix)) trySend(Unit)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(Unit)
+        awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }.conflate()
+
     /** The Beta Tester achievement: this driver used Kudari before its Play Store release. */
     val betaTester: Boolean
         get() = GarageAchievement.BETA_TESTER in achievements
@@ -69,12 +116,18 @@ class GarageStore(context: Context) {
     /** What the Garage tab shows. */
     var layout: GarageLayout
         get() = look(KEY_LAYOUT)?.let(GarageLayout::fromJson) ?: GarageLayout()
-        set(value) = saveLook(KEY_LAYOUT, value.toJson())
+        set(value) {
+            if (value != layout) countUp(GarageCounter.GARAGE_CHANGES)
+            saveLook(KEY_LAYOUT, value.toJson())
+        }
 
     /** How this driver's Garage cards look. */
     var carCardStyle: CarCardStyle
         get() = look(KEY_CAR_CARD)?.let(CarCardStyle::fromJson) ?: CarCardStyle()
-        set(value) = saveLook(KEY_CAR_CARD, value.toJson())
+        set(value) {
+            if (value != carCardStyle) countUp(GarageCounter.GARAGE_CHANGES)
+            saveLook(KEY_CAR_CARD, value.toJson())
+        }
 
     /** How the drive cards this driver shares look. */
     var driveCardLook: DriveCardLook
@@ -144,6 +197,7 @@ class GarageStore(context: Context) {
         private const val KEY_ACTIVE_CAR = "active_car_id"
         private const val KEY_MARKER_MODE = "map_marker_mode"
         private const val KEY_ACHIEVEMENT = "achievement_"
+        private const val KEY_COUNT = "count_"
         private const val KEY_SHARED_PHOTOS = "shared_photo_cars"
         private const val KEY_BACKED_UP_ART = "backed_up_art"
 
