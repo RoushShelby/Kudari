@@ -36,6 +36,9 @@ class GarageAchievementTest {
     @Test fun everyAchievementHasItsPicture() {
         val assets = ApplicationProvider.getApplicationContext<Context>().assets
         for (a in GarageAchievement.entries) a.assetPath?.let { path -> assets.open(path).use { assertTrue(it.read() >= 0) } }
+        // Only Beta Tester is drawn in code, and no picture is left over.
+        val pictures = GarageAchievement.entries.filter { it != GarageAchievement.BETA_TESTER }.map { it.assetPath }
+        assertEquals(pictures.toSet(), assets.list("garage/achievements")!!.map { "garage/achievements/$it" }.toSet())
     }
 
     @Test fun countsOnlyGoUpAndSurviveABackup() {
