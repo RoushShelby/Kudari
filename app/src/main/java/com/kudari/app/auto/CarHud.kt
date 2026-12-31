@@ -73,9 +73,9 @@ internal class CarHud {
             line.strokeWidth = 2.5f * d
             c.drawRoundRect(box, r, r, line)
             letters(look, look.numberFont, 15f, d, spacing = 0.06f)
-            centered(c, sign.label, box.centerX(), box.top + 24f * d, ink)
+            centered(c, look, sign.label, box.centerX(), box.top + 24f * d, ink)
             letters(look, look.numberFont, SIGN_NUMBER, d)
-            centered(c, sign.value, box.centerX(), box.bottom - 15f * d, ink)
+            centered(c, look, sign.value, box.centerX(), box.bottom - 15f * d, ink)
         }
         val signLeft = box.left
         val next = snap.upcomingSpeedLimitMph
@@ -96,7 +96,7 @@ internal class CarHud {
                 c.drawPath(path, line)
                 // Black on amber like the phone; on the theme's own card its text color, readable in the dark.
                 val color = if (slower) InkPrimary else look.colors.onSurface
-                centered(c, label, box.centerX(), box.bottom - 6.5f * d, color.toArgb())
+                centered(c, look, label, box.centerX(), box.bottom - 6.5f * d, color.toArgb())
             }
         }
         return signLeft
@@ -118,10 +118,11 @@ internal class CarHud {
         taken += RectF(box)
         canvas?.let { c ->
             panel(c, look, 12f, d, if (over) SignalCrimson.toArgb() else look.colors.outlineVariant.toArgb(), if (over) 2f else 1.2f)
-            centered(c, value, box.centerX(), box.top + 42f * d, (if (over) SignalCrimson else look.colors.onSurface).toArgb())
+            centered(c, look, value, box.centerX(), box.top + 42f * d, (if (over) SignalCrimson else look.colors.onSurface).toArgb())
             letters(look, look.labelFont, 13f, d, spacing = 0.06f)
             centered(
                 c,
+                look,
                 UnitFormatter.speedUnit(snap.useMetricUnits).uppercase(Locale.US),
                 box.centerX(),
                 box.bottom - 13f * d,
@@ -207,7 +208,7 @@ internal class CarHud {
             look.card(path, box, 6f, d)
             fill.color = look.colors.surface.copy(alpha = 0.86f).toArgb()
             c.drawPath(path, fill)
-            centered(c, label, box.centerX(), box.bottom - 5.5f * d, look.colors.onSurfaceVariant.toArgb())
+            centered(c, look, label, box.centerX(), box.bottom - 5.5f * d, look.colors.onSurfaceVariant.toArgb())
         }
     }
 
@@ -237,10 +238,11 @@ internal class CarHud {
         text.letterSpacing = spacing
     }
 
-    private fun centered(c: Canvas, value: String, x: Float, y: Float, color: Int) {
+    private fun centered(c: Canvas, look: CarLook, value: String, x: Float, y: Float, color: Int) {
         text.textAlign = Paint.Align.CENTER
         text.color = color
-        c.drawText(value, x, y, text)
+        // Slanted letters lean out to the right of their own middle.
+        c.drawText(value, x + look.skew * text.textSize * 0.35f, y, text)
         text.textAlign = Paint.Align.LEFT
     }
 
