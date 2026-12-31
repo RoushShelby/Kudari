@@ -35,8 +35,8 @@ class AchievementTrackerTest {
     private val garage = GarageRepository(context, db.garageCarDao())
     private val recording = MutableStateFlow(false)
     private val job = Job()
-    private var backups = 0
-    private val tracker = AchievementTracker(garage, MutableStateFlow<RoadBook?>(null), recording, onEarned = { backups++ })
+    private val backups = MutableStateFlow(0)
+    private val tracker = AchievementTracker(garage, MutableStateFlow<RoadBook?>(null), recording, onEarned = { backups.value++ })
 
     @After fun close() {
         runBlocking { job.cancelAndJoin() }
@@ -55,14 +55,20 @@ class AchievementTrackerTest {
         )
     )
 
+    /** Waits until the saved achievements are [ready]. The test runs on the main thread, which would tell of a change. */
+    private suspend fun stored(ready: (Map<GarageAchievement, Long>) -> Boolean): Map<GarageAchievement, Long> = withTimeout(20_000) {
+        while (!ready(garage.store.achievements)) delay(50)
+        garage.store.achievements
+    }
+
     @Test fun savedDrivesEarnAchievementsButNotWhileDriving() = runBlocking {
         save("old", 1_000_000_000L, miles = 330.0)
         tracker.start(CoroutineScope(Dispatchers.Default + job))
-        val earned = withTimeout(20_000) { garage.store.observeAchievements().first { it.isNotEmpty() } }
+        val earned = stored { it.isNotEmpty() }
         assertEquals("dated by its drive", 1_000_000_000L, earned[GarageAchievement.GREEN_HELL])
         assertTrue(GarageAchievement.JUST_GETTING_GAS in earned)
         withTimeout(20_000) { tracker.unseen.first { GarageAchievement.GREEN_HELL in it } }
-        assertEquals(1, backups)
+        withTimeout(20_000) { backups.first { it == 1 } }
         assertEquals(330.0, tracker.progress.value.getValue(GarageAchievement.KENS_MILES).amount, 0.01)
         tracker.markSeen(tracker.unseen.value)
         assertTrue(tracker.unseen.value.isEmpty())
@@ -84,7 +90,7 @@ class AchievementTrackerTest {
 
     @Test fun aDriveMovedToAnotherCarTakesWhatItEarnedWithIt() = runBlocking {
         val devil = GarageAchievement.DEVILS_MACHINE
-        suspend fun until(atMs: Long?) = withTimeout(20_000) { garage.store.observeAchievements().first { it[devil] == atMs } }
+        suspend fun until(atMs: Long?) = stored { it[devil] == atMs }
         save("a", 1_000_000_000L, miles = 900.0, car = "red")
         save("b", 2_000_000_000L, miles = 200.0, car = "red")
         tracker.start(CoroutineScope(Dispatchers.Default + job))

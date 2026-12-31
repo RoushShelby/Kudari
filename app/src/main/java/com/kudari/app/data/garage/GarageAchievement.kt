@@ -126,7 +126,7 @@ enum class GarageAchievement(
         val metric = unit == AchievementUnit.MILES && useMetric
         val all = goalNumber(useMetric)
         // Rounded down, so it never looks reached before it is.
-        val now = floor(if (metric) amount * KM_PER_MILE else amount).toLong().coerceIn(0, if (amount < goal) all - 1 else all)
+        val now = if (amount >= goal) all else floor(if (metric) amount * KM_PER_MILE else amount).toLong().coerceIn(0, all - 1)
         val suffix = when (unit) {
             AchievementUnit.TIMES -> ""
             AchievementUnit.MILES -> if (useMetric) " km" else " mi"
