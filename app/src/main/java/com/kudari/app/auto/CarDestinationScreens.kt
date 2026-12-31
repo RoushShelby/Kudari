@@ -35,6 +35,8 @@ import kotlinx.coroutines.launch
 
 internal const val CAR_PHONE_REQUIRED_MESSAGE = "Open Kudari on your phone to pick a destination"
 internal const val CAR_SETUP_REQUIRED_MESSAGE = "Open Kudari on your phone to finish setup"
+internal const val CAR_NO_GPS_TITLE = "No GPS"
+internal const val CAR_NO_GPS_MESSAGE = "Open Kudari on your phone to bring back directions"
 internal const val CAR_SEARCH_OFFLINE_MESSAGE = "You're offline. Saved places still work."
 internal const val CAR_SEARCH_NOTHING_FOUND_MESSAGE = "Nothing found"
 internal const val CAR_SEARCH_DEBOUNCE_MS = 300L

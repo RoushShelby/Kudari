@@ -649,15 +649,16 @@ class KudariCarSurfaceRenderer(
             val signCenterX = (signLeft + signRight) * 0.5f
             textPaint.textAlign = Paint.Align.CENTER
             textPaint.textSize = 9.5f * density
-            textPaint.color = if (violating) 0xFFDC2626.toInt() else 0xFF111827.toInt()
-            canvas.drawText("SPEED", signCenterX, signTop + 17f * density, textPaint)
-            canvas.drawText("LIMIT", signCenterX, signTop + 28f * density, textPaint)
+            val sign = CarSpeedLimitSign.of(snap)
+            val signInk = if (violating) 0xFFDC2626.toInt() else if (sign.faded) 0x8C111827.toInt() else 0xFF111827.toInt()
+            textPaint.color = signInk
+            canvas.drawText(sign.topLine, signCenterX, signTop + 17f * density, textPaint)
+            canvas.drawText(sign.bottomLine, signCenterX, signTop + 28f * density, textPaint)
 
-            val limitStr = if (snap.speedLimitOffRoad) "--" else UnitFormatter.formatSpeedInt(snap.activeSpeedLimitMph.toDouble(), useMetric)
             monoPaint.textAlign = Paint.Align.CENTER
             monoPaint.textSize = 36f * density
-            monoPaint.color = if (violating) 0xFFDC2626.toInt() else 0xFF09090B.toInt()
-            canvas.drawText(limitStr, signCenterX, signBottom - 16f * density, monoPaint)
+            monoPaint.color = signInk
+            canvas.drawText(sign.value, signCenterX, signBottom - 16f * density, monoPaint)
         }
 
         // 2. Compact Live Speed Badge immediately left of the Speed Limit sign

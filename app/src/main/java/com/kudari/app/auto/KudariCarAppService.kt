@@ -39,6 +39,7 @@ import com.kudari.app.model.RouteLineColor
 import com.kudari.app.model.RouteLineStyle
 import com.kudari.app.model.RoutePointSample
 import com.kudari.app.model.SpeedSample
+import com.kudari.app.tracking.CarStart
 import com.kudari.app.tracking.CarStartSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -144,6 +145,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
     override fun onStart(owner: LifecycleOwner) {
         if (bridgeObserverJob?.isActive != true) {
             startBridgeSync()
+            startGpsWatch()
         }
         if (standaloneGpsJob?.isActive != true) {
             startStandaloneTelemetryIfNeeded()
@@ -167,6 +169,7 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         bridgeObserverJob?.cancel()
         phoneAttachedObserverJob?.cancel()
         turnKeepaliveJob?.cancel()
+        gpsWatchJob?.cancel()
         runCatching { turnNotifier.clear() }
         standaloneGpsJob?.cancel()
         standaloneTimerJob?.cancel()
@@ -228,7 +231,37 @@ class KudariCarSession : Session(), DefaultLifecycleObserver {
         }.onFailure { e -> Log.w("KudariCarSession", "Trip update failed: ${e.message}") }
     }
 
-    private val turnNotifier by lazy { CarTurnNotifier(carContext) }
+    private val turnNotifier by lazy {
+        CarTurnNotifier(
+            context = carContext,
+            calloutTiming = { AppContainer.get(carContext).backupPrefsStore.backupSettings.value.calloutTiming }
+        )
+    }
+    private val gpsWatch = CarGpsWatch()
+    private var gpsWatchJob: Job? = null
+
+    /** Tells the driver when GPS stops because the phone app is closed, and clears it when GPS is back. */
+    private fun startGpsWatch() {
+        gpsWatchJob?.cancel()
+        gpsWatchJob = sessionScope.launch {
+            while (isActive) {
+                val snap = DriveAutoBridge.snapshot.value
+                val needsPhone = gpsWatch.needsPhone(
+                    fixMs = snap.currentLocation?.timestampMs,
+                    driving = snap.recordingState == RecordingState.RECORDING && !snap.isTestDrive,
+                    gpsAllowed = CarStartSession.uiVisible || CarStart.hasBackgroundLocation(carContext),
+                    nowMs = android.os.SystemClock.elapsedRealtime()
+                )
+                if (::mainScreen.isInitialized && mainScreen.gpsNeedsPhone != needsPhone) {
+                    mainScreen.gpsNeedsPhone = needsPhone
+                    if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                        runCatching { mainScreen.invalidate() }
+                    }
+                }
+                delay(CarGpsWatch.CHECK_MS)
+            }
+        }
+    }
 
     private fun syncTurnNotification(snap: AutoTelemetrySnapshot, guiding: Boolean, nowElapsedMs: Long) {
         turnNotifier.update(
@@ -673,6 +706,9 @@ class KudariCarScreen(
     private val onAutoDriveEnabledCallback: () -> Unit = {}
 ) : Screen(carContext) {
 
+    /** GPS stopped because the phone app is closed: the turn on the card would be out of date. */
+    internal var gpsNeedsPhone = false
+
     init {
         runCatching {
             val navManager = carContext.getCarService(NavigationManager::class.java)
@@ -766,6 +802,12 @@ class KudariCarScreen(
                     MessageInfo.Builder(CAR_SETUP_REQUIRED_MESSAGE).build()
                 )
             }.onFailure { e -> Log.w("KudariCarScreen", "Setup message skipped: ${e.message}") }
+        } else if (gpsNeedsPhone && snap.recordingState != RecordingState.IDLE) {
+            runCatching {
+                builder.setNavigationInfo(
+                    MessageInfo.Builder(CAR_NO_GPS_TITLE).setText(CAR_NO_GPS_MESSAGE).build()
+                )
+            }.onFailure { e -> Log.w("KudariCarScreen", "GPS message skipped: ${e.message}") }
         } else if (guidance != null && snap.recordingState != RecordingState.IDLE) {
             runCatching {
                 builder.setNavigationInfo(

@@ -16,22 +16,32 @@ import androidx.core.app.NotificationCompat
 import com.kudari.app.MainActivity
 import com.kudari.app.R
 import com.kudari.app.model.UnitFormatter
+import com.kudari.app.navigation.CalloutTiming
 import com.kudari.app.navigation.PaceNoteGrade
 import com.kudari.app.navigation.PaceNoteGuidance
+import com.kudari.app.navigation.VoicePromptPlanner
 
 /**
  * When to pop up a turn on the car screen: once per turn, about 0.1 mi before it on streets and
- * 0.5 mi before it on freeways (driving 50 mph or faster, or the turn is an exit). Pure logic so
- * it is unit tested.
+ * 0.5 mi before it on freeways (driving 50 mph or faster, or the turn is an exit). Never later than
+ * the spoken turn call, which comes earlier at speed or when the driver picked earlier callouts.
+ * Pure logic so it is unit tested.
  */
 class TurnAlertPlanner {
     private var alertedTurn: String? = null
 
     /** True when this turn should pop up now. [turnKey] identifies the turn along the route. */
-    fun shouldAlert(turnKey: String, distanceToTurnMeters: Double, speedMph: Double, isExit: Boolean): Boolean {
+    fun shouldAlert(
+        turnKey: String,
+        distanceToTurnMeters: Double,
+        speedMph: Double,
+        isExit: Boolean,
+        timing: CalloutTiming = CalloutTiming.NORMAL
+    ): Boolean {
         if (turnKey == alertedTurn) return false
         val freeway = isExit || speedMph >= FREEWAY_MPH
-        val threshold = if (freeway) FREEWAY_ALERT_METERS else STREET_ALERT_METERS
+        val spokenCall = VoicePromptPlanner.callStages(useMetric = false, speedMph = speedMph, timing = timing).last().second
+        val threshold = maxOf(if (freeway) FREEWAY_ALERT_METERS else STREET_ALERT_METERS, spokenCall)
         if (distanceToTurnMeters > threshold || distanceToTurnMeters < 0.0) return false
         alertedTurn = turnKey
         return true
@@ -70,7 +80,10 @@ class TurnAlertPlanner {
  * - Uses a 2-minute timeout refreshed at least once a minute while guiding so it can't linger if
  *   the process is killed.
  */
-class CarTurnNotifier(private val context: Context) {
+class CarTurnNotifier(
+    private val context: Context,
+    private val calloutTiming: () -> CalloutTiming = { CalloutTiming.NORMAL }
+) {
     private val planner = TurnAlertPlanner()
 
     private var showing = false
@@ -129,7 +142,7 @@ class CarTurnNotifier(private val context: Context) {
                     ?: "Next turn"
                 val key = TurnAlertPlanner.turnKey(guidance)
                 val isExit = guidance.note.grade == PaceNoteGrade.EXIT
-                alertNow = planner.shouldAlert(key, guidance.distanceToTurnMeters, speedMph, isExit)
+                alertNow = planner.shouldAlert(key, guidance.distanceToTurnMeters, speedMph, isExit, calloutTiming())
             }
             routeLoading -> {
                 title = "Finding route"
