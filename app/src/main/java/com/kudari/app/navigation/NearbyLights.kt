@@ -13,8 +13,8 @@ object NearbyLights {
     private const val SAME_JUNCTION_METERS = 60.0
     private const val METERS_PER_DEGREE = 111_320.0
 
-    /** Zoomed out further than this the icons of a downtown would touch, so none are drawn. */
-    const val MIN_ZOOM = 15.0
+    /** Zoomed out further than this the icons of a downtown would bury its streets, so none are drawn. */
+    const val MIN_ZOOM = 15.5
 
     /**
      * One entry per junction. OpenStreetMap has a light on every arm of a big one, which would pile
