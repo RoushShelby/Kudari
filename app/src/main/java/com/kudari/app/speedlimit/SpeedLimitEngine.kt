@@ -3,6 +3,7 @@ package com.kudari.app.speedlimit
 import android.content.Context
 import android.util.Log
 import com.kudari.app.data.AppIdentity
+import com.kudari.app.navigation.RoadControlNode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -65,6 +66,12 @@ class RoadTileStore(context: Context?) {
         for (key in keysAround(lat, lng)) ensure(key)
     }
 
+    /** The traffic lights in every tile now in memory. Never touches the network. */
+    fun loadedLights(): List<RoadControlNode> = synchronized(memory) { memory.values.flatMap { it.lights } }
+
+    /** Lights in the tiles now in memory that the map data most likely has wrong. */
+    fun loadedDoubtfulLights(): List<RoadControlNode> = synchronized(memory) { memory.values.flatMap { it.doubtfulLights } }
+
     /** True when the tile under the point is loaded (so the map matcher has roads to work with). */
     fun hasTileAt(lat: Double, lng: Double): Boolean = synchronized(memory) { memory.containsKey(tileKey(lat, lng)) }
 
@@ -121,7 +128,7 @@ class RoadTileStore(context: Context?) {
         val (south, west) = tileOrigin(key)
         val body = historyQuery(tileQuery(south, west)) ?: return@withContext null
         writeDisk(key, body)
-        RoadTile(key, RoadData.parseOverpassWays(body), System.currentTimeMillis())
+        RoadData.parseTile(key, body, System.currentTimeMillis())
     }
 
     /** Asks for a whole road by name or number, with the same manners as [tileForHistory]. */
@@ -165,7 +172,7 @@ class RoadTileStore(context: Context?) {
             }
             // The file's date is when it was fetched. It must not be touched here: doing so used to
             // keep the roads driven most often on their first copy forever.
-            RoadTile(key, RoadData.parseOverpassWays(json), f.lastModified())
+            RoadData.parseTile(key, json, f.lastModified())
         } catch (e: Exception) {
             f.delete()
             null
@@ -198,15 +205,18 @@ class RoadTileStore(context: Context?) {
         val order = MIRRORS.sortedBy { if ((mirrorRestUntil[it] ?: 0L) > now) 1 else 0 }
         for (base in order) {
             val body = ask(base, ql) ?: continue
-            return RoadTile(key, RoadData.parseOverpassWays(body), System.currentTimeMillis()) to body
+            return RoadData.parseTile(key, body, System.currentTimeMillis()) to body
         }
         return null
     }
 
-    private fun tileQuery(south: Double, west: Double): String = String.format(
+    /** One request brings both the roads and the traffic lights of a tile. */
+    internal fun tileQuery(south: Double, west: Double): String = String.format(
         Locale.US,
-        "[out:json][timeout:25];way[\"highway\"~\"^(%s)$\"](%.5f,%.5f,%.5f,%.5f);out body geom qt;",
-        RoadData.DRIVABLE.joinToString("|"), south, west, south + TILE_DEG, west + TILE_DEG
+        "[out:json][timeout:25][bbox:%.5f,%.5f,%.5f,%.5f];" +
+            "(way[\"highway\"~\"^(%s)$\"];node[\"highway\"=\"traffic_signals\"];" +
+            "node[\"highway\"=\"crossing\"][\"crossing\"=\"traffic_signals\"];);out body geom qt;",
+        south, west, south + TILE_DEG, west + TILE_DEG, RoadData.DRIVABLE.joinToString("|")
     )
 
     /** One request to one server. Null when it gave no usable answer; it then rests a while. */
@@ -260,16 +270,16 @@ class RoadTileStore(context: Context?) {
         const val DISK_CAP_BYTES = 30L * 1024 * 1024
         /** A saved tile older than this is fetched again the next time it is used. */
         const val REFRESH_AFTER_MS = 14L * 24 * 60 * 60 * 1000
-        private const val DATES_MARKER = "dates-are-fetch-times"
+        private const val LIGHTS_MARKER = "tiles-have-lights-2"
 
         fun needsRefresh(fetchedAtMs: Long, nowMs: Long): Boolean = nowMs - fetchedAtMs > REFRESH_AFTER_MS
 
         /**
-         * Tiles saved by versions that moved a file's date on every read have no usable fetch time.
+         * Tiles saved before 1.6 have no traffic lights in them, and the oldest no usable fetch time.
          * Marks them all as old, once, so each is fetched again when it is next used.
          */
         internal fun markOldTiles(dir: File) {
-            val marker = File(dir, DATES_MARKER)
+            val marker = File(dir, LIGHTS_MARKER)
             if (marker.exists()) return
             dir.listFiles()?.filter { it.name.endsWith(".json.gz") }?.forEach { it.setLastModified(1_000L) }
             runCatching { marker.createNewFile() }
@@ -307,6 +317,16 @@ class RoadTileStore(context: Context?) {
         fun tileOrigin(key: String): Pair<Double, Double> {
             val (a, b) = key.split('_').map { it.toLong() }
             return a * TILE_DEG to b * TILE_DEG
+        }
+
+        /** How far a point inside tile [key] is from the tile's nearest edge. */
+        fun metersToEdge(key: String, lat: Double, lng: Double): Double {
+            val (south, west) = tileOrigin(key)
+            val perLng = 111_320.0 * cos(Math.toRadians(lat))
+            return minOf(
+                minOf(lat - south, south + TILE_DEG - lat) * 111_320.0,
+                minOf(lng - west, west + TILE_DEG - lng) * perLng
+            )
         }
 
         /** The tile under the point, plus neighbours when the point is within 300 m of their edge. */
