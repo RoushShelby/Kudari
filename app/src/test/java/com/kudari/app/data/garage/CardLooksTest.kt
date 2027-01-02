@@ -52,6 +52,21 @@ class CardLooksTest {
         assertEquals(DriveCardLook(), DriveCardLook.fromJson(JSONObject("""{"style":"X","finish":"gold leaf","scheme":"plaid"}""")))
     }
 
+    @Test fun theMapMarkerIsRightUnderTheCar() {
+        assertEquals(GarageSection.MAP_MARKER, GarageLayout().shownSections.first())
+        // Saved by 1.5.0 when a part was hidden and nothing was moved.
+        val old = """"order":["OTHER_CARS","ACHIEVEMENTS","ROAD_BOOK","MAP_MARKER","ADD_CAR","FRIENDS"]"""
+        val kept = GarageLayout.fromJson(JSONObject("""{$old,"hiddenSections":["ROAD_BOOK"]}"""))
+        assertEquals(GarageSection.MAP_MARKER, kept.order.first())
+        assertFalse(GarageSection.ROAD_BOOK in kept.shownSections)
+        // An order the driver picked stays, also when it is the old one.
+        var back = GarageLayout()
+        repeat(3) { back = back.moved(GarageSection.MAP_MARKER, 1) }
+        assertEquals(3, GarageLayout.fromJson(reread(back.toJson())).order.indexOf(GarageSection.MAP_MARKER))
+        val own = """{"order":["FRIENDS","OTHER_CARS","ACHIEVEMENTS","ROAD_BOOK","MAP_MARKER","ADD_CAR"]}"""
+        assertEquals(4, GarageLayout.fromJson(JSONObject(own)).order.indexOf(GarageSection.MAP_MARKER))
+    }
+
     @Test fun addACarCannotBeHidden() {
         assertTrue(GarageSection.ADD_CAR in GarageLayout().with(GarageSection.ADD_CAR, false).shownSections)
         assertFalse(GarageSection.FRIENDS in GarageLayout().with(GarageSection.FRIENDS, false).shownSections)

@@ -294,6 +294,10 @@ class GarageRepositoryTest {
 
         garage.setMarkerMode(MapMarkerMode.ARROW)
         assertNull(GarageMarker.state.value)
+
+        garage.setMarkerMode(MapMarkerMode.TOY)
+        garage.setActiveCar(null)
+        assertTrue("the car the Garage shows", GarageMarker.state.value is MapCar.Toy)
     }
 
     @Test fun aPhotoIsWideOrTall() = runTest {

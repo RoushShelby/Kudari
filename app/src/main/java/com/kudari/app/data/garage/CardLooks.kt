@@ -160,10 +160,10 @@ enum class GarageCarPart(val label: String) {
 
 /** The parts of the Garage under the car being driven. */
 enum class GarageSection(val label: String, val canHide: Boolean = true) {
+    MAP_MARKER("Map marker"),
     OTHER_CARS("Your other cars"),
     ACHIEVEMENTS("Achievements"),
     ROAD_BOOK("Road Book"),
-    MAP_MARKER("Map marker"),
     /** Always there, or a second car could not be added. */
     ADD_CAR("Add a car", canHide = false),
     FRIENDS("Friends")
@@ -197,12 +197,20 @@ data class GarageLayout(
         .put("hiddenParts", JSONArray(hiddenParts.map { it.name }))
         .put("order", JSONArray(order.map { it.name }))
         .put("hiddenSections", JSONArray(hiddenSections.map { it.name }))
+        .put("markerFirst", true)
 
     companion object {
+        private val ORDER_1_5 = listOf(
+            GarageSection.OTHER_CARS, GarageSection.ACHIEVEMENTS, GarageSection.ROAD_BOOK,
+            GarageSection.MAP_MARKER, GarageSection.ADD_CAR, GarageSection.FRIENDS
+        )
+
         fun fromJson(json: JSONObject): GarageLayout {
             fun sections(key: String) = json.optJSONArray(key)?.names().orEmpty()
                 .mapNotNull { name -> GarageSection.entries.firstOrNull { it.name == name } }.distinct()
-            val saved = sections("order")
+            // Up to 1.5.0 the map marker sat below the Road Book, where it was easy to miss. Hiding any
+            // part also saved that order, so only an order the driver changed is kept.
+            val saved = sections("order").takeIf { json.has("markerFirst") || it != ORDER_1_5 }.orEmpty()
             return GarageLayout(
                 hiddenParts = json.optJSONArray("hiddenParts")?.names().orEmpty()
                     .mapNotNull { name -> GarageCarPart.entries.firstOrNull { it.name == name } }.toSet(),

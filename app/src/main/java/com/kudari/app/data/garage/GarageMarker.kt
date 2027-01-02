@@ -66,7 +66,9 @@ object GarageMarker {
         val garage = GarageRepository(context, dao)
         val mode = garage.store.markerMode
         if (mode == MapMarkerMode.ARROW) return null
-        val car = garage.store.activeCarId?.takeIf(GarageBackup::isCarId)?.let { dao.getCar(it) } ?: return null
+        // The same car the Garage shows at the top, also when none is set as being driven.
+        val cars = dao.getCars().filter { GarageBackup.isCarId(it.id) }
+        val car = cars.firstOrNull { it.id == garage.store.activeCarId } ?: cars.lastOrNull() ?: return null
         return if (mode == MapMarkerMode.BADGE) badge(garage, car) else toy(context, garage, car)
     }
 

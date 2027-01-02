@@ -90,6 +90,7 @@ class GarageCustomizeTest {
         addCar()
         compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
         waitFor("garage_level")
+        compose.onNodeWithTag("garage_marker_toy").assertExists()
         compose.onNodeWithTag("garage_customize").performClick()
         tap("customize_part_level")
         tap("customize_section_map_marker")
@@ -97,7 +98,7 @@ class GarageCustomizeTest {
         compose.waitForIdle()
 
         compose.onNodeWithTag("garage_level").assertDoesNotExist()
-        compose.onNodeWithTag("garage_marker_car").assertDoesNotExist()
+        compose.onNodeWithTag("garage_marker_toy").assertDoesNotExist()
         val saved = garage.store.layout
         assertFalse(saved.shows(GarageCarPart.LEVEL))
         assertFalse(GarageSection.MAP_MARKER in saved.shownSections)
