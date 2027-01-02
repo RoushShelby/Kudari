@@ -76,6 +76,31 @@ class MapCarTest {
     }
 
     @Test
+    fun `a part covers only what it changes`() {
+        val base = intArrayOf(-1, -1, 0)
+        CarPaint.lay(base, intArrayOf(0, 0xFF101010.toInt(), 0x80202020.toInt()))
+        assertEquals(listOf(-1, 0xFF101010.toInt(), 0x80202020.toInt()), base.toList())
+    }
+
+    @Test
+    fun `a dark car gets a light edge around it`() {
+        assertTrue(ToyPaint.entries.filter { CarPaint.needsEdge(it.argb) } == listOf(ToyPaint.BLACK))
+        val black = 0xFF101010.toInt()
+        val shadow = 0x60000000
+        // A 3 by 3 car in a 9 by 9 picture, with shadow on its right.
+        val pixels = IntArray(81) { if (it % 9 in 3..5 && it / 9 in 3..5) black else if (it % 9 > 5) shadow else 0 }
+        val before = pixels.copyOf()
+        CarPaint.addEdge(pixels, 9, reach = 1)
+        for (i in pixels.indices) if (before[i] == black) assertEquals("the car stays", black, pixels[i])
+        val left = pixels[4 * 9 + 2]
+        assertEquals(0xCDD3DE, left and 0xFFFFFF)
+        assertEquals(107, left ushr 24)
+        assertTrue("over the shadow", (pixels[4 * 9 + 6] and 0xFF) in 100..200 && pixels[4 * 9 + 6] ushr 24 > 107)
+        assertEquals("further out", 0, pixels[4 * 9])
+        assertEquals(shadow, pixels[4 * 9 + 8])
+    }
+
+    @Test
     fun `the arrow stays longer than the road on a tilted map`() {
         assertEquals(1f, arrowSquash(0f), 0.001f)
         assertTrue(arrowSquash(58f) in 0.7f..0.8f)

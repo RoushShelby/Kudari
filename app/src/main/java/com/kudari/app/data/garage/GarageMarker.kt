@@ -19,9 +19,12 @@ import androidx.compose.ui.platform.LocalContext
 import com.kudari.app.data.KudariDatabase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -37,6 +40,9 @@ object GarageMarker {
     private val current = mutableStateOf<MapCar?>(null)
     private val loaded = AtomicBoolean(false)
 
+    /** One at a time, or a slow load could put back the car picked before the last one. */
+    private val reloading = Mutex()
+
     val state: State<MapCar?> get() = current
 
     suspend fun ensureLoaded(context: Context) {
@@ -47,17 +53,19 @@ object GarageMarker {
         loaded.set(true)
         val app = context.applicationContext
         // Compose state can be set from any thread, so this never waits for the main one.
-        current.value = withContext(Dispatchers.IO) {
-            try {
-                load(app, dao ?: KudariDatabase.getInstance(app).garageCarDao())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Could not load the map car: ${e.message}")
-                null
-            } catch (e: OutOfMemoryError) {
-                Log.w(TAG, "Not enough memory for the map car")
-                null
+        reloading.withLock {
+            current.value = withContext(Dispatchers.IO) {
+                try {
+                    load(app, dao ?: KudariDatabase.getInstance(app).garageCarDao())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not load the map car: ${e.message}")
+                    null
+                } catch (e: OutOfMemoryError) {
+                    Log.w(TAG, "Not enough memory for the map car")
+                    null
+                }
             }
         }
     }
@@ -73,9 +81,9 @@ object GarageMarker {
     }
 
     private fun toy(context: Context, garage: GarageRepository, car: GarageCarEntity): MapCar? {
-        val preset = GaragePreset.fromKey(car.presetKey)
-        val paint = preset?.paint?.swatch?.toInt() ?: read(garage.markerFile(car.id)).let { CarPaint.of(it?.pixels() ?: IntArray(0)) }
-        val body = (preset?.body ?: GaragePreset.Body.SEDAN).key
+        val look = garage.store.toyLook(car)
+        val paint = look.paint?.argb ?: GaragePreset.fromKey(car.presetKey)?.paint?.swatch?.toInt()
+            ?: read(garage.markerFile(car.id)).let { CarPaint.of(it?.pixels() ?: IntArray(0)) }
         // Screens with fewer pixels don't need the full sheet, which takes 6 MB.
         val options = BitmapFactory.Options().apply {
             inScaled = false
@@ -83,20 +91,36 @@ object GarageMarker {
             inSampleSize = if (context.resources.displayMetrics.density < 2f) 2 else 1
         }
         fun sheet(part: String) =
-            context.assets.open("garage/toy/$body-$part.webp").use { BitmapFactory.decodeStream(it, null, options) }
+            context.assets.open("garage/toy/${look.shape.key}-$part.webp").use { BitmapFactory.decodeStream(it, null, options) }
         val sheet = sheet("base") ?: return null
-        val light = sheet("paint") ?: return null
-        // One row of pictures at a time, to need little memory.
         val cell = sheet.height / ToySheet.ROWS
         val base = IntArray(sheet.width * cell)
-        val shine = IntArray(base.size)
-        for (row in 0 until ToySheet.ROWS) {
-            sheet.getPixels(base, 0, sheet.width, 0, row * cell, sheet.width, cell)
-            light.getPixels(shine, 0, sheet.width, 0, row * cell, sheet.width, cell)
-            CarPaint.apply(base, shine, paint)
-            sheet.setPixels(base, 0, sheet.width, 0, row * cell, sheet.width, cell)
+        val extra = IntArray(base.size)
+        // One row of pictures at a time, to need little memory.
+        fun eachRow(change: (row: Int) -> Unit) {
+            for (row in 0 until ToySheet.ROWS) {
+                sheet.getPixels(base, 0, sheet.width, 0, row * cell, sheet.width, cell)
+                change(row)
+                sheet.setPixels(base, 0, sheet.width, 0, row * cell, sheet.width, cell)
+            }
         }
-        light.recycle()
+        fun add(part: String, change: () -> Unit): Boolean {
+            val picture = sheet(part) ?: return false
+            eachRow { row ->
+                picture.getPixels(extra, 0, sheet.width, 0, row * cell, sheet.width, cell)
+                change()
+            }
+            picture.recycle()
+            return true
+        }
+        // The body's paint goes on before the parts, which cover some of it and have their own.
+        if (!add("paint") { CarPaint.apply(base, extra, paint) }) return null
+        if (!add("wheels") { CarPaint.apply(base, extra, look.wheels.argb) }) return null
+        for (part in listOfNotNull("scoop".takeIf { look.scoop }, "wing".takeIf { look.wing })) {
+            if (!add("$part-base") { CarPaint.lay(base, extra) }) return null
+            if (!add("$part-paint") { CarPaint.apply(base, extra, paint) }) return null
+        }
+        if (CarPaint.needsEdge(paint)) eachRow { CarPaint.addEdge(base, sheet.width, reach = max(1, cell / 96)) }
         return MapCar.Toy(sheet.asImageBitmap())
     }
 

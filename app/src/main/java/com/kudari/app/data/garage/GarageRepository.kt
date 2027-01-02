@@ -610,12 +610,20 @@ class GarageRepository(
         dao.deleteCar(id)
         carDir(id).deleteRecursively()
         store.sharedPhotoCars -= id
+        store.setToyLook(id, null)
         if (store.activeCarId == id) store.activeCarId = dao.getCars().lastOrNull()?.id
         GarageMarker.reload(appContext, dao)
     }
 
     suspend fun setActiveCar(id: String?) = withContext(Dispatchers.IO) {
         store.activeCarId = id
+        GarageMarker.reload(appContext, dao)
+    }
+
+    /** Null goes back to the look the car started with. */
+    suspend fun setToyLook(id: String, look: ToyLook?) {
+        // Saved before anything waits, so quick taps are kept in order.
+        store.setToyLook(id, look)
         GarageMarker.reload(appContext, dao)
     }
 

@@ -285,6 +285,17 @@ class GarageRepositoryTest {
         )
         assertTrue("red roof", Color.red(roof) > 120 && Color.red(roof) > 1.5 * Color.blue(roof))
 
+        // Every shape, with every part, in the other colors.
+        val id = garage.store.activeCarId!!
+        for (shape in ToyShape.entries) {
+            garage.setToyLook(id, ToyLook(shape, ToyPaint.BLACK, ToyWheels.SILVER, scoop = true, wing = true))
+            val black = (GarageMarker.state.value as MapCar.Toy).sheet.asAndroidBitmap()
+            assertEquals(shape.name, sheet.width, black.width)
+            assertTrue("$shape is black", Color.red(black.getPixel(
+                ToySheet.FLAT_INDEX % ToySheet.COLUMNS * cell + cell / 2, ToySheet.FLAT_INDEX / ToySheet.COLUMNS * cell + cell / 2
+            )) < 110)
+        }
+
         garage.setMarkerMode(MapMarkerMode.BADGE)
         val face = (GarageMarker.state.value as MapCar.Badge).face.asAndroidBitmap()
         assertEquals("clear corner", 0, Color.alpha(face.getPixel(2, 2)))

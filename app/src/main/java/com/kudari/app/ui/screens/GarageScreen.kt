@@ -318,6 +318,7 @@ fun GarageScreen(
     var chibiFor by remember { mutableStateOf<GarageCarEntity?>(null) }
     var layout by remember { mutableStateOf(repo.store.layout) }
     var customizing by remember { mutableStateOf(false) }
+    var editingToy by remember { mutableStateOf(false) }
 
     val active = cars.firstOrNull { it.id == activeId } ?: cars.lastOrNull()
 
@@ -415,6 +416,11 @@ fun GarageScreen(
                                     scope.launch { repo.setMarkerMode(MapMarkerMode.ARROW); revision++ }
                                 }
                             }
+                            if (markerMode == MapMarkerMode.TOY) {
+                                TextButton(onClick = { editingToy = true }, modifier = Modifier.testTag("garage_edit_toy")) {
+                                    Text("Edit toy car", color = GarageAccent)
+                                }
+                            }
                         }
                         GarageSection.ADD_CAR -> if (active != null) {
                             Button(
@@ -475,6 +481,8 @@ fun GarageScreen(
             onDismiss = { chibiFor = null }
         )
     }
+
+    if (editingToy && active != null) ToyCarEditor(repo, active, onDismiss = { editingToy = false; onChanged() })
 
     if (customizing && active != null) {
         CustomizeGarage(

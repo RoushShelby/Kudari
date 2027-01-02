@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** The driver's car as the map draws it. See [com.kudari.app.ui.components.drawMapCar]. */
 sealed interface MapCar {
@@ -48,9 +49,9 @@ object ToySheet {
     fun tiltShare(tiltDeg: Float): Float = ((tiltDeg - 12f) / 20f).coerceIn(0f, 1f)
 }
 
-/** The toy car's paint. */
+/** Puts a toy car together from its pictures: paint, parts and edge. */
 object CarPaint {
-    /** Paints [base] in place: adds [color], as bright as [light] says, and leaves the outline alone. */
+    /** Paints the body or wheels of [base] in place: adds [color], as bright as [light] says, and leaves the outline alone. */
     fun apply(base: IntArray, light: IntArray, color: Int) {
         for (i in base.indices) {
             val b = base[i]
@@ -64,8 +65,49 @@ object CarPaint {
         }
     }
 
+    /** Puts the pixels of a scoop or wing over [base]. [part] is see-through where it changes nothing. */
+    fun lay(base: IntArray, part: IntArray) {
+        for (i in base.indices) if (part[i] ushr 24 != 0) base[i] = part[i]
+    }
+
+    /** Whether a car in this color gets lost on the dark map. */
+    fun needsEdge(color: Int): Boolean =
+        (color shr 16 and 0xFF) * 0.3f + (color shr 8 and 0xFF) * 0.59f + (color and 0xFF) * 0.11f < 64f
+
+    private const val EDGE = 0xCDD3DE
+    private const val EDGE_STRENGTH = 0.6f
+
+    /** Lights up the outside edge of the car in [pixels], over its see-through shadow. [reach] is in pixels. */
+    fun addEdge(pixels: IntArray, width: Int, reach: Int) {
+        val height = pixels.size / width
+        fun solid(x: Int, y: Int) = pixels[y * width + x] ushr 24 >= 200
+        val light = FloatArray(pixels.size)
+        for (y in 0 until height) for (x in 0 until width) {
+            if (!solid(x, y)) continue
+            val inside = x > 0 && x < width - 1 && y > 0 && y < height - 1 &&
+                solid(x - 1, y) && solid(x + 1, y) && solid(x, y - 1) && solid(x, y + 1)
+            if (inside) continue
+            for (dy in -reach..reach) for (dx in -reach..reach) {
+                val u = x + dx
+                val v = y + dy
+                if (u !in 0 until width || v !in 0 until height || solid(u, v)) continue
+                val share = (reach + 0.7f - sqrt((dx * dx + dy * dy).toFloat())).coerceIn(0f, 1f) * EDGE_STRENGTH
+                if (share > light[v * width + u]) light[v * width + u] = share
+            }
+        }
+        for (i in pixels.indices) {
+            val share = light[i]
+            if (share == 0f) continue
+            val under = pixels[i]
+            val rest = (under ushr 24) / 255f * (1f - share)
+            val alpha = share + rest
+            fun mix(shift: Int) = (((EDGE shr shift and 0xFF) * share + (under shr shift and 0xFF) * rest) / alpha).roundToInt() shl shift
+            pixels[i] = ((alpha * 255f).roundToInt() shl 24) or mix(16) or mix(8) or mix(0)
+        }
+    }
+
     private const val HUES = 24
-    private val BLACK = 0xFF26262A.toInt()
+    private val BLACK = 0xFF1C1C1F.toInt()
     private val SILVER = 0xFFA4A8AE.toInt()
     private val WHITE = 0xFFF0F0EC.toInt()
 

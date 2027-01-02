@@ -85,9 +85,24 @@ class GarageStore(context: Context) {
         get() = look(KEY_DRIVE_CARD)?.let(DriveCardLook::fromJson) ?: DriveCardLook()
         set(value) = saveLook(KEY_DRIVE_CARD, value.toJson())
 
+    /** How [car] looks as a toy car on the map. */
+    fun toyLook(car: GarageCarEntity): ToyLook {
+        val own = ToyLook.of(GaragePreset.fromKey(car.presetKey))
+        return look(KEY_TOYS)?.optJSONObject(car.id)?.let { ToyLook.fromJson(it, own) } ?: own
+    }
+
+    /** Null goes back to the look the car started with. */
+    fun setToyLook(carId: String, toy: ToyLook?) {
+        val all = look(KEY_TOYS) ?: JSONObject()
+        if (toy == null && !all.has(carId)) return
+        if (toy == null) all.remove(carId) else all.put(carId, toy.toJson())
+        saveLook(KEY_TOYS, all)
+    }
+
     /** The looks the driver has changed, for the Drive backup. */
     fun looksJson(): JSONObject = JSONObject().also { all ->
         LOOK_KEYS.forEach { key -> look(key)?.let { all.put(key, it) } }
+        look(KEY_TOYS)?.let { all.put(KEY_TOYS, it) }
     }
 
     /** Brings back looks from a backup, except those already changed on this phone. */
@@ -95,6 +110,12 @@ class GarageStore(context: Context) {
         LOOK_KEYS.forEach { key ->
             val saved = json?.optJSONObject(key)
             if (saved != null && look(key) == null) saveLook(key, saved)
+        }
+        // Each car on its own, so a car from the backup gets its toy back too.
+        json?.optJSONObject(KEY_TOYS)?.let { saved ->
+            val all = look(KEY_TOYS) ?: JSONObject()
+            saved.keys().forEach { id -> if (!all.has(id)) all.put(id, saved.get(id)) }
+            saveLook(KEY_TOYS, all)
         }
     }
 
@@ -139,6 +160,7 @@ class GarageStore(context: Context) {
         const val PREFS_NAME = "kudari_garage"
         private const val KEY_DRIVER_NAME = "driver_name"
         private const val KEY_OWN_SCENE = "own_scene"
+        private const val KEY_TOYS = "toy_cars"
         private const val KEY_LAYOUT = "garage_layout"
         private const val KEY_CAR_CARD = "car_card"
         private const val KEY_DRIVE_CARD = "drive_card"
