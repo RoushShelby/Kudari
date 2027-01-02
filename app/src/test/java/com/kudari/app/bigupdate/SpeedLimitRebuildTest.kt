@@ -69,7 +69,7 @@ class SpeedLimitRebuildTest {
     @Test fun oneRequestAsksForRoadsAndLights() {
         val query = RoadTileStore(null).tileQuery(30.26, -97.76)
         assertTrue(query, query.startsWith("[out:json][timeout:25][bbox:30.26000,-97.76000,30.28000,-97.74000];(way["))
-        assertTrue(query, query.contains("node[\"highway\"=\"traffic_signals\"];);out body geom qt;"))
+        assertTrue(query, query.contains("node[\"highway\"=\"traffic_signals\"];node[\"highway\"=\"crossing\"][\"crossing\"=\"traffic_signals\"];);out body geom qt;"))
     }
 
     private fun drive(tracker: SpeedLimitTracker, tile: RoadTile, lat: Double, lng: Double, fixes: Int = 4) =

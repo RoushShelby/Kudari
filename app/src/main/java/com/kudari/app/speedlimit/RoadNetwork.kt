@@ -1,5 +1,6 @@
 package com.kudari.app.speedlimit
 
+import com.kudari.app.navigation.NearbyLights
 import com.kudari.app.navigation.RoadControlNode
 import com.kudari.app.navigation.RoadControlType
 import com.kudari.app.navigation.RouteControls
@@ -47,7 +48,9 @@ class RoadTile(
     val key: String,
     val ways: List<RoadWay>,
     val fetchedAtMs: Long,
-    val lights: List<RoadControlNode> = emptyList()
+    val lights: List<RoadControlNode> = emptyList(),
+    /** Lights the map data has that are most likely not there (see [RoadData.isDoubtfulLight]). */
+    val doubtfulLights: List<RoadControlNode> = emptyList()
 ) {
     private val waysByNode: Map<Long, List<RoadWay>> = HashMap<Long, MutableList<RoadWay>>().also { map ->
         for (w in ways) for (n in w.nodeIds) map.getOrPut(n) { ArrayList(2) }.add(w)
@@ -97,8 +100,59 @@ object RoadData {
     /** Reads the saved or downloaded Overpass answer for one tile: its roads and its traffic lights. */
     fun parseTile(key: String, json: String, fetchedAtMs: Long): RoadTile {
         val elements = JSONObject(json).optJSONArray("elements") ?: JSONArray()
-        return RoadTile(key, ways(elements), fetchedAtMs, lights(elements))
+        val ways = ways(elements)
+        val all = lights(elements)
+        val crossings = signalCrossings(elements)
+        val (doubtful, lights) = all.partition { isDoubtfulLight(it, key, all, crossings, ways) }
+        return RoadTile(key, ways, fetchedAtMs, lights, doubtful)
     }
+
+    /**
+     * True for a light that is most likely a mapping mistake, such as a driveway's stop sign entered
+     * as a light: it stands alone where a driveway meets one side of a divided road, while the other
+     * side has no light and there is no crosswalk with signals. A real light there stops both sides.
+     * Anything less clear counts as real, because hiding a real light is the worse mistake.
+     */
+    internal fun isDoubtfulLight(
+        light: RoadControlNode,
+        tileKey: String,
+        lights: List<RoadControlNode>,
+        signalCrossings: List<DoubleArray>,
+        ways: List<RoadWay>
+    ): Boolean {
+        val here = ways.filter { light.id in it.nodeIds }
+        val main = here.filter { it.highway != "service" }
+        if (main.isEmpty() || main.size == here.size || main.any { it.oneway == 0 }) return false
+        // Close to the tile's edge, the rest of the junction may be in the next tile.
+        if (RoadTileStore.metersToEdge(tileKey, light.lat, light.lng) < JUNCTION_METERS) return false
+        fun near(lat: Double, lng: Double) = NearbyLights.meters(light.lat, light.lng, lat, lng) <= JUNCTION_METERS
+        if (lights.any { it.id != light.id && near(it.lat, it.lng) }) return false
+        if (signalCrossings.any { near(it[0], it[1]) }) return false
+        val travel = travelBearing(main.first(), light.lat, light.lng)
+        return ways.any { other ->
+            other.oneway != 0 && other.highway != "service" && main.none { it.id == other.id } &&
+                sameRoad(other, main.first()) &&
+                project(other, light.lat, light.lng).distanceMeters <= OTHER_SIDE_METERS &&
+                angleDiff(travelBearing(other, light.lat, light.lng), travel) > 120.0
+        }
+    }
+
+    /** Which way cars go on one-way [way] where it passes nearest to the point. */
+    private fun travelBearing(way: RoadWay, lat: Double, lng: Double): Double {
+        val drawn = project(way, lat, lng).segBearingDeg
+        return if (way.oneway < 0) (drawn + 180.0) % 360.0 else drawn
+    }
+
+    private const val JUNCTION_METERS = 60.0
+    private const val OTHER_SIDE_METERS = 40.0
+
+    /** Where people cross at a signal, as latitude and longitude. */
+    private fun signalCrossings(elements: JSONArray): List<DoubleArray> =
+        (0 until elements.length()).mapNotNull { i ->
+            val el = elements.optJSONObject(i)?.takeIf { it.optString("type") == "node" } ?: return@mapNotNull null
+            if (el.optJSONObject("tags")?.optString("highway") != "crossing") return@mapNotNull null
+            doubleArrayOf(el.optDouble("lat"), el.optDouble("lon"))
+        }
 
     /** Parses an Overpass `out body geom` answer into drivable ways. Bad elements are skipped. */
     fun parseOverpassWays(json: String): List<RoadWay> =

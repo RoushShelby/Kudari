@@ -1270,6 +1270,13 @@ class KudariViewModel(
             }
             // The same list object stays while nothing new loaded, so the map has nothing to redraw.
             if (lights != _session.value.nearbyLights) _session.update { it.copy(nearbyLights = lights) }
+            // The route was looked up without the roads around it, so a wrong light on it shows up here.
+            val onRoute = _session.value.routeControls
+            val kept = com.kudari.app.navigation.NearbyLights.withoutDoubtful(onRoute, store.loadedDoubtfulLights())
+            if (kept.size != onRoute.size) {
+                _session.update { it.copy(routeControls = kept) }
+                if (trackedRoute === routeControlsRoute) routeTracker?.controls = kept
+            }
         }
     }
 
@@ -2364,7 +2371,10 @@ class KudariViewModel(
             return
         }
         routeControlsJob = viewModelScope.launch {
-            fun show(controls: List<com.kudari.app.navigation.RouteControl>) {
+            fun show(found: List<com.kudari.app.navigation.RouteControl>) {
+                val controls = com.kudari.app.navigation.NearbyLights.withoutDoubtful(
+                    found, speedLimitEngine?.store?.loadedDoubtfulLights().orEmpty()
+                )
                 val now = _session.value
                 if (now.routeOptions.getOrNull(now.selectedRouteIndex) !== route) return
                 routeControlsRoute = route

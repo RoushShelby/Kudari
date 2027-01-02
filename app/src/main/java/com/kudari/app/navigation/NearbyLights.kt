@@ -59,6 +59,14 @@ object NearbyLights {
         return junctions.filter { j -> shown.none { meters(j.lat, j.lng, it.lat, it.lng) <= SAME_JUNCTION_METERS } }
     }
 
+    /** The [controls] of a route without the [doubtful] lights, which the map data most likely has wrong. */
+    fun withoutDoubtful(controls: List<RouteControl>, doubtful: List<RoadControlNode>): List<RouteControl> {
+        if (doubtful.isEmpty()) return controls
+        return controls.filterNot { c ->
+            c.type == RoadControlType.TRAFFIC_LIGHT && doubtful.any { meters(c.lat, c.lng, it.lat, it.lng) < 2.0 }
+        }
+    }
+
     /**
      * How far from the middle of the map lights are drawn, in meters: about a screen's length. Less in
      * the [tilted] view, where distant ones would crowd together at the top of the screen.

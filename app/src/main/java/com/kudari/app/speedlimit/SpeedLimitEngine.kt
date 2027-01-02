@@ -69,6 +69,9 @@ class RoadTileStore(context: Context?) {
     /** The traffic lights in every tile now in memory. Never touches the network. */
     fun loadedLights(): List<RoadControlNode> = synchronized(memory) { memory.values.flatMap { it.lights } }
 
+    /** Lights in the tiles now in memory that the map data most likely has wrong. */
+    fun loadedDoubtfulLights(): List<RoadControlNode> = synchronized(memory) { memory.values.flatMap { it.doubtfulLights } }
+
     /** True when the tile under the point is loaded (so the map matcher has roads to work with). */
     fun hasTileAt(lat: Double, lng: Double): Boolean = synchronized(memory) { memory.containsKey(tileKey(lat, lng)) }
 
@@ -211,7 +214,8 @@ class RoadTileStore(context: Context?) {
     internal fun tileQuery(south: Double, west: Double): String = String.format(
         Locale.US,
         "[out:json][timeout:25][bbox:%.5f,%.5f,%.5f,%.5f];" +
-            "(way[\"highway\"~\"^(%s)$\"];node[\"highway\"=\"traffic_signals\"];);out body geom qt;",
+            "(way[\"highway\"~\"^(%s)$\"];node[\"highway\"=\"traffic_signals\"];" +
+            "node[\"highway\"=\"crossing\"][\"crossing\"=\"traffic_signals\"];);out body geom qt;",
         south, west, south + TILE_DEG, west + TILE_DEG, RoadData.DRIVABLE.joinToString("|")
     )
 
@@ -266,7 +270,7 @@ class RoadTileStore(context: Context?) {
         const val DISK_CAP_BYTES = 30L * 1024 * 1024
         /** A saved tile older than this is fetched again the next time it is used. */
         const val REFRESH_AFTER_MS = 14L * 24 * 60 * 60 * 1000
-        private const val LIGHTS_MARKER = "tiles-have-lights"
+        private const val LIGHTS_MARKER = "tiles-have-lights-2"
 
         fun needsRefresh(fetchedAtMs: Long, nowMs: Long): Boolean = nowMs - fetchedAtMs > REFRESH_AFTER_MS
 
@@ -313,6 +317,16 @@ class RoadTileStore(context: Context?) {
         fun tileOrigin(key: String): Pair<Double, Double> {
             val (a, b) = key.split('_').map { it.toLong() }
             return a * TILE_DEG to b * TILE_DEG
+        }
+
+        /** How far a point inside tile [key] is from the tile's nearest edge. */
+        fun metersToEdge(key: String, lat: Double, lng: Double): Double {
+            val (south, west) = tileOrigin(key)
+            val perLng = 111_320.0 * cos(Math.toRadians(lat))
+            return minOf(
+                minOf(lat - south, south + TILE_DEG - lat) * 111_320.0,
+                minOf(lng - west, west + TILE_DEG - lng) * perLng
+            )
         }
 
         /** The tile under the point, plus neighbours when the point is within 300 m of their edge. */
