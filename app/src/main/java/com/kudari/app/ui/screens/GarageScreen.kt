@@ -294,6 +294,7 @@ private fun rememberGarage(): GarageRepository {
 }
 
 /** The Garage tab: the car being driven with its level, and the driver's other cars. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GarageScreen(
     useMetric: Boolean,
@@ -317,6 +318,7 @@ fun GarageScreen(
     var chibiFor by remember { mutableStateOf<GarageCarEntity?>(null) }
     var layout by remember { mutableStateOf(repo.store.layout) }
     var customizing by remember { mutableStateOf(false) }
+    var editingToy by remember { mutableStateOf(false) }
 
     val active = cars.firstOrNull { it.id == activeId } ?: cars.lastOrNull()
 
@@ -400,12 +402,23 @@ fun GarageScreen(
                         GarageSection.ROAD_BOOK -> if (active != null) RoadBookRow(roads, cars, useMetric)
                         GarageSection.MAP_MARKER -> if (active != null) {
                             Text("Map marker", color = GarageMuted, fontWeight = FontWeight.SemiBold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                GarageChip("My car", markerMode == MapMarkerMode.CAR, "garage_marker_car") {
-                                    scope.launch { repo.setMarkerMode(MapMarkerMode.CAR); revision++ }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GarageChip("Toy car", markerMode == MapMarkerMode.TOY, "garage_marker_toy") {
+                                    scope.launch { repo.setMarkerMode(MapMarkerMode.TOY); revision++ }
                                 }
-                                GarageChip("Classic dot", markerMode == MapMarkerMode.DOT, "garage_marker_dot") {
-                                    scope.launch { repo.setMarkerMode(MapMarkerMode.DOT); revision++ }
+                                GarageChip("Badge", markerMode == MapMarkerMode.BADGE, "garage_marker_badge") {
+                                    scope.launch { repo.setMarkerMode(MapMarkerMode.BADGE); revision++ }
+                                }
+                                GarageChip("Rally arrow", markerMode == MapMarkerMode.ARROW, "garage_marker_arrow") {
+                                    scope.launch { repo.setMarkerMode(MapMarkerMode.ARROW); revision++ }
+                                }
+                            }
+                            if (markerMode == MapMarkerMode.TOY) {
+                                TextButton(onClick = { editingToy = true }, modifier = Modifier.testTag("garage_edit_toy")) {
+                                    Text("Edit toy car", color = GarageAccent)
                                 }
                             }
                         }
@@ -468,6 +481,8 @@ fun GarageScreen(
             onDismiss = { chibiFor = null }
         )
     }
+
+    if (editingToy && active != null) ToyCarEditor(repo, active, onDismiss = { editingToy = false; onChanged() })
 
     if (customizing && active != null) {
         CustomizeGarage(

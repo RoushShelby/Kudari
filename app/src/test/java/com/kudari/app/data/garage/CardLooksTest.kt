@@ -42,7 +42,7 @@ class CardLooksTest {
     }
 
     @Test fun namesFromANewerKudariAreSkipped() {
-        val json = JSONObject("""{"order":["FRIENDS","TROPHIES"],"hiddenParts":["PAINT"],"hiddenSections":["ADD_CAR"]}""")
+        val json = JSONObject("""{"markerFirst":true,"order":["FRIENDS","TROPHIES"],"hiddenParts":["PAINT"],"hiddenSections":["ADD_CAR"]}""")
         val layout = GarageLayout.fromJson(json)
         assertEquals(GarageSection.FRIENDS, layout.order.first())
         assertEquals(GarageSection.entries.toSet(), layout.order.toSet())
@@ -50,6 +50,43 @@ class CardLooksTest {
         assertTrue(layout.hiddenParts.isEmpty())
         assertTrue(GarageSection.ADD_CAR in layout.shownSections)
         assertEquals(DriveCardLook(), DriveCardLook.fromJson(JSONObject("""{"style":"X","finish":"gold leaf","scheme":"plaid"}""")))
+    }
+
+    @Test fun theMapMarkerIsRightUnderTheCar() {
+        assertEquals(GarageSection.MAP_MARKER, GarageLayout().shownSections.first())
+        // 1.5.0 could have it hidden or moved down. The rest of that layout stays.
+        val old = GarageLayout.fromJson(
+            JSONObject("""{"order":["FRIENDS","OTHER_CARS","ACHIEVEMENTS","ROAD_BOOK","ADD_CAR","MAP_MARKER"],"hiddenSections":["ROAD_BOOK","MAP_MARKER"]}""")
+        )
+        assertEquals(listOf(GarageSection.MAP_MARKER, GarageSection.FRIENDS), old.shownSections.take(2))
+        assertEquals(setOf(GarageSection.ROAD_BOOK), old.hiddenSections)
+        assertEquals(GarageSection.entries.size, old.order.size)
+        // Hidden or moved from now on, it stays that way.
+        val own = old.moved(GarageSection.MAP_MARKER, 1).with(GarageSection.MAP_MARKER, false)
+        assertEquals(own, GarageLayout.fromJson(reread(own.toJson())))
+    }
+
+    @Test fun eachCarKeepsItsOwnToy() {
+        val store = GarageStore(context)
+        fun car(id: String, preset: String) = GarageCarEntity(id = id, name = "", presetKey = preset, backgroundKey = "", createdAtMs = 0, updatedAtMs = 0)
+        val own = car("car-own", "")
+        val hatch = car("car-hatch", "hatch-red")
+        assertEquals(ToyLook(ToyShape.SPORT), store.toyLook(own))
+        assertEquals(ToyLook(ToyShape.HATCH, scoop = true, wing = true), store.toyLook(hatch))
+
+        val mine = ToyLook(ToyShape.SPORT, ToyPaint.BLACK, ToyWheels.BRONZE, scoop = true, wing = true)
+        store.setToyLook(own.id, mine)
+        assertEquals(mine, store.toyLook(own))
+        assertEquals(ToyShape.HATCH, store.toyLook(hatch).shape)
+
+        // A backup brings back the toys of other cars and leaves this phone's alone.
+        val backup = reread(store.looksJson())
+        store.setToyLook(own.id, null)
+        store.setToyLook(hatch.id, ToyLook(ToyShape.SUV))
+        store.restoreLooks(backup)
+        assertEquals(mine, store.toyLook(own))
+        assertEquals(ToyShape.SUV, store.toyLook(hatch).shape)
+        assertEquals(ToyLook(ToyShape.SUV), ToyLook.fromJson(JSONObject("""{"shape":"TANK","wheels":"PINK"}"""), ToyLook(ToyShape.SUV)))
     }
 
     @Test fun addACarCannotBeHidden() {

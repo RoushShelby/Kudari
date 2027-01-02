@@ -7,13 +7,17 @@ import org.json.JSONObject
 
 /** What the map draws at the driver's position. */
 enum class MapMarkerMode {
-    /** The Garage car being driven, falling back to the dot when there is none. */
-    CAR,
-    /** Kudari's classic cyan dot. */
-    DOT;
+    /** A small 3D car in the color of the Garage car being driven, or the arrow when there is none. */
+    TOY,
+    /** The Garage car's own picture in a round badge, or the arrow when there is none. */
+    BADGE,
+    /** A rally paper plane arrow, without a car. */
+    ARROW;
 
     companion object {
-        fun fromKey(key: String?): MapMarkerMode = entries.firstOrNull { it.name == key } ?: CAR
+        /** 1.5.0 saved "CAR" for its only car marker and "DOT" for the dot the arrow replaced. */
+        fun fromKey(key: String?): MapMarkerMode =
+            if (key == "DOT") ARROW else entries.firstOrNull { it.name == key } ?: TOY
     }
 }
 
@@ -84,6 +88,7 @@ class GarageStore(context: Context) {
     /** The looks the driver has changed, for the Drive backup. */
     fun looksJson(): JSONObject = JSONObject().also { all ->
         LOOK_KEYS.forEach { key -> look(key)?.let { all.put(key, it) } }
+        look(KEY_TOYS)?.let { all.put(KEY_TOYS, it) }
     }
 
     /** Brings back looks from a backup, except those already changed on this phone. */
@@ -92,6 +97,26 @@ class GarageStore(context: Context) {
             val saved = json?.optJSONObject(key)
             if (saved != null && look(key) == null) saveLook(key, saved)
         }
+        // Each car on its own, so a car from the backup gets its toy back too.
+        json?.optJSONObject(KEY_TOYS)?.let { saved ->
+            val all = look(KEY_TOYS) ?: JSONObject()
+            saved.keys().forEach { id -> if (!all.has(id)) all.put(id, saved.get(id)) }
+            saveLook(KEY_TOYS, all)
+        }
+    }
+
+    /** How [car] looks as a toy car on the map. */
+    fun toyLook(car: GarageCarEntity): ToyLook {
+        val own = ToyLook.of(GaragePreset.fromKey(car.presetKey))
+        return look(KEY_TOYS)?.optJSONObject(car.id)?.let { ToyLook.fromJson(it, own) } ?: own
+    }
+
+    /** Null goes back to the look the car started with. */
+    fun setToyLook(carId: String, toy: ToyLook?) {
+        val all = look(KEY_TOYS) ?: JSONObject()
+        if (toy == null && !all.has(carId)) return
+        if (toy == null) all.remove(carId) else all.put(carId, toy.toJson())
+        saveLook(KEY_TOYS, all)
     }
 
     private fun look(key: String): JSONObject? = prefs.getString(key, null)?.let {
@@ -146,10 +171,11 @@ class GarageStore(context: Context) {
         private const val KEY_ACHIEVEMENT = "achievement_"
         private const val KEY_SHARED_PHOTOS = "shared_photo_cars"
         private const val KEY_BACKED_UP_ART = "backed_up_art"
+        private const val KEY_TOYS = "toy_cars"
 
         /**
          * A newly added car becomes the car being driven, and the map marker switches to it, so
-         * it shows up on the map straight away. The classic dot stays one tap away.
+         * it shows up on the map straight away. The rally arrow stays one tap away.
          */
         const val NEW_CAR_BECOMES_MARKER = true
     }

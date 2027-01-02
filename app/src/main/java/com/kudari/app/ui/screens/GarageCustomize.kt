@@ -276,19 +276,19 @@ private fun cardStatLabel(stat: CardStat): String = when (stat) {
 }
 
 @Composable
-private fun OptionTitle(text: String) {
+internal fun OptionTitle(text: String) {
     Text(text, color = GarageMuted, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
-private fun OptionPanel(content: @Composable () -> Unit) {
+internal fun OptionPanel(content: @Composable () -> Unit) {
     Surface(color = GaragePanel, shape = kudariShape(12.dp), border = BorderStroke(1.dp, GarageLine)) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) { content() }
     }
 }
 
 @Composable
-private fun OptionRow(label: String, controls: @Composable () -> Unit) {
+internal fun OptionRow(label: String, controls: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Text(label, color = GarageText, modifier = Modifier.weight(1f))
         controls()

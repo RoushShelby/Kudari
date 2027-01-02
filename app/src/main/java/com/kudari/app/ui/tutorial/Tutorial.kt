@@ -331,7 +331,7 @@ object Tutorial {
                     listOf(
                         TutorialPoint("Background", "can be the rally start, a garage, a plain room or your own picture."),
                         TutorialPoint("Customize", "with the sliders button at the top: choose what the Garage shows, in what order, and how your card looks."),
-                        TutorialPoint("Map marker", "can be your car or the classic dot.")
+                        TutorialPoint("Map marker", "is right under your car: a toy car you can change, your car in a badge or a rally arrow.")
                     ),
                     tryIt = "Tap the card to flip it"
                 )

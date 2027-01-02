@@ -160,10 +160,10 @@ enum class GarageCarPart(val label: String) {
 
 /** The parts of the Garage under the car being driven. */
 enum class GarageSection(val label: String, val canHide: Boolean = true) {
+    MAP_MARKER("Map marker"),
     OTHER_CARS("Your other cars"),
     ACHIEVEMENTS("Achievements"),
     ROAD_BOOK("Road Book"),
-    MAP_MARKER("Map marker"),
     /** Always there, or a second car could not be added. */
     ADD_CAR("Add a car", canHide = false),
     FRIENDS("Friends")
@@ -197,18 +197,24 @@ data class GarageLayout(
         .put("hiddenParts", JSONArray(hiddenParts.map { it.name }))
         .put("order", JSONArray(order.map { it.name }))
         .put("hiddenSections", JSONArray(hiddenSections.map { it.name }))
+        .put(KEY_MARKER_FIRST, true)
 
     companion object {
+        private const val KEY_MARKER_FIRST = "markerFirst"
+
         fun fromJson(json: JSONObject): GarageLayout {
             fun sections(key: String) = json.optJSONArray(key)?.names().orEmpty()
                 .mapNotNull { name -> GarageSection.entries.firstOrNull { it.name == name } }.distinct()
-            val saved = sections("order")
+            // A layout from 1.5.0 or older can have the marker hidden or far down, from when it was only
+            // a car or a dot. It starts at the top once; where the driver puts it after that stays.
+            val fresh = if (json.optBoolean(KEY_MARKER_FIRST)) emptySet<GarageSection>() else setOf(GarageSection.MAP_MARKER)
+            val saved = fresh.toList() + (sections("order") - fresh)
             return GarageLayout(
                 hiddenParts = json.optJSONArray("hiddenParts")?.names().orEmpty()
                     .mapNotNull { name -> GarageCarPart.entries.firstOrNull { it.name == name } }.toSet(),
                 // Sections added to Kudari later go after the ones the driver has already ordered.
                 order = saved + (GarageSection.entries - saved.toSet()),
-                hiddenSections = sections("hiddenSections").filter { it.canHide }.toSet()
+                hiddenSections = sections("hiddenSections").filter { it.canHide }.toSet() - fresh
             )
         }
     }

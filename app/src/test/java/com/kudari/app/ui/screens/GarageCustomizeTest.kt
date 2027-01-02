@@ -39,12 +39,17 @@ import com.kudari.app.data.garage.SceneCrop
 import com.kudari.app.data.garage.ShareCardStyle
 import com.kudari.app.data.garage.SocialHandle
 import com.kudari.app.data.garage.SocialPlatform
+import com.kudari.app.data.garage.ToyLook
+import com.kudari.app.data.garage.ToyPaint
+import com.kudari.app.data.garage.ToyShape
+import com.kudari.app.data.garage.ToyWheels
 import com.kudari.app.ui.components.CardSteps
 import com.kudari.app.ui.components.CardTab
 import com.kudari.app.ui.components.DriveCardOptions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -90,6 +95,7 @@ class GarageCustomizeTest {
         addCar()
         compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
         waitFor("garage_level")
+        compose.onNodeWithTag("garage_marker_toy").assertExists()
         compose.onNodeWithTag("garage_customize").performClick()
         tap("customize_part_level")
         tap("customize_section_map_marker")
@@ -97,7 +103,7 @@ class GarageCustomizeTest {
         compose.waitForIdle()
 
         compose.onNodeWithTag("garage_level").assertDoesNotExist()
-        compose.onNodeWithTag("garage_marker_car").assertDoesNotExist()
+        compose.onNodeWithTag("garage_marker_toy").assertDoesNotExist()
         val saved = garage.store.layout
         assertFalse(saved.shows(GarageCarPart.LEVEL))
         assertFalse(GarageSection.MAP_MARKER in saved.shownSections)
@@ -105,6 +111,23 @@ class GarageCustomizeTest {
 
         tap("customize_reset_garage")
         compose.onNodeWithTag("garage_level").assertExists()
+    }
+
+    @Test fun theToyCarCanBeChanged() {
+        addCar()
+        compose.setContent { GarageScreen(useMetric = false, repo = garage, onChanged = {}) }
+        waitFor("garage_edit_toy")
+        tap("garage_edit_toy")
+        tap("toy_shape_sport")
+        tap("toy_paint_black")
+        tap("toy_wheels_silver")
+        tap("toy_scoop")
+        compose.waitForIdle()
+        val car = runBlocking { garage.observeCars().first().single() }
+        assertEquals(ToyLook(ToyShape.SPORT, ToyPaint.BLACK, ToyWheels.SILVER, scoop = false, wing = true), garage.store.toyLook(car))
+        tap("toy_reset")
+        compose.waitForIdle()
+        assertEquals(ToyShape.HATCH, garage.store.toyLook(car).shape)
     }
 
     @Test fun theCarCardKeepsItsStyleAndLocksShinyFinishes() {
