@@ -85,20 +85,6 @@ class GarageStore(context: Context) {
         get() = look(KEY_DRIVE_CARD)?.let(DriveCardLook::fromJson) ?: DriveCardLook()
         set(value) = saveLook(KEY_DRIVE_CARD, value.toJson())
 
-    /** How [car] looks as a toy car on the map. */
-    fun toyLook(car: GarageCarEntity): ToyLook {
-        val own = ToyLook.of(GaragePreset.fromKey(car.presetKey))
-        return look(KEY_TOYS)?.optJSONObject(car.id)?.let { ToyLook.fromJson(it, own) } ?: own
-    }
-
-    /** Null goes back to the look the car started with. */
-    fun setToyLook(carId: String, toy: ToyLook?) {
-        val all = look(KEY_TOYS) ?: JSONObject()
-        if (toy == null && !all.has(carId)) return
-        if (toy == null) all.remove(carId) else all.put(carId, toy.toJson())
-        saveLook(KEY_TOYS, all)
-    }
-
     /** The looks the driver has changed, for the Drive backup. */
     fun looksJson(): JSONObject = JSONObject().also { all ->
         LOOK_KEYS.forEach { key -> look(key)?.let { all.put(key, it) } }
@@ -117,6 +103,20 @@ class GarageStore(context: Context) {
             saved.keys().forEach { id -> if (!all.has(id)) all.put(id, saved.get(id)) }
             saveLook(KEY_TOYS, all)
         }
+    }
+
+    /** How [car] looks as a toy car on the map. */
+    fun toyLook(car: GarageCarEntity): ToyLook {
+        val own = ToyLook.of(GaragePreset.fromKey(car.presetKey))
+        return look(KEY_TOYS)?.optJSONObject(car.id)?.let { ToyLook.fromJson(it, own) } ?: own
+    }
+
+    /** Null goes back to the look the car started with. */
+    fun setToyLook(carId: String, toy: ToyLook?) {
+        val all = look(KEY_TOYS) ?: JSONObject()
+        if (toy == null && !all.has(carId)) return
+        if (toy == null) all.remove(carId) else all.put(carId, toy.toJson())
+        saveLook(KEY_TOYS, all)
     }
 
     private fun look(key: String): JSONObject? = prefs.getString(key, null)?.let {
@@ -160,7 +160,6 @@ class GarageStore(context: Context) {
         const val PREFS_NAME = "kudari_garage"
         private const val KEY_DRIVER_NAME = "driver_name"
         private const val KEY_OWN_SCENE = "own_scene"
-        private const val KEY_TOYS = "toy_cars"
         private const val KEY_LAYOUT = "garage_layout"
         private const val KEY_CAR_CARD = "car_card"
         private const val KEY_DRIVE_CARD = "drive_card"
@@ -172,6 +171,7 @@ class GarageStore(context: Context) {
         private const val KEY_ACHIEVEMENT = "achievement_"
         private const val KEY_SHARED_PHOTOS = "shared_photo_cars"
         private const val KEY_BACKED_UP_ART = "backed_up_art"
+        private const val KEY_TOYS = "toy_cars"
 
         /**
          * A newly added car becomes the car being driven, and the map marker switches to it, so
