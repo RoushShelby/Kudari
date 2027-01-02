@@ -1397,7 +1397,7 @@ private fun AppVersionCard() {
     }
 }
 
-/** The person's own note on who designs Kudari and how the code is written. */
+/** The person's own note on who designs Kudari and where its map data comes from. */
 @Composable
 private fun HowKudariIsMadeCard() {
     Surface(

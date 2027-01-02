@@ -419,7 +419,7 @@ object Tutorial {
                     "Set things up before you leave, and keep your eyes on the road.",
                     listOf(
                         TutorialPoint("Come back any time:", "the tutorial is in Settings > About & Updates."),
-                        TutorialPoint("Made with AI:", "Kudari is designed by RoushShelby, with ideas from family and friends. The code is written with AI (Claude), which is why this version is free.")
+                        TutorialPoint("Who made it:", "Kudari is designed by RoushShelby, with ideas from family and friends.")
                     )
                 )
             )
